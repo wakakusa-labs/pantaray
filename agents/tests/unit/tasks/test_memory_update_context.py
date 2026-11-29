@@ -734,7 +734,5 @@ def test_due_items_alone_are_evidence_for_the_model(tmp_path: Path) -> None:
 
     assert prepared.context.short_term_insights == ""
     assert prepared.context.activity_summaries == ""
-    assert [(item.item_id, item.checkpoint_days) for item in prepared.due] == [
-        ("s-1", 1)
-    ]
+    assert [item.item_id for item in prepared.due] == ["s-1"]
     assert prepared.has_evidence

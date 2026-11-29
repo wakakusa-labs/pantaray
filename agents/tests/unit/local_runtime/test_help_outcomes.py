@@ -18,8 +18,10 @@ from pantaray_agents.local_runtime.runtime.action_message_models import (
 )
 from pantaray_agents.local_runtime.runtime.help_outcomes import (
     DueOutcome,
-    latest_checkpoint_between,
+    OutcomeStatus,
     load_due_outcomes,
+    outcome_due_at,
+    record_outcome_statuses_in_connection,
 )
 from pantaray_agents.local_runtime.runtime.memory_update_progress import (
     append_memory_update_completed_in_connection,
@@ -40,25 +42,46 @@ NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(
-    ("age", "after", "expected"),
+    ("age", "after", "expected_by", "expected"),
     [
-        (timedelta(days=1) - timedelta(seconds=1), timedelta(days=45), None),
-        (timedelta(days=1), timedelta(days=45), 1),
+        (timedelta(days=1) - timedelta(seconds=1), timedelta(days=45), None, None),
+        (timedelta(days=1), timedelta(days=45), None, 1),
         # Passed 1 and 7 since the last run: only 7, never a backfilled 1.
-        (timedelta(days=8), timedelta(days=45), 7),
+        (timedelta(days=8), timedelta(days=45), None, 7),
         # 7 fell before the last run, which already looked back on it.
-        (timedelta(days=8), timedelta(days=1), None),
-        (timedelta(days=31), timedelta(days=2), 30),
+        (timedelta(days=8), timedelta(days=1), None, None),
+        (timedelta(days=31), timedelta(days=2), None, 30),
+        # Still open after the checkpoints: every 30 days from the last one.
+        (timedelta(days=59), timedelta(days=2), None, None),
+        (timedelta(days=61), timedelta(days=2), None, 60),
+        (timedelta(days=400), timedelta(days=11), None, 390),
+        # The time its outcome should be known by brings it back that day...
+        (timedelta(days=45), timedelta(days=2), timedelta(days=1), 44),
+        # ...a later checkpoint in the same range taking its place...
+        (timedelta(days=31), timedelta(days=2), timedelta(days=1, hours=12), 30),
+        # ...and neither before it passes nor once a run has looked at it then.
+        (timedelta(days=45), timedelta(days=2), -timedelta(days=1), None),
+        (timedelta(days=45), timedelta(days=2), timedelta(days=3), None),
     ],
 )
-def test_only_the_latest_checkpoint_since_the_last_run_is_due(
-    age: timedelta, after: timedelta, expected: int | None
+def test_an_open_item_is_due_at_the_latest_moment_since_the_last_run(
+    age: timedelta,
+    after: timedelta,
+    expected_by: timedelta | None,
+    expected: int | None,
 ) -> None:
-    assert (
-        latest_checkpoint_between(
-            delivered_at=NOW - age, after=NOW - after, through=NOW
-        )
-        == expected
+    """``expected_by`` and ``expected`` count back from now and on from delivery."""
+
+    delivered_at = NOW - age
+    due_at = outcome_due_at(
+        delivered_at=delivered_at,
+        expected_by=None if expected_by is None else NOW - expected_by,
+        after=NOW - after,
+        through=NOW,
+    )
+
+    assert due_at == (
+        None if expected is None else delivered_at + timedelta(days=expected)
     )
 
 
@@ -247,22 +270,91 @@ def _load(db_path: Path) -> tuple[DueOutcome, ...]:
         )
 
 
-def _due(db_path: Path) -> list[tuple[str, int]]:
-    return [(item.item_id, item.checkpoint_days) for item in _load(db_path)]
+def _due(db_path: Path) -> list[str]:
+    return [item.item_id for item in _load(db_path)]
 
 
-def test_with_no_completed_run_the_window_reaches_back_45_days(
+def _record(db_path: Path, *statuses: OutcomeStatus, age: timedelta) -> None:
+    with sqlite3.connect(db_path) as connection:
+        record_outcome_statuses_in_connection(
+            connection,
+            user_id=USER_ID,
+            statuses=statuses,
+            recorded_at=format_utc_iso(NOW - age),
+        )
+
+
+def test_with_no_completed_run_each_open_items_latest_moment_is_due(
     tmp_path: Path,
 ) -> None:
     db_path = _database(tmp_path)
-    # Its 30-day checkpoint fell 46 days ago.
-    _deliver(db_path, "too-old", age=timedelta(days=76))
+    # Their latest checkpoints, day 60, fell 16 and 14 days ago.
+    _deliver(db_path, "older", age=timedelta(days=76))
     _deliver(db_path, "a", age=timedelta(days=74))
     _deliver(db_path, "not-shown", age=timedelta(days=8), has_suggestion=0)
     _deliver(db_path, "b", age=timedelta(days=2))
     _deliver(db_path, "not-yet", age=timedelta(hours=20))
 
-    assert _due(db_path) == [("a", 30), ("b", 1)]
+    assert _due(db_path) == ["older", "a", "b"]
+
+
+def test_a_settled_item_is_never_due_and_an_open_one_comes_back_by_its_time(
+    tmp_path: Path,
+) -> None:
+    db_path = _database(tmp_path)
+    _memory_run(db_path, "process-done", age=timedelta(days=2))
+    for suggestion_id in ("settled", "known-by-now", "known-later", "unrecorded"):
+        _deliver(db_path, suggestion_id, age=timedelta(days=31))
+    _act(db_path, "settled-action", turns=(("completed", timedelta(days=31)),))
+    expected_by = format_utc_iso(NOW - timedelta(days=1))
+    _record(
+        db_path,
+        OutcomeStatus(kind="suggestion", item_id="settled", expected_by=None),
+        OutcomeStatus(kind="action", item_id="settled-action", expected_by=None),
+        OutcomeStatus(
+            kind="suggestion", item_id="known-later", expected_by=expected_by
+        ),
+        age=timedelta(days=25),
+    )
+    # Recording again replaces the status; it is not added beside it.
+    later = format_utc_iso(NOW - timedelta(hours=6))
+    _record(
+        db_path,
+        OutcomeStatus(kind="suggestion", item_id="known-later", expected_by=later),
+        OutcomeStatus(
+            kind="suggestion", item_id="known-by-now", expected_by=expected_by
+        ),
+        age=timedelta(days=24),
+    )
+
+    due = _load(db_path)
+
+    # Day 30 fell a day ago for each; a settled one is not looked back on.
+    assert [(item.item_id, item.expected_by) for item in due] == [
+        ("known-by-now", expected_by),
+        ("unrecorded", None),
+        ("known-later", later),
+    ]
+    _memory_run(db_path, "process-next", age=timedelta(hours=12))
+    # Past its last checkpoint, an open item is due again by its time alone.
+    assert _due(db_path) == ["known-later"]
+
+
+def test_a_status_for_an_item_deleted_since_it_was_due_is_not_recorded(
+    tmp_path: Path,
+) -> None:
+    db_path = _database(tmp_path)
+
+    _record(
+        db_path,
+        OutcomeStatus(kind="action", item_id="deleted", expected_by=None),
+        age=timedelta(0),
+    )
+
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM help_outcome_states"
+        ).fetchone() == (0,)
 
 
 def test_the_range_starts_at_the_last_completed_run_before_this_one(
@@ -280,21 +372,15 @@ def test_the_range_starts_at_the_last_completed_run_before_this_one(
     _deliver(db_path, "after-done", age=timedelta(days=3, hours=12))
     _deliver(db_path, "seven", age=timedelta(days=9))
 
-    assert _due(db_path) == [("after-done", 1), ("seven", 7)]
+    assert _due(db_path) == ["after-done", "seven"]
 
 
-def test_at_most_five_are_due_the_earliest_checkpoint_first(tmp_path: Path) -> None:
+def test_at_most_five_are_due_the_earliest_first(tmp_path: Path) -> None:
     db_path = _database(tmp_path)
     for index, hours in enumerate((30, 60, 26, 40, 50, 28, 45)):
         _deliver(db_path, f"s-{index}", age=timedelta(hours=hours))
 
-    assert _due(db_path) == [
-        ("s-1", 1),
-        ("s-4", 1),
-        ("s-6", 1),
-        ("s-3", 1),
-        ("s-0", 1),
-    ]
+    assert _due(db_path) == ["s-1", "s-4", "s-6", "s-3", "s-0"]
 
 
 def test_an_action_is_due_from_its_first_completed_turn_with_what_was_asked(
@@ -339,15 +425,12 @@ def test_an_action_is_due_from_its_first_completed_turn_with_what_was_asked(
 
     due = _load(db_path)
 
-    assert [
-        (item.kind, item.item_id, item.checkpoint_days, item.source_suggestion_id)
-        for item in due
-    ] == [
-        ("suggestion", "s-note", 7, None),
-        ("suggestion", "s-offer", 7, None),
-        ("action", "taken-up", 7, "s-offer"),
-        ("action", "replied", 7, "s-note"),
-        ("action", "own", 7, None),
+    assert [(item.kind, item.item_id, item.source_suggestion_id) for item in due] == [
+        ("suggestion", "s-note", None),
+        ("suggestion", "s-offer", None),
+        ("action", "taken-up", "s-offer"),
+        ("action", "replied", "s-note"),
+        ("action", "own", None),
     ]
     expectations = {item.item_id: item.expectation for item in due}
     assert expectations["s-offer"] == (

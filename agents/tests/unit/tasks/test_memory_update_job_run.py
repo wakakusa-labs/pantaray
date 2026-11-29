@@ -39,7 +39,11 @@ from pantaray_agents.local_runtime.memory_catalog.memory_run_binding import (
 from pantaray_agents.local_runtime.memory_catalog.search_policy import (
     parse_memory_search_focus,
 )
-from pantaray_agents.local_runtime.runtime.help_outcomes import DueOutcome
+from pantaray_agents.local_runtime.runtime.help_outcomes import (
+    DueOutcome,
+    OutcomeStatus,
+    load_due_outcomes,
+)
 from pantaray_agents.local_runtime.runtime.identity import (
     register_logged_out_owner,
     reset_logged_out_owner,
@@ -105,6 +109,7 @@ class _ScriptedMemoryAgent:
         self.contexts: list[MemoryUpdateContext] = []
         self.looked_back: list[tuple[DueOutcome, ...]] = []
         self.look_back_edits: tuple[tuple[str, str], ...] = ()
+        self.look_back_statuses: tuple[OutcomeStatus, ...] = ()
         self.look_back_fails = False
         self._draft_revision = ""
 
@@ -131,13 +136,14 @@ class _ScriptedMemoryAgent:
         due: tuple[DueOutcome, ...],
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
-        now: str,
-    ) -> None:
+        now: datetime,
+    ) -> tuple[OutcomeStatus, ...]:
         del conversation, now
         self.looked_back.append(due)
         await self._write(self.look_back_edits, tool_definitions)
         if self.look_back_fails:
             raise ConversationTurnsExhausted("no completed")
+        return self.look_back_statuses
 
     async def _write(
         self,
@@ -340,7 +346,8 @@ def _deliver_suggestion(runtime: LocalMemoryFileEditorRuntime) -> None:
 async def test_the_look_back_writes_into_the_runs_one_publication(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, fails: bool
 ) -> None:
-    """Its edits go out with the update's; a failed one's are dropped."""
+    """Its edits and statuses go out with the update's; a failed one's are
+    dropped."""
     runtime = _bootstrap(tmp_path)
     _deliver_suggestion(runtime)
     payload = _claimed_payload(runtime)
@@ -350,12 +357,24 @@ async def test_the_look_back_writes_into_the_runs_one_publication(
     agent.look_back_edits = (
         ("insights/help.md", "# Help\n\n- The checklist moved reviews along.\n"),
     )
+    agent.look_back_statuses = (
+        OutcomeStatus(kind="suggestion", item_id="suggestion-1", expected_by=None),
+    )
     agent.look_back_fails = fails
 
     await execute_memory_update_job(
         payload=payload, runtime=runtime, build_agent=_builder(agent)
     )
 
+    with open_memory_catalog_connection(
+        db_path=runtime.db_path, busy_timeout_ms=BUSY_TIMEOUT_MS
+    ) as connection:
+        # A later run, past the next checkpoints, sees the status this one left.
+        due_later = load_due_outcomes(
+            connection,
+            user_id=USER_ID,
+            enqueued_at=format_utc_iso(DISPATCH_AT + timedelta(days=60)),
+        )
     with sqlite3.connect(runtime.db_path) as connection:
         revisions = connection.execute(
             """SELECT nodes.source_type, COUNT(*) FROM memory_nodes AS nodes
@@ -376,6 +395,9 @@ async def test_the_look_back_writes_into_the_runs_one_publication(
         [("fact", 1)] if fails else [("fact", 1), ("long_term_insight", 1)]
     )
     assert completed == (1,)
+    assert [item.item_id for item in due_later] == (
+        [] if not fails else ["suggestion-1"]
+    )
     assert ("MEMORY_OUTCOMES_LOOK_BACK_FAILED" in caplog.text) == fails
 
 

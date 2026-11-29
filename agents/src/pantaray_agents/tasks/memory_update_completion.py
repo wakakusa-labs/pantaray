@@ -43,6 +43,10 @@ from pantaray_agents.local_runtime.memory_catalog.models import (
     MemoryDraftCheckpoint,
     MemorySource,
 )
+from pantaray_agents.local_runtime.runtime.help_outcomes import (
+    OutcomeStatus,
+    record_outcome_statuses_in_connection,
+)
 from pantaray_agents.local_runtime.runtime.memory_update_progress import (
     append_memory_update_completed_in_connection,
     load_published_memory_categories,
@@ -74,6 +78,7 @@ def publish_memory_update_run(
     prompt_name: str,
     prompt_version: str,
     applied_memory_request_ids: tuple[str, ...],
+    outcome_statuses: tuple[OutcomeStatus, ...],
 ) -> None:
     for route in prepared.router.routes:
         base = prepared.base_draft(route.source)
@@ -100,6 +105,7 @@ def publish_memory_update_run(
             for request in prepared.memory_requests
             if request.request_id in applied_memory_request_ids
         ),
+        outcome_statuses=outcome_statuses,
     )
 
 
@@ -248,11 +254,14 @@ def complete_memory_update_run(
     runtime: LocalMemoryFileEditorRuntime,
     payload: MemoryUpdateJobPayload,
     applied_note_record_ids: tuple[str, ...],
+    outcome_statuses: tuple[OutcomeStatus, ...],
 ) -> None:
     """Close the run with the categories it published across every attempt.
 
     A note the run applied is now part of memory, so memory_search stops
-    returning it; conversation deletion still removes it with its Action.
+    returning it; conversation deletion still removes it with its Action. The
+    look-back's statuses land with the completion that moves the next run's
+    range past the moments they answer, so a retry looks back on them again.
     """
 
     with open_memory_catalog_connection(
@@ -280,6 +289,12 @@ def complete_memory_update_run(
                 connection=connection,
                 user_id=payload["user_id"],
                 note_record_ids=applied_note_record_ids,
+            )
+            record_outcome_statuses_in_connection(
+                connection,
+                user_id=payload["user_id"],
+                statuses=outcome_statuses,
+                recorded_at=completed_at,
             )
             request_suggestion_in_connection(
                 connection,

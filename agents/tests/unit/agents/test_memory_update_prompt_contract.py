@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -20,10 +21,14 @@ from pantaray_agents.agents.memory_file_editor.runner import (
 from pantaray_agents.local_runtime.memory_catalog.agent_experience_content import (
     parse_agent_experience_markdown,
 )
-from pantaray_agents.local_runtime.runtime.help_outcomes import DueOutcome
+from pantaray_agents.local_runtime.runtime.help_outcomes import (
+    DueOutcome,
+    OutcomeStatus,
+)
 from pantaray_agents.local_runtime.tooling.memory_file_editor.big_picture import (
     BIG_PICTURE_FILE_SUFFIX,
 )
+from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.tools.memory.sql_tool import MemorySqlSession
 from pantaray_agents.utils.prompt_loader import PromptLoader, load_config, prompt_loader
 from pantaray_llm.contracts.conversation import (
@@ -163,14 +168,18 @@ async def test_editing_the_facts_definition_changes_the_consolidation_too(
     assert "## What facts hold\nEdited definition.\n" in sent
 
 
+@pytest.mark.usefixtures("tokyo_local_zone")
 async def test_the_look_back_goes_on_behind_the_update_to_another_completed(
     tmp_path: Path,
 ) -> None:
+    settled: JSONValue = {"item_id": "action-1", "status": "settled"}
     send, requests = _scripted(
         _reply(("read_memory", {"path": "facts.md"})),
         _reply(("completed", {})),
         _reply(("memory_sql", {"sql": "SELECT 1"})),
-        _reply(("completed", {})),
+        # A status the tool refuses is answered, and the look-back goes on.
+        _reply(("completed", {"outcomes": [{**settled, "expected_by": "2026-04-01"}]})),
+        _reply(("completed", {"outcomes": [{**settled, "expected_by": None}]})),
     )
     conversation = await run_memory_file_editor(
         _run_input(tmp_path, send, tools=(_read_tool(),))
@@ -178,13 +187,16 @@ async def test_the_look_back_goes_on_behind_the_update_to_another_completed(
     due = DueOutcome(
         kind="action",
         item_id="action-1",
-        checkpoint_days=7,
         delivered_at="2026-02-20T09:00:00.000Z",
         expectation="Draft the review checklist.",
         source_suggestion_id="s-1",
+        # The end of 2026-03-01 in Tokyo.
+        expected_by="2026-03-01T15:00:00.000Z",
     )
 
-    await MemoryUpdateAgent(client=object(), llm_config={}).look_back_on_outcomes(
+    statuses = await MemoryUpdateAgent(
+        client=object(), llm_config={}
+    ).look_back_on_outcomes(
         conversation,
         (due,),
         tool_definitions=(
@@ -194,7 +206,7 @@ async def test_the_look_back_goes_on_behind_the_update_to_another_completed(
                 user_id="user-1",
             ).definition(),
         ),
-        now="2026-03-01 12:00 +00:00",
+        now=datetime(2026, 3, 1, 12, 0, tzinfo=UTC),
     )
 
     update, look_back = requests[1], requests[2]
@@ -215,6 +227,10 @@ async def test_the_look_back_goes_on_behind_the_update_to_another_completed(
     assert "What Pantaray's help changed" in text
     assert '"action_id": "action-1"' in text
     assert '"source_suggestion_id": "s-1"' in text
+    assert '"expected_by": "2026-03-01"' in text
     assert {tool.name for tool in look_back.tools} >= {"memory_sql", "completed"}
-    # It ended on the second `completed`, with no turn left unsent.
-    assert len(requests) == 4
+    # It ended on the accepted `completed`, with no turn left unsent.
+    assert len(requests) == 5
+    assert statuses == (
+        OutcomeStatus(kind="action", item_id="action-1", expected_by=None),
+    )

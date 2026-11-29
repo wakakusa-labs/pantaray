@@ -1,17 +1,21 @@
 """Which delivered suggestions and Actions a Memory update looks back on.
 
-An item is looked back on at checkpoints after its delivery, by how the user's
-and the environment's state changed since -- never by the buttons pressed on it.
-A run takes the checkpoints that fell since the last completed Memory update and
-up to its own enqueue, and only the latest one per item: a checkpoint skipped
-while nothing ran is not looked back on afterward.
+An item is looked back on by how the user's and the environment's state changed
+since its delivery -- never by the buttons pressed on it -- until a look-back
+settles it. While it is open it is due at checkpoints after its delivery, and
+from the time its outcome should become known by. A run takes the checkpoints
+that fell since the last completed Memory update and up to its own enqueue, and
+only the latest one per item: a checkpoint skipped while nothing ran is not
+looked back on afterward. A passed time stays due in every run until a
+look-back records the item again, so an item left out by the cap, or by a
+look-back that failed, comes back in the next run.
 """
 
 from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from pantaray_agents.local_runtime.runtime.action_suggestion_reply import (
@@ -21,20 +25,20 @@ from pantaray_agents.local_runtime.runtime.job_types import MEMORY_PROCESS_KIND
 from pantaray_agents.local_runtime.runtime.memory_update_progress import (
     MEMORY_UPDATE_COMPLETED_EVENT,
 )
-from pantaray_agents.local_runtime.runtime.utc_timestamps import (
-    format_utc_iso,
-    parse_utc_iso,
-)
+from pantaray_agents.local_runtime.runtime.utc_timestamps import parse_utc_iso
 
-# Days after delivery at which an item's outcome is looked back on.
+# Days after delivery at which an open item's outcome is looked back on.
 OUTCOME_CHECKPOINT_DAYS = (1, 7, 30)
-# Days. How far back a run looks when no Memory update has completed before it.
-OUTCOME_WINDOW_DAYS = 45
-# Design limit: one run looks back on at most this many, earliest checkpoint
-# first, so the look-back stays a small part of the update. An item beyond the
-# cap, or in a look-back that failed (logged), is not revisited at that
-# checkpoint; raise the cap when runs regularly have more due than this, and
-# carry failed items over when MEMORY_OUTCOMES_LOOK_BACK_FAILED recurs.
+# Days. After the last checkpoint an open item is looked back on this often, so
+# an outcome that takes months gains each new reaction as it comes without the
+# look-back re-reading unchanged records every few days; the time its outcome
+# should become known by brings it back on that day as well.
+OUTCOME_RECHECK_DAYS = 30
+# Design limit: one run looks back on at most this many, earliest due first, so
+# the look-back stays a small part of the update. An item beyond the cap, or in
+# a look-back that failed (logged), is not revisited at that checkpoint; raise
+# the cap when runs regularly have more due than this, and carry failed items
+# over when MEMORY_OUTCOMES_LOOK_BACK_FAILED recurs.
 MAX_OUTCOMES_PER_RUN = 5
 
 type DueKind = Literal["suggestion", "action"]
@@ -42,12 +46,11 @@ type DueKind = Literal["suggestion", "action"]
 
 @dataclass(frozen=True, slots=True)
 class DueOutcome:
-    """One suggestion or Action at the checkpoint it is due for."""
+    """One open suggestion or Action at a moment it is due."""
 
     kind: DueKind
     # The suggestion_id or the action_id.
     item_id: str
-    checkpoint_days: int
     delivered_at: str
     # What it was meant to change: a suggestion's summary, with the signs it
     # named in advance, or what the Action was asked: the user's request, or
@@ -55,19 +58,44 @@ class DueOutcome:
     expectation: str
     # The suggestion an Action came from, read beside it; None otherwise.
     source_suggestion_id: str | None
+    # When an earlier look-back expected its outcome to be known by; None
+    # before any look-back set one.
+    expected_by: str | None
 
 
-def latest_checkpoint_between(
-    *, delivered_at: datetime, after: datetime, through: datetime
-) -> int | None:
-    """The latest checkpoint in (after, through], if any."""
+@dataclass(frozen=True, slots=True)
+class OutcomeStatus:
+    """Where a look-back left one due item."""
 
-    passed = [
-        days
-        for days in OUTCOME_CHECKPOINT_DAYS
-        if after < delivered_at + timedelta(days=days) <= through
-    ]
-    return passed[-1] if passed else None
+    kind: DueKind
+    item_id: str
+    # When its outcome should become known by; None once it is settled.
+    expected_by: str | None
+
+
+def outcome_due_at(
+    *,
+    delivered_at: datetime,
+    expected_by: datetime | None,
+    after: datetime,
+    through: datetime,
+) -> datetime | None:
+    """The latest moment an open item is due at, if any: a checkpoint in
+    (after, through], or its expected_by once that is no later than through."""
+
+    moments: list[datetime] = []
+    if expected_by is not None and expected_by <= through:
+        moments.append(expected_by)
+    elapsed = (through - delivered_at) // timedelta(days=1)
+    last = OUTCOME_CHECKPOINT_DAYS[-1]
+    passed = [days for days in OUTCOME_CHECKPOINT_DAYS if days <= elapsed]
+    if elapsed > last:
+        passed.append(
+            last + (elapsed - last) // OUTCOME_RECHECK_DAYS * OUTCOME_RECHECK_DAYS
+        )
+    if passed and delivered_at + timedelta(days=passed[-1]) > after:
+        moments.append(delivered_at + timedelta(days=passed[-1]))
+    return max(moments, default=None)
 
 
 # The start of the last Memory update that completed, before this run was
@@ -85,16 +113,18 @@ WHERE processes.user_id = ? AND processes.kind = ? AND processes.started_at < ?
 # relay forwards to the user, after the row was committed.
 _SUGGESTIONS_SQL = """
 SELECT suggestions.suggestion_id, suggestions.suggestion_summary,
-       MAX(processes.completed_at) AS delivered_at
+       state.expected_by, MAX(processes.completed_at) AS delivered_at
 FROM agent_suggestions AS suggestions
 JOIN processes
   ON processes.user_id = suggestions.user_id
  AND processes.suggestion_id = suggestions.suggestion_id
  AND processes.kind = 'suggestion' AND processes.completed_at IS NOT NULL
+LEFT JOIN help_outcome_states AS state
+  ON state.user_id = suggestions.user_id
+ AND state.suggestion_id = suggestions.suggestion_id
 WHERE suggestions.user_id = ? AND suggestions.status = 'success'
-  AND suggestions.has_suggestion = 1
+  AND suggestions.has_suggestion = 1 AND state.settled_at IS NULL
 GROUP BY suggestions.suggestion_id
-HAVING delivered_at >= ?
 """
 
 # An Action is delivered when its first turn completes: the turn that answered
@@ -105,7 +135,7 @@ SELECT actions.action_id,
        {action_request_text_sql(action="actions", request="request")} AS asked,
        COALESCE(actions.suggestion_id, reply.source_suggestion_id)
            AS source_suggestion_id,
-       MIN(turns.completed_at) AS delivered_at
+       state.expected_by, MIN(turns.completed_at) AS delivered_at
 FROM agent_actions AS actions
 JOIN processes AS turns
   ON turns.user_id = actions.user_id AND turns.action_id = actions.action_id
@@ -118,78 +148,118 @@ JOIN agent_action_steps AS request
 LEFT JOIN agent_action_steps AS reply
   ON reply.user_id = actions.user_id AND reply.action_id = actions.action_id
  AND reply.source_suggestion_id IS NOT NULL
-WHERE actions.user_id = ?
+LEFT JOIN help_outcome_states AS state
+  ON state.user_id = actions.user_id AND state.action_id = actions.action_id
+WHERE actions.user_id = ? AND state.settled_at IS NULL
 GROUP BY actions.action_id
-HAVING delivered_at >= ?
 """
 
 
 def load_due_outcomes(
     connection: sqlite3.Connection, *, user_id: str, enqueued_at: str
 ) -> tuple[DueOutcome, ...]:
-    """Up to MAX_OUTCOMES_PER_RUN due items, the earliest checkpoint first."""
+    """Up to MAX_OUTCOMES_PER_RUN due items, the earliest due first."""
 
     through = parse_utc_iso(enqueued_at)
     (boundary,) = connection.execute(
         _BOUNDARY_SQL,
         (MEMORY_UPDATE_COMPLETED_EVENT, user_id, MEMORY_PROCESS_KIND, enqueued_at),
     ).fetchone()
+    # With no completed update before it, each open item's latest moment is due.
     after = (
-        through - timedelta(days=OUTCOME_WINDOW_DAYS)
+        datetime.min.replace(tzinfo=UTC)
         if boundary is None
         else parse_utc_iso(str(boundary))
     )
-    # A day of slack: the exact range is checked on parsed times below.
-    earliest = format_utc_iso(after - timedelta(days=OUTCOME_CHECKPOINT_DAYS[-1] + 1))
-    rows: list[tuple[DueKind, str, str, str, str | None]] = [
-        (
-            "suggestion",
-            str(row["suggestion_id"]),
-            str(row["delivered_at"]),
-            str(row["suggestion_summary"] or "").strip(),
-            None,
+    # Design limit: every open item is read and checked here, each run. Fine
+    # for a few thousand delivered items; select by due time in SQL when this
+    # read takes over 100 ms.
+    open_items = [
+        DueOutcome(
+            kind="suggestion",
+            item_id=str(row["suggestion_id"]),
+            delivered_at=str(row["delivered_at"]),
+            expectation=str(row["suggestion_summary"] or "").strip(),
+            source_suggestion_id=None,
+            expected_by=row["expected_by"],
         )
-        for row in connection.execute(_SUGGESTIONS_SQL, (user_id, earliest))
+        for row in connection.execute(_SUGGESTIONS_SQL, (user_id,))
     ] + [
-        (
-            "action",
-            str(row["action_id"]),
-            str(row["delivered_at"]),
-            str(row["asked"] or "").strip(),
-            row["source_suggestion_id"],
+        DueOutcome(
+            kind="action",
+            item_id=str(row["action_id"]),
+            delivered_at=str(row["delivered_at"]),
+            expectation=str(row["asked"] or "").strip(),
+            source_suggestion_id=row["source_suggestion_id"],
+            expected_by=row["expected_by"],
         )
-        for row in connection.execute(_ACTIONS_SQL, (user_id, earliest))
+        for row in connection.execute(_ACTIONS_SQL, (user_id,))
     ]
     due: list[tuple[datetime, DueOutcome]] = []
-    for kind, item_id, delivered_at, expectation, source_suggestion_id in rows:
-        delivered = parse_utc_iso(delivered_at)
-        checkpoint = latest_checkpoint_between(
-            delivered_at=delivered, after=after, through=through
+    for item in open_items:
+        due_at = outcome_due_at(
+            delivered_at=parse_utc_iso(item.delivered_at),
+            expected_by=(
+                None if item.expected_by is None else parse_utc_iso(item.expected_by)
+            ),
+            after=after,
+            through=through,
         )
-        if checkpoint is not None:
-            due.append(
-                (
-                    delivered + timedelta(days=checkpoint),
-                    DueOutcome(
-                        kind=kind,
-                        item_id=item_id,
-                        checkpoint_days=checkpoint,
-                        delivered_at=delivered_at,
-                        expectation=expectation,
-                        source_suggestion_id=source_suggestion_id,
-                    ),
-                )
-            )
+        if due_at is not None:
+            due.append((due_at, item))
     due.sort(key=lambda entry: (entry[0], entry[1].kind, entry[1].item_id))
     return tuple(item for _, item in due[:MAX_OUTCOMES_PER_RUN])
+
+
+_ITEM_TABLES: dict[DueKind, tuple[str, str]] = {
+    "suggestion": ("agent_suggestions", "suggestion_id"),
+    "action": ("agent_actions", "action_id"),
+}
+
+
+def record_outcome_statuses_in_connection(
+    connection: sqlite3.Connection,
+    *,
+    user_id: str,
+    statuses: tuple[OutcomeStatus, ...],
+    recorded_at: str,
+) -> None:
+    """Replace each item's status; one deleted since it was due is skipped."""
+
+    for status in statuses:
+        table, column = _ITEM_TABLES[status.kind]
+        connection.execute(
+            f"""
+            INSERT INTO help_outcome_states(
+                user_id, {column}, settled_at, expected_by
+            )
+            SELECT ?, ?, ?, ?
+            WHERE EXISTS (
+                SELECT 1 FROM {table} WHERE user_id = ? AND {column} = ?
+            )
+            ON CONFLICT (user_id, {column}) DO UPDATE SET
+                settled_at = excluded.settled_at,
+                expected_by = excluded.expected_by
+            """,
+            (
+                user_id,
+                status.item_id,
+                recorded_at if status.expected_by is None else None,
+                status.expected_by,
+                user_id,
+                status.item_id,
+            ),
+        )
 
 
 __all__ = [
     "MAX_OUTCOMES_PER_RUN",
     "OUTCOME_CHECKPOINT_DAYS",
-    "OUTCOME_WINDOW_DAYS",
+    "OUTCOME_RECHECK_DAYS",
     "DueKind",
     "DueOutcome",
-    "latest_checkpoint_between",
+    "OutcomeStatus",
     "load_due_outcomes",
+    "outcome_due_at",
+    "record_outcome_statuses_in_connection",
 ]

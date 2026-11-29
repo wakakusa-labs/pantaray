@@ -122,21 +122,29 @@ class MemoryEditorConversation:
     # after it, since the draft tools key their idempotency by step number.
     steps: int
 
-    async def continue_with(
+    async def continue_with[T](
         self,
         *,
         answer: JSONValue,
         message: str,
         tools: tuple[ReactToolDefinition, ...],
+        ending_tool: LlmToolDefinition,
+        judge: Callable[[Mapping[str, JSONValue]], Finish[T] | Continue],
         max_turns: int,
         max_tool_calls: int,
-    ) -> None:
+    ) -> T:
         """Answer ``completed`` with ``answer``, then go on from ``message`` to
-        the next accepted ``completed``; the tools edit the same draft.
+        the next ``ending_tool`` call ``judge`` accepts from its arguments; the
+        tools edit the same draft.
 
         The window omits older tool outputs but never a user item, so what the
         stage must keep in view goes in ``message``.
         """
+
+        def decide(turn: IdleTurn) -> Finish[T] | Continue:
+            if turn.ending_call is None:
+                return Continue(_COMPLETE_REQUIRED)
+            return judge(turn.ending_call.arguments)
 
         opening = (
             ConversationEntry(
@@ -149,19 +157,20 @@ class MemoryEditorConversation:
             ),
             ConversationEntry(_user_text(message)),
         )
-        await _converse(
+        ended, _ = await _converse(
             self.run_input,
             tools=tools,
-            ending_tool=_completed_tool(()),
+            ending_tool=ending_tool,
             history=(*self.history, *opening),
             images=self.images,
             steps_before=self.steps,
             window=self.window,
             store=self.turn_store,
-            decide=_completed_alone,
+            decide=decide,
             max_turns=max_turns,
             max_tool_calls=max_tool_calls,
         )
+        return ended.value
 
 
 async def run_memory_file_editor(
@@ -278,12 +287,6 @@ async def _converse[T](
         )
     )
     return ended, ending[-1]
-
-
-def _completed_alone(turn: IdleTurn) -> Finish[None] | Continue:
-    if turn.ending_call is None:
-        return Continue(_COMPLETE_REQUIRED)
-    return Finish(None)
 
 
 async def _nothing_arrives() -> Sequence[LlmTurnItem]:

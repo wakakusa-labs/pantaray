@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
+from pantaray_agents.agents.artifact_react import COMPLETED_TOOL_NAME
 from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import (
     ActionTurnReply,
     LlmToolUseMixin,
@@ -26,8 +28,20 @@ from pantaray_agents.agents.memory_file_editor.tools import (
     UNLINK_MEMORY_TOOL_NAME,
     WRITE_FILE_TOOL_NAME,
 )
-from pantaray_agents.conversation.loop import ConversationRequest, SendTurn
-from pantaray_agents.local_runtime.runtime.help_outcomes import DueOutcome
+from pantaray_agents.conversation.loop import (
+    Continue,
+    ConversationRequest,
+    Finish,
+    SendTurn,
+)
+from pantaray_agents.local_runtime.runtime.help_outcomes import (
+    DueOutcome,
+    OutcomeStatus,
+)
+from pantaray_agents.local_runtime.runtime.utc_timestamps import (
+    format_utc_iso,
+    parse_utc_iso,
+)
 from pantaray_agents.local_runtime.tooling.agent_experience import (
     HISTORY_FETCH_TOOL_NAME,
     LIST_ACTION_STEPS_TOOL_NAME,
@@ -48,8 +62,9 @@ from pantaray_agents.tools.memory.retrieval import (
     MEMORY_SEARCH_TOOL_NAME,
 )
 from pantaray_agents.tools.memory.sql_tool import MEMORY_SQL_TOOL_NAME
-from pantaray_agents.utils.local_time import describe_utc_timestamp
+from pantaray_agents.utils.local_time import describe_local_time, describe_utc_timestamp
 from pantaray_agents.utils.prompt_loader import PromptConfig, prompt_loader
+from pantaray_llm.contracts.tool_use import LlmToolDefinition
 from pantaray_llm.profiles import MEMORY_UPDATE_PROFILE_ID
 
 # One run may touch three memory categories, and each edit costs a read of the
@@ -68,6 +83,8 @@ MEMORY_UPDATE_MAX_TOOL_CALLS = 96
 OUTCOMES_PROMPT_NAME = "memory_update_outcomes"
 OUTCOMES_MAX_LLM_TURNS = 60
 OUTCOMES_MAX_TOOL_CALLS = 72
+# The look-back's `completed` argument: where it left each due item.
+OUTCOMES_ARG = "outcomes"
 # A consolidation writes its one file whole, then may rewrite it after a refused
 # ref or to shrink it further, and ends with `completed`. Replays of 24-145k
 # character files took 1-6 rewrites and up to 7 turns; widen these if real runs
@@ -212,21 +229,30 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
         due: tuple[DueOutcome, ...],
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
-        now: str,
-    ) -> None:
+        now: datetime,
+    ) -> tuple[OutcomeStatus, ...]:
         """Continue the accepted update into what the due items changed; its
-        edits land in the same draft, which is published after it."""
+        edits land in the same draft, which is published after it, and it ends
+        with where it left each item."""
 
         items = json.dumps(
             [_due_item(item) for item in due], ensure_ascii=False, indent=1
         )
         instruction = prompt_loader.load_config(OUTCOMES_PROMPT_NAME).prompt.strip()
-        await conversation.continue_with(
+        today = now.astimezone().date()
+        return await conversation.continue_with(
             answer={"status": "accepted"},
-            message=f"{instruction}\n\nNow: {now}\n\n<due>\n{items}\n</due>",
+            message=(
+                f"{instruction}\n\nNow: {describe_local_time(now, None)}"
+                f"\n\n<due>\n{items}\n</due>"
+            ),
             tools=resolve_react_tool_definitions(
                 definitions=tool_definitions,
                 tool_ids=self._selected_tool_ids(tool_definitions),
+            ),
+            ending_tool=_look_back_completed_tool(due),
+            judge=lambda arguments: judge_outcome_statuses(
+                arguments, due=due, today=today
             ),
             max_turns=OUTCOMES_MAX_LLM_TURNS,
             max_tool_calls=OUTCOMES_MAX_TOOL_CALLS,
@@ -301,13 +327,117 @@ def _due_item(item: DueOutcome) -> JSONValue:
     shown: dict[str, JSONValue] = {
         "kind": item.kind,
         f"{item.kind}_id": item.item_id,
-        "checkpoint_days": item.checkpoint_days,
         "delivered_at": describe_utc_timestamp(item.delivered_at),
         "expectation": item.expectation,
     }
     if item.source_suggestion_id is not None:
         shown["source_suggestion_id"] = item.source_suggestion_id
+    if item.expected_by is not None:
+        # Stored as the end of the local day it was given as.
+        ends = parse_utc_iso(item.expected_by).astimezone() - timedelta(seconds=1)
+        shown["expected_by"] = ends.date().isoformat()
     return shown
+
+
+def _look_back_completed_tool(due: tuple[DueOutcome, ...]) -> LlmToolDefinition:
+    return LlmToolDefinition(
+        name=COMPLETED_TOOL_NAME,
+        description=(
+            "Finish once every due item's finding is written, with where each "
+            "item stands."
+        ),
+        parameters={
+            "type": "object",
+            "additionalProperties": False,
+            "required": [OUTCOMES_ARG],
+            "properties": {
+                OUTCOMES_ARG: {
+                    "type": "array",
+                    "description": "One entry for every item in `due`.",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["item_id", "status", "expected_by"],
+                        "properties": {
+                            "item_id": {
+                                "type": "string",
+                                "enum": [item.item_id for item in due],
+                                "description": "Its suggestion_id or action_id.",
+                            },
+                            "status": {"type": "string", "enum": ["settled", "open"]},
+                            "expected_by": {
+                                "type": ["string", "null"],
+                                "format": "date",
+                                "description": (
+                                    "For an open item, the local date "
+                                    "(YYYY-MM-DD), today or later, by which its "
+                                    "outcome should be known; null when settled."
+                                ),
+                            },
+                        },
+                    },
+                }
+            },
+        },
+    )
+
+
+def judge_outcome_statuses(
+    arguments: Mapping[str, JSONValue],
+    *,
+    due: tuple[DueOutcome, ...],
+    today: date,
+) -> Finish[tuple[OutcomeStatus, ...]] | Continue:
+    """Where the look-back's `completed` leaves each due item, in `due` order.
+
+    An entry given twice takes the later. An open item's date may be today: it
+    is kept as the end of that local day, still after this run's range, so a
+    later run's range holds it; an earlier date would fall in none.
+    """
+
+    entries = arguments.get(OUTCOMES_ARG)
+    if not isinstance(entries, list):
+        return Continue(f"`{OUTCOMES_ARG}` must list one entry per item in `due`.")
+    by_id = {item.item_id: item for item in due}
+    recorded: dict[str, OutcomeStatus] = {}
+    for entry in entries:
+        fields: dict[str, JSONValue] = entry if isinstance(entry, dict) else {}
+        item_id = fields.get("item_id")
+        item = by_id.get(item_id) if isinstance(item_id, str) else None
+        if item is None:
+            return Continue(f"{item_id!r} is not the id of an item in `due`.")
+        status, expected_by = fields.get("status"), fields.get("expected_by")
+        if status == "settled" and expected_by is None:
+            recorded[item.item_id] = OutcomeStatus(
+                kind=item.kind, item_id=item.item_id, expected_by=None
+            )
+            continue
+        day = _local_date(expected_by) if status == "open" else None
+        if day is None or day < today:
+            return Continue(
+                f"{item.item_id}: a settled item has `expected_by` null; an open "
+                f"one has a date (YYYY-MM-DD) from today, {today.isoformat()}, on."
+            )
+        recorded[item.item_id] = OutcomeStatus(
+            kind=item.kind,
+            item_id=item.item_id,
+            expected_by=format_utc_iso(
+                datetime.combine(day + timedelta(days=1), time()).astimezone()
+            ),
+        )
+    missing = [item_id for item_id in by_id if item_id not in recorded]
+    if missing:
+        return Continue(f"Record every item in `due`; missing: {', '.join(missing)}.")
+    return Finish(tuple(recorded[item_id] for item_id in by_id))
+
+
+def _local_date(value: JSONValue) -> date | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 def saved_results_for_run(
@@ -334,5 +464,6 @@ __all__ = [
     "MemoryConsolidationRequest",
     "MemoryUpdateAgent",
     "MemoryUpdateAgentResult",
+    "judge_outcome_statuses",
     "saved_results_for_run",
 ]

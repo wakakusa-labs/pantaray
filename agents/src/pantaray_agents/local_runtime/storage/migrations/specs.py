@@ -174,6 +174,7 @@ def load_default_migrations() -> tuple[MigrationSpec, ...]:
         "0156_todo_hook_origin.sql",
         "0157_todo_deferred_run.sql",
         "0158_microphone_watch.sql",
+        "0159_help_outcome_states.sql",
     )
     return tuple(
         MigrationSpec(

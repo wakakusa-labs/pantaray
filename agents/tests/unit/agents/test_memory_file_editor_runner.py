@@ -15,7 +15,7 @@ from pantaray_agents.agents.memory_file_editor.runner import (
     MemoryFileEditorRunInput,
     run_memory_file_editor,
 )
-from pantaray_agents.conversation.loop import ConversationRequest, SendTurn
+from pantaray_agents.conversation.loop import ConversationRequest, Finish, SendTurn
 from pantaray_agents.local_runtime.memory_catalog.draft import create_memory_draft
 from pantaray_agents.local_runtime.memory_catalog.models import (
     DraftLink,
@@ -36,7 +36,7 @@ from pantaray_llm.contracts.conversation import (
     LlmTurnUserItem,
 )
 from pantaray_llm.contracts.input_block import LlmInputTextBlock
-from pantaray_llm.contracts.tool_use import LlmToolCall
+from pantaray_llm.contracts.tool_use import LlmToolCall, LlmToolDefinition
 
 _CALL_IDS = itertools.count()
 
@@ -295,6 +295,12 @@ async def test_edits_before_and_after_the_continuation_each_apply(
         answer={"status": "accepted"},
         message="Look back.",
         tools=router.definitions(),
+        ending_tool=LlmToolDefinition(
+            name="completed",
+            description="Finish.",
+            parameters={"type": "object", "properties": {}},
+        ),
+        judge=lambda _arguments: Finish(None),
         max_turns=8,
         max_tool_calls=8,
     )

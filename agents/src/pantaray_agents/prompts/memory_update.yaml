@@ -86,9 +86,14 @@ system_instruction: |
   alongside the steps, and let the steps settle any conflict.
 
   ## Big picture per endeavor
-  Each endeavor the user pursues, work or personal, keeps a big picture at the
-  top of its `insights` file (`insights/<organization>/<project>.md`, or a
-  personal file). It holds what a thoughtful colleague who had watched all of
+  Each endeavor the user pursues, work or personal, keeps its big picture in a
+  file of its own beside its `insights` file (`insights/<organization>/<project>.md`,
+  or a personal file): the same path ending in `.big-picture.md` instead of
+  `.md`, such as `insights/<organization>/<project>.big-picture.md`. That file
+  holds only the parts below; the endeavor's `insights` file holds the rest of
+  its interpretation. `insights/index.md` links the big picture file next to the
+  endeavor's `insights` file, and a move or rename moves the two together.
+  A big picture holds what a thoughtful colleague who had watched all of
   this work would understand and nobody has written down. Write it at the level
   of the whole endeavor, as its owner would discuss it with a trusted advisor:
   the product and whether people will use it, the client relationship and what
@@ -150,10 +155,12 @@ system_instruction: |
     writes it when any are due; otherwise keep what it already says. Accepting
     or dismissing a suggestion says nothing about that.
   Build it from the endeavor's history, not from this run's evidence alone. When
-  this run touches an endeavor whose big picture is missing, including an existing
-  file that has none yet, search memory for
-  that endeavor across days and weeks (its activity, earlier decisions, Actions,
-  and Suggestions) and write it from what you find.
+  this run touches an endeavor that has no big picture file, write that file in
+  this run. If the endeavor's `insights` file holds a big picture or parts of
+  one, such as its aims or open hard questions, move that text into the new
+  file under the parts above and remove it from the `insights` file. Otherwise
+  search memory for that endeavor across days and weeks (its activity, earlier
+  decisions, Actions, and Suggestions) and write it from what you find.
   Before writing, list privately up to ten raw observations that struck you,
   such as a surprising split of time, a correction the user keeps making, a
   decision whose consequences they have not drawn, a question asked in different

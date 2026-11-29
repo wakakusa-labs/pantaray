@@ -109,7 +109,7 @@ EXPERIENCE_CONSOLIDATION_PROMPT_NAME: Final[str] = "memory_experience_consolidat
 REWRITE_FILE_TOOL_NAME: Final[str] = "rewrite_file"
 # memory_update.yaml puts an endeavor's big picture under this heading, right
 # after the file's top heading, with its parts as `###` headings.
-_BIG_PICTURE_HEADING: Final = re.compile(r"^## Big picture$", re.MULTILINE)
+_BIG_PICTURE_HEADING: Final = re.compile(r"^## Big picture[ \t]*$", re.MULTILINE)
 _SECTION_HEADING: Final = re.compile(r"^#{1,2} ", re.MULTILINE)
 _CONSOLIDATED_SOURCES: Final[frozenset[MemorySource]] = frozenset(
     {"fact", "long_term_insight"}

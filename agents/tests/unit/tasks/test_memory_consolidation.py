@@ -172,14 +172,15 @@ async def test_only_a_changed_file_over_the_limit_is_consolidated(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("heading", ["## Big picture", "## Big picture  "])
 async def test_the_big_picture_is_kept_as_written_and_not_counted(
-    tmp_path: Path,
+    tmp_path: Path, heading: str
 ) -> None:
     runtime = _bootstrap(tmp_path)
     payload = _claimed_payload(runtime)
     # Over the limit on its own, so only the rest of a file can trigger a rewrite.
     big_picture = (
-        "# Org -> Product\n\n## Big picture\n\n### Aims\n\n"
+        f"# Org -> Product\n\n{heading}\n\n### Aims\n\n"
         + "- 「使ってもらえる製品にしたい」 (stated, Pantaray chat, 3/14)\n"
         * (MEMORY_FILE_CONSOLIDATION_THRESHOLD_CHARS // 40)
         + "\n### What Pantaray's help changed\n\n- A draft moved the deal.\n\n"

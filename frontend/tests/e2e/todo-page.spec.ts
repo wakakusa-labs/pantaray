@@ -1589,11 +1589,20 @@ const importStarts = (page: Page) =>
 const openImportRows = (page: Page) =>
   page.getByRole('list', { name: '途中の取り込み' }).getByRole('button');
 
+/** Opens the area under the list where text and files are imported, and returns its field. */
+async function openImportField(page: Page) {
+  await page.getByRole('button', { name: 'ファイルやテキストから追加' }).click();
+  const field = page.getByRole('textbox', { name: 'ファイルやテキストから取り込む' });
+  await expect(field).toBeFocused();
+  return field;
+}
+
 test('lines pasted into the bar open a draft beside the list, which registers what it names', async ({
   page,
 }, info) => {
   await openHome(page);
-  const field = page.getByRole('textbox', { name: 'ファイルやテキストから取り込む' });
+  await capture(page, info, 'import-closed');
+  const field = await openImportField(page);
   await field.fill('見積書を再提出する\n値引きの条件をまとめる');
   await capture(page, info, 'import-bar');
   await field.press('Enter');
@@ -1609,7 +1618,8 @@ test('lines pasted into the bar open a draft beside the list, which registers wh
       text: '見積書を再提出する\n値引きの条件をまとめる',
     },
   ]);
-  await expect(field).toHaveValue('');
+  // A started import closes the area.
+  await expect(field).toHaveCount(0);
 
   // A new organization and project are marked; the open TODO the draft repeats is left out.
   await expect(pane.getByRole('heading', { name: '取引先 B 新規' })).toBeVisible();
@@ -1662,12 +1672,15 @@ test('a file attached in an organization drafts inside it, and やめる closes 
   page,
 }, info) => {
   await openHome(page, '?scope=organization:xer');
-  await page.locator('.todo-import-bar input[type="file"]').setInputFiles({
-    name: 'notes.md',
-    mimeType: 'text/markdown',
-    buffer: Buffer.from('# 議事録'),
+  // A file dropped on the list while the import is closed opens it, with the file attached.
+  const dropped = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(['# 議事録'], 'notes.md', { type: 'text/markdown' }));
+    return data;
   });
+  await page.locator('.todo-screen__list').dispatchEvent('drop', { dataTransfer: dropped });
   await expect(page.locator('.todo-import-bar').getByText('notes.md')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'ファイルやテキストから取り込む' })).toBeFocused();
   await capture(page, info, 'import-bar-attached');
 
   await page.getByRole('button', { name: '下書きを作る' }).click();
@@ -1683,7 +1696,12 @@ test('a file attached in an organization drafts inside it, and やめる closes 
       { attachment_id: '6f1c7a64-5d1e-4c4b-9b5b-3d0d7c3f2a10', name: 'notes.md', byte_size: 11 },
     ],
   });
-  await expect(page.locator('.todo-import-bar').getByText('notes.md')).toHaveCount(0);
+  // A started import closes the area back to its button.
+  await expect(page.locator('.todo-import-bar')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'ファイルやテキストから追加' })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  );
   // Sent with no text, the draft in progress is named by its file.
   await expect(openImportRows(page)).toHaveCount(1);
   await expect(page.getByRole('button', { name: '下書きを開く: notes.md' })).toHaveAttribute(
@@ -1701,7 +1719,7 @@ test('a draft left for another organization is listed over its TODOs, and reopen
   page,
 }, info) => {
   await openHome(page);
-  const field = page.getByRole('textbox', { name: 'ファイルやテキストから取り込む' });
+  const field = await openImportField(page);
   await field.fill('見積書を再提出する\n値引きの条件をまとめる');
   await field.press('Enter');
   const pane = page.locator('.todo-screen__import');
@@ -1750,7 +1768,7 @@ test('an organization with no project yet adds a TODO in no project, and takes a
   // The line stays where it was, now under its first TODO, and keeps the focus.
   await expect(field).toBeFocused();
   await expect(groups(page).locator('.todo-group__head')).toHaveText([/^その他0 \/ 1$/]);
-  const importField = page.getByRole('textbox', { name: 'ファイルやテキストから取り込む' });
+  const importField = await openImportField(page);
   await importField.fill('見積書を送る\n請求書を作る');
   await importField.press('Enter');
   await expect(page.locator('.todo-screen__import')).toBeVisible();

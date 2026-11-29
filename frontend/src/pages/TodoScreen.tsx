@@ -396,7 +396,7 @@ export function TodoScreen({
     void openImports.reload();
   };
 
-  /** The bar under the list that imports TODOs. */
+  /** The button under the list that opens the import, and its area. */
   const renderImportBar = (): ReactNode => {
     // A scope with no project yet still imports, which can create its projects.
     if (!page || !settings) return null;
@@ -407,7 +407,11 @@ export function TodoScreen({
             {t(startProblemMessage(importStart.problem))}
           </p>
         ) : null}
-        <TodoImportBar disabled={!listShowsSelection} onImport={startImport} />
+        <TodoImportBar
+          disabled={!listShowsSelection}
+          dropTarget={listElement}
+          onImport={startImport}
+        />
       </div>
     );
   };

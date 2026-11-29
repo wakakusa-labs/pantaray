@@ -472,14 +472,44 @@ it('keeps a refused name on the line and tells why under it', async () => {
 
 const importField = () => screen.getByRole('textbox', { name: 'ファイルやテキストから取り込む' });
 const draftButton = () => screen.getByRole('button', { name: '下書きを作る' });
-const renderImportBar = (onImport: ComponentProps<typeof TodoImportBar>['onImport']) =>
-  render(ja(<TodoImportBar disabled={false} onImport={onImport} />));
+const openButton = () => screen.getByRole('button', { name: 'TODO をインポート' });
+const attachButton = () => screen.getByRole('button', { name: 'ファイルを添付' });
+const dropFiles = (target: HTMLElement, files: File[]) =>
+  fireEvent.drop(target, { dataTransfer: { files, types: ['Files'] } });
+/** The bar in a column standing for the list's, which files are dropped on. */
+function renderImportBar(onImport: ComponentProps<typeof TodoImportBar>['onImport']) {
+  const column = document.body.appendChild(document.createElement('section'));
+  const view = render(
+    ja(<TodoImportBar disabled={false} dropTarget={column} onImport={onImport} />),
+    {
+      container: column,
+    }
+  );
+  return { ...view, column };
+}
+const stagingActions = () => {
+  const attachFile = vi.fn(async ({ name }: { name: string }) => ({
+    attachmentId: '6f1c7a64-5d1e-4c4b-9b5b-3d0d7c3f2a10',
+    name,
+    byteSize: 12,
+  }));
+  const discardAttachment = vi.fn(async () => undefined);
+  window.electron = {
+    actions: {
+      attachFile,
+      attachImage: vi.fn(async () => ({ kind: 'stored', storagePath: 'images/board.png' })),
+      discardAttachment,
+    },
+  } as unknown as Window['electron'];
+  return { attachFile, discardAttachment };
+};
 
-it('imports text of several lines on Enter, but not on an IME’s Enter', async () => {
+it('imports text of several lines on Enter, but not on an IME’s Enter, and then closes', async () => {
   const onImport = vi.fn(async () => true);
   renderImportBar(onImport);
+  await userEvent.click(openButton());
+  expect(importField()).toHaveFocus();
   expect(draftButton()).toBeDisabled();
-  expectIconButtonTooltips(document.querySelector('.todo-import-bar__choices')!);
   await userEvent.type(importField(), '見積書を送る{Shift>}{Enter}{/Shift}請求書を作る');
   fireEvent.keyDown(importField(), { key: 'Enter', isComposing: true });
   expect(onImport).not.toHaveBeenCalled();
@@ -488,25 +518,43 @@ it('imports text of several lines on Enter, but not on an IME’s Enter', async 
     files: [],
     images: [],
   });
+  expect(openButton()).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('textbox')).toBeNull();
+  await userEvent.click(openButton());
   expect(importField()).toHaveValue('');
+});
+
+it('keeps the text and files on closing, and gives the focus back to its button', async () => {
+  const { discardAttachment } = stagingActions();
+  const { container } = renderImportBar(vi.fn(async () => true));
+  await userEvent.click(openButton());
+  await userEvent.type(importField(), '議事録から');
+  await userEvent.upload(
+    container.querySelector<HTMLInputElement>('input[type="file"]')!,
+    new File(['# 議事録'], 'notes.md', { type: 'text/markdown' })
+  );
+  expect(await screen.findByText('notes.md')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '閉じる' }));
+  expect(openButton()).toHaveFocus();
+  expect(discardAttachment).not.toHaveBeenCalled();
+
+  await userEvent.click(openButton());
+  expect(importField()).toHaveValue('議事録から');
+  expect(screen.getByText('notes.md')).toBeVisible();
+  await userEvent.keyboard('{Escape}');
+  expect(openButton()).toHaveFocus();
+  expect(openButton()).toHaveAttribute('aria-expanded', 'false');
+  window.electron = undefined;
 });
 
 it('imports attached documents and images, staged as the composers stage them', async () => {
   const onImport = vi.fn(async () => true);
-  const attachFile = vi.fn(async ({ name }: { name: string }) => ({
-    attachmentId: '6f1c7a64-5d1e-4c4b-9b5b-3d0d7c3f2a10',
-    name,
-    byteSize: 12,
-  }));
-  const attachImage = vi.fn(async () => ({ kind: 'stored', storagePath: 'images/board.png' }));
-  window.electron = {
-    actions: { attachFile, attachImage, discardAttachment: vi.fn(async () => undefined) },
-  } as unknown as Window['electron'];
-  const { container } = renderImportBar(onImport);
-  fireEvent.drop(container.querySelector('fieldset')!, {
-    dataTransfer: { files: [new File(['x'], 'board.png', { type: 'image/png' })] },
-  });
+  stagingActions();
+  const { container, column } = renderImportBar(onImport);
+  // Files dropped on the list's column open the area.
+  dropFiles(column, [new File(['x'], 'board.png', { type: 'image/png' })]);
   expect(await screen.findByRole('img')).toBeVisible();
+  expect(importField()).toHaveFocus();
   // An image alone imports.
   await userEvent.click(draftButton());
   expect(onImport).toHaveBeenLastCalledWith('', {
@@ -515,11 +563,12 @@ it('imports attached documents and images, staged as the composers stage them', 
   });
   expect(screen.queryByRole('img')).toBeNull();
 
+  await userEvent.click(openButton());
   fireEvent.paste(importField(), {
     clipboardData: { files: [new File(['x'], 'board.png', { type: 'image/png' })] },
   });
   await screen.findByRole('img');
-  await userEvent.click(screen.getByRole('button', { name: '添付' }));
+  await userEvent.click(attachButton());
   await userEvent.upload(
     container.querySelector<HTMLInputElement>('input[type="file"]')!,
     new File(['# 議事録'], 'notes.md', { type: 'text/markdown' })
@@ -538,20 +587,14 @@ it('imports attached documents and images, staged as the composers stage them', 
 it('adds no file while an import is starting, and keeps lines typed meanwhile', async () => {
   let answer: (started: boolean) => void = () => undefined;
   const pendingImport = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
-  const attachFile = vi.fn(async ({ name }: { name: string }) => ({
-    attachmentId: '6f1c7a64-5d1e-4c4b-9b5b-3d0d7c3f2a10',
-    name,
-    byteSize: 12,
-  }));
-  window.electron = {
-    actions: { attachFile, attachImage: vi.fn(), discardAttachment: vi.fn(async () => undefined) },
-  } as unknown as Window['electron'];
-  const { container } = renderImportBar(pendingImport);
+  const { attachFile } = stagingActions();
+  const { container, column } = renderImportBar(pendingImport);
+  await userEvent.click(openButton());
   await userEvent.type(importField(), 'a{Shift>}{Enter}{/Shift}b{Enter}');
   expect(pendingImport).toHaveBeenCalledOnce();
   const notes = new File(['# 議事録'], 'notes.md', { type: 'text/markdown' });
-  expect(screen.getByRole('button', { name: '添付' })).toBeDisabled();
-  fireEvent.drop(container.querySelector('fieldset')!, { dataTransfer: { files: [notes] } });
+  expect(attachButton()).toBeDisabled();
+  dropFiles(column, [notes]);
   fireEvent.paste(importField(), { clipboardData: { files: [notes] } });
   await userEvent.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, notes);
   expect(attachFile).not.toHaveBeenCalled();
@@ -560,6 +603,7 @@ it('adds no file while an import is starting, and keeps lines typed meanwhile', 
   await act(async () => answer(true));
   expect(screen.queryByText('notes.md')).toBeNull();
   // The newer lines are the next import's.
+  await userEvent.click(openButton());
   expect(importField()).toHaveValue('c\nd');
   await userEvent.type(importField(), '{Enter}');
   expect(pendingImport).toHaveBeenLastCalledWith('c\nd', { files: [], images: [] });

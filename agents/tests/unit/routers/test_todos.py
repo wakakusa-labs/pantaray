@@ -428,6 +428,24 @@ def test_the_list_shows_each_todo_with_its_state_and_conversation(
     assert page["items"][0]["starts_on"] == "2026-10-28"
 
 
+@pytest.mark.parametrize(
+    ("status", "run"), [("success", "completed"), ("error", "failed")]
+)
+def test_a_run_that_answered_or_failed_names_its_end_for_the_unread_mark(
+    client: TestClient, db: Path, status: str, run: str
+) -> None:
+    todo_id = _created_id(client)
+    seed_action(db, "a", message_id=todo_message_id(todo_id), status=status, run=run)
+
+    (item,) = _list(client)["items"]
+
+    assert item["conversation"] == {
+        "kind": "action",
+        "action_id": "a",
+        "latest_completion_event_id": "end-a",
+    }
+
+
 def _started(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
     """A TODO the pickup started, its run still queued; and its conversation."""
 
@@ -475,14 +493,13 @@ def test_moving_a_started_todos_start_past_today_stops_its_run_until_then(
     assert later.status_code == 200, later.text
     assert later.json()["starts_on"] == "2026-11-06"
     assert later.json()["state"] == {"kind": "not_started", "reason": "scheduled"}
-    # The stopped run's end is the conversation's latest completion: the event
-    # the app records as seen, so the row is unread until the user sees it.
-    ended = _terminal_event_id(db, action_id)
-    assert ended is not None
+    # The run ended with an event, but the user's own move stopped it: nothing
+    # new to see, so the row does not turn unread.
+    assert _terminal_event_id(db, action_id) is not None
     assert later.json()["conversation"] == {
         "kind": "action",
         "action_id": action_id,
-        "latest_completion_event_id": ended,
+        "latest_completion_event_id": None,
     }
     assert _action_status(db, action_id) == "canceled"
 

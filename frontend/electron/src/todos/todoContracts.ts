@@ -208,7 +208,8 @@ const TodoConversationRefSchema = z.discriminatedUnion('kind', [
     .object({
       kind: z.literal('action'),
       action_id: z.string(),
-      // The event that ended its latest run; null while a run goes on or waits.
+      // The event that ended its latest run when it answered or failed; null while a run goes on
+      // or waits, and for a canceled run, which the user's own stop or start date ended.
       latest_completion_event_id: z.string().nullable(),
     })
     .strict(),

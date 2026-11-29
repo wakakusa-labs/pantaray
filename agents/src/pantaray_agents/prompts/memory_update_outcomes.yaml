@@ -26,8 +26,11 @@ prompt: |
   made (the Action's product), or outside circumstances. Whether it would have
   happened anyway is usually unknowable; mention it only with evidence.
 
-  Write what you find into the "What Pantaray's help changed" part of the
-  endeavor's big picture file, dated, rewriting that part in place rather than
-  appending a log. Write an Agent Experience entry, with Outcome effective or
-  ineffective, only when a pattern repeats across items or across what memory
-  already records. Then call `completed`.
+  Write each item's finding into the endeavor's `insights` file, the `.md`
+  beside its big picture file: dated, what the item pointed at or produced,
+  what moved and where it stopped. At a later checkpoint of the same item,
+  update its finding rather than adding another. Then rewrite the big picture's
+  "What Pantaray's help changed" part when the findings, with those the
+  `insights` file already holds, change what it says. Write an Agent Experience
+  entry, with Outcome effective or ineffective, only when a pattern repeats
+  across items or across what memory already records. Then call `completed`.

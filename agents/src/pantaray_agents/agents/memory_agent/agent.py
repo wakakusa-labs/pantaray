@@ -61,11 +61,13 @@ MEMORY_UPDATE_MAX_LLM_TURNS = 60
 MEMORY_UPDATE_MAX_TOOL_CALLS = 96
 # The look-back at due suggestions and Actions that continues an update has its
 # own bound: a few reads per item, at most MAX_OUTCOMES_PER_RUN of them, and the
-# edits that record what they changed. A replay with five due items took 28
-# turns (16 reads, 11 edits); widen when real runs stop at the limit.
+# edits that record what they changed, each finding in the endeavor's insights
+# file and the big picture's summary beside it. Replays with two to five due
+# items took 25-40 turns and several stopped at 40, which discards the
+# look-back's edits; widen again when real runs stop at the limit.
 OUTCOMES_PROMPT_NAME = "memory_update_outcomes"
-OUTCOMES_MAX_LLM_TURNS = 40
-OUTCOMES_MAX_TOOL_CALLS = 48
+OUTCOMES_MAX_LLM_TURNS = 60
+OUTCOMES_MAX_TOOL_CALLS = 72
 # A consolidation writes its one file whole, then may rewrite it after a refused
 # ref or to shrink it further, and ends with `completed`. Replays of 24-145k
 # character files took 1-6 rewrites and up to 7 turns; widen these if real runs

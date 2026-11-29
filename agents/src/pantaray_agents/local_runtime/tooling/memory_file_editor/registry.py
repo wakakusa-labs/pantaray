@@ -41,6 +41,7 @@ from pantaray_agents.tools.contract import (
     tool_error_response,
 )
 
+from .big_picture import with_big_picture_size
 from .bounded_workspace_io import (
     DEFAULT_READ_LINE_LIMIT,
     SearchTruncationReason,
@@ -209,7 +210,10 @@ class LocalMemoryFileEditorTools:
             ),
         ]
         tools.extend(self.memory_session.definitions())
-        return tuple(tools)
+        return tuple(
+            with_big_picture_size(item, lambda: self.memory_session.draft.documents)
+            for item in tools
+        )
 
     @property
     def _read_root_ids(self) -> tuple[str, ...]:

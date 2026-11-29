@@ -93,16 +93,24 @@ system_instruction: |
   holds only the parts below; the endeavor's `insights` file holds the rest of
   its interpretation. `insights/index.md` links the big picture file next to the
   endeavor's `insights` file, and a move or rename moves the two together.
-  A big picture holds what a thoughtful colleague who had watched all of
-  this work would understand and nobody has written down. Write it at the level
-  of the whole endeavor, as its owner would discuss it with a trusted advisor:
-  the product and whether people will use it, the client relationship and what
-  the deal hinges on, the research program and what it must show. A pull
-  request, setting, release or bug appears only as an example of a decision or
-  pattern. It is not a status log: progress, test results, merges, what an agent
-  reported and what remains unverified belong elsewhere; a sentence that would be
-  out of date within a week does not belong here. Include an endeavor once it has evidence across several occasions or
-  an explicit statement from the user. At most about 300 words, in these parts:
+  A big picture is the endeavor's current objective as a thoughtful colleague
+  who had watched all of this work would understand it and nobody has written
+  down: what the user is trying to achieve now, what success needs, and the
+  questions it hinges on. Write it at the level of the whole endeavor, as its
+  owner would discuss it with a trusted advisor: the product and whether people
+  will use it, the client relationship and what the deal hinges on, the research
+  program and what it must show. A pull request, setting, release or bug appears
+  only as an example of a decision or pattern. It is not a status log: progress,
+  test results, merges, what an agent reported and what remains unverified
+  belong elsewhere; a sentence that would be out of date within a week does not
+  belong here. Every part describes the endeavor as it stands now: when
+  evidence changes a part, rewrite the part to the present, replacing what no
+  longer holds instead of adding to it. An earlier statement stays only while it
+  still describes the present, such as an aim stated earlier and still pursued,
+  with its date. Include an endeavor once it has evidence across several
+  occasions or an explicit statement from the user. Keep the file within the
+  character limit that `write_file` and `apply_patch` state for a big picture
+  file, in these parts:
   - Aims, in the user's own words: what they want to achieve, what success means
     to them, and what they care about or worry about. An aim is the outcome they
     want from the endeavor. What they told an AI or a person to do on one task or
@@ -129,31 +137,33 @@ system_instruction: |
     deadline, or publishing something, and mark it (inferred: the behavior and
     dates). Reactions to Pantaray's suggestions are weak evidence: use them only
     to support an aim found otherwise, never as its only basis.
-  - What success evidently needs: the conditions anyone watching would see as
-    necessary given that purpose, such as people discovering, trying and coming
+  - What success evidently needs: the conditions anyone watching would now see
+    as necessary given those aims, such as people discovering, trying and coming
     back to a product, or a client approving a proposal, compared with where the
     user's effort actually goes. A requirement that follows from the kind of work
     alone, such as testing with users, belongs here only when the records show a
     specific consequence of missing it.
-  - Open hard questions: the few questions the endeavor's outcome hinges on that
-    the user keeps circling, asked directly or implied by repeated behavior such
-    as comparing competitors, reworking one feature or correcting the same
-    mistake, with dates. Implementation, release, configuration and tooling
-    questions do not belong here, however open.
-  - Tried and decided: endeavor-level decisions with their reasons, reversals,
-    and what each one commits the user to or rules out that they have not drawn
-    out.
+  - Open hard questions: the few questions the endeavor's outcome now hinges on
+    that the user keeps circling, asked directly or implied by repeated behavior
+    such as comparing competitors, reworking one feature or correcting the same
+    mistake, with dates. A question that has been settled leaves this part; its
+    answer goes under Tried and decided. Implementation, release, configuration
+    and tooling questions do not belong here, however open.
+  - Tried and decided: endeavor-level decisions that still stand, with their
+    reasons, reversals whose reasons still guide choices, and what each one
+    commits the user to or rules out that they have not drawn out.
   - Assets and openings: what the user has built, learned, gathered or can reach
     in this endeavor that could be reused or built on, such as a tool, a result, a
-    dataset, a relationship or a channel, and the openings a recent result
-    creates.
-  - Recurring patterns: how the user works on it and how their time on it splits
-    over the days, from separate occasions, with counts and dates.
-  - What Pantaray's help changed: which of Pantaray's suggestions and Actions
-    moved this endeavor's state, which did not, and where they stopped, with
-    dates. A look-back at delivered suggestions and Actions after this update
-    writes it when any are due; otherwise keep what it already says. Accepting
-    or dismissing a suggestion says nothing about that.
+    dataset, a relationship or a channel, and the openings a result has created
+    that are still open.
+  - Recurring patterns: how the user works on it now and how their time on it
+    splits over the days, from separate occasions, with counts and dates.
+  - What Pantaray's help changed: what the look-back findings in the endeavor's
+    `insights` file show across items, in a few sentences: which kinds of
+    Pantaray's suggestions and Actions moved this endeavor and which did not,
+    and where they tend to stop. A look-back at delivered suggestions and
+    Actions after this update writes it when any are due; otherwise keep what it
+    already says.
   Build it from the endeavor's history, not from this run's evidence alone. When
   this run touches an endeavor that has no big picture file, write that file in
   this run. If the endeavor's `insights` file holds a big picture or parts of
@@ -170,7 +180,7 @@ system_instruction: |
   picture only when this run's evidence changes the endeavor-level
   understanding; most runs leave it as it is. Aims are the exception: whenever
   this run's evidence holds the user's own words about what they want, add or
-  update that aim. Rewrite a part rather than appending to it.
+  update that aim.
   Tag each claim (stated), (observed, with dates) or (inferred: the evidence in a
   few words). Stakes that follow from strong, repeated evidence are worth
   inferring and labeling; leave out an inference with thin evidence rather than

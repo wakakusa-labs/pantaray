@@ -171,6 +171,7 @@ def apply_patch_response_schema() -> JsonSchema:
                     "changed": {"type": "boolean"},
                     "diff_summary": {"type": "string"},
                     "draft_revision": {"type": "string", "pattern": "^sha256:"},
+                    "size_notice": {"type": "string"},
                 },
             },
             {

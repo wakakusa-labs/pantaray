@@ -21,6 +21,7 @@ from pantaray_agents.local_runtime.memory_catalog.agent_experience_content impor
     parse_agent_experience_markdown,
 )
 from pantaray_agents.local_runtime.runtime.help_outcomes import DueOutcome
+from pantaray_agents.tasks.memory_consolidation import BIG_PICTURE_FILE_SUFFIX
 from pantaray_agents.tools.memory.sql_tool import MemorySqlSession
 from pantaray_agents.utils.prompt_loader import PromptLoader, load_config, prompt_loader
 from pantaray_llm.contracts.conversation import (
@@ -91,6 +92,10 @@ def test_prompt_reserves_evidence_and_the_index_for_the_host() -> None:
         in normalized
     )
     assert "Agent Experience evidence refs are host-owned" in normalized
+
+
+def test_prompt_names_the_big_picture_file_consolidation_skips() -> None:
+    assert BIG_PICTURE_FILE_SUFFIX in _system_instruction()
 
 
 def test_prompt_names_the_zone_of_its_local_times() -> None:

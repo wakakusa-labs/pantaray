@@ -42,6 +42,7 @@ from pantaray_agents.tasks.experience_consolidation import (
 )
 from pantaray_agents.tasks.internal_jobs.memory_update import execute_memory_update_job
 from pantaray_agents.tasks.memory_consolidation import (
+    BIG_PICTURE_FILE_SUFFIX,
     EXPERIENCE_CONSOLIDATION_MIN_GROWTH_CHARS,
     EXPERIENCE_CONSOLIDATION_PROMPT_NAME,
     MEMORY_FILE_CONSOLIDATION_THRESHOLD_CHARS,
@@ -169,6 +170,29 @@ async def test_only_a_changed_file_over_the_limit_is_consolidated(
     }
     # The update's revision stays in history under the consolidated one.
     assert _fact_revision_count(runtime) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_big_picture_file_is_never_consolidated(tmp_path: Path) -> None:
+    runtime = _bootstrap(tmp_path)
+    payload = _claimed_payload(runtime)
+    big_picture = f"insights/acme/launch{BIG_PICTURE_FILE_SUFFIX}"
+    agent = _ConsolidatingAgent(
+        (
+            ("insights/acme/launch.md", OVERSIZED),
+            (big_picture, OVERSIZED),
+        ),
+        rewrite=CONSOLIDATED,
+    )
+
+    await execute_memory_update_job(
+        payload=payload, runtime=runtime, build_agent=_builder(agent)
+    )
+
+    assert [item.path for item in agent.requests] == ["insights/acme/launch.md"]
+    published = _published_fact_files(runtime, "long_term_insight")
+    assert published["insights/acme/launch.md"] == CONSOLIDATED
+    assert published[big_picture] == OVERSIZED
 
 
 @pytest.mark.parametrize(

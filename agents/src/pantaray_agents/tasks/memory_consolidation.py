@@ -105,6 +105,10 @@ REWRITE_FILE_TOOL_NAME: Final[str] = "rewrite_file"
 _CONSOLIDATED_SOURCES: Final[frozenset[MemorySource]] = frozenset(
     {"fact", "long_term_insight"}
 )
+# An endeavor's big picture file, named in memory_update.yaml. Its parts are
+# defined there and its length bounded by the update itself, so a rewrite here
+# could only rename or drop them.
+BIG_PICTURE_FILE_SUFFIX: Final[str] = ".big-picture.md"
 _COMPONENT: Final[str] = "tasks.memory_consolidation"
 
 
@@ -132,7 +136,7 @@ class MemoryConsolidationTarget:
 def consolidation_targets(
     prepared: PreparedMemoryUpdateRun, *, runtime: LocalMemoryFileEditorRuntime
 ) -> tuple[MemoryConsolidationTarget, ...]:
-    """Files this run changed that are now over the limit.
+    """Files this run changed that are now over the limit, big pictures aside.
 
     A file the run left alone is not reconsidered: it only grows when an update
     changes it, and one that stays over the limit after a consolidation would
@@ -167,6 +171,7 @@ def consolidation_targets(
             for document in route.session.draft.documents
             if len(document.content) > MEMORY_FILE_CONSOLIDATION_THRESHOLD_CHARS
             and before.get(document.source_path) != document.content
+            and not document.source_path.endswith(BIG_PICTURE_FILE_SUFFIX)
         )
     return tuple(targets)
 
@@ -406,6 +411,7 @@ def _content(draft: MemoryDraftCheckpoint, path: str) -> str:
 
 
 __all__ = [
+    "BIG_PICTURE_FILE_SUFFIX",
     "EXPERIENCE_CONSOLIDATION_MIN_GROWTH_CHARS",
     "EXPERIENCE_CONSOLIDATION_PROMPT_NAME",
     "EXPERIENCE_CONSOLIDATION_THRESHOLD_CHARS",

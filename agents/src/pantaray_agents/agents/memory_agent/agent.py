@@ -73,7 +73,7 @@ OUTCOMES_MAX_TOOL_CALLS = 48
 MEMORY_CONSOLIDATION_MAX_LLM_TURNS = 10
 MEMORY_CONSOLIDATION_MAX_TOOL_CALLS = 8
 MEMORY_CONSOLIDATION_PROMPT_NAME = "memory_consolidation"
-MEMORY_CONSOLIDATION_PROMPT_VERSION = "1.0"
+MEMORY_CONSOLIDATION_PROMPT_VERSION = "1.1"
 # The Memory update prompt owns the facts definition; a consolidation reads
 # the same section in place of this placeholder so the two cannot drift apart.
 WHAT_FACTS_HOLD_PLACEHOLDER = "{what_facts_hold}"
@@ -111,7 +111,7 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
     """ReAct editor for one user's Fact, Insight and Agent Experience memory."""
 
     PROMPT_NAME = "memory_update"
-    PROMPT_VERSION = "1.6"
+    PROMPT_VERSION = "1.7"
     TOOL_IDS = (
         READ_FILE_TOOL_NAME,
         SEARCH_FILES_TOOL_NAME,

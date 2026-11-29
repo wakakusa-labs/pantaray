@@ -472,7 +472,7 @@ it('keeps a refused name on the line and tells why under it', async () => {
 
 const importField = () => screen.getByRole('textbox', { name: 'ファイルやテキストから取り込む' });
 const draftButton = () => screen.getByRole('button', { name: '下書きを作る' });
-const openButton = () => screen.getByRole('button', { name: 'ファイルやテキストから追加' });
+const openButton = () => screen.getByRole('button', { name: 'TODO をインポート' });
 const attachButton = () => screen.getByRole('button', { name: 'ファイルを添付' });
 const dropFiles = (target: HTMLElement, files: File[]) =>
   fireEvent.drop(target, { dataTransfer: { files, types: ['Files'] } });

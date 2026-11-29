@@ -1591,7 +1591,7 @@ const openImportRows = (page: Page) =>
 
 /** Opens the area under the list where text and files are imported, and returns its field. */
 async function openImportField(page: Page) {
-  await page.getByRole('button', { name: 'ファイルやテキストから追加' }).click();
+  await page.getByRole('button', { name: 'TODO をインポート' }).click();
   const field = page.getByRole('textbox', { name: 'ファイルやテキストから取り込む' });
   await expect(field).toBeFocused();
   return field;
@@ -1698,7 +1698,7 @@ test('a file attached in an organization drafts inside it, and やめる closes 
   });
   // A started import closes the area back to its button.
   await expect(page.locator('.todo-import-bar')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'ファイルやテキストから追加' })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: 'TODO をインポート' })).toHaveAttribute(
     'aria-expanded',
     'false'
   );

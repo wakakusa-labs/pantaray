@@ -29,7 +29,7 @@ beforeEach(() => {
   listDeleted.mockReset();
   window.electron = {
     todos: {
-      list,
+      list: async (query: TodoListQuery) => ({ page: await list(query), unreadTodoIds: [] }),
       listDeleted,
       setCheck,
       onChanged: (callback: () => void) => {

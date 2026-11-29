@@ -184,13 +184,17 @@ function todo(todoId: string, projectId: string | null, extra: Partial<TodoView>
 const PAGE: TodoListPage = {
   today: '2026-11-04',
   items: [
-    todo('T1', 'P1', { conversation: { kind: 'action', action_id: 'A5' } }),
+    todo('T1', 'P1', {
+      conversation: { kind: 'action', action_id: 'A5', latest_completion_event_id: null },
+    }),
     todo('T2', 'P1', { state: { kind: 'done', by: 'user', at: '2026-11-03T01:00:00.000Z' } }),
     todo('T3', 'P2', { conversation: { kind: 'suggestion', suggestion_id: 'S5' } }),
     todo('T4', null),
   ],
 };
 const list = vi.fn(async (_query: TodoListQuery) => PAGE);
+/** The TODOs main reads as unread with each list. */
+let unreadTodoIds: string[] = [];
 const listDeleted = vi.fn(async (): Promise<DeletedTodoView[]> => []);
 /** Every reader that listens for `todos:changed`; the test tells them all, as main does. */
 const changeListeners = new Set<() => void>();
@@ -222,6 +226,7 @@ beforeEach(() => {
   mocks.todoUx = true;
   stored.clear();
   list.mockImplementation(async () => PAGE);
+  unreadTodoIds = [];
   listDeleted.mockImplementation(async () => []);
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => stored.get(key) ?? null,
@@ -245,7 +250,7 @@ beforeEach(() => {
     // No schedules, so deleting a TODO asks nothing.
     hooks: { list: vi.fn(async () => ({ hooks: [], recording_ready: true })) },
     todos: {
-      list,
+      list: async (query: TodoListQuery) => ({ page: await list(query), unreadTodoIds }),
       listDeleted,
       onChanged: (callback: () => void) => {
         changeListeners.add(callback);
@@ -614,6 +619,19 @@ it('lists every TODO by project, counts open TODOs in the sidebar, and hands the
   ]);
 });
 
+it('marks the rows main reads as unread, a done one too, and drops the mark once it is read', async () => {
+  unreadTodoIds = ['T1', 'T2'];
+  renderPage(['/history']);
+  expect(await screen.findByRole('button', { name: 'TODO T1 未読' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'TODO T2 未読' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'TODO T3' })).toBeVisible();
+
+  unreadTodoIds = [];
+  act(() => todosChanged());
+  expect(await screen.findByRole('button', { name: 'TODO T1' })).toBeVisible();
+  expect(screen.queryByRole('img', { name: '未読' })).not.toBeInTheDocument();
+});
+
 it("opens a TODO's conversation beside the list: its Action, its suggestion, or a note", async () => {
   renderPage(['/history']);
   await userEvent.click(await screen.findByRole('button', { name: /^TODO T1/ }));
@@ -693,7 +711,12 @@ it("keeps a file a started suggestion had open in its Action, shown as its TODO'
   // pane finds the Action and hands the file over.
   list.mockImplementation(async () => ({
     ...PAGE,
-    items: [...PAGE.items, todo('T5', 'P1', { conversation: { kind: 'action', action_id: 'A9' } })],
+    items: [
+      ...PAGE.items,
+      todo('T5', 'P1', {
+        conversation: { kind: 'action', action_id: 'A9', latest_completion_event_id: null },
+      }),
+    ],
   }));
   renderPage(['/history?item=suggestion:S1&file=drafts%2Freply.md']);
   await screen.findByRole('button', { name: '見積もり' });

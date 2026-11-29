@@ -267,6 +267,7 @@ export function TodoScreen({
           todo={todo}
           today={today}
           selected={todo.todo_id === selectedTodo?.todo_id}
+          unread={todoList.unreadTodoIds.has(todo.todo_id)}
           pending={mutations.pending.has(todo.todo_id)}
           onToggleCheck={() => void mutations.setCheck(todo.todo_id, todo.state.kind !== 'done')}
           onSelect={() => onSelect({ ...selection, todoId: todo.todo_id, importId: null })}

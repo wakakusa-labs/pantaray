@@ -3,6 +3,7 @@ import {
   type LocalBackendRequest,
   type createLocalBackendClient,
 } from '../localBackend/client';
+import type { ActionCompletion, ActionReadState } from '../history/actionReadState';
 
 import {
   TODO_REFUSAL_CODES,
@@ -17,8 +18,8 @@ import {
   type TodoDeletionAnswerRequest,
   type TodoDueRequest,
   type TodoGoalRequest,
-  type TodoListPage,
   type TodoListQuery,
+  type TodoListResult,
   type TodoProgressPage,
   type TodoProgressQuery,
   type TodoProjectRefRequest,
@@ -39,6 +40,8 @@ import {
 
 /** The chat's wait (`CHAT_REQUEST_TIMEOUT_MS`): each route is one store transaction. */
 const TODO_REQUEST_TIMEOUT_MS = 30_000;
+/** Every TODO not deleted, whatever the screen shows: what the read-state baseline covers. */
+const EVERY_TODO: TodoListQuery = { scope: 'all', project: 'any' };
 
 type RequestJson = ReturnType<typeof createLocalBackendClient>['requestJson'];
 
@@ -47,11 +50,28 @@ function refusalCode(error: unknown): TodoRefusalCode | null {
   return TODO_REFUSAL_CODES.find((code) => code === error.errorCode) ?? null;
 }
 
+function completions(items: readonly TodoView[]): ActionCompletion[] {
+  return items.flatMap(({ conversation }) =>
+    conversation.kind === 'action' && conversation.latest_completion_event_id !== null
+      ? [
+          {
+            actionId: conversation.action_id,
+            completionEventId: conversation.latest_completion_event_id,
+          },
+        ]
+      : []
+  );
+}
+
 export function createTodoFetcher(params: {
   requestJson: RequestJson;
   getUserId: () => string | null;
+  readState: Pick<
+    ActionReadState,
+    'snapshotCompletionUnread' | 'todoBaselinePending' | 'recordTodoBaseline'
+  >;
 }): {
-  list: (query: TodoListQuery) => Promise<TodoListPage>;
+  list: (query: TodoListQuery) => Promise<TodoListResult>;
   create: (request: TodoCreateRequest) => Promise<TodoWriteResult<TodoView>>;
   setCheck: (request: TodoCheckRequest) => Promise<TodoWriteResult<TodoCheckResult>>;
   setDue: (request: TodoDueRequest) => Promise<TodoWriteResult<TodoView>>;
@@ -68,11 +88,13 @@ export function createTodoFetcher(params: {
   ) => Promise<TodoWriteResult<ProgressRecordView>>;
   deleteProgressRecord: (request: ProgressRecordRefRequest) => Promise<void>;
 } {
-  const todosPath = (): string => {
-    const userId = params.getUserId();
-    if (!userId) throw new Error('Missing authenticated user id.');
-    return `/v1/agents/users/${encodeURIComponent(userId)}/todos`;
+  const userId = (): string => {
+    const id = params.getUserId();
+    if (!id) throw new Error('Missing authenticated user id.');
+    return id;
   };
+  const todosPathOf = (id: string): string => `/v1/agents/users/${encodeURIComponent(id)}/todos`;
+  const todosPath = (): string => todosPathOf(userId());
   const todoPath = (todoId: string): string => `${todosPath()}/${encodeURIComponent(todoId)}`;
   const goalPath = (projectId: string): string =>
     `${todosPath()}/projects/${encodeURIComponent(projectId)}/goal`;
@@ -96,8 +118,26 @@ export function createTodoFetcher(params: {
   };
 
   return {
-    list: async (query) =>
-      parseTodoListPage(await read({ path: todosPath(), method: 'GET', query })),
+    list: async (query) => {
+      const subjectId = userId();
+      const path = todosPathOf(subjectId);
+      const { readState } = params;
+      if (readState.todoBaselinePending(subjectId)) {
+        const every = parseTodoListPage(await read({ path, method: 'GET', query: EVERY_TODO }));
+        readState.recordTodoBaseline(subjectId, completions(every.items));
+      }
+      const isCompletionUnread = readState.snapshotCompletionUnread();
+      const page = parseTodoListPage(await read({ path, method: 'GET', query }));
+      return {
+        page,
+        unreadTodoIds: page.items.flatMap(({ todo_id, conversation }) =>
+          conversation.kind === 'action' &&
+          isCompletionUnread(conversation.action_id, conversation.latest_completion_event_id)
+            ? [todo_id]
+            : []
+        ),
+      };
+    },
     create: (request) => write({ path: todosPath(), method: 'POST', body: request }, parseTodoView),
     setCheck: ({ todo_id, checked }) =>
       write(

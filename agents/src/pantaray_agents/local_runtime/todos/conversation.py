@@ -50,8 +50,9 @@ def todo_message_id(todo_id: TodoId) -> str:
 # A Suggestion's conversation is the Action that accepted it or that opened
 # with its message; any TODO's is also the Action opened with its own message id, which is how the
 # pickup starts one. An Action's latest run is the newest adopted USER row's,
-# and agent_actions keeps that run's status and answer; any paused process of
-# the Action, a subagent's too, is waiting on the user's approval.
+# and agent_actions keeps that run's status and answer; the run's process keeps
+# the event that ended it. Any paused process of the Action, a subagent's too,
+# is waiting on the user's approval.
 _RESOLVE_SQL = """
 WITH wanted AS (
   SELECT json_extract(value, '$[0]') AS todo_id,
@@ -75,20 +76,25 @@ WITH wanted AS (
             WHERE user_id = :user_id AND suggestion_id = wanted.suggestion_id
               AND user_reaction IS NOT NULL) AS suggestion_answered
   FROM wanted
+), latest AS (
+  SELECT linked.*,
+    (SELECT adopted_process_id FROM agent_action_steps
+     WHERE user_id = :user_id AND action_id = linked.action_id
+       AND adopted_process_id IS NOT NULL
+     ORDER BY accepted_sequence DESC LIMIT 1) AS latest_run_id
+  FROM linked
 )
-SELECT linked.todo_id, linked.suggestion_id, linked.suggestion_exists,
-  linked.action_id, action.status, action.final_output,
+SELECT latest.todo_id, latest.suggestion_id, latest.suggestion_exists,
+  latest.action_id, action.status, action.final_output,
   EXISTS (SELECT 1 FROM processes
-          WHERE user_id = :user_id AND action_id = linked.action_id
+          WHERE user_id = :user_id AND action_id = latest.action_id
             AND status = 'paused') AS paused,
-  (SELECT adopted_process_id FROM agent_action_steps
-   WHERE user_id = :user_id AND action_id = linked.action_id
-     AND adopted_process_id IS NOT NULL
-   ORDER BY accepted_sequence DESC LIMIT 1) AS latest_run_id,
-  linked.suggestion_answered
-FROM linked
+  latest.latest_run_id, latest.suggestion_answered, run.terminal_event_id
+FROM latest
 LEFT JOIN agent_actions AS action
-  ON action.user_id = :user_id AND action.action_id = linked.action_id
+  ON action.user_id = :user_id AND action.action_id = latest.action_id
+LEFT JOIN processes AS run
+  ON run.user_id = :user_id AND run.process_id = latest.latest_run_id
 """
 
 type _ActionStatus = Literal["queued", "processing", "success", "error", "canceled"]
@@ -119,7 +125,7 @@ def resolve_todo_conversations(
 
 def _conversation(row: sqlite3.Row) -> TodoConversation:
     _, suggestion_id, suggestion_exists, action_id, status, final_output = row[:6]
-    paused, latest_run_id, answered = row[6], row[7], row[8]
+    paused, latest_run_id, answered, terminal_event_id = row[6:10]
     if action_id is None:
         if suggestion_id is not None and suggestion_exists:
             return SuggestionConversation(
@@ -135,12 +141,18 @@ def _conversation(row: sqlite3.Row) -> TodoConversation:
             status=cast("_ActionStatus", status),
             paused=bool(paused),
             final_output=str(final_output),
+            completion_event_id=cast("str | None", terminal_event_id),
         ),
     )
 
 
 def _run(
-    *, run_id: str, status: _ActionStatus, paused: bool, final_output: str
+    *,
+    run_id: str,
+    status: _ActionStatus,
+    paused: bool,
+    final_output: str,
+    completion_event_id: str | None,
 ) -> ActionRun:
     if status in ("queued", "processing"):
         return ApprovalPendingRun(run_id=run_id) if paused else ActiveRun(run_id=run_id)
@@ -148,6 +160,7 @@ def _run(
         run_id=run_id,
         outcome=cast("Literal['success', 'error', 'canceled']", status),
         answer_line=answer_status_line(final_output),
+        completion_event_id=completion_event_id,
     )
 
 

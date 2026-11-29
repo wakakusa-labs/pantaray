@@ -15,7 +15,7 @@ import type {
   TodoCreateRequest,
   TodoDueRequest,
   TodoStartRequest,
-  TodoListPage,
+  TodoListResult,
   TodoListQuery,
   TodoView,
 } from '../../electron/src/todos/todoContracts';
@@ -84,7 +84,11 @@ const ITEMS: TodoView[] = [
     starts_on: '2026-10-26',
     due: { date: '2026-11-06', repeat: 'none' },
     state: { kind: 'partial', note: '数量と納期は直しました' },
-    conversation: { kind: 'action', action_id: 'action-resubmit' },
+    conversation: {
+      kind: 'action',
+      action_id: 'action-resubmit',
+      latest_completion_event_id: null,
+    },
   }),
   todo('t-cards', 'estimate', '名刺 40 枚を入れておく', {
     state: { kind: 'done', by: 'user', at: '2026-11-03T02:00:00.000Z' },
@@ -102,23 +106,27 @@ const ITEMS: TodoView[] = [
       request_id: 'request-branches',
       reason: 'どれも main に取り込み済みで、残す理由が見当たりません。',
     },
-    conversation: { kind: 'action', action_id: 'action-branches' },
+    conversation: {
+      kind: 'action',
+      action_id: 'action-branches',
+      latest_completion_event_id: null,
+    },
   }),
   todo('t-notes', 'product', 'リリースノートの下書きを書く', {
     due: { date: '2026-11-05', repeat: 'none' },
     state: { kind: 'working', note: '変更点を集めています' },
-    conversation: { kind: 'action', action_id: 'action-notes' },
+    conversation: { kind: 'action', action_id: 'action-notes', latest_completion_event_id: null },
   }),
   todo('t-garbage', 'home', '粗大ごみの申し込み', {
     due: { date: '2026-11-07', repeat: 'weekly' },
     origin: { kind: 'recurrence' },
     state: { kind: 'waiting', reason: 'reply', note: '回収日を選んでください' },
-    conversation: { kind: 'action', action_id: 'action-garbage' },
+    conversation: { kind: 'action', action_id: 'action-garbage', latest_completion_event_id: null },
   }),
   todo('t-tax', null, 'ふるさと納税の上限を調べる', {
     author: 'ai',
     state: { kind: 'done', by: 'ai', at: '2026-11-04T01:00:00.000Z' },
-    conversation: { kind: 'action', action_id: 'action-tax' },
+    conversation: { kind: 'action', action_id: 'action-tax', latest_completion_event_id: null },
   }),
 ];
 
@@ -574,7 +582,7 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
           todos: {
             // The backend's order: open TODOs as added or by due date (none last), then the
             // checked ones, the last checked first.
-            list: async (query: TodoListQuery): Promise<TodoListPage> => {
+            list: async (query: TodoListQuery): Promise<TodoListResult> => {
               const checkedAt = (item: TodoView) =>
                 item.state.kind === 'done' ? item.state.at : '';
               const dueKey = (item: TodoView) =>
@@ -585,12 +593,13 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
               const checked = items
                 .filter(checkedAt)
                 .sort((a, b) => checkedAt(b).localeCompare(checkedAt(a)));
-              return {
+              const page = {
                 today: TODAY,
                 items: [...open, ...checked].filter((item) =>
                   inScope(item.project_id, query, item.organization_id)
                 ),
               };
+              return { page, unreadTodoIds: [] };
             },
             // Writes change the TODOs the next read returns, as the backend's do.
             create: async (request: TodoCreateRequest) => {

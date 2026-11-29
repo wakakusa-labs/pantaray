@@ -132,6 +132,10 @@ class EndedRun:
     outcome: Literal["success", "error", "canceled"]
     # First line of the latest answer, as the history row shows it.
     answer_line: str | None
+    # The event that ended the run, which the app's read state records as seen
+    # (the history row's `latest_completion_event_id`). The status above is the
+    # Action's, so this is null while the run's process has not recorded it.
+    completion_event_id: str | None
     kind: Literal["ended"] = "ended"
 
 

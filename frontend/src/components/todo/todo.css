@@ -141,6 +141,15 @@
   color: var(--fog-text-3);
 }
 
+/* The history list's unread dot; a done row keeps it at full strength. */
+.todo-row__unread {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fog-light);
+}
+
 .todo-row__state,
 .todo-row__due {
   justify-self: end;

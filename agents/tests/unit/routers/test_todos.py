@@ -324,7 +324,11 @@ def test_a_todo_whose_conversation_runs_or_waits_cannot_be_deleted(
     execute(db, "UPDATE agent_actions SET status = 'success'")
     deleted = client.delete(f"{TODOS}/{todo_id}")
     assert deleted.status_code == 200
-    assert deleted.json()["conversation"] == {"kind": "action", "action_id": "a"}
+    assert deleted.json()["conversation"] == {
+        "kind": "action",
+        "action_id": "a",
+        "latest_completion_event_id": None,
+    }
 
 
 def test_approving_the_ais_deletion_request_waits_for_the_run_and_answers_once(
@@ -418,7 +422,7 @@ def test_the_list_shows_each_todo_with_its_state_and_conversation(
         (
             working_id,
             {"kind": "working", "note": None},
-            {"kind": "action", "action_id": "a"},
+            {"kind": "action", "action_id": "a", "latest_completion_event_id": None},
         ),
     ]
     assert page["items"][0]["starts_on"] == "2026-10-28"
@@ -443,6 +447,16 @@ def _action_status(db: Path, action_id: str) -> str:
     return str(status)
 
 
+def _terminal_event_id(db: Path, action_id: str) -> str | None:
+    with closing(sqlite3.connect(db)) as connection:
+        (event_id,) = connection.execute(
+            "SELECT terminal_event_id FROM processes"
+            " WHERE action_id = ? AND kind = 'action'",
+            (action_id,),
+        ).fetchone()
+    return None if event_id is None else str(event_id)
+
+
 def test_moving_a_started_todos_start_past_today_stops_its_run_until_then(
     client: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -461,7 +475,15 @@ def test_moving_a_started_todos_start_past_today_stops_its_run_until_then(
     assert later.status_code == 200, later.text
     assert later.json()["starts_on"] == "2026-11-06"
     assert later.json()["state"] == {"kind": "not_started", "reason": "scheduled"}
-    assert later.json()["conversation"] == {"kind": "action", "action_id": action_id}
+    # The stopped run's end is the conversation's latest completion: the event
+    # the app records as seen, so the row is unread until the user sees it.
+    ended = _terminal_event_id(db, action_id)
+    assert ended is not None
+    assert later.json()["conversation"] == {
+        "kind": "action",
+        "action_id": action_id,
+        "latest_completion_event_id": ended,
+    }
     assert _action_status(db, action_id) == "canceled"
 
 

@@ -1,7 +1,11 @@
 const assert = require('assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { test } = require('node:test');
 
 const { createTodoFetcher } = require('../electron/dist/todos/todoFetch.js');
+const { createActionReadState } = require('../electron/dist/history/actionReadState.js');
 const { registerTodoHandlers } = require('../electron/dist/ipc/handlers/todos.js');
 const { createLocalBackendClient } = require('../electron/dist/localBackend/client.js');
 const { IpcValidationError } = require('../electron/dist/ipc/schemas/error.js');
@@ -25,7 +29,10 @@ const OPEN_TODO = {
 // One TODO per display state, conversation kind and origin the backend sends.
 const STATE_VARIANTS = [
   { state: { kind: 'done', by: 'ai', at: '2026-11-03T01:02:03.000000Z' } },
-  { state: { kind: 'working', note: null }, conversation: { kind: 'action', action_id: 'a-1' } },
+  {
+    state: { kind: 'working', note: null },
+    conversation: { kind: 'action', action_id: 'a-1', latest_completion_event_id: null },
+  },
   { state: { kind: 'waiting', reason: 'approval', note: 'Needs your OK' } },
   {
     state: { kind: 'waiting', reason: 'reply', note: null },
@@ -70,13 +77,20 @@ function refusal(status, errorCode) {
   });
 }
 
+/** A read state that has seen every completion and recorded its baseline. */
+const ALL_SEEN = {
+  todoBaselinePending: () => false,
+  snapshotCompletionUnread: () => () => false,
+  recordTodoBaseline: () => assert.fail('no baseline is pending'),
+};
+
 /** The TODO fetcher over the real loopback client, with `fetch` answered by `respond`. */
-async function withTodoBackend(respond, run) {
+async function withTodoBackend(respond, run, { readState = ALL_SEEN, userId = 'user 1' } = {}) {
   const originalFetch = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (url, options) => {
     requests.push({ url: String(url), options });
-    return respond(requests.length);
+    return respond(requests.length, String(url));
   };
   const client = createLocalBackendClient({
     getRuntimeBackendUrl: () => 'http://127.0.0.1:61131',
@@ -85,7 +99,7 @@ async function withTodoBackend(respond, run) {
   });
   try {
     await run(
-      createTodoFetcher({ requestJson: client.requestJson, getUserId: () => 'user 1' }),
+      createTodoFetcher({ requestJson: client.requestJson, getUserId: () => userId, readState }),
       requests
     );
   } finally {
@@ -128,7 +142,7 @@ test('every route reaches its backend path with the token, and each response var
       };
       assert.deepEqual(
         await todos.list({ scope: 'organization', organization_id: 'org-1', project: 'any' }),
-        page
+        { page, unreadTodoIds: [] }
       );
       assert.deepEqual(await todos.create(create), { kind: 'ok', result: OPEN_TODO });
       assert.deepEqual(await todos.setCheck({ todo_id: 'todo 1', checked: true }), {
@@ -145,8 +159,8 @@ test('every route reaches its backend path with the token, and each response var
       await todos.restore({ todo_id: 'todo 1' });
       assert.deepEqual(await todos.listDeleted({ scope: 'all' }), [DELETED_TODO]);
       assert.deepEqual(await todos.list({ scope: 'all', project: 'no_project', sort: 'due' }), {
-        today: '2026-11-04',
-        items: [OPEN_TODO, next],
+        page: { today: '2026-11-04', items: [OPEN_TODO, next] },
+        unreadTodoIds: [],
       });
       await todos.setStart({ todo_id: 'todo 1', starts_on: '2026-11-09' });
 
@@ -176,6 +190,66 @@ test('every route reaches its backend path with the token, and each response var
       }
     }
   );
+});
+
+/** A TODO whose conversation's latest run ended with `completion` (null: still going). */
+const inAction = (todoId, actionId, completion) => ({
+  ...OPEN_TODO,
+  todo_id: todoId,
+  state: { kind: 'done', by: 'ai', at: '2026-11-04T01:00:00.000000Z' },
+  conversation: { kind: 'action', action_id: actionId, latest_completion_event_id: completion },
+});
+
+test('a TODO is unread from each final output until it is seen; the first read sees older ones', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pantaray-todo-unread-'));
+  const readState = createActionReadState({ userDataDir: root });
+  readState.setSubject('user-1');
+  // Ended before the TODO rows showed unread, in the organization on screen and outside it.
+  const before = [
+    inAction('todo-old', 'a-old', 'end-old'),
+    inAction('todo-far', 'a-far', 'end-far'),
+  ];
+  let hook = inAction('todo-hook', 'a-hook', null);
+  const unreadIn = async (todos, query = { scope: 'all', project: 'any' }) =>
+    (await todos.list(query)).unreadTodoIds;
+  try {
+    await withTodoBackend(
+      (_count, url) =>
+        jsonResponse(200, {
+          today: '2026-11-04',
+          items: url.includes('organization_id') ? [before[0], hook] : [...before, hook],
+        }),
+      async (todos, requests) => {
+        const onScreen = { scope: 'organization', organization_id: 'org-1', project: 'any' };
+        assert.deepEqual(await unreadIn(todos, onScreen), []);
+        // The baseline reads every TODO first, so another scope's older ones are seen too.
+        assert.deepEqual(
+          requests.map(({ url }) => url.replace(/^.*\/todos/, '')),
+          ['?scope=all&project=any', '?scope=organization&organization_id=org-1&project=any']
+        );
+
+        hook = inAction('todo-hook', 'a-hook', 'end-1');
+        assert.deepEqual(await unreadIn(todos), ['todo-hook']);
+        readState.markCompletionViewed({
+          subjectId: 'user-1',
+          actionId: 'a-hook',
+          completionEventId: 'end-1',
+        });
+        assert.deepEqual(await unreadIn(todos), []);
+        hook = inAction('todo-hook', 'a-hook', 'end-2');
+        assert.deepEqual(await unreadIn(todos), ['todo-hook']);
+        assert.equal(requests.length, 5);
+      },
+      { readState, userId: 'user-1' }
+    );
+    // The next launch keeps the baseline and reads no TODO for it again.
+    const relaunched = createActionReadState({ userDataDir: root });
+    relaunched.setSubject('user-1');
+    assert.equal(relaunched.todoBaselinePending('user-1'), false);
+    assert.equal(relaunched.snapshotCompletionUnread()('a-far', 'end-far'), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('a refusal keeps its error code; other failures and off-contract responses throw', async () => {

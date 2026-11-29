@@ -204,7 +204,15 @@ const TodoStateSchema = z.discriminatedUnion('kind', [
 const TodoConversationRefSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('none') }).strict(),
   z.object({ kind: z.literal('suggestion'), suggestion_id: z.string() }).strict(),
-  z.object({ kind: z.literal('action'), action_id: z.string() }).strict(),
+  z
+    .object({
+      kind: z.literal('action'),
+      action_id: z.string(),
+      // The event that ended its latest run when it answered or failed; null while a run goes on
+      // or waits, and for a canceled run, which the user's own stop or start date ended.
+      latest_completion_event_id: z.string().nullable(),
+    })
+    .strict(),
 ]);
 
 const TodoOriginSchema = z.discriminatedUnion('kind', [
@@ -403,6 +411,11 @@ export type TodoConversationRef = z.infer<typeof TodoConversationRefSchema>;
 export type TodoView = z.infer<typeof TodoViewSchema>;
 export type TodoCheckResult = z.infer<typeof TodoCheckResultSchema>;
 export type TodoListPage = z.infer<typeof TodoListPageSchema>;
+/**
+ * What `todos:list` answers: the backend's page, and its TODOs whose conversation has a final
+ * output the user has not seen (Electron main's read state).
+ */
+export type TodoListResult = { page: TodoListPage; unreadTodoIds: string[] };
 export type DeletedTodoView = z.infer<typeof DeletedTodoViewSchema>;
 export type TodoChanged = z.infer<typeof TodoChangedSchema>;
 export type TodoProgressQuery = z.infer<typeof TodoProgressQuerySchema>;

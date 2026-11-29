@@ -22,6 +22,8 @@ const ActionReadStateFileSchema = z
   .object({
     version: z.literal(ACTION_READ_STATE_VERSION),
     entries: z.array(ActionReadStateEntrySchema).max(ACTION_READ_STATE_MAX_ENTRIES),
+    // Set once the completions that ended before the TODO rows showed unread were recorded.
+    todo_baseline: z.literal(true).optional(),
   })
   .strict()
   .refine(
@@ -29,6 +31,7 @@ const ActionReadStateFileSchema = z
   );
 
 type ActionReadStateEntry = z.infer<typeof ActionReadStateFileSchema>['entries'][number];
+type ActionReadStateFile = { entries: ActionReadStateEntry[]; todoBaseline: boolean };
 
 export const ActionCompletionViewedRequestSchema = z
   .object({
@@ -39,41 +42,55 @@ export const ActionCompletionViewedRequestSchema = z
   .strict();
 export type ActionCompletionViewedRequest = z.infer<typeof ActionCompletionViewedRequestSchema>;
 
-type ActionReadStateScope = {
-  subjectId: string;
-  path: string;
-  entries: ActionReadStateEntry[];
-};
+/** One conversation's latest completion. */
+export type ActionCompletion = { actionId: string; completionEventId: string };
+
+type ActionReadStateScope = ActionReadStateFile & { subjectId: string; path: string };
 
 export type ActionReadState = {
   setSubject: (userId: string | null) => void;
   snapshotCompletionUnread: () => (actionId: string, completionEventId: string | null) => boolean;
   markCompletionViewed: (request: ActionCompletionViewedRequest) => void;
+  /** The subject's completions from before the TODO rows showed unread are not recorded yet. */
+  todoBaselinePending: (subjectId: string) => boolean;
+  /**
+   * Records every TODO conversation's completion at the first TODO read as seen, once per
+   * subject, so only what ends after it makes a row unread.
+   */
+  recordTodoBaseline: (subjectId: string, completions: readonly ActionCompletion[]) => void;
 };
 
-function readEntries(settingsPath: string): ActionReadStateEntry[] {
+const EMPTY_FILE: ActionReadStateFile = { entries: [], todoBaseline: false };
+
+function readStateFile(settingsPath: string): ActionReadStateFile {
   let serialized: string;
   try {
     serialized = fs.readFileSync(settingsPath, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return EMPTY_FILE;
     throw error;
   }
   try {
     const result = ActionReadStateFileSchema.safeParse(JSON.parse(serialized));
-    return result.success ? result.data.entries : [];
+    return result.success
+      ? { entries: result.data.entries, todoBaseline: result.data.todo_baseline === true }
+      : EMPTY_FILE;
   } catch (error) {
-    if (error instanceof SyntaxError) return [];
+    if (error instanceof SyntaxError) return EMPTY_FILE;
     throw error;
   }
 }
 
-function writeEntriesAtomically(settingsPath: string, entries: ActionReadStateEntry[]): void {
+function writeStateAtomically(settingsPath: string, state: ActionReadStateFile): void {
   const temporaryPath = path.join(
     path.dirname(settingsPath),
     `.${path.basename(settingsPath)}.${process.pid}.${randomUUID()}.tmp`
   );
-  const payload = JSON.stringify({ version: ACTION_READ_STATE_VERSION, entries });
+  const payload = JSON.stringify({
+    version: ACTION_READ_STATE_VERSION,
+    entries: state.entries,
+    ...(state.todoBaseline ? { todo_baseline: true } : {}),
+  });
   let fileDescriptor: number | null = null;
   try {
     fileDescriptor = fs.openSync(temporaryPath, 'wx', 0o600);
@@ -99,8 +116,36 @@ function writeEntriesAtomically(settingsPath: string, entries: ActionReadStateEn
   }
 }
 
+/** `seen` recorded as the latest viewed, newest last, keeping the newest entries only. */
+function withViewed(
+  entries: ActionReadStateEntry[],
+  seen: readonly ActionCompletion[]
+): ActionReadStateEntry[] {
+  const seenIds = new Set(seen.map((completion) => completion.actionId));
+  // Design limit: a TODO whose entry falls past the cap reads as unread again; raise the cap when
+  // the TODO conversations with a completion approach it.
+  return [
+    ...entries.filter((current) => !seenIds.has(current.action_id)),
+    ...seen.map(({ actionId, completionEventId }) => ({
+      action_id: actionId,
+      completion_event_id: completionEventId,
+    })),
+  ].slice(-ACTION_READ_STATE_MAX_ENTRIES);
+}
+
 export function createActionReadState(params: { userDataDir: string }): ActionReadState {
   let scope: ActionReadStateScope | null = null;
+  const subjectScope = (subjectId: string): ActionReadStateScope => {
+    if (scope === null || scope.subjectId !== subjectId) {
+      throw new Error('Action read state subject does not match the authenticated subject.');
+    }
+    return scope;
+  };
+  const save = (target: ActionReadStateScope, next: ActionReadStateFile): void => {
+    writeStateAtomically(target.path, next);
+    target.entries = next.entries;
+    target.todoBaseline = next.todoBaseline;
+  };
 
   return {
     setSubject: (userId) => {
@@ -113,7 +158,7 @@ export function createActionReadState(params: { userDataDir: string }): ActionRe
         userId,
         fileName: ACTION_READ_STATE_FILE_NAME,
       });
-      scope = { subjectId: userId, path: nextPath, entries: readEntries(nextPath) };
+      scope = { subjectId: userId, path: nextPath, ...readStateFile(nextPath) };
     },
     snapshotCompletionUnread: () => {
       const snapshotScope = scope;
@@ -125,19 +170,19 @@ export function createActionReadState(params: { userDataDir: string }): ActionRe
       };
     },
     markCompletionViewed: ({ subjectId, actionId, completionEventId }) => {
-      if (scope === null || scope.subjectId !== subjectId) {
-        throw new Error('Action read state subject does not match the authenticated subject.');
-      }
-      const entry: ActionReadStateEntry = {
-        action_id: actionId,
-        completion_event_id: completionEventId,
-      };
-      const candidate = [
-        ...scope.entries.filter((current) => current.action_id !== actionId),
-        entry,
-      ].slice(-ACTION_READ_STATE_MAX_ENTRIES);
-      writeEntriesAtomically(scope.path, candidate);
-      scope.entries = candidate;
+      const target = subjectScope(subjectId);
+      save(target, {
+        entries: withViewed(target.entries, [{ actionId, completionEventId }]),
+        todoBaseline: target.todoBaseline,
+      });
+    },
+    todoBaselinePending: (subjectId) =>
+      scope !== null && scope.subjectId === subjectId && !scope.todoBaseline,
+    recordTodoBaseline: (subjectId, completions) => {
+      const target = subjectScope(subjectId);
+      // Of two first reads that race, the first records: one only the later read saw is newer.
+      if (target.todoBaseline) return;
+      save(target, { entries: withViewed(target.entries, completions), todoBaseline: true });
     },
   };
 }

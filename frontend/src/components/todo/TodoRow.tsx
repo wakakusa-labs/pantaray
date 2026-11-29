@@ -50,9 +50,9 @@ function stateWord(todo: TodoView): { key: MessageKey; tone: StateTone; startsOn
 }
 
 /**
- * One TODO on one line: its check, a button that opens its conversation (its text and repeat
- * mark), its state in a word, its due day, then its delete button. The due day, and the state of
- * a TODO not started yet, open its start and due day on one calendar. A start moved past today on
+ * One TODO on one line: its check, a button that opens its conversation (its text, repeat mark and
+ * unread dot), its state in a word, its due day, then its delete button. The due day, and the
+ * state of a TODO not started yet, open its start and due day on one calendar. A start moved past today on
  * work Pantaray started stops that work until the day comes, when it continues in the same
  * conversation. A checked TODO stays in its place, struck through, and only its due day changes.
  * The rows go in a list.
@@ -61,6 +61,7 @@ export function TodoRow({
   todo,
   today,
   selected,
+  unread,
   pending,
   onToggleCheck,
   onSelect,
@@ -71,6 +72,8 @@ export function TodoRow({
   /** The backend's today, which decides whether the due day has passed. */
   today: string;
   selected: boolean;
+  /** Its conversation has a final output the user has not seen; a done row shows it too. */
+  unread: boolean;
   /** A write on this row is waiting for its answer; its controls wait with it. */
   pending: boolean;
   onToggleCheck: () => void;
@@ -129,6 +132,9 @@ export function TodoRow({
               role="img"
               aria-label={t('todo.due.weekly')}
             />
+          ) : null}
+          {unread ? (
+            <span className="todo-row__unread" role="img" aria-label={t('todo.row.unread')} />
           ) : null}
         </span>
       </button>

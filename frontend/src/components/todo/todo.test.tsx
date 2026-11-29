@@ -50,6 +50,7 @@ function renderRow(overrides: Partial<TodoView> = {}, selected = false, pending 
         todo={makeTodo(overrides)}
         today={TODAY}
         selected={selected}
+        unread={false}
         pending={pending}
         {...handlers}
       />
@@ -217,7 +218,7 @@ it('moves a started TODO’s start on its due day’s calendar, and keeps a done
     starts_on: '2026-11-02',
     due: { date: '2026-11-08', repeat: 'weekly' },
     state: { kind: 'working', note: null },
-    conversation: { kind: 'action', action_id: 'action-1' },
+    conversation: { kind: 'action', action_id: 'action-1', latest_completion_event_id: null },
   } satisfies Partial<TodoView>;
   const handlers = renderRow(started);
   // The state word says the work, not the start.

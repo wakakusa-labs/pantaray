@@ -455,7 +455,7 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
           ...createChatFetcher({ requestJson, getUserId }),
           getTurnState: orchestration.getChatTurnState,
         },
-        todos: createTodoFetcher({ requestJson, getUserId }),
+        todos: createTodoFetcher({ requestJson, getUserId, readState: actionReadState }),
         todoImports: createTodoImportFetcher({ requestJson, getUserId }),
         integrations: createIntegrationSettingsFetcher({ requestJson, getUserId }),
         hooks: createHooksFetcher({ requestJson, getUserId }),

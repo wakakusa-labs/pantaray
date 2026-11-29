@@ -79,8 +79,8 @@ import type {
   TodoDeletionAnswerRequest,
   TodoDueRequest,
   TodoGoalRequest,
-  TodoListPage,
   TodoListQuery,
+  TodoListResult,
   TodoProgressPage,
   TodoProgressQuery,
   TodoProjectRefRequest,
@@ -312,7 +312,7 @@ declare global {
       /** The TODO list and its progress; main accepts these from the main window only. */
       todos?: {
         /** Open TODOs first in the order asked for, then checked ones, last checked first. */
-        list: (query: TodoListQuery) => Promise<TodoListPage>;
+        list: (query: TodoListQuery) => Promise<TodoListResult>;
         /** Resending the same `client_todo_id` returns the same TODO. */
         create: (request: TodoCreateRequest) => Promise<TodoWriteResult<TodoView>>;
         setCheck: (request: TodoCheckRequest) => Promise<TodoWriteResult<TodoCheckResult>>;

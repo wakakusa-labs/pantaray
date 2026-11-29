@@ -72,6 +72,8 @@ def seed_action(
 
     a = action_id
     suggestion = f"'{suggestion_id}'" if suggestion_id else "NULL"
+    # A run that ended keeps the event that ended it: `end-<action_id>`.
+    terminal = f"'end-{a}'" if run in ("completed", "failed", "canceled") else "NULL"
     user_step = 1
     script = f"""
       INSERT INTO agent_actions(action_id, user_id, suggestion_id,
@@ -80,9 +82,10 @@ def seed_action(
         VALUES ('{a}', '{USER}', {suggestion}, '{message_id}', '{{"kind":"scratch"}}',
                 '{status}', '{final_output}', 'p', '1', '{T}', '{T}');
       INSERT INTO processes(process_id, user_id, kind, status, suggestion_id,
-        action_id, started_at, updated_at, heartbeat_at, next_event_seq)
+        action_id, started_at, updated_at, heartbeat_at, next_event_seq,
+        terminal_event_id)
         VALUES ('run-{a}', '{USER}', 'action', '{run}', {suggestion}, '{a}', '{T}',
-                '{T}', '{T}', 1);
+                '{T}', '{T}', 1, {terminal});
       INSERT INTO jobs(job_id, user_id, job_type, process_id, status, scheduled_at)
         VALUES ('job-{a}', '{USER}', 'execute_action', 'run-{a}', '{run}', '{T}');
     """

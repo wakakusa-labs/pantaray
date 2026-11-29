@@ -36,6 +36,7 @@ from pantaray_agents.local_runtime.todos.display import (
 )
 from pantaray_agents.local_runtime.todos.model import (
     ActionConversation,
+    EndedRun,
     HookOrigin,
     LocalDate,
     NoConversation,
@@ -175,6 +176,11 @@ class SuggestionConversationRef(_View):
 
 class ActionConversationRef(_View):
     action_id: str
+    # The event that ended its latest run when it answered or failed: a new one
+    # is an outcome the user may not have seen yet. Null while a run goes on or
+    # waits, and for a canceled run, which the user's own stop or move of the
+    # start date ended.
+    latest_completion_event_id: str | None
     kind: Literal["action"] = "action"
 
 
@@ -315,7 +321,16 @@ def _conversation_ref(conversation: TodoConversation) -> TodoConversationRef:
             return NoConversationRef()
         case SuggestionConversation(suggestion_id=suggestion_id):
             return SuggestionConversationRef(suggestion_id=suggestion_id)
+        case ActionConversation(
+            action_id=action_id, latest_run=EndedRun(outcome="success" | "error") as run
+        ):
+            return ActionConversationRef(
+                action_id=action_id,
+                latest_completion_event_id=run.completion_event_id,
+            )
         case ActionConversation(action_id=action_id):
-            return ActionConversationRef(action_id=action_id)
+            return ActionConversationRef(
+                action_id=action_id, latest_completion_event_id=None
+            )
         case _:
             assert_never(conversation)

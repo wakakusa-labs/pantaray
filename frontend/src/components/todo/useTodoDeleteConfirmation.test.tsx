@@ -28,7 +28,7 @@ const todo = (conversation: TodoView['conversation']): TodoView => ({
   conversation,
 });
 
-const IN_ACTION = todo({ kind: 'action', action_id: 'action-1' });
+const IN_ACTION = todo({ kind: 'action', action_id: 'action-1', latest_completion_event_id: null });
 
 function Harness({
   items,
@@ -152,7 +152,7 @@ it('keeps the question on the TODO pressed last when the counts answer in revers
   const answers: ((list: HookList) => void)[] = [];
   const first = { ...IN_ACTION, todo_id: 'todo-a', text: '発注チェック' };
   const second = {
-    ...todo({ kind: 'action', action_id: 'action-9' }),
+    ...todo({ kind: 'action', action_id: 'action-9', latest_completion_event_id: null }),
     todo_id: 'todo-b',
     text: '週次の振り返り',
   };

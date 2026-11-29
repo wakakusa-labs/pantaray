@@ -373,6 +373,7 @@ def _draft_response_schema(identifier: str) -> dict[str, JSONValue]:
             properties={
                 identifier: {"type": "string"},
                 "draft_revision": {"type": "string", "pattern": "^sha256:"},
+                "size_notice": {"type": "string"},
             },
         )
     )

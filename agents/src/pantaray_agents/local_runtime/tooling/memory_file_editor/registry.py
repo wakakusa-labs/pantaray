@@ -41,7 +41,7 @@ from pantaray_agents.tools.contract import (
     tool_error_response,
 )
 
-from .big_picture import BIG_PICTURE_LIMIT_DESCRIPTION, size_notice_fields
+from .big_picture import with_big_picture_size
 from .bounded_workspace_io import (
     DEFAULT_READ_LINE_LIMIT,
     SearchTruncationReason,
@@ -161,7 +161,6 @@ class LocalMemoryFileEditorTools:
                     "tag keeps its stored note even if the note is retyped or left out. "
                     "Deleting a complete ref tag also unlinks it; the diff summary "
                     "reports removed ref IDs. Use link_memory to add refs. "
-                    f"{BIG_PICTURE_LIMIT_DESCRIPTION} "
                     f"Editable paths: {self._editable_scope}."
                 ),
                 request_schema=apply_patch_request_schema(),
@@ -173,7 +172,6 @@ class LocalMemoryFileEditorTools:
                 description=(
                     "Create one new editable memory-draft UTF-8 text file. Registered "
                     "workspace roots are read-only. Fails if the path already exists. "
-                    f"{BIG_PICTURE_LIMIT_DESCRIPTION} "
                     f"Editable paths: {self._editable_scope}."
                 ),
                 request_schema=_write_request_schema(),
@@ -212,7 +210,10 @@ class LocalMemoryFileEditorTools:
             ),
         ]
         tools.extend(self.memory_session.definitions())
-        return tuple(tools)
+        return tuple(
+            with_big_picture_size(item, lambda: self.memory_session.draft.documents)
+            for item in tools
+        )
 
     @property
     def _read_root_ids(self) -> tuple[str, ...]:
@@ -487,7 +488,6 @@ class LocalMemoryFileEditorTools:
                 "changed": updated_text != base_text,
                 "diff_summary": summary,
                 "draft_revision": revision,
-                **size_notice_fields(canonical_path, updated_text),
             },
         )
 
@@ -520,7 +520,6 @@ class LocalMemoryFileEditorTools:
                 "path": path,
                 "changed": True,
                 "draft_revision": revision,
-                **size_notice_fields(path, text),
             },
         )
 

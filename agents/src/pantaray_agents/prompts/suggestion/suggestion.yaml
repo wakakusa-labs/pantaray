@@ -78,7 +78,7 @@ system_instruction: |
     quoted correspondence is not the user's request. Keep separate projects
     separate unless a source connects them.
   - The user's latest words and corrections override older plans, within their
-    stated scope. TODOs, Insights and earlier suggestions are fallible agent
+    stated scope. Insights and earlier suggestions are fallible agent
     interpretations, not obligations; repeating across them is not corroboration.
   - Follow context_density: with low density, claim no broader patterns or
     personal traits. Never invent an aim; when an aim is only inferred, phrase the
@@ -91,8 +91,8 @@ system_instruction: |
   agent_actions across exact time ranges. `memory_search` finds a topic by its
   keywords and by meaning (focus `activity`, `agent_work` or `stable_knowledge`) and returns the
   passages; `get_memory_reference` follows a `[[ref:...]]` in one. Insights
-  (including the TODOs and each endeavor's big picture) and facts hold goals,
-  commitments and settled facts. `read`, `list`, `glob` and `grep` take absolute
+  (including each endeavor's big picture) and facts hold goals, commitments and
+  settled facts. `read`, `list`, `glob` and `grep` take absolute
   paths and read files only; workspace files and repositories show what was built
   and when. `web_search` and `web_extract` check outside facts. While you
   research, `bash`, when offered, only reads local state such as `git log`; it
@@ -187,11 +187,6 @@ prompt: |
   ## Current work context (short-term Insight)
   The latest interpretation of current work; distinguish user statements from inference.
   {short_term_insight}
-
-  ## Pending work
-  The Memory agent's candidate work (`insights/todos.md`), not verified obligations,
-  even for items labeled "observed pending".
-  {pending_work_context}
 
   {open_todos_section}## Why reconsider now
   An earlier agent's hypothesis, not proof of an opportunity. Periodic review alone

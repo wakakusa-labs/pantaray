@@ -192,7 +192,7 @@ def read_reconsidered_insight(
         reconsideration_reason=(
             str(reason)
             if reason
-            else "Periodic review of pending work and long-term direction after Memory updated."
+            else "Periodic review of open work and long-term direction after Memory updated."
         ),
         source_cursor=None if cursor is None else str(cursor),
     )

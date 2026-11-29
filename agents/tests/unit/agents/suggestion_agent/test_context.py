@@ -577,7 +577,7 @@ async def test_suggestion_agent_builds_recent_activity_summary_24h_context(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("tokyo_local_zone")
-async def test_prompt_receives_pending_work_direction_and_user_feedback(
+async def test_prompt_receives_direction_and_user_feedback(
     suggestion_agent,
 ) -> None:
     from unittest.mock import AsyncMock
@@ -591,10 +591,6 @@ async def test_prompt_receives_pending_work_direction_and_user_feedback(
         prompt="Long-term direction: grow sustainably.",
         has_facts=False,
         has_insights=True,
-        pending_work=(
-            "Observed: prepare the estimate for the other project.\n"
-            "- **Contract**: return it by 9/12.\n"
-        ),
     )
     suggestion_agent.repository.get_recent_suggestions = AsyncMock(
         return_value=RepositoryResult(
@@ -626,10 +622,8 @@ async def test_prompt_receives_pending_work_direction_and_user_feedback(
         return_value=datetime(2026, 9, 10, tzinfo=UTC),
     ):
         prompt = suggestion_agent._build_prompt(context)
-    # Deadlines in the TODO file are counted from the run's own date.
+    # Deadlines are counted from the run's own date.
     assert "## Now\n2026-09-10T09:00+09:00 (Asia/Tokyo)." in prompt
-    assert "- **Contract**: return it by 9/12." in prompt
-    assert "prepare the estimate for the other project" in prompt
     assert "grow sustainably" in prompt
     assert "User reaction: rejected" in prompt
     assert "The review is complete." in prompt

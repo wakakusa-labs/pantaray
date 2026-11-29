@@ -59,7 +59,10 @@ from pantaray_agents.local_runtime.memory_catalog.models import (
 from pantaray_agents.local_runtime.memory_catalog.run_workspace import (
     MemoryRunWorkspaceScope,
 )
-from pantaray_agents.local_runtime.runtime.job_claim import claim_next_pending_job
+from pantaray_agents.local_runtime.runtime.job_claim import (
+    claim_next_pending_job,
+    finalize_local_job,
+)
 from pantaray_agents.local_runtime.runtime.job_enqueue import (
     enqueue_local_job_with_connection,
 )
@@ -83,6 +86,7 @@ from pantaray_agents.tasks.memory_update_context import (
     prepare_memory_update_run,
 )
 from pantaray_agents.tasks.types import MemoryUpdateJobPayload
+from pantaray_agents.tools.contract import ReactToolCall, ToolCallEnvelope
 
 BUSY_TIMEOUT_MS = 1_000
 USER_ID = "user-1"
@@ -774,53 +778,101 @@ def test_a_fact_intent_written_before_the_memory_run_still_parses() -> None:
     assert publication.fact_id == "fact-1"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("has_direction", [True, False])
-async def test_plain_todos_persist_without_becoming_the_long_term_profile(
-    tmp_path: Path,
-    has_direction: bool,
+def _insight_paths(runtime: LocalMemoryFileEditorRuntime, revision_id: str) -> set[str]:
+    return {
+        str(row[0])
+        for row in _rows(
+            runtime,
+            f"""
+            SELECT source_path FROM memory_fragments
+            WHERE revision_id = '{revision_id}' AND block_kind = 'document_root'
+            """,
+        )
+    }
+
+
+def _current_insight_revision(runtime: LocalMemoryFileEditorRuntime) -> str:
+    [(revision_id,)] = _rows(
+        runtime,
+        """
+        SELECT current_revision_id FROM memory_nodes
+        WHERE source_type = 'long_term_insight' AND lifecycle = 'active'
+        """,
+    )
+    return str(revision_id)
+
+
+async def _edit(
+    prepared: PreparedMemoryUpdateRun, step: int, tool_name: str, **args: str
 ) -> None:
+    tool = next(item for item in prepared.tool_definitions if item.name == tool_name)
+    tool_args = {
+        **args,
+        "expected_draft_revision": prepared.router.draft.draft_revision,
+    }
+    result = await tool.execute(
+        ReactToolCall(
+            tool_name=tool_name,
+            tool_args=tool_args,
+            tool_call_envelope=ToolCallEnvelope(
+                tool_id=tool_name, reason=None, args=tool_args
+            ),
+        ),
+        step,
+    )
+    assert result.status == "success", result.output
+
+
+@pytest.mark.asyncio
+async def test_a_run_publishes_insights_without_todos_md_even_when_it_rewrites_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pantaray_agents.tasks import memory_update_completion as completion
+
     runtime = _runtime(tmp_path)
     _bootstrap(runtime)
     payload = _payload()
     _claim(runtime, payload)
-    todo = "# TODOs\n- Observed: revise the estimate requested on Friday.\n"
+    todo = "# TODOs\n- Revise the estimate.\n"
+    # A revision published while memory still kept the file.
+    with monkeypatch.context() as earlier_build:
+        earlier_build.setattr(completion, "_without_retired_document", lambda d: d)
+        with MemoryRunWorkspaceScope() as scope:
+            prepared = prepare_memory_update_run(
+                runtime=runtime, payload=payload, workspace_scope=scope
+            )
+            await _edit(prepared, 1, "write_file", path="insights/todos.md", text=todo)
+            _publish(runtime, payload, prepared)
+    finalize_local_job(
+        db_path=str(runtime.db_path),
+        busy_timeout_ms=BUSY_TIMEOUT_MS,
+        job_id=JOB_ID,
+        final_status="completed",
+        process_final_status="completed",
+    )
+    earlier = _current_insight_revision(runtime)
+
+    later_payload = _payload("job-2", "process-2")
+    _claim(runtime, later_payload)
     with MemoryRunWorkspaceScope() as scope:
         prepared = prepare_memory_update_run(
-            runtime=runtime, payload=payload, workspace_scope=scope
+            runtime=runtime, payload=later_payload, workspace_scope=scope
         )
-        if has_direction:
-            prepared.router.replace_document(
-                expected_revision=prepared.router.draft.draft_revision,
-                path="insights/index.md",
-                expected_text=next(
-                    item.content
-                    for item in prepared.router.draft.documents
-                    if item.source_path == "insights/index.md"
-                ),
-                content="# Direction\nBuild a sustainable business.\n",
-            )
-        prepared.router.append_document(
-            path="insights/todos.md",
-            content=todo,
-            expected_revision=prepared.router.draft.draft_revision,
-        )
-        _publish(runtime, payload, prepared)
+        # Written back as it was, the draft matches the current revision again.
+        await _edit(prepared, 1, "delete_memory_file", path="insights/todos.md")
+        await _edit(prepared, 2, "write_file", path="insights/todos.md", text=todo)
+        _publish(runtime, later_payload, prepared)
 
-    with MemoryRunWorkspaceScope() as scope:
-        reopened = prepare_memory_update_run(
-            runtime=runtime,
-            payload=_payload("job-2", "process-2"),
-            workspace_scope=scope,
-        )
-        documents = {
-            doc.source_path: doc.content for doc in reopened.router.draft.documents
-        }
-        assert documents["insights/todos.md"] == todo
-        if has_direction:
-            assert "Build a sustainable business." in documents["insights/index.md"]
-        else:
-            assert documents["insights/index.md"] == ""
+    current = _current_insight_revision(runtime)
+    # Every memory reader and search lane reads the current revision only.
+    assert current != earlier
+    assert _insight_paths(runtime, current) == {"insights/index.md"}
+    # The earlier revision is a record and keeps the file.
+    assert _insight_paths(runtime, earlier) == {
+        "insights/index.md",
+        "insights/todos.md",
+    }
 
 
 @pytest.mark.asyncio

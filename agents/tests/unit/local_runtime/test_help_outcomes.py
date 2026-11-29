@@ -59,9 +59,9 @@ NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
         (timedelta(days=45), timedelta(days=2), timedelta(days=1), 44),
         # ...a later checkpoint in the same range taking its place...
         (timedelta(days=31), timedelta(days=2), timedelta(days=1, hours=12), 30),
-        # ...and neither before it passes nor once a run has looked at it then.
+        # ...not before it passes, and still once an earlier run's range held it.
         (timedelta(days=45), timedelta(days=2), -timedelta(days=1), None),
-        (timedelta(days=45), timedelta(days=2), timedelta(days=3), None),
+        (timedelta(days=45), timedelta(days=2), timedelta(days=3), 42),
     ],
 )
 def test_an_open_item_is_due_at_the_latest_moment_since_the_last_run(
@@ -336,8 +336,48 @@ def test_a_settled_item_is_never_due_and_an_open_one_comes_back_by_its_time(
         ("known-later", later),
     ]
     _memory_run(db_path, "process-next", age=timedelta(hours=12))
-    # Past its last checkpoint, an open item is due again by its time alone.
-    assert _due(db_path) == ["known-later"]
+    # Past the checkpoint, an open item stays due by its passed time alone.
+    assert _due(db_path) == ["known-by-now", "known-later"]
+
+
+def test_a_passed_time_left_out_by_the_cap_or_a_failed_look_back_comes_back(
+    tmp_path: Path,
+) -> None:
+    db_path = _database(tmp_path)
+    _memory_run(db_path, "process-before", age=timedelta(days=3))
+    passed = [f"s-{index}" for index in range(6)]
+    for index, suggestion_id in enumerate(passed):
+        _deliver(db_path, suggestion_id, age=timedelta(days=200 + index))
+    _record(
+        db_path,
+        *(
+            OutcomeStatus(
+                kind="suggestion",
+                item_id=suggestion_id,
+                expected_by=format_utc_iso(NOW - timedelta(days=2, hours=index)),
+            )
+            for index, suggestion_id in enumerate(passed)
+        ),
+        age=timedelta(days=100),
+    )
+
+    assert _due(db_path) == ["s-5", "s-4", "s-3", "s-2", "s-1"]
+
+    # That run settles the five it saw; the sixth was beyond the cap.
+    _memory_run(db_path, "process-capped", age=timedelta(days=1))
+    _record(
+        db_path,
+        *(
+            OutcomeStatus(kind="suggestion", item_id=suggestion_id, expected_by=None)
+            for suggestion_id in passed[1:]
+        ),
+        age=timedelta(days=1),
+    )
+    assert _due(db_path) == ["s-0"]
+
+    # A look-back that failed completes its run with nothing recorded.
+    _memory_run(db_path, "process-failed-look-back", age=timedelta(hours=1))
+    assert _due(db_path) == ["s-0"]
 
 
 def test_a_status_for_an_item_deleted_since_it_was_due_is_not_recorded(

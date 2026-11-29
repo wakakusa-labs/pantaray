@@ -123,6 +123,8 @@ async def execute_memory_update_job(
     async def run() -> None:
         if _every_category_is_published(runtime=runtime, payload=payload):
             # A crash after the last activation but before the run was closed.
+            # The look-back's statuses are lost with it: its findings are
+            # published, and each item is looked back on again when next due.
             complete_memory_update_run(
                 runtime=runtime,
                 payload=payload,

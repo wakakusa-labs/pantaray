@@ -3,10 +3,12 @@
 An item is looked back on by how the user's and the environment's state changed
 since its delivery -- never by the buttons pressed on it -- until a look-back
 settles it. While it is open it is due at checkpoints after its delivery, and
-when the time its outcome should become known by passes. A run takes the moments
+from the time its outcome should become known by. A run takes the checkpoints
 that fell since the last completed Memory update and up to its own enqueue, and
-only the latest one per item: a moment skipped while nothing ran is not looked
-back on afterward.
+only the latest one per item: a checkpoint skipped while nothing ran is not
+looked back on afterward. A passed time stays due in every run until a
+look-back records the item again, so an item left out by the cap, or by a
+look-back that failed, comes back in the next run.
 """
 
 from __future__ import annotations
@@ -34,9 +36,9 @@ OUTCOME_CHECKPOINT_DAYS = (1, 7, 30)
 OUTCOME_RECHECK_DAYS = 30
 # Design limit: one run looks back on at most this many, earliest due first, so
 # the look-back stays a small part of the update. An item beyond the cap, or in
-# a look-back that failed (logged), is not revisited until its next due moment;
-# raise the cap when runs regularly have more due than this, and carry failed
-# items over when MEMORY_OUTCOMES_LOOK_BACK_FAILED recurs.
+# a look-back that failed (logged), is not revisited at that checkpoint; raise
+# the cap when runs regularly have more due than this, and carry failed items
+# over when MEMORY_OUTCOMES_LOOK_BACK_FAILED recurs.
 MAX_OUTCOMES_PER_RUN = 5
 
 type DueKind = Literal["suggestion", "action"]
@@ -78,9 +80,12 @@ def outcome_due_at(
     after: datetime,
     through: datetime,
 ) -> datetime | None:
-    """The latest moment in (after, through] an open item is due at, if any."""
+    """The latest moment an open item is due at, if any: a checkpoint in
+    (after, through], or its expected_by once that is no later than through."""
 
-    moments: list[datetime] = [] if expected_by is None else [expected_by]
+    moments: list[datetime] = []
+    if expected_by is not None and expected_by <= through:
+        moments.append(expected_by)
     elapsed = (through - delivered_at) // timedelta(days=1)
     last = OUTCOME_CHECKPOINT_DAYS[-1]
     passed = [days for days in OUTCOME_CHECKPOINT_DAYS if days <= elapsed]
@@ -88,11 +93,9 @@ def outcome_due_at(
         passed.append(
             last + (elapsed - last) // OUTCOME_RECHECK_DAYS * OUTCOME_RECHECK_DAYS
         )
-    if passed:
+    if passed and delivered_at + timedelta(days=passed[-1]) > after:
         moments.append(delivered_at + timedelta(days=passed[-1]))
-    return max(
-        (moment for moment in moments if after < moment <= through), default=None
-    )
+    return max(moments, default=None)
 
 
 # The start of the last Memory update that completed, before this run was

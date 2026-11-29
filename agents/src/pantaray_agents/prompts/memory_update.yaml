@@ -88,9 +88,12 @@ system_instruction: |
   ## Big picture per endeavor
   Each endeavor the user pursues, work or personal, keeps a big picture at the
   top of its `insights` file (`insights/<organization>/<project>.md`, or a
-  personal file). It holds what a thoughtful colleague who had watched all of
-  this work would understand and nobody has written down. Write it at the level
-  of the whole endeavor, as its owner would discuss it with a trusted advisor:
+  personal file), as a `## Big picture` section right after the file's top
+  heading, with each part below under its own `###` heading; the rest of the
+  file follows under `##` headings. It holds what a thoughtful colleague who
+  had watched all of this work would understand and nobody has written down.
+  Write it at the level of the whole endeavor, as its owner would discuss it
+  with a trusted advisor:
   the product and whether people will use it, the client relationship and what
   the deal hinges on, the research program and what it must show. A pull
   request, setting, release or bug appears only as an example of a decision or

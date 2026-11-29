@@ -10,11 +10,16 @@ lock and the one active update per user keep it from racing another update, and
 its publication is bound to the job's Memory run like the update's own. A
 consolidation that fails, or does not shrink its file or its lessons'
 `Applies when` text, publishes nothing and leaves the update's revision current.
+
+An endeavor's big picture opens its insights file and belongs to the Memory
+update and its look-back, which rewrite it part by part. Consolidation keeps it
+as written and rewrites, and measures, only the rest of the file.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -102,6 +107,10 @@ EXPERIENCE_CONSOLIDATION_THRESHOLD_CHARS: Final[int] = 10_000
 EXPERIENCE_CONSOLIDATION_MIN_GROWTH_CHARS: Final[int] = 2_000
 EXPERIENCE_CONSOLIDATION_PROMPT_NAME: Final[str] = "memory_experience_consolidation"
 REWRITE_FILE_TOOL_NAME: Final[str] = "rewrite_file"
+# memory_update.yaml puts an endeavor's big picture under this heading, right
+# after the file's top heading, with its parts as `###` headings.
+_BIG_PICTURE_HEADING: Final = re.compile(r"^## Big picture$", re.MULTILINE)
+_SECTION_HEADING: Final = re.compile(r"^#{1,2} ", re.MULTILINE)
 _CONSOLIDATED_SOURCES: Final[frozenset[MemorySource]] = frozenset(
     {"fact", "long_term_insight"}
 )
@@ -132,9 +141,10 @@ class MemoryConsolidationTarget:
 def consolidation_targets(
     prepared: PreparedMemoryUpdateRun, *, runtime: LocalMemoryFileEditorRuntime
 ) -> tuple[MemoryConsolidationTarget, ...]:
-    """Files this run changed that are now over the limit.
+    """Files whose rest after the big picture this run changed and that is now
+    over the limit.
 
-    A file the run left alone is not reconsidered: it only grows when an update
+    A rest the run left alone is not reconsidered: it only grows when an update
     changes it, and one that stays over the limit after a consolidation would
     otherwise be rewritten again by every update.
     """
@@ -162,12 +172,18 @@ def consolidation_targets(
             document.source_path: document.content
             for document in prepared.base_draft(route.source).documents
         }
-        targets.extend(
-            MemoryConsolidationTarget(source=route.source, path=document.source_path)
-            for document in route.session.draft.documents
-            if len(document.content) > MEMORY_FILE_CONSOLIDATION_THRESHOLD_CHARS
-            and before.get(document.source_path) != document.content
-        )
+        for document in route.session.draft.documents:
+            rest = _split_big_picture(document.content)[1]
+            previous = _split_big_picture(before.get(document.source_path, ""))[1]
+            if (
+                len(rest) > MEMORY_FILE_CONSOLIDATION_THRESHOLD_CHARS
+                and rest != previous
+            ):
+                targets.append(
+                    MemoryConsolidationTarget(
+                        source=route.source, path=document.source_path
+                    )
+                )
     return tuple(targets)
 
 
@@ -280,7 +296,7 @@ async def _consolidate_file(
             tools = (merge_experiences_tool(session=session, run_id=run_id),)
             before_chars = applies_when_chars(base.documents)
         else:
-            before = _content(base, target.path)
+            before = _rest(base, target.path)
             before_chars = len(before)
             request = MemoryConsolidationRequest(
                 run_id=run_id,
@@ -300,7 +316,7 @@ async def _consolidate_file(
     after_chars = (
         applies_when_chars(session.draft.documents)
         if experience
-        else len(_content(session.draft, target.path))
+        else len(_rest(session.draft, target.path))
     )
     # `completed` after a refused or missing rewrite leaves the file as it was.
     if after_chars >= before_chars:
@@ -335,12 +351,13 @@ async def _consolidate_file(
 def rewrite_file_tool(
     *, session: MemoryDraftToolSession, path: str
 ) -> ReactToolDefinition:
-    """Replace the one file under consolidation with a whole new text."""
+    """Replace the file under consolidation, after its big picture, with new text."""
 
     async def execute(call: ReactToolCall, _step_number: int) -> ReactToolResult:
         text = required_string(args_object(call.tool_args), "text")
         current = _content(session.draft, path)
-        content = restore_reference_tags(before=current, after=text)
+        big_picture = _split_big_picture(current)[0]
+        content = big_picture + restore_reference_tags(before=current, after=text)
         message = misused_reference_ids(before=current, after=content)
         if message is None:
             try:
@@ -355,7 +372,7 @@ def rewrite_file_tool(
                     {
                         "status": "success",
                         "path": path,
-                        "characters": len(_content(session.draft, path)),
+                        "characters": len(_rest(session.draft, path)),
                         "draft_revision": revision,
                     },
                 )
@@ -377,9 +394,9 @@ def rewrite_file_tool(
     return tool(
         name=REWRITE_FILE_TOOL_NAME,
         description=(
-            f"Replace the whole of `{path}` with `text`. Keep a ref by writing "
-            "its tag, with or without its note; its stored note is kept. A ref "
-            "whose tag is left out is unlinked. Refs cannot be added."
+            f"Replace `{path}` as the prompt shows it with `text`. Keep a ref by "
+            "writing its tag, with or without its note; its stored note is kept. "
+            "A ref whose tag is left out is unlinked. Refs cannot be added."
         ),
         request_schema={
             "type": "object",
@@ -397,6 +414,24 @@ def rewrite_file_tool(
         ),
         execute=execute,
     )
+
+
+def _split_big_picture(content: str) -> tuple[str, str]:
+    """The file through its big picture section, and the rest of it.
+
+    A file without a big picture is all rest.
+    """
+
+    heading = _BIG_PICTURE_HEADING.search(content)
+    if heading is None:
+        return "", content
+    following = _SECTION_HEADING.search(content, heading.end())
+    end = len(content) if following is None else following.start()
+    return content[:end], content[end:]
+
+
+def _rest(draft: MemoryDraftCheckpoint, path: str) -> str:
+    return _split_big_picture(_content(draft, path))[1]
 
 
 def _content(draft: MemoryDraftCheckpoint, path: str) -> str:

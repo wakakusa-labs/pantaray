@@ -171,6 +171,43 @@ async def test_only_a_changed_file_over_the_limit_is_consolidated(
     assert _fact_revision_count(runtime) == 2
 
 
+@pytest.mark.asyncio
+async def test_the_big_picture_is_kept_as_written_and_not_counted(
+    tmp_path: Path,
+) -> None:
+    runtime = _bootstrap(tmp_path)
+    payload = _claimed_payload(runtime)
+    # Over the limit on its own, so only the rest of a file can trigger a rewrite.
+    big_picture = (
+        "# Org -> Product\n\n## Big picture\n\n### Aims\n\n"
+        + "- 「使ってもらえる製品にしたい」 (stated, Pantaray chat, 3/14)\n"
+        * (MEMORY_FILE_CONSOLIDATION_THRESHOLD_CHARS // 40)
+        + "\n### What Pantaray's help changed\n\n- A draft moved the deal.\n\n"
+    )
+    events = "## Events\n\n" + "- An event that happened.\n" * (
+        MEMORY_FILE_CONSOLIDATION_THRESHOLD_CHARS // 20
+    )
+    agent = _ConsolidatingAgent(
+        (
+            ("insights/org/product.md", big_picture + events),
+            ("insights/org/other.md", big_picture + "## Events\n\n- One.\n"),
+        ),
+        rewrite="## Events\n\n- The current state.\n",
+    )
+
+    await execute_memory_update_job(
+        payload=payload, runtime=runtime, build_agent=_builder(agent)
+    )
+
+    assert [(item.path, item.content) for item in agent.requests] == [
+        ("insights/org/product.md", events)
+    ]
+    files = _published_fact_files(runtime, "long_term_insight")
+    assert files["insights/org/product.md"] == (
+        big_picture + "## Events\n\n- The current state.\n"
+    )
+
+
 @pytest.mark.parametrize(
     "rewrite",
     [

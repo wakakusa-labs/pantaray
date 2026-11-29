@@ -25,7 +25,6 @@ from pantaray_agents.local_runtime.memory_catalog.connection import (
 from pantaray_agents.local_runtime.memory_catalog.document_rendering import (
     render_artifact_manifest,
 )
-from pantaray_agents.local_runtime.memory_catalog.draft import replace_draft_documents
 from pantaray_agents.local_runtime.memory_catalog.memory_indexes import (
     FACTS_INDEX_PATH,
     INDEX_OVERVIEW_HEADING,
@@ -98,10 +97,6 @@ from pantaray_agents.utils.local_time import (
     local_time_note,
     local_zone_name,
 )
-
-# Memory no longer keeps this file. Revisions published before that still hold
-# it; every run drops it from the draft it starts from.
-_RETIRED_DOCUMENT_PATH = "insights/todos.md"
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,7 +256,7 @@ def prepare_memory_update_run(
                             editable_policy=EditablePathPolicy(
                                 _editable_globs(source, root)
                             ),
-                            draft=_without_retired_document(draft),
+                            draft=draft,
                             memory_context=memory_context,
                         ),
                     )
@@ -371,22 +366,6 @@ def _resolve_fact_id(
     if identity is None:
         return derived_first_fact_id(payload["job_id"])
     return identity[0]
-
-
-def _without_retired_document(draft: MemoryDraftCheckpoint) -> MemoryDraftCheckpoint:
-    """The draft without the file memory no longer keeps.
-
-    Starting the run's draft without it makes the run publish its category
-    without it, so the current revision no longer holds it for any reader;
-    earlier revisions keep it as recorded.
-    """
-
-    documents = tuple(
-        item for item in draft.documents if item.source_path != _RETIRED_DOCUMENT_PATH
-    )
-    if len(documents) == len(draft.documents):
-        return draft
-    return replace_draft_documents(draft=draft, documents=documents)
 
 
 def _index_text(documents: tuple[MemoryDocument, ...], path: str) -> str:

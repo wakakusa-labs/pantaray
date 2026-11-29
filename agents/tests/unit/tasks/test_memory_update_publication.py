@@ -86,6 +86,7 @@ from pantaray_agents.tasks.memory_update_context import (
     prepare_memory_update_run,
 )
 from pantaray_agents.tasks.types import MemoryUpdateJobPayload
+from pantaray_agents.tools.contract import ReactToolCall, ToolCallEnvelope
 
 BUSY_TIMEOUT_MS = 1_000
 USER_ID = "user-1"
@@ -801,25 +802,48 @@ def _current_insight_revision(runtime: LocalMemoryFileEditorRuntime) -> str:
     return str(revision_id)
 
 
-@pytest.mark.asyncio
-async def test_the_next_run_drops_todos_md_from_the_current_insights_only(
-    tmp_path: Path,
+async def _edit(
+    prepared: PreparedMemoryUpdateRun, step: int, tool_name: str, **args: str
 ) -> None:
+    tool = next(item for item in prepared.tool_definitions if item.name == tool_name)
+    tool_args = {
+        **args,
+        "expected_draft_revision": prepared.router.draft.draft_revision,
+    }
+    result = await tool.execute(
+        ReactToolCall(
+            tool_name=tool_name,
+            tool_args=tool_args,
+            tool_call_envelope=ToolCallEnvelope(
+                tool_id=tool_name, reason=None, args=tool_args
+            ),
+        ),
+        step,
+    )
+    assert result.status == "success", result.output
+
+
+@pytest.mark.asyncio
+async def test_a_run_publishes_insights_without_todos_md_even_when_it_rewrites_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pantaray_agents.tasks import memory_update_completion as completion
+
     runtime = _runtime(tmp_path)
     _bootstrap(runtime)
     payload = _payload()
     _claim(runtime, payload)
+    todo = "# TODOs\n- Revise the estimate.\n"
     # A revision published while memory still kept the file.
-    with MemoryRunWorkspaceScope() as scope:
-        prepared = prepare_memory_update_run(
-            runtime=runtime, payload=payload, workspace_scope=scope
-        )
-        prepared.router.append_document(
-            path="insights/todos.md",
-            content="# TODOs\n- Revise the estimate.\n",
-            expected_revision=prepared.router.draft.draft_revision,
-        )
-        _publish(runtime, payload, prepared)
+    with monkeypatch.context() as earlier_build:
+        earlier_build.setattr(completion, "_without_retired_document", lambda d: d)
+        with MemoryRunWorkspaceScope() as scope:
+            prepared = prepare_memory_update_run(
+                runtime=runtime, payload=payload, workspace_scope=scope
+            )
+            await _edit(prepared, 1, "write_file", path="insights/todos.md", text=todo)
+            _publish(runtime, payload, prepared)
     finalize_local_job(
         db_path=str(runtime.db_path),
         busy_timeout_ms=BUSY_TIMEOUT_MS,
@@ -835,8 +859,9 @@ async def test_the_next_run_drops_todos_md_from_the_current_insights_only(
         prepared = prepare_memory_update_run(
             runtime=runtime, payload=later_payload, workspace_scope=scope
         )
-        assert "insights/todos.md" not in prepared.context.memory_file_manifest
-        # The run changes nothing else and still publishes the category.
+        # Written back as it was, the draft matches the current revision again.
+        await _edit(prepared, 1, "delete_memory_file", path="insights/todos.md")
+        await _edit(prepared, 2, "write_file", path="insights/todos.md", text=todo)
         _publish(runtime, later_payload, prepared)
 
     current = _current_insight_revision(runtime)

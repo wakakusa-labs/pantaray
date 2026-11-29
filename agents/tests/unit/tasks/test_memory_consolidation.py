@@ -34,6 +34,9 @@ from pantaray_agents.local_runtime.memory_catalog.models import (
 from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     LocalMemoryFileEditorRuntime,
 )
+from pantaray_agents.local_runtime.tooling.memory_file_editor.big_picture import (
+    BIG_PICTURE_FILE_SUFFIX,
+)
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.tasks import memory_consolidation
 from pantaray_agents.tasks.experience_consolidation import (
@@ -42,7 +45,6 @@ from pantaray_agents.tasks.experience_consolidation import (
 )
 from pantaray_agents.tasks.internal_jobs.memory_update import execute_memory_update_job
 from pantaray_agents.tasks.memory_consolidation import (
-    BIG_PICTURE_FILE_SUFFIX,
     EXPERIENCE_CONSOLIDATION_MIN_GROWTH_CHARS,
     EXPERIENCE_CONSOLIDATION_PROMPT_NAME,
     MEMORY_FILE_CONSOLIDATION_THRESHOLD_CHARS,

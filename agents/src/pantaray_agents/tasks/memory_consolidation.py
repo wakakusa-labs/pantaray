@@ -57,6 +57,9 @@ from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     LocalMemoryFileEditorRuntime,
     MemoryDraftToolSession,
 )
+from pantaray_agents.local_runtime.tooling.memory_file_editor.big_picture import (
+    BIG_PICTURE_FILE_SUFFIX,
+)
 from pantaray_agents.local_runtime.tooling.memory_file_editor.reference_tags import (
     misused_reference_ids,
     restore_reference_tags,
@@ -105,10 +108,6 @@ REWRITE_FILE_TOOL_NAME: Final[str] = "rewrite_file"
 _CONSOLIDATED_SOURCES: Final[frozenset[MemorySource]] = frozenset(
     {"fact", "long_term_insight"}
 )
-# An endeavor's big picture file, named in memory_update.yaml. Its parts are
-# defined there and its length bounded by the update itself, so a rewrite here
-# could only rename or drop them.
-BIG_PICTURE_FILE_SUFFIX: Final[str] = ".big-picture.md"
 _COMPONENT: Final[str] = "tasks.memory_consolidation"
 
 
@@ -411,7 +410,6 @@ def _content(draft: MemoryDraftCheckpoint, path: str) -> str:
 
 
 __all__ = [
-    "BIG_PICTURE_FILE_SUFFIX",
     "EXPERIENCE_CONSOLIDATION_MIN_GROWTH_CHARS",
     "EXPERIENCE_CONSOLIDATION_PROMPT_NAME",
     "EXPERIENCE_CONSOLIDATION_THRESHOLD_CHARS",

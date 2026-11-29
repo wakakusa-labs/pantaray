@@ -86,6 +86,7 @@ def path_changed_response_schema() -> JsonSchema:
             "path": {"type": "string"},
             "changed": {"type": "boolean"},
             "draft_revision": {"type": "string", "pattern": "^sha256:"},
+            "size_notice": {"type": "string"},
         },
     )
 

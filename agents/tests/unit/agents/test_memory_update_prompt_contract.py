@@ -21,7 +21,9 @@ from pantaray_agents.local_runtime.memory_catalog.agent_experience_content impor
     parse_agent_experience_markdown,
 )
 from pantaray_agents.local_runtime.runtime.help_outcomes import DueOutcome
-from pantaray_agents.tasks.memory_consolidation import BIG_PICTURE_FILE_SUFFIX
+from pantaray_agents.local_runtime.tooling.memory_file_editor.big_picture import (
+    BIG_PICTURE_FILE_SUFFIX,
+)
 from pantaray_agents.tools.memory.sql_tool import MemorySqlSession
 from pantaray_agents.utils.prompt_loader import PromptLoader, load_config, prompt_loader
 from pantaray_llm.contracts.conversation import (

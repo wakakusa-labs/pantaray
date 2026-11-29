@@ -367,7 +367,7 @@ class ReadOnlyFileTools:
                 details: dict[str, JSONValue] = {}
                 if exc.code == PATH_NOT_ABSOLUTE:
                     # A relative path here is often a memory path such as
-                    # insights/todos.md.
+                    # insights/index.md.
                     details["fix_hint"] = f"{exc.fix_hint} {self.memory_note}"
                 elif exc.fix_hint:
                     details["fix_hint"] = exc.fix_hint

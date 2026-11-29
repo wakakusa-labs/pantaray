@@ -9,9 +9,6 @@ from pantaray_agents.agents.suggestion_agent.context_types import (
     SuggestionOpenTodos,
     SuggestionStableMemoryContext,
 )
-from pantaray_agents.local_runtime.memory_catalog.document_rendering import (
-    TODO_DOCUMENT_PATH,
-)
 from pantaray_agents.local_runtime.memory_catalog.errors import (
     MemoryCatalogIntegrityError,
 )
@@ -36,9 +33,6 @@ from pantaray_agents.local_runtime.tooling.repository.workspace_settings_models 
 )
 from pantaray_agents.schema.read_access import ReadAccessScope
 
-# The prompt carries insights/todos.md up to this size (production peaked at 41k
-# characters); a larger file is cut with a marker pointing to memory_search.
-PENDING_WORK_MAX_CHARS = 60_000
 # Design limit: the newest open TODOs are kept, as a Suggestion most likely
 # repeats what was written last; revisit when the "not shown" note appears in
 # Suggestion prompts. With the text bound the list stays near 30,000 characters;
@@ -87,24 +81,8 @@ def build_suggestion_research_snapshot(
         ),
         has_insights=any(
             head.source == "long_term_insight"
-            and any(
-                doc.source_path != TODO_DOCUMENT_PATH and doc.content.strip()
-                for doc in head.documents
-            )
+            and any(doc.content.strip() for doc in head.documents)
             for head in heads
-        ),
-        pending_work=_bounded(
-            next(
-                (
-                    doc.content
-                    for head in heads
-                    if head.source == "long_term_insight"
-                    for doc in head.documents
-                    if doc.source_path == TODO_DOCUMENT_PATH
-                ),
-                "",
-            ),
-            limit=PENDING_WORK_MAX_CHARS,
         ),
         open_todos=_open_todos(user_id=user_id, workspace_settings=workspace_settings),
         project_names=tuple(
@@ -169,14 +147,6 @@ def _open_todos(
         )
     shown = open_todos[-OPEN_TODOS_MAX:]
     return SuggestionOpenTodos(items=tuple(shown), omitted=len(open_todos) - len(shown))
-
-
-def _bounded(value: str, *, limit: int) -> str:
-    stripped = value.strip()
-    if len(stripped) <= limit:
-        return stripped
-    marker = "\n[truncated; find the rest with memory_search]"
-    return stripped[: limit - len(marker)].rstrip() + marker
 
 
 __all__ = [

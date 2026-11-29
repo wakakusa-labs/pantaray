@@ -59,7 +59,10 @@ from pantaray_agents.local_runtime.memory_catalog.models import (
 from pantaray_agents.local_runtime.memory_catalog.run_workspace import (
     MemoryRunWorkspaceScope,
 )
-from pantaray_agents.local_runtime.runtime.job_claim import claim_next_pending_job
+from pantaray_agents.local_runtime.runtime.job_claim import (
+    claim_next_pending_job,
+    finalize_local_job,
+)
 from pantaray_agents.local_runtime.runtime.job_enqueue import (
     enqueue_local_job_with_connection,
 )
@@ -774,53 +777,77 @@ def test_a_fact_intent_written_before_the_memory_run_still_parses() -> None:
     assert publication.fact_id == "fact-1"
 
 
+def _insight_paths(runtime: LocalMemoryFileEditorRuntime, revision_id: str) -> set[str]:
+    return {
+        str(row[0])
+        for row in _rows(
+            runtime,
+            f"""
+            SELECT source_path FROM memory_fragments
+            WHERE revision_id = '{revision_id}' AND block_kind = 'document_root'
+            """,
+        )
+    }
+
+
+def _current_insight_revision(runtime: LocalMemoryFileEditorRuntime) -> str:
+    [(revision_id,)] = _rows(
+        runtime,
+        """
+        SELECT current_revision_id FROM memory_nodes
+        WHERE source_type = 'long_term_insight' AND lifecycle = 'active'
+        """,
+    )
+    return str(revision_id)
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("has_direction", [True, False])
-async def test_plain_todos_persist_without_becoming_the_long_term_profile(
+async def test_the_next_run_drops_todos_md_from_the_current_insights_only(
     tmp_path: Path,
-    has_direction: bool,
 ) -> None:
     runtime = _runtime(tmp_path)
     _bootstrap(runtime)
     payload = _payload()
     _claim(runtime, payload)
-    todo = "# TODOs\n- Observed: revise the estimate requested on Friday.\n"
+    # A revision published while memory still kept the file.
     with MemoryRunWorkspaceScope() as scope:
         prepared = prepare_memory_update_run(
             runtime=runtime, payload=payload, workspace_scope=scope
         )
-        if has_direction:
-            prepared.router.replace_document(
-                expected_revision=prepared.router.draft.draft_revision,
-                path="insights/index.md",
-                expected_text=next(
-                    item.content
-                    for item in prepared.router.draft.documents
-                    if item.source_path == "insights/index.md"
-                ),
-                content="# Direction\nBuild a sustainable business.\n",
-            )
         prepared.router.append_document(
             path="insights/todos.md",
-            content=todo,
+            content="# TODOs\n- Revise the estimate.\n",
             expected_revision=prepared.router.draft.draft_revision,
         )
         _publish(runtime, payload, prepared)
+    finalize_local_job(
+        db_path=str(runtime.db_path),
+        busy_timeout_ms=BUSY_TIMEOUT_MS,
+        job_id=JOB_ID,
+        final_status="completed",
+        process_final_status="completed",
+    )
+    earlier = _current_insight_revision(runtime)
 
+    later_payload = _payload("job-2", "process-2")
+    _claim(runtime, later_payload)
     with MemoryRunWorkspaceScope() as scope:
-        reopened = prepare_memory_update_run(
-            runtime=runtime,
-            payload=_payload("job-2", "process-2"),
-            workspace_scope=scope,
+        prepared = prepare_memory_update_run(
+            runtime=runtime, payload=later_payload, workspace_scope=scope
         )
-        documents = {
-            doc.source_path: doc.content for doc in reopened.router.draft.documents
-        }
-        assert documents["insights/todos.md"] == todo
-        if has_direction:
-            assert "Build a sustainable business." in documents["insights/index.md"]
-        else:
-            assert documents["insights/index.md"] == ""
+        assert "insights/todos.md" not in prepared.context.memory_file_manifest
+        # The run changes nothing else and still publishes the category.
+        _publish(runtime, later_payload, prepared)
+
+    current = _current_insight_revision(runtime)
+    # Every memory reader and search lane reads the current revision only.
+    assert current != earlier
+    assert _insight_paths(runtime, current) == {"insights/index.md"}
+    # The earlier revision is a record and keeps the file.
+    assert _insight_paths(runtime, earlier) == {
+        "insights/index.md",
+        "insights/todos.md",
+    }
 
 
 @pytest.mark.asyncio

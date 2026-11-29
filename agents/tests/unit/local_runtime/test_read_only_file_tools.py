@@ -87,7 +87,7 @@ async def _call(
 @pytest.mark.parametrize(
     ("name", "args"),
     [
-        ("read", {"path": "insights/todos.md"}),
+        ("read", {"path": "insights/index.md"}),
         ("grep", {"base_path": ".", "pattern": "TODO"}),
     ],
 )

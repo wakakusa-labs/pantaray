@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from .models import MemoryDocument
 
-TODO_DOCUMENT_PATH = "insights/todos.md"
-
 
 def render_artifact_documents(documents: tuple[MemoryDocument, ...]) -> str:
     sections = [

@@ -343,13 +343,6 @@ def test_published_insight_snapshot_seeds_index_and_reads_leaf(
     assert "Insight leaf detail" not in snapshot.stable_memory.prompt
 
 
-def test_pending_work_bound_includes_truncation_marker() -> None:
-    bounded = snapshot_module._bounded("x" * 1_000, limit=650)  # noqa: SLF001
-
-    assert len(bounded) <= 650
-    assert bounded.endswith("[truncated; find the rest with memory_search]")
-
-
 def test_snapshot_lists_open_todos_of_the_week_with_project_due_and_state(
     todo_db: Path,
 ) -> None:
@@ -1019,7 +1012,7 @@ async def test_suggestion_reads_memory_through_memory_search_not_read(
         _tool_call("read", {"path": search_row["context_handle"]}), 2
     )
     by_memory_path = await registry.execute(
-        _tool_call("read", {"path": "insights/todos.md"}), 3
+        _tool_call("read", {"path": "insights/index.md"}), 3
     )
 
     # memory_search is where memory is read: the passage comes back whole.
@@ -1320,89 +1313,6 @@ def _publish_second_fact_revision(
             created_at="2026-08-09T00:00:00Z",
         ),
     )
-
-
-@pytest.mark.parametrize("has_direction", [False, True])
-def test_todo_file_does_not_invent_long_term_context(
-    tmp_path: Path,
-    has_direction: bool,
-) -> None:
-    db_path, artifact_root = _runtime(tmp_path)
-    todo = (
-        "# Pending work\n"
-        + "- Observed: a concrete pending commitment.\n" * 180
-        + "- Other project: submit the estimate.\n"
-    )
-    _publish_insight_tree(
-        db_path=db_path,
-        artifact_root=artifact_root,
-        documents=(
-            MemoryDocument(
-                "insights/index.md",
-                "# Direction\nBuild sustainably.\n" if has_direction else "",
-            ),
-            MemoryDocument("insights/todos.md", todo),
-        ),
-    )
-    snapshot = _snapshot(db_path=db_path, artifact_root=artifact_root)
-    assert snapshot.stable_memory.has_insights is has_direction
-    # A file within the bound reaches the prompt whole.
-    assert snapshot.stable_memory.pending_work == todo.strip()
-
-
-def test_oversized_todo_file_is_cut_and_does_not_block_the_suggestion_prompt(
-    tmp_path: Path,
-) -> None:
-    from pantaray_agents.agents.suggestion_agent import SuggestionAgent
-    from pantaray_agents.agents.suggestion_agent.agent import (
-        SUGGESTION_INITIAL_PROMPT_MAX_CHARS,
-    )
-    from pantaray_agents.mock.mock_agent_repository import (
-        MockSuggestionAgentRepository,
-    )
-    from pantaray_agents.mock.mock_llm_client import MockLLMClient
-    from pantaray_agents.mock.suggestion_research import (
-        build_mock_suggestion_research_tools,
-    )
-
-    db_path, artifact_root = _runtime(tmp_path)
-    todo = "# TODOs\n" + "- **Item**: next step and evidence.\n" * 5_000
-    _publish_insight_tree(
-        db_path=db_path,
-        artifact_root=artifact_root,
-        documents=(
-            MemoryDocument("insights/index.md", "# Direction\n"),
-            MemoryDocument("insights/todos.md", todo),
-        ),
-    )
-    snapshot = _snapshot(db_path=db_path, artifact_root=artifact_root)
-    pending = snapshot.stable_memory.pending_work
-    assert len(pending) <= snapshot_module.PENDING_WORK_MAX_CHARS < len(todo)
-    assert pending.endswith("[truncated; find the rest with memory_search]")
-
-    agent = SuggestionAgent(
-        config={"llm_client": MockLLMClient()},
-        repository=MockSuggestionAgentRepository(),
-        research_tools=build_mock_suggestion_research_tools(),
-        stable_memory=snapshot.stable_memory,
-    )
-    # The rest of the prompt near the old 64k budget, which no real run reached.
-    prompt = agent._build_prompt(  # noqa: SLF001
-        {
-            "short_term_insight": "insight",
-            "reconsideration_reason": "reason",
-            "stable_memory_context": snapshot.stable_memory.prompt,
-            "action_agent_capabilities": "capabilities",
-            "recent_suggestions": "suggestions",
-            "recent_activity_descriptions": "activities",
-            "recent_activity_summary_1h": "hourly",
-            "recent_activity_summary_24h": "summaries",
-            "context_density_signal": "context_density: high",
-            "workspace_context_prompt": "w" * 50_000,
-        }
-    )
-    assert len(prompt) <= SUGGESTION_INITIAL_PROMPT_MAX_CHARS
-    assert "[truncated; find the rest with memory_search]" in prompt
 
 
 _NO_SUGGESTION = {

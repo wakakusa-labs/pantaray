@@ -151,7 +151,6 @@ async def test_only_a_changed_file_over_the_limit_is_consolidated(
         (
             ("facts/tooling.md", OVERSIZED),
             ("facts/people.md", "# People\n\n- Works alone.\n"),
-            ("insights/todos.md", "# TODO\n\n" + "- Follow up.\n" * 2_000),
         ),
         rewrite=CONSOLIDATED,
     )

@@ -38,9 +38,6 @@ from pantaray_agents.local_runtime.memory_catalog.artifact_workspace import (
 from pantaray_agents.local_runtime.memory_catalog.connection import (
     open_memory_catalog_connection,
 )
-from pantaray_agents.local_runtime.memory_catalog.document_rendering import (
-    TODO_DOCUMENT_PATH,
-)
 from pantaray_agents.local_runtime.memory_catalog.errors import (
     MemoryLinkValidationError,
 )
@@ -105,7 +102,6 @@ EXPERIENCE_CONSOLIDATION_THRESHOLD_CHARS: Final[int] = 10_000
 EXPERIENCE_CONSOLIDATION_MIN_GROWTH_CHARS: Final[int] = 2_000
 EXPERIENCE_CONSOLIDATION_PROMPT_NAME: Final[str] = "memory_experience_consolidation"
 REWRITE_FILE_TOOL_NAME: Final[str] = "rewrite_file"
-# The TODO list is pruned whole by every update.
 _CONSOLIDATED_SOURCES: Final[frozenset[MemorySource]] = frozenset(
     {"fact", "long_term_insight"}
 )
@@ -169,8 +165,7 @@ def consolidation_targets(
         targets.extend(
             MemoryConsolidationTarget(source=route.source, path=document.source_path)
             for document in route.session.draft.documents
-            if document.source_path != TODO_DOCUMENT_PATH
-            and len(document.content) > MEMORY_FILE_CONSOLIDATION_THRESHOLD_CHARS
+            if len(document.content) > MEMORY_FILE_CONSOLIDATION_THRESHOLD_CHARS
             and before.get(document.source_path) != document.content
         )
     return tuple(targets)

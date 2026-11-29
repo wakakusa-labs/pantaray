@@ -100,11 +100,8 @@ logger = logging.getLogger(__name__)
 type SuggestionAgentConfig = dict[str, JSONValue]
 type SuggestionLlmPayload = dict[str, JSONValue]
 
-# Design limit: the earlier 64k budget for the rest of the prompt plus insights/todos.md
-# up to the snapshot's 60k-character bound. Memory keeps that file to the user's own
-# open work, but files written before that rule reached 40k characters. If production
-# todos.md exceeds about 20 KB after Memory has run on it, revisit the Memory rules
-# rather than raising these limits.
+# Design limit: the open TODOs (about 30k characters at most) take what the other
+# sections leave under this bound; revisit when a production prompt fails it.
 SUGGESTION_INITIAL_PROMPT_MAX_CHARS = 124_000
 # The TODO list's parts of `suggestion/suggestion.yaml`, kept as its `role_rules`
 # and left out while the TODO list is off.
@@ -369,8 +366,6 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             "short_term_insight": context_data["short_term_insight"],
             "reconsideration_reason": context_data["reconsideration_reason"],
             "stable_memory_context": context_data["stable_memory_context"],
-            "pending_work_context": self.stable_memory.pending_work.strip()
-            or "(No pending work recorded.)",
             "open_todos_section": "",
             "action_agent_capabilities": context_data["action_agent_capabilities"],
             "recent_suggestions": context_data["recent_suggestions"],

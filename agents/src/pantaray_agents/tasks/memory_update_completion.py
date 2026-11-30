@@ -58,14 +58,13 @@ from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     LocalMemoryFileEditorRuntime,
     MemoryDraftRouter,
 )
-from pantaray_agents.tasks.memory_update_context import PreparedMemoryUpdateRun
+from pantaray_agents.tasks.memory_update_context import (
+    PreparedMemoryUpdateRun,
+    without_retired_document,
+)
 from pantaray_agents.tasks.types import MemoryUpdateJobPayload
 
 logger = logging.getLogger(__name__)
-
-# Memory no longer keeps this file. Revisions published before that still hold
-# it; every run publishes its category without it.
-_RETIRED_DOCUMENT_PATH = "insights/todos.md"
 
 
 def publish_memory_update_run(
@@ -113,7 +112,10 @@ def publish_memory_drafts(
     bases = dict(base_drafts)
     for route in router.routes:
         base = bases[route.source]
-        draft = _without_retired_document(route.session.draft)
+        # Dropped again before the unchanged check: a run that wrote the file
+        # back as it was would otherwise match the current revision and leave
+        # it current.
+        draft = without_retired_document(route.session.draft)
         if draft.draft_revision == base.draft_revision:
             _discard_unpublished_node(runtime=runtime, draft=draft)
             continue
@@ -211,21 +213,6 @@ def _publish_agent_experience(
         artifact_root=runtime.artifact_root,
         publication=AgentExperiencePublication(binding=binding, draft=indexed),
     )
-
-
-def _without_retired_document(draft: MemoryDraftCheckpoint) -> MemoryDraftCheckpoint:
-    """The draft without the file memory no longer keeps, refs in it retired.
-
-    Dropped here, before the unchanged check, so the current revision loses it
-    even when the run left it as it was or wrote it again.
-    """
-
-    documents = tuple(
-        item for item in draft.documents if item.source_path != _RETIRED_DOCUMENT_PATH
-    )
-    if len(documents) == len(draft.documents):
-        return draft
-    return replace_draft_documents(draft=draft, documents=documents)
 
 
 def _without_deleted_targets(

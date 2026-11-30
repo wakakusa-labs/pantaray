@@ -72,6 +72,7 @@ def _run_input(
     *,
     tools: tuple[ReactToolDefinition, ...] = (),
     memory_request_ids: tuple[str, ...] = (),
+    required_fixes: Callable[[], str] = lambda: "",
 ) -> MemoryFileEditorRunInput:
     tool_results_path = tmp_path / "tool-results"
     tool_results_path.mkdir(mode=0o700, exist_ok=True)
@@ -90,6 +91,7 @@ def _run_input(
         usage=lambda: CountingSink().delta,
         max_turns=8,
         max_tool_calls=8,
+        required_fixes=required_fixes,
         memory_request_ids=memory_request_ids,
     )
 
@@ -198,3 +200,24 @@ async def test_completed_reports_the_requests_applied_after_a_rejected_report(
     rejected = _last_result(requests[2]).output
     assert isinstance(rejected, dict)
     assert rejected["error_code"] == "COMPLETION_PRECONDITION_FAILED"
+
+
+@pytest.mark.asyncio
+async def test_completed_is_answered_with_the_fixes_memory_still_needs(
+    tmp_path: Path,
+) -> None:
+    fixes = ["- `insights/index.md` links `insights/gone.md`."]
+    send, requests = _scripted(
+        _reply(("completed", {})),
+        lambda _request: fixes.clear() or _reply(("completed", {})),
+    )
+
+    ended = await run_memory_file_editor(
+        _run_input(tmp_path, send, required_fixes=lambda: "\n".join(fixes))
+    )
+
+    assert ended == ()
+    assert len(requests) == 2
+    answered = _last_result(requests[1]).output
+    assert isinstance(answered, dict)
+    assert "`insights/gone.md`" in str(answered["message"])

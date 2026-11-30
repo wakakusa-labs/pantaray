@@ -46,6 +46,9 @@ from pantaray_agents.local_runtime.memory_catalog.domain_registration import (
 from pantaray_agents.local_runtime.memory_catalog.errors import (
     MemoryCatalogIntegrityError,
 )
+from pantaray_agents.local_runtime.memory_catalog.file_references import (
+    missing_file_links,
+)
 from pantaray_agents.local_runtime.memory_catalog.memory_run_binding import (
     derived_experience_ids,
     memory_run_binding_from_payload,
@@ -83,6 +86,7 @@ from pantaray_agents.local_runtime.tooling.memory_file_editor import (
 from pantaray_agents.tasks.memory_update_completion import publish_memory_update_run
 from pantaray_agents.tasks.memory_update_context import (
     PreparedMemoryUpdateRun,
+    missing_file_link_correction,
     prepare_memory_update_run,
 )
 from pantaray_agents.tasks.types import MemoryUpdateJobPayload
@@ -823,26 +827,29 @@ async def _edit(
     assert result.status == "success", result.output
 
 
-@pytest.mark.asyncio
-async def test_a_run_publishes_insights_without_todos_md_even_when_it_rewrites_it(
-    tmp_path: Path,
+async def _publish_earlier_todos_revision(
+    runtime: LocalMemoryFileEditorRuntime,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from pantaray_agents.tasks import memory_update_completion as completion
+    *,
+    index: str,
+) -> str:
+    """A revision published while memory still kept insights/todos.md."""
 
-    runtime = _runtime(tmp_path)
-    _bootstrap(runtime)
+    from pantaray_agents.tasks import memory_update_completion as completion
+    from pantaray_agents.tasks import memory_update_context as context
+
     payload = _payload()
     _claim(runtime, payload)
-    todo = "# TODOs\n- Revise the estimate.\n"
-    # A revision published while memory still kept the file.
     with monkeypatch.context() as earlier_build:
-        earlier_build.setattr(completion, "_without_retired_document", lambda d: d)
+        earlier_build.setattr(completion, "without_retired_document", lambda d: d)
+        earlier_build.setattr(context, "without_retired_document", lambda d: d)
         with MemoryRunWorkspaceScope() as scope:
             prepared = prepare_memory_update_run(
                 runtime=runtime, payload=payload, workspace_scope=scope
             )
-            await _edit(prepared, 1, "write_file", path="insights/todos.md", text=todo)
+            await _edit(prepared, 1, "write_file", path="insights/todos.md", text=TODO)
+            if index:
+                await _rewrite(prepared, 2, "insights/index.md", index)
             _publish(runtime, payload, prepared)
     finalize_local_job(
         db_path=str(runtime.db_path),
@@ -851,7 +858,29 @@ async def test_a_run_publishes_insights_without_todos_md_even_when_it_rewrites_i
         final_status="completed",
         process_final_status="completed",
     )
-    earlier = _current_insight_revision(runtime)
+    return _current_insight_revision(runtime)
+
+
+TODO = "# TODOs\n- Revise the estimate.\n"
+
+
+async def _rewrite(
+    prepared: PreparedMemoryUpdateRun, step: int, path: str, text: str
+) -> None:
+    """Replace a file whole; its category keeps another file meanwhile."""
+
+    await _edit(prepared, step, "delete_memory_file", path=path)
+    await _edit(prepared, step + 1, "write_file", path=path, text=text)
+
+
+@pytest.mark.asyncio
+async def test_a_run_publishes_insights_without_todos_md_even_when_it_rewrites_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = _runtime(tmp_path)
+    _bootstrap(runtime)
+    earlier = await _publish_earlier_todos_revision(runtime, monkeypatch, index="")
 
     later_payload = _payload("job-2", "process-2")
     _claim(runtime, later_payload)
@@ -860,8 +889,7 @@ async def test_a_run_publishes_insights_without_todos_md_even_when_it_rewrites_i
             runtime=runtime, payload=later_payload, workspace_scope=scope
         )
         # Written back as it was, the draft matches the current revision again.
-        await _edit(prepared, 1, "delete_memory_file", path="insights/todos.md")
-        await _edit(prepared, 2, "write_file", path="insights/todos.md", text=todo)
+        await _edit(prepared, 1, "write_file", path="insights/todos.md", text=TODO)
         _publish(runtime, later_payload, prepared)
 
     current = _current_insight_revision(runtime)
@@ -873,6 +901,110 @@ async def test_a_run_publishes_insights_without_todos_md_even_when_it_rewrites_i
         "insights/index.md",
         "insights/todos.md",
     }
+
+
+@pytest.mark.asyncio
+async def test_a_run_must_drop_the_index_link_to_todos_md_before_it_completes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = _runtime(tmp_path)
+    _bootstrap(runtime)
+    await _publish_earlier_todos_revision(
+        runtime,
+        monkeypatch,
+        index="## Overview\n- Open work is in `insights/todos.md`.\n",
+    )
+
+    later_payload = _payload("job-2", "process-2")
+    _claim(runtime, later_payload)
+    with MemoryRunWorkspaceScope() as scope:
+        prepared = prepare_memory_update_run(
+            runtime=runtime, payload=later_payload, workspace_scope=scope
+        )
+        assert "todos.md" not in prepared.context.memory_file_manifest
+        assert "`insights/index.md` links `insights/todos.md`." in (
+            missing_file_link_correction(prepared.router)
+        )
+        # Writing the file back does not make the link resolve: it is not kept.
+        await _edit(prepared, 1, "write_file", path="insights/todos.md", text=TODO)
+        assert missing_file_link_correction(prepared.router)
+        await _rewrite(prepared, 2, "insights/index.md", "## Overview\n")
+        assert missing_file_link_correction(prepared.router) == ""
+        _publish(runtime, later_payload, prepared)
+
+    assert _insight_paths(runtime, _current_insight_revision(runtime)) == {
+        "insights/index.md"
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_link_to_a_removed_or_moved_memory_file_holds_the_run_open(
+    tmp_path: Path,
+) -> None:
+    runtime = _runtime(tmp_path)
+    _bootstrap(runtime)
+    payload = _payload()
+    _claim(runtime, payload)
+    with MemoryRunWorkspaceScope() as scope:
+        prepared = prepare_memory_update_run(
+            runtime=runtime, payload=payload, workspace_scope=scope
+        )
+        await _edit(
+            prepared, 1, "write_file", path="facts/acme/billing.md", text="# Billing\n"
+        )
+        await _edit(
+            prepared,
+            2,
+            "write_file",
+            path="insights/acme/checkout.md",
+            text="# Checkout\n",
+        )
+        await _rewrite(
+            prepared, 3, "facts/index.md", "## Overview\n- [Billing](acme/billing.md)\n"
+        )
+        await _rewrite(
+            prepared,
+            4,
+            "insights/index.md",
+            "## Overview\n- Checkout: `insights/acme/checkout.md`\n",
+        )
+        assert missing_file_link_correction(prepared.router) == ""
+
+        await _edit(
+            prepared,
+            7,
+            "move_memory_file",
+            source_path="facts/acme/billing.md",
+            destination_path="facts/acme/invoicing.md",
+        )
+        await _edit(prepared, 6, "delete_memory_file", path="insights/acme/checkout.md")
+
+        correction = missing_file_link_correction(prepared.router)
+        assert (
+            "- `facts/index.md` links `acme/billing.md`, "
+            "which is `facts/acme/billing.md`."
+        ) in correction
+        assert (
+            "- `insights/index.md` links `insights/acme/checkout.md`."
+        ) in correction
+
+
+def test_a_link_is_judged_by_the_file_its_written_destination_names() -> None:
+    documents = (
+        MemoryDocument("facts/acme/sales plan.md", "# Sales plan\n"),
+        MemoryDocument(
+            "facts/index.md",
+            "## Overview\n"
+            "- [Plan](acme/sales%20plan.md)\n"
+            "- [Plan](<acme/sales plan.md>)\n"
+            "- [Gone](<acme/gone.md>)\n",
+        ),
+    )
+
+    links = missing_file_links(documents, sources={"facts/index.md"})
+
+    assert [link.target_path for link in links] == ["facts/acme/gone.md"]
 
 
 @pytest.mark.asyncio

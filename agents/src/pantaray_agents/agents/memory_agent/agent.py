@@ -189,6 +189,7 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
         context: MemoryUpdateContext,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> MemoryUpdateAgentResult:
@@ -236,6 +237,7 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
                 usage=lambda: sink.delta,
                 max_turns=MEMORY_UPDATE_MAX_LLM_TURNS,
                 max_tool_calls=MEMORY_UPDATE_MAX_TOOL_CALLS,
+                required_fixes=required_fixes,
                 memory_request_ids=context.memory_request_ids,
             )
         )
@@ -246,6 +248,7 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
         request: OutcomesLookBackRequest,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> tuple[OutcomeStatus, ...]:
@@ -292,6 +295,7 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
                 usage=lambda: sink.delta,
                 max_turns=OUTCOMES_MAX_LLM_TURNS,
                 max_tool_calls=OUTCOMES_MAX_TOOL_CALLS,
+                required_fixes=required_fixes,
             ),
             ending_tool=_look_back_completed_tool(request.due),
             judge=lambda arguments: judge_outcome_statuses(
@@ -337,6 +341,9 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
                 usage=lambda: sink.delta,
                 max_turns=MEMORY_CONSOLIDATION_MAX_LLM_TURNS,
                 max_tool_calls=MEMORY_CONSOLIDATION_MAX_TOOL_CALLS,
+                # It rewrites one file and can neither remove nor move one; the
+                # caller judges the rewrite.
+                required_fixes=lambda: "",
             )
         )
 

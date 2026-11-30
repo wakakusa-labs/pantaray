@@ -17,6 +17,7 @@ process; a run stopped before then leaves its items to the next run's range.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Final, Protocol
 
@@ -56,6 +57,7 @@ from pantaray_agents.local_runtime.tooling.memory_file_editor import (
 )
 from pantaray_agents.tasks.memory_update_completion import publish_memory_drafts
 from pantaray_agents.tasks.memory_update_context import (
+    missing_file_link_correction,
     open_memory_drafts,
     resolve_memory_run_fact_id,
 )
@@ -74,6 +76,7 @@ class OutcomesLookBackAgent(Protocol):
         request: OutcomesLookBackRequest,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> tuple[OutcomeStatus, ...]: ...
@@ -154,6 +157,7 @@ async def _look_back(
                 draft_revision=drafts.router.draft.draft_revision,
             ),
             tool_definitions=drafts.tool_definitions,
+            required_fixes=lambda: missing_file_link_correction(drafts.router),
             tool_results_path=workspace_scope.require_tool_results_path(),
             db_path=runtime.db_path,
         )

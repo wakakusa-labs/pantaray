@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -117,10 +118,11 @@ class _ScriptedMemoryAgent:
         context: MemoryUpdateContext,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> MemoryUpdateAgentResult:
-        del tool_results_path, db_path
+        del required_fixes, tool_results_path, db_path
         self.contexts.append(context)
         self._draft_revision = context.draft_revision
         await self._write(self._edits, tool_definitions)
@@ -133,10 +135,11 @@ class _ScriptedMemoryAgent:
         request: OutcomesLookBackRequest,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> tuple[OutcomeStatus, ...]:
-        del tool_results_path, db_path
+        del required_fixes, tool_results_path, db_path
         self.looked_back.append(request)
         self._draft_revision = request.draft_revision
         await self._write(self.look_back_edits, tool_definitions)
@@ -522,6 +525,7 @@ class _AgentThatStopsInTheLookBack(_ScriptedMemoryAgent):
         request: OutcomesLookBackRequest,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> tuple[OutcomeStatus, ...]:
@@ -581,10 +585,11 @@ class _AgentThatReplacesTheRoute(_ScriptedMemoryAgent):
         context: MemoryUpdateContext,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> MemoryUpdateAgentResult:
-        del context, tool_definitions, tool_results_path, db_path
+        del context, tool_definitions, required_fixes, tool_results_path, db_path
         # A second sign-in of the same account is a new cloud identity.
         import_desktop_session(
             db_path=self._db_path,
@@ -656,6 +661,7 @@ class _AgentThatMustNotRun(_ScriptedMemoryAgent):
         context: MemoryUpdateContext,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> MemoryUpdateAgentResult:
@@ -943,6 +949,7 @@ class _AgentThatFails(_ScriptedMemoryAgent):
         context: MemoryUpdateContext,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> MemoryUpdateAgentResult:

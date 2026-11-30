@@ -68,6 +68,9 @@ class MemoryFileEditorRunInput:
     usage: Callable[[], UsageTotals]
     max_turns: int
     max_tool_calls: int
+    # What the edited memory still needs fixed before the run may end, read at
+    # each ending call; "" lets it end.
+    required_fixes: Callable[[], str]
     # The memory requests this run renders; `completed` reports which it applied.
     memory_request_ids: tuple[str, ...] = ()
 
@@ -133,6 +136,9 @@ async def run_memory_file_editor_until[T](
     def decide(turn: IdleTurn) -> Finish[T] | Continue:
         if turn.ending_call is None:
             return Continue(_COMPLETE_REQUIRED)
+        fixes = run_input.required_fixes()
+        if fixes:
+            return Continue(fixes)
         return judge(turn.ending_call.arguments)
 
     async def on_result(

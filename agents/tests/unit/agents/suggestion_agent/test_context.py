@@ -736,11 +736,9 @@ def test_a_suggestion_shows_the_lens_it_came_from_when_one_was_recorded() -> Non
     ]
     rendered = format_recent_suggestions([e for e in entries if e], _NOW)
     assert (
-        "answer: Take over the report?\n"
-        "  Kind of suggestion: take_over\n"
-        "  User reaction: rejected\n"
+        "answer: Take over the report?\n  Angle: take_over\n  User reaction: rejected\n"
     ) in rendered
-    assert rendered.count("Kind of suggestion") == 1
+    assert rendered.count("Angle:") == 1
 
 
 @pytest.mark.parametrize(

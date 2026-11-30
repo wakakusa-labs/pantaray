@@ -1,8 +1,8 @@
-"""Look for a Suggestion through sampled patterns in parallel runs, then pick one.
+"""Look at the user's aims and needs from sampled angles in parallel, then pick one.
 
-Each Suggestion samples three distinct patterns of help ("lenses") by weight from
-one pool. Every lens gets its own decision run on the shared prompt plus that
-lens, shown with a few examples drawn from the lens's pool; a selector run then
+Each Suggestion samples three distinct angles ("lenses") by weight from one
+pool. Every lens gets its own decision run on the shared prompt plus that lens,
+shown with a few examples drawn from the lens's pool; a selector run then
 checks the candidates against the user's memory and picks the single best one,
 or none, and only the chosen run goes on to make what it suggests.
 """

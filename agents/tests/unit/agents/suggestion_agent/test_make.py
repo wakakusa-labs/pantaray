@@ -15,10 +15,7 @@ from tests.unit.agents.suggestion_agent.prompt_support import (
 )
 
 from pantaray_agents.agents.artifact_react import ReactLoopStep
-from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import (
-    ActionTurnReply,
-    LlmToolCallTurn,
-)
+from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import ActionTurnReply
 from pantaray_agents.agents.suggestion_agent.lenses import (
     SUGGESTION_LENS_PROMPT_NAME,
     SUGGESTION_SELECTOR_PROMPT_NAME,
@@ -88,10 +85,14 @@ class _Model:
         self.calls: list[LlmToolCall] = []
 
     async def send(self, request: ConversationRequest, _sink: object):
-        lens = CHOSEN if f"### {CHOSEN}" in str(request.conversation[0]) else OTHER
-        key = (lens, FINISH_SUGGESTION_TOOL_NAME in {t.name for t in request.tools})
-        self.requests.setdefault(key, []).append(request)
-        name, arguments = self.turns[key].pop(0)
+        tools = {t.name for t in request.tools}
+        if "select_suggestion" in tools:
+            name, arguments = "select_suggestion", {"choice": 1, "reason": "r"}
+        else:
+            lens = CHOSEN if f"### {CHOSEN}" in str(request.conversation[0]) else OTHER
+            key = (lens, FINISH_SUGGESTION_TOOL_NAME in tools)
+            self.requests.setdefault(key, []).append(request)
+            name, arguments = self.turns[key].pop(0)
         call = LlmToolCall(call_id=f"c{next(self.ids)}", name=name, arguments=arguments)
         self.calls.append(call)
         return ActionTurnReply(
@@ -100,13 +101,6 @@ class _Model:
             ),
             provider_turn=None,
         )
-
-
-async def _select_first(**_kwargs: object) -> LlmToolCallTurn:
-    arguments = {"choice": 1, "reason": "r"}
-    return LlmToolCallTurn(
-        calls=(LlmToolCall(call_id="s", name="select_suggestion", arguments=arguments),)
-    )
 
 
 async def _decide(model: _Model, folder: Path, steps: list[ReactLoopStep]):
@@ -134,6 +128,7 @@ async def _decide(model: _Model, folder: Path, steps: list[ReactLoopStep]):
         initial_prompt="shared context",
         system_instruction="rules",
         current_time="now",
+        stable_memory_context="",
         recent_suggestions="",
         past=PastSuggestions((), datetime(2026, 10, 24, tzinfo=UTC)),
         lenses=(SampledLens(CHOSEN, 0), SampledLens(OTHER, 0)),
@@ -143,7 +138,6 @@ async def _decide(model: _Model, folder: Path, steps: list[ReactLoopStep]):
         make_config=MAKE_CONFIG,
         research_tools=tools,
         send_turn=model.send,
-        generate_tool_call=_select_first,
         record_step=record,
         project_names=(),
     )

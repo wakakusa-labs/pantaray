@@ -263,7 +263,8 @@ def offered_tool_ids(
 
 @dataclass(slots=True)
 class SuggestionConversation:
-    """One lens run's conversation, which the make stage continues.
+    """One model conversation of a Suggestion: a lens run, which the make stage
+    continues, or the selector's.
 
     Every stage is sent behind the same head, counted on the same sink and
     judged against the same past Suggestions; a condition the run was sent
@@ -275,6 +276,9 @@ class SuggestionConversation:
     send_turn: SuggestionTurnSender
     past: PastSuggestions
     nudge_config: PromptConfig
+    # The bounds of each stage.
+    max_turns: int
+    max_tool_calls: int
     sink: CountingSink = field(default_factory=CountingSink)
     provider_turns: ProviderTurnStore = field(
         default_factory=lambda: ProviderTurnStore(identity=None)
@@ -337,8 +341,8 @@ class SuggestionConversation:
                 images=self.images,
                 provider_turns=self.provider_turns,
                 inference_profile=SUGGESTION_PROFILE_ID,
-                max_turns=SUGGESTION_MAX_LLM_TURNS,
-                max_tool_calls=SUGGESTION_MAX_RESEARCH_TOOL_CALLS,
+                max_turns=self.max_turns,
+                max_tool_calls=self.max_tool_calls,
                 max_parallel_tool_calls=tunables.max_parallel_tool_calls,
                 window=self.window
                 or WindowState(
@@ -410,6 +414,8 @@ async def run_suggestion_react(
         send_turn=send_turn,
         past=past,
         nudge_config=nudge_config,
+        max_turns=SUGGESTION_MAX_LLM_TURNS,
+        max_tool_calls=SUGGESTION_MAX_RESEARCH_TOOL_CALLS,
     )
 
     def decide(turn: IdleTurn) -> Finish[SuggestionExtraction] | Continue:
@@ -444,7 +450,7 @@ async def run_suggestion_react(
     extraction = await conversation.converse(
         tools=tool_definitions,
         ending_tool=_terminal_tool(project_names),
-        opening=(ConversationEntry(_user_text(lens)),),
+        opening=(ConversationEntry(user_text_item(lens)),),
         steps=SuggestionRunSteps(
             run_id=suggestion_id, record=record_step, prompt=prompt_text
         ),
@@ -552,7 +558,7 @@ async def _keep_out_of_steps(_notice: LlmTurnUserItem) -> None:
     """A notice is the loop's own text, which the next request carries."""
 
 
-def _user_text(text: str) -> LlmTurnUserItem:
+def user_text_item(text: str) -> LlmTurnUserItem:
     return LlmTurnUserItem(
         type="user", content=[LlmInputTextBlock(type="input_text", text=text)]
     )
@@ -574,4 +580,5 @@ __all__ = [
     "SUGGESTION_MAX_RESEARCH_TOOL_CALLS",
     "offered_tool_ids",
     "run_suggestion_react",
+    "user_text_item",
 ]

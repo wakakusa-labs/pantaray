@@ -433,6 +433,7 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             current_time=describe_local_time(
                 self._get_reference_time(), local_zone_name()
             ),
+            stable_memory_context=self.stable_memory.prompt,
             recent_suggestions=self._recent_suggestions_text,
             past=self._past_suggestions,
             lenses=sample_lenses(self._lens_rng),
@@ -442,7 +443,6 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             make_config=self._make_prompt_config,
             research_tools=self.research_tools,
             send_turn=self._send_research_turn,
-            generate_tool_call=generate_tool_call,
             record_step=self._record_react_step,
             project_names=self.stable_memory.project_names,
         )

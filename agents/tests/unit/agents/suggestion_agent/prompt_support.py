@@ -19,7 +19,7 @@ LENS_CONFIG = PromptConfig(
     role_rules={lens: f"### {lens}" for lens in LENS_WEIGHTS},
 )
 SELECTOR_CONFIG = PromptConfig(
-    prompt="select: {current_time} | {recent_suggestions} | {candidates}",
+    prompt="select: {current_time} | {stable_memory_context} | {recent_suggestions}",
     system_instruction="Choose one.",
 )
 

@@ -166,8 +166,8 @@ def format_recent_suggestion(row: SuggestionHistoryEntry, now: datetime) -> str:
     created_at = describe_utc_timestamp(row.created_at)
     lines.append(f"- [{created_at}] answer: {row.answer}")
     if row.lens is not None:
-        # The lens prompt calls a lens the kind of suggestion for the run.
-        lines.append(f"  Kind of suggestion: {row.lens}")
+        # The lens prompt calls a lens the angle of the run.
+        lines.append(f"  Angle: {row.lens}")
     lines.append(f"  User reaction: {_reaction_text(row, now)}")
     if row.dismiss_reason is not None:
         reason = _bounded(

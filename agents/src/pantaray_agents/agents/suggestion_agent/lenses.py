@@ -2,9 +2,9 @@
 
 Each Suggestion samples three distinct patterns of help ("lenses") by weight from
 one pool. Every lens gets its own decision run on the shared prompt plus that
-lens, shown with a few examples drawn from the lens's pool; a selector call then
-picks the single best candidate, or none, and only the chosen run goes on to
-make what it suggests.
+lens, shown with a few examples drawn from the lens's pool; a selector run then
+checks the candidates against the user's memory and picks the single best one,
+or none, and only the chosen run goes on to make what it suggests.
 """
 
 from __future__ import annotations
@@ -16,7 +16,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from pantaray_agents.agents.artifact_react import ReactLoopStep
+from pantaray_agents.conversation.loop import Continue, Finish, IdleTurn
+from pantaray_agents.conversation.window import ConversationEntry
 from pantaray_agents.schema.agent.suggestion import SuggestionExtraction
+from pantaray_agents.tools.contract import resolve_react_tool_definitions
 from pantaray_agents.utils.prompt_loader import PromptConfig
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
 
@@ -26,16 +29,34 @@ from .output import parse_suggestion_output
 from .react import (
     LensRunResult,
     SuggestionConversation,
+    SuggestionRunSteps,
     SuggestionStepRecorder,
-    SuggestionToolCallGenerator,
     SuggestionTurnSender,
     run_suggestion_react,
+    user_text_item,
 )
 from .research import SuggestionResearchTools
 
 SUGGESTION_LENS_PROMPT_NAME = "suggestion/suggestion_lenses"
 SUGGESTION_SELECTOR_PROMPT_NAME = "suggestion/suggestion_selector"
 SELECT_SUGGESTION_TOOL_NAME = "select_suggestion"
+# The selector reads the user's memory, and only that, to check the candidates.
+SELECTOR_TOOL_IDS = (
+    "memory_search",
+    "get_memory_reference",
+    "read",
+    "list",
+    "glob",
+    "grep",
+)
+# Design limit: three candidates take a few reads each (lessons, big picture,
+# decisions); raise these when selector runs end on the last turn.
+SELECTOR_MAX_LLM_TURNS = 24
+SELECTOR_MAX_TOOL_CALLS = 48
+_SELECT_REQUIRED = (
+    "Respond with tool calls. When your check is done, call "
+    f"`{SELECT_SUGGESTION_TOOL_NAME}` alone with your choice."
+)
 LENS_WEIGHTS = {
     "research_and_tell": 1,
     "external_change": 1,
@@ -76,6 +97,13 @@ class LensCandidate:
     lens: str
     extraction: SuggestionExtraction
     conversation: SuggestionConversation
+
+
+@dataclass(frozen=True, slots=True)
+class _Selection:
+    chosen: LensCandidate | None
+    # The step that records the choice; the make stage records after it.
+    step_number: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +170,97 @@ def _format_candidates(candidates: Sequence[LensCandidate]) -> str:
     return "\n\n".join(blocks)
 
 
+async def _select(
+    *,
+    user_id: str,
+    suggestion_id: str,
+    candidates: Sequence[LensCandidate],
+    current_time: str,
+    stable_memory_context: str,
+    recent_suggestions: str,
+    past: PastSuggestions,
+    selector_config: PromptConfig,
+    nudge_config: PromptConfig,
+    research_tools: SuggestionResearchTools,
+    send_turn: SuggestionTurnSender,
+    record_step: SuggestionStepRecorder,
+    first_step: int,
+) -> _Selection:
+    """Check the candidates against the user's memory, then pick one or none.
+
+    A run that ends without a valid choice fails the Suggestion, as a lens
+    run's does.
+    """
+
+    if selector_config.system_instruction is None:
+        raise ValueError("The Suggestion selector prompt has no system_instruction")
+    context = selector_config.prompt.format(
+        current_time=current_time,
+        stable_memory_context=stable_memory_context,
+        recent_suggestions=recent_suggestions,
+    )
+    listed = f"## Candidates\n{_format_candidates(candidates)}"
+    definitions = await research_tools.build_tool_definitions(
+        user_id=user_id, run_id=suggestion_id
+    )
+    conversation = SuggestionConversation(
+        context=context,
+        system_instruction=selector_config.system_instruction,
+        send_turn=send_turn,
+        past=past,
+        nudge_config=nudge_config,
+        max_turns=SELECTOR_MAX_LLM_TURNS,
+        max_tool_calls=SELECTOR_MAX_TOOL_CALLS,
+    )
+
+    async def record(step: ReactLoopStep) -> None:
+        await record_step(replace(step, step_number=step.step_number + first_step - 1))
+
+    steps = SuggestionRunSteps(
+        run_id=suggestion_id, record=record, prompt=f"{context.rstrip()}\n\n{listed}"
+    )
+
+    def decide(turn: IdleTurn) -> Finish[tuple[int | None, str]] | Continue:
+        if turn.ending_call is None:
+            return Continue(_SELECT_REQUIRED)
+        arguments = turn.ending_call.arguments
+        choice = arguments.get("choice")
+        if choice is not None and (
+            isinstance(choice, bool)
+            or not isinstance(choice, int)
+            or not 1 <= choice <= len(candidates)
+        ):
+            return Continue(
+                f"{SELECT_SUGGESTION_TOOL_NAME} was rejected: choice must be a "
+                f"candidate's number from 1 to {len(candidates)}, or null"
+            )
+        return Finish((choice, str(arguments.get("reason") or "")))
+
+    choice, reason = await conversation.converse(
+        tools=resolve_react_tool_definitions(
+            definitions=definitions, tool_ids=SELECTOR_TOOL_IDS
+        ),
+        ending_tool=_selector_tool(len(candidates)),
+        opening=(ConversationEntry(user_text_item(listed)),),
+        steps=steps,
+        decide=decide,
+    )
+    chosen = None if choice is None else candidates[choice - 1]
+    step_number = first_step + steps.count
+    await record_step(
+        ReactLoopStep(
+            run_id=suggestion_id,
+            step_number=step_number,
+            step_kind="llm",
+            status="success",
+            response_text=f"choice={choice}; {reason}",
+            # The recent-Suggestion history reads the shown Suggestion's lens here.
+            tool_output={"selected_lens": None if chosen is None else chosen.lens},
+        )
+    )
+    return _Selection(chosen, step_number)
+
+
 async def decide_with_lenses(
     *,
     user_id: str,
@@ -149,6 +268,7 @@ async def decide_with_lenses(
     initial_prompt: str,
     system_instruction: str,
     current_time: str,
+    stable_memory_context: str,
     recent_suggestions: str,
     past: PastSuggestions,
     lenses: Sequence[SampledLens],
@@ -158,7 +278,6 @@ async def decide_with_lenses(
     make_config: PromptConfig,
     research_tools: SuggestionResearchTools,
     send_turn: SuggestionTurnSender,
-    generate_tool_call: SuggestionToolCallGenerator,
     record_step: SuggestionStepRecorder,
     project_names: tuple[str, ...],
 ) -> LensDecision:
@@ -209,52 +328,22 @@ async def decide_with_lenses(
     if not candidates:
         return LensDecision(results[0].extraction, (), None)
 
-    if selector_config.system_instruction is None:
-        raise ValueError("The Suggestion selector prompt has no system_instruction")
-    prompt = selector_config.prompt.format(
+    selection = await _select(
+        user_id=user_id,
+        suggestion_id=suggestion_id,
+        candidates=candidates,
         current_time=current_time,
+        stable_memory_context=stable_memory_context,
         recent_suggestions=recent_suggestions,
-        candidates=_format_candidates(candidates),
+        past=past,
+        selector_config=selector_config,
+        nudge_config=nudge_config,
+        research_tools=research_tools,
+        send_turn=send_turn,
+        record_step=record_step,
+        first_step=len(lenses) * LENS_STEP_STRIDE + 1,
     )
-    step_number = len(lenses) * LENS_STEP_STRIDE + 1
-    await record_step(
-        ReactLoopStep(
-            run_id=suggestion_id,
-            step_number=step_number,
-            step_kind="llm",
-            status="processing",
-            prompt_text=prompt,
-        )
-    )
-    turn = await generate_tool_call(
-        prompt=prompt,
-        tools=(_selector_tool(len(candidates)),),
-        system_instruction=selector_config.system_instruction,
-        stage="suggestion_selector",
-    )
-    arguments = turn.call.arguments
-    choice = arguments.get("choice")
-    reason = str(arguments.get("reason") or "")
-    if choice is not None and (
-        not isinstance(choice, int) or not 1 <= choice <= len(candidates)
-    ):
-        raise ValueError(
-            f"The Suggestion selector chose an unknown candidate: {choice}"
-        )
-    chosen = None if choice is None else candidates[choice - 1]
-    selected_lens = None if chosen is None else chosen.lens
-    await record_step(
-        ReactLoopStep(
-            run_id=suggestion_id,
-            step_number=step_number,
-            step_kind="llm",
-            status="success",
-            prompt_text=prompt,
-            response_text=f"choice={choice}; {reason}",
-            # The recent-Suggestion history reads the shown Suggestion's lens here.
-            tool_output={"selected_lens": selected_lens},
-        )
-    )
+    chosen = selection.chosen
     if chosen is None:
         declined = _declined(candidates[0].extraction)
         return LensDecision(declined, candidates, None)
@@ -262,7 +351,9 @@ async def decide_with_lenses(
     async def record_make(step: ReactLoopStep) -> None:
         # Its llm steps carry no tool_output, so the selector's record above
         # stays the one the recent-Suggestion history reads the lens from.
-        await record_step(replace(step, step_number=step.step_number + step_number))
+        await record_step(
+            replace(step, step_number=step.step_number + selection.step_number)
+        )
 
     made = await make_suggestion_artifacts(
         user_id=user_id,
@@ -275,7 +366,7 @@ async def decide_with_lenses(
     )
     if made is None:
         return LensDecision(_declined(chosen.extraction), candidates, None)
-    return LensDecision(made, candidates, selected_lens)
+    return LensDecision(made, candidates, chosen.lens)
 
 
 def _declined(extraction: SuggestionExtraction) -> SuggestionExtraction:
@@ -296,6 +387,9 @@ __all__ = [
     "LensCandidate",
     "LensDecision",
     "SUGGESTION_LENS_PROMPT_NAME",
+    "SELECTOR_MAX_LLM_TURNS",
+    "SELECTOR_MAX_TOOL_CALLS",
+    "SELECTOR_TOOL_IDS",
     "SUGGESTION_SELECTOR_PROMPT_NAME",
     "SampledLens",
     "decide_with_lenses",

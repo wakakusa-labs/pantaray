@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -12,8 +10,8 @@ from pantaray_agents.agents.memory_agent import (
     MemoryConsolidationRequest,
     MemoryUpdateAgent,
     MemoryUpdateAgentResult,
+    OutcomesLookBackRequest,
 )
-from pantaray_agents.agents.memory_file_editor.runner import MemoryEditorConversation
 from pantaray_agents.local_runtime.memory_catalog.connection import (
     open_memory_catalog_connection,
 )
@@ -21,10 +19,7 @@ from pantaray_agents.local_runtime.memory_catalog.models import MemorySource
 from pantaray_agents.local_runtime.memory_catalog.run_workspace import (
     MemoryRunWorkspaceScope,
 )
-from pantaray_agents.local_runtime.runtime.help_outcomes import (
-    DueOutcome,
-    OutcomeStatus,
-)
+from pantaray_agents.local_runtime.runtime.help_outcomes import OutcomeStatus
 from pantaray_agents.local_runtime.runtime.job_route_identity import (
     require_current_route_identity,
 )
@@ -36,7 +31,6 @@ from pantaray_agents.local_runtime.runtime.memory_update_progress import (
     load_published_memory_categories,
     memory_update_is_complete,
 )
-from pantaray_agents.local_runtime.runtime.utc_timestamps import utc_now
 from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     LocalMemoryFileEditorRuntime,
     build_local_memory_file_editor_runtime,
@@ -47,20 +41,17 @@ from pantaray_agents.tasks.memory_consolidation import (
     consolidate_memory_files,
     consolidation_targets,
 )
+from pantaray_agents.tasks.memory_outcomes_look_back import look_back_on_due_outcomes
 from pantaray_agents.tasks.memory_update_completion import (
     complete_memory_update_run,
     publish_memory_update_run,
 )
 from pantaray_agents.tasks.memory_update_context import (
-    PreparedMemoryUpdateRun,
     prepare_memory_update_run,
     resolve_memory_run_fact_id,
 )
 from pantaray_agents.tasks.types import MemoryUpdateJobPayload
 from pantaray_agents.tools.contract import ReactToolDefinition
-from pantaray_agents.utils.structured_logging import log_structured_event
-
-logger = logging.getLogger(__name__)
 
 
 class MemoryUpdateWorkerAgent(Protocol):
@@ -84,11 +75,11 @@ class MemoryUpdateWorkerAgent(Protocol):
 
     async def look_back_on_outcomes(
         self,
-        conversation: MemoryEditorConversation,
-        due: tuple[DueOutcome, ...],
+        request: OutcomesLookBackRequest,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
-        now: datetime,
+        tool_results_path: Path,
+        db_path: Path,
     ) -> tuple[OutcomeStatus, ...]: ...
 
 
@@ -122,14 +113,13 @@ async def execute_memory_update_job(
 
     async def run() -> None:
         if _every_category_is_published(runtime=runtime, payload=payload):
-            # A crash after the last activation but before the run was closed.
-            # The look-back's statuses are lost with it: its findings are
-            # published, and each item is looked back on again when next due.
+            # A crash after the last activation but before the run was closed:
+            # the update completes, then looks back as any run does.
             complete_memory_update_run(
-                runtime=runtime,
-                payload=payload,
-                applied_note_record_ids=(),
-                outcome_statuses=(),
+                runtime=runtime, payload=payload, applied_note_record_ids=()
+            )
+            await look_back_on_due_outcomes(
+                runtime=runtime, payload=payload, agent=await build_agent()
             )
             return
         with MemoryRunWorkspaceScope() as workspace_scope:
@@ -140,7 +130,6 @@ async def execute_memory_update_job(
             )
             agent = await build_agent()
             result: MemoryUpdateAgentResult | None = None
-            outcome_statuses: tuple[OutcomeStatus, ...] = ()
             # With every input deleted from history, the run publishes nothing.
             if prepared.has_evidence:
                 result = await agent.update(
@@ -149,15 +138,6 @@ async def execute_memory_update_job(
                     tool_results_path=workspace_scope.require_tool_results_path(),
                     db_path=runtime.db_path,
                 )
-                # Before publishing, so what it finds reaches this run's memory,
-                # Agent Experience included.
-                if prepared.due:
-                    outcome_statuses = await _look_back_on_outcomes(
-                        payload=payload,
-                        agent=agent,
-                        conversation=result.conversation,
-                        prepared=prepared,
-                    )
             # Everything above stayed in the run-only workspace; this is where
             # the edits become the owner's memory, so the route they were made
             # on has to still be current.
@@ -171,7 +151,6 @@ async def execute_memory_update_job(
                 applied_memory_request_ids=(
                     () if result is None else result.applied_memory_request_ids
                 ),
-                outcome_statuses=outcome_statuses,
             )
         # After completion: a crash from here leaves the update complete, and
         # the next update that changes an oversized file consolidates it.
@@ -182,6 +161,9 @@ async def execute_memory_update_job(
             targets=consolidation_targets(prepared, runtime=runtime),
             agent=agent,
         )
+        # On the memory as published, with none of the update's conversation;
+        # its failure is reported there and leaves the update as published.
+        await look_back_on_due_outcomes(runtime=runtime, payload=payload, agent=agent)
 
     await run_memory_update_job(
         runtime=runtime,
@@ -196,50 +178,6 @@ async def execute_memory_update_job(
         is_complete=is_complete,
         run=run,
     )
-
-
-async def _look_back_on_outcomes(
-    *,
-    payload: MemoryUpdateJobPayload,
-    agent: MemoryUpdateWorkerAgent,
-    conversation: MemoryEditorConversation,
-    prepared: PreparedMemoryUpdateRun,
-) -> tuple[OutcomeStatus, ...]:
-    """Continue the accepted update into what the due items changed; returns
-    where it left each item, which the run records as it completes.
-
-    A failure is logged, records no status, and the drafts go back to where
-    the accepted update left them, so the update still publishes. A look-back
-    stopped midway can leave edits each tool accepted but the tree as a whole
-    fails, such as a new Agent Experience entry whose superseded entry is not
-    deleted yet.
-    """
-
-    accepted = tuple(route.session.draft for route in prepared.router.routes)
-    try:
-        return await agent.look_back_on_outcomes(
-            conversation,
-            prepared.due,
-            tool_definitions=prepared.tool_definitions,
-            now=utc_now(),
-        )
-    # Every failure the conversation and its model sends declare is a
-    # RuntimeError (output refused, turns exhausted, context full, upstream
-    # error). A deferred job is a BaseException and still ends the run.
-    except RuntimeError as exc:
-        for route, draft in zip(prepared.router.routes, accepted, strict=True):
-            route.session.draft = draft
-        log_structured_event(
-            logger,
-            level="error",
-            evt="MEMORY_OUTCOMES_LOOK_BACK_FAILED",
-            exception=exc,
-            component="tasks.memory_update",
-            user_id=payload["user_id"],
-            job_id=payload["job_id"],
-            error_class=exc.__class__.__name__,
-        )
-        return ()
 
 
 def _memory_update_sources(

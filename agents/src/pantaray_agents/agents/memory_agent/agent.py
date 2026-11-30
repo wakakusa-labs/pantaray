@@ -14,9 +14,9 @@ from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import (
 from pantaray_agents.agents.core.mixins.llm_usage import CountingSink
 from pantaray_agents.agents.core.tool_llm_runner import ToolLlmRunner
 from pantaray_agents.agents.memory_file_editor.runner import (
-    MemoryEditorConversation,
     MemoryFileEditorRunInput,
     run_memory_file_editor,
+    run_memory_file_editor_until,
 )
 from pantaray_agents.agents.memory_file_editor.tools import (
     APPLY_PATCH_TOOL_NAME,
@@ -62,7 +62,12 @@ from pantaray_agents.tools.memory.retrieval import (
     MEMORY_SEARCH_TOOL_NAME,
 )
 from pantaray_agents.tools.memory.sql_tool import MEMORY_SQL_TOOL_NAME
-from pantaray_agents.utils.local_time import describe_local_time, describe_utc_timestamp
+from pantaray_agents.utils.local_time import (
+    describe_local_time,
+    describe_utc_timestamp,
+    local_time_note,
+    local_zone_name,
+)
 from pantaray_agents.utils.prompt_loader import PromptConfig, prompt_loader
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
 from pantaray_llm.profiles import MEMORY_UPDATE_PROFILE_ID
@@ -74,13 +79,14 @@ from pantaray_llm.profiles import MEMORY_UPDATE_PROFILE_ID
 # Writing an endeavor's big picture searches its history first, which doubles it.
 MEMORY_UPDATE_MAX_LLM_TURNS = 60
 MEMORY_UPDATE_MAX_TOOL_CALLS = 96
-# The look-back at due suggestions and Actions that continues an update has its
+# The look-back at due suggestions and Actions that follows an update has its
 # own bound: a few reads per item, at most MAX_OUTCOMES_PER_RUN of them, and the
 # edits that record what they changed, each finding in the endeavor's insights
 # file and the big picture's summary beside it. Replays with two to five due
 # items took 25-40 turns and several stopped at 40, which discards the
 # look-back's edits; widen again when real runs stop at the limit.
 OUTCOMES_PROMPT_NAME = "memory_update_outcomes"
+OUTCOMES_PROMPT_VERSION = "1.0"
 OUTCOMES_MAX_LLM_TURNS = 60
 OUTCOMES_MAX_TOOL_CALLS = 72
 # The look-back's `completed` argument: where it left each due item.
@@ -93,16 +99,11 @@ MEMORY_CONSOLIDATION_MAX_LLM_TURNS = 10
 MEMORY_CONSOLIDATION_MAX_TOOL_CALLS = 8
 MEMORY_CONSOLIDATION_PROMPT_NAME = "memory_consolidation"
 MEMORY_CONSOLIDATION_PROMPT_VERSION = "1.1"
-# The Memory update prompt owns the facts definition; a consolidation reads
-# the same section in place of this placeholder so the two cannot drift apart.
-WHAT_FACTS_HOLD_PLACEHOLDER = "{what_facts_hold}"
-_WHAT_FACTS_HOLD_HEADING = "## What facts hold\n"
 
 
 @dataclass(frozen=True, slots=True)
 class MemoryUpdateAgentResult:
     applied_memory_request_ids: tuple[str, ...]
-    conversation: MemoryEditorConversation
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,12 +119,31 @@ class MemoryConsolidationRequest:
     today: str
 
 
-def what_facts_hold(memory_update_system_instruction: str) -> str:
-    """The "What facts hold" section of the Memory update system instruction."""
+@dataclass(frozen=True, slots=True)
+class OutcomesLookBackRequest:
+    """The due items one look-back judges, on the memory it opens."""
 
-    start = memory_update_system_instruction.index(_WHAT_FACTS_HOLD_HEADING)
-    end = memory_update_system_instruction.index("\n\n## ", start)
-    return memory_update_system_instruction[start:end]
+    run_id: str
+    due: tuple[DueOutcome, ...]
+    now: datetime
+    memory_file_manifest: str
+    new_experience_ids: tuple[str, ...]
+    draft_revision: str
+
+
+def memory_update_sections(memory_update_system_instruction: str) -> dict[str, str]:
+    """Each section of the Memory update system instruction by its placeholder:
+    `{what_facts_hold}` for "## What facts hold".
+
+    Another memory prompt reads a section in place of its placeholder, so a
+    rule the two share has one place and cannot drift apart.
+    """
+
+    sections: dict[str, str] = {}
+    for chunk in ("\n\n" + memory_update_system_instruction).split("\n\n## ")[1:]:
+        heading = chunk.split("\n", 1)[0]
+        sections["{" + heading.lower().replace(" ", "_") + "}"] = f"## {chunk}".rstrip()
+    return sections
 
 
 class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
@@ -202,7 +222,7 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
         save_result, read_saved_results = saved_results_for_run(
             tool_results_path=tool_results_path, db_path=db_path
         )
-        conversation = await run_memory_file_editor(
+        applied = await run_memory_file_editor(
             MemoryFileEditorRunInput(
                 run_id=context.run_id,
                 save_result=save_result,
@@ -218,44 +238,64 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
                 memory_request_ids=context.memory_request_ids,
             )
         )
-        return MemoryUpdateAgentResult(
-            applied_memory_request_ids=conversation.applied_memory_request_ids,
-            conversation=conversation,
-        )
+        return MemoryUpdateAgentResult(applied_memory_request_ids=applied)
 
     async def look_back_on_outcomes(
         self,
-        conversation: MemoryEditorConversation,
-        due: tuple[DueOutcome, ...],
+        request: OutcomesLookBackRequest,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
-        now: datetime,
+        tool_results_path: Path,
+        db_path: Path,
     ) -> tuple[OutcomeStatus, ...]:
-        """Continue the accepted update into what the due items changed; its
-        edits land in the same draft, which is published after it, and it ends
-        with where it left each item."""
+        """Write what the due items changed into the memory the tools edit, in
+        a conversation of its own; returns where it left each item."""
 
-        items = json.dumps(
-            [_due_item(item) for item in due], ensure_ascii=False, indent=1
+        config = prompt_loader.load_config(OUTCOMES_PROMPT_NAME)
+        initial_prompt = config.prompt.format(
+            local_time_note=local_time_note(local_zone_name()),
+            now=describe_local_time(request.now, None),
+            due=json.dumps(
+                [_due_item(item) for item in request.due],
+                ensure_ascii=False,
+                indent=1,
+            ),
+            memory_file_manifest=request.memory_file_manifest,
+            new_experience_ids="\n".join(
+                f"- {item}" for item in request.new_experience_ids
+            )
+            or "- none",
+            draft_revision=request.draft_revision,
         )
-        instruction = prompt_loader.load_config(OUTCOMES_PROMPT_NAME).prompt.strip()
-        today = now.astimezone().date()
-        return await conversation.continue_with(
-            answer={"status": "accepted"},
-            message=(
-                f"{instruction}\n\nNow: {describe_local_time(now, None)}"
-                f"\n\n<due>\n{items}\n</due>"
+        head, _, task = initial_prompt.rstrip().rpartition("\n\n")
+        sink = CountingSink()
+        save_result, read_saved_results = saved_results_for_run(
+            tool_results_path=tool_results_path, db_path=db_path
+        )
+        today = request.now.astimezone().date()
+        return await run_memory_file_editor_until(
+            MemoryFileEditorRunInput(
+                run_id=request.run_id,
+                save_result=save_result,
+                read_saved_results=read_saved_results,
+                tool_definitions=resolve_react_tool_definitions(
+                    definitions=tool_definitions,
+                    tool_ids=self._selected_tool_ids(tool_definitions),
+                ),
+                prompt=head,
+                task=task,
+                system_instruction=self._with_shared_sections(
+                    config.system_instruction or ""
+                ),
+                send=self._sender(sink, stage="memory_outcomes_look_back"),
+                usage=lambda: sink.delta,
+                max_turns=OUTCOMES_MAX_LLM_TURNS,
+                max_tool_calls=OUTCOMES_MAX_TOOL_CALLS,
             ),
-            tools=resolve_react_tool_definitions(
-                definitions=tool_definitions,
-                tool_ids=self._selected_tool_ids(tool_definitions),
-            ),
-            ending_tool=_look_back_completed_tool(due),
+            ending_tool=_look_back_completed_tool(request.due),
             judge=lambda arguments: judge_outcome_statuses(
-                arguments, due=due, today=today
+                arguments, due=request.due, today=today
             ),
-            max_turns=OUTCOMES_MAX_LLM_TURNS,
-            max_tool_calls=OUTCOMES_MAX_TOOL_CALLS,
         )
 
     async def consolidate(
@@ -289,9 +329,8 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
                 tool_definitions=tool_definitions,
                 prompt=head,
                 task=task,
-                system_instruction=(config.system_instruction or "").replace(
-                    WHAT_FACTS_HOLD_PLACEHOLDER,
-                    what_facts_hold(self._prompt_config.system_instruction or ""),
+                system_instruction=self._with_shared_sections(
+                    config.system_instruction or ""
                 ),
                 send=self._sender(sink, stage="memory_consolidation"),
                 usage=lambda: sink.delta,
@@ -299,6 +338,13 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
                 max_tool_calls=MEMORY_CONSOLIDATION_MAX_TOOL_CALLS,
             )
         )
+
+    def _with_shared_sections(self, system_instruction: str) -> str:
+        for placeholder, section in memory_update_sections(
+            self._prompt_config.system_instruction or ""
+        ).items():
+            system_instruction = system_instruction.replace(placeholder, section)
+        return system_instruction
 
     def _sender(self, sink: CountingSink, *, stage: str) -> SendTurn:
         async def send(request: ConversationRequest) -> ActionTurnReply:
@@ -461,9 +507,13 @@ __all__ = [
     "MEMORY_CONSOLIDATION_PROMPT_VERSION",
     "MEMORY_UPDATE_MAX_LLM_TURNS",
     "MEMORY_UPDATE_MAX_TOOL_CALLS",
+    "OUTCOMES_PROMPT_NAME",
+    "OUTCOMES_PROMPT_VERSION",
     "MemoryConsolidationRequest",
     "MemoryUpdateAgent",
     "MemoryUpdateAgentResult",
+    "OutcomesLookBackRequest",
     "judge_outcome_statuses",
+    "memory_update_sections",
     "saved_results_for_run",
 ]

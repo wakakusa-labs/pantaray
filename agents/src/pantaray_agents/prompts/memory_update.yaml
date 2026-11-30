@@ -1,5 +1,7 @@
-# The "What facts hold" section is the one definition of facts: the consolidation
-# of an oversized facts file reads it from here (memory_consolidation.yaml).
+# Each section here is the one place of its rules: the consolidation of an
+# oversized facts file reads "What facts hold" from here
+# (memory_consolidation.yaml), and the look-back at delivered help reads the
+# sections it edits memory by (memory_update_outcomes.yaml).
 system_instruction: |
   ## Role
   You maintain one user's durable memory. Three categories share this run and one

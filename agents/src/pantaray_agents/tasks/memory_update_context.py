@@ -46,10 +46,6 @@ from pantaray_agents.local_runtime.memory_catalog.run_workspace import (
 from pantaray_agents.local_runtime.runtime.fact_identity import (
     load_current_fact_identity,
 )
-from pantaray_agents.local_runtime.runtime.help_outcomes import (
-    DueOutcome,
-    load_due_outcomes,
-)
 from pantaray_agents.local_runtime.runtime.memory_dismissal_range import (
     read_dismissed_suggestions,
 )
@@ -120,8 +116,6 @@ class PreparedMemoryUpdateRun:
     base_drafts: tuple[tuple[MemorySource, MemoryDraftCheckpoint], ...]
     tool_definitions: tuple[ReactToolDefinition, ...]
     memory_requests: tuple[MemoryRequest, ...]
-    # Delivered suggestions and Actions the run looks back on after the update.
-    due: tuple[DueOutcome, ...]
 
     @property
     def editable_sources(self) -> tuple[MemorySource, ...]:
@@ -135,9 +129,6 @@ class PreparedMemoryUpdateRun:
             or self.context.action_turns
             or self.context.chat_messages
             or self.context.dismissed_suggestions
-            # A run that skips the model still completes and moves the
-            # look-back's boundary past them.
-            or self.due
         )
 
     def base_draft(self, source: MemorySource) -> MemoryDraftCheckpoint:
@@ -221,63 +212,19 @@ def prepare_memory_update_run(
                 suggestion_ids=tuple(payload.get("dismissed_suggestion_ids", ())),
             )
         )
-        due = load_due_outcomes(
-            connection, user_id=user_id, enqueued_at=payload["enqueued_at"]
-        )
         workspace_scope.create(
             artifact_root=runtime.artifact_root,
             user_id=user_id,
             run_id=job_id,
         )
-        routes: list[MemoryDraftRoute] = []
-        base_drafts: list[tuple[MemorySource, MemoryDraftCheckpoint]] = []
-        # One context epoch spans the run: memory_search populates it once and
-        # link_memory resolves handles against it from any category.
-        memory_context = MemoryContextSession(user_id=user_id, run_id=job_id)
-        with immediate_transaction(connection):
-            for source, root, record_id, initial in _category_plan(
-                user_id=user_id, fact_id=fact_id
-            ):
-                if source in published:
-                    continue
-                draft = prepare_artifact_draft(
-                    connection=connection,
-                    artifact_root=runtime.artifact_root,
-                    user_id=user_id,
-                    source=source,
-                    source_record_id=record_id,
-                    initial_documents=initial,
-                )
-                routes.append(
-                    MemoryDraftRoute(
-                        source=source,
-                        root=root,
-                        session=MemoryDraftToolSession(
-                            editable_policy=EditablePathPolicy(
-                                _editable_globs(source, root)
-                            ),
-                            draft=draft,
-                            memory_context=memory_context,
-                        ),
-                    )
-                )
-                base_drafts.append((source, draft))
-    router = MemoryDraftRouter(routes=tuple(routes))
-    file_tools = build_local_memory_file_tools(
-        editable_policy=router.editable_policy,
-        memory_session=router,
-        readable_roots=build_artifact_readable_roots(
-            db_path=runtime.db_path,
-            busy_timeout_ms=runtime.busy_timeout_ms,
+        drafts = open_memory_drafts(
+            connection=connection,
+            runtime=runtime,
             user_id=user_id,
-        ),
-    )
-    retrieval_tools = MemoryRetrievalSession(
-        db_path=runtime.db_path,
-        busy_timeout_ms=runtime.busy_timeout_ms,
-        context=memory_context,
-        policy=MEMORY_EDITOR_RETRIEVAL_POLICY,
-    ).definitions()
+            run_id=job_id,
+            fact_id=fact_id,
+            skipped=published,
+        )
     history_tools = (
         AgentExperienceActionHistoryTools(
             db_path=runtime.db_path,
@@ -307,10 +254,10 @@ def prepare_memory_update_run(
         chat_messages=chat_messages,
         dismissed_suggestions=dismissed_suggestions,
         local_time_note=local_time_note(local_zone_name()),
-        memory_file_manifest=render_artifact_manifest(router.draft.documents),
-        facts_index=_index_text(router.draft.documents, FACTS_INDEX_PATH),
-        insights_index=_index_text(router.draft.documents, INSIGHTS_INDEX_PATH),
-        overview_request=_overview_request(router.draft.documents),
+        memory_file_manifest=render_artifact_manifest(drafts.router.draft.documents),
+        facts_index=_index_text(drafts.router.draft.documents, FACTS_INDEX_PATH),
+        insights_index=_index_text(drafts.router.draft.documents, INSIGHTS_INDEX_PATH),
+        overview_request=_overview_request(drafts.router.draft.documents),
         workspace_context_prompt=load_workspace_structure_prompt(
             db_path=runtime.db_path,
             busy_timeout_ms=runtime.busy_timeout_ms,
@@ -318,28 +265,102 @@ def prepare_memory_update_run(
         ),
         new_experience_ids=(
             derived_experience_ids(job_id)
-            if any(route.source == "agent_experience" for route in router.routes)
+            if any(route.source == "agent_experience" for route in drafts.router.routes)
             else ()
         ),
-        draft_revision=router.draft.draft_revision,
+        draft_revision=drafts.router.draft.draft_revision,
     )
     return PreparedMemoryUpdateRun(
         context=context,
-        router=router,
+        router=drafts.router,
         fact_id=fact_id,
+        base_drafts=drafts.base_drafts,
+        tool_definitions=(*drafts.tool_definitions, *history_tools),
+        memory_requests=memory_requests,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class OpenMemoryDrafts:
+    """One run's category drafts, each on its current head, and the tools that
+    read and edit them."""
+
+    router: MemoryDraftRouter
+    base_drafts: tuple[tuple[MemorySource, MemoryDraftCheckpoint], ...]
+    tool_definitions: tuple[ReactToolDefinition, ...]
+
+
+def open_memory_drafts(
+    *,
+    connection: sqlite3.Connection,
+    runtime: LocalMemoryFileEditorRuntime,
+    user_id: str,
+    run_id: str,
+    fact_id: str,
+    skipped: frozenset[MemorySource],
+) -> OpenMemoryDrafts:
+    """Open a draft of every category not in ``skipped``, with the file,
+    retrieval and memory_sql tools over them."""
+
+    routes: list[MemoryDraftRoute] = []
+    base_drafts: list[tuple[MemorySource, MemoryDraftCheckpoint]] = []
+    # One context epoch spans the run: memory_search populates it once and
+    # link_memory resolves handles against it from any category.
+    memory_context = MemoryContextSession(user_id=user_id, run_id=run_id)
+    with immediate_transaction(connection):
+        for source, root, record_id, initial in _category_plan(
+            user_id=user_id, fact_id=fact_id
+        ):
+            if source in skipped:
+                continue
+            draft = prepare_artifact_draft(
+                connection=connection,
+                artifact_root=runtime.artifact_root,
+                user_id=user_id,
+                source=source,
+                source_record_id=record_id,
+                initial_documents=initial,
+            )
+            routes.append(
+                MemoryDraftRoute(
+                    source=source,
+                    root=root,
+                    session=MemoryDraftToolSession(
+                        editable_policy=EditablePathPolicy(
+                            _editable_globs(source, root)
+                        ),
+                        draft=draft,
+                        memory_context=memory_context,
+                    ),
+                )
+            )
+            base_drafts.append((source, draft))
+    router = MemoryDraftRouter(routes=tuple(routes))
+    return OpenMemoryDrafts(
+        router=router,
         base_drafts=tuple(base_drafts),
         tool_definitions=(
-            *file_tools,
-            *retrieval_tools,
+            *build_local_memory_file_tools(
+                editable_policy=router.editable_policy,
+                memory_session=router,
+                readable_roots=build_artifact_readable_roots(
+                    db_path=runtime.db_path,
+                    busy_timeout_ms=runtime.busy_timeout_ms,
+                    user_id=user_id,
+                ),
+            ),
+            *MemoryRetrievalSession(
+                db_path=runtime.db_path,
+                busy_timeout_ms=runtime.busy_timeout_ms,
+                context=memory_context,
+                policy=MEMORY_EDITOR_RETRIEVAL_POLICY,
+            ).definitions(),
             MemorySqlSession(
                 db_path=runtime.db_path,
                 busy_timeout_ms=runtime.busy_timeout_ms,
                 user_id=user_id,
             ).definition(),
-            *history_tools,
         ),
-        memory_requests=memory_requests,
-        due=due,
     )
 
 
@@ -551,8 +572,10 @@ LIMIT 1
 
 __all__ = [
     "MemoryRequest",
+    "OpenMemoryDrafts",
     "PreparedMemoryUpdateRun",
     "derived_first_fact_id",
+    "open_memory_drafts",
     "prepare_memory_update_run",
     "resolve_memory_run_fact_id",
 ]

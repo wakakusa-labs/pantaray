@@ -37,7 +37,7 @@ from pantaray_agents.local_runtime.memory_catalog.models import (
 )
 from pantaray_agents.local_runtime.runtime.memory_update_progress import (
     MEMORY_CATEGORY_PUBLISHED_EVENT,
-    MEMORY_UPDATE_COMPLETED_EVENT,
+    MEMORY_OUTCOMES_LOOKED_BACK_EVENT,
 )
 from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     MemoryDraftToolSession,
@@ -334,9 +334,10 @@ def last_consolidated_applies_when_chars(
 ) -> int | None:
     """`Applies when` characters the last consolidation left, if one ran.
 
-    A consolidation publishes inside the update's job after the update has
-    completed, so its revision is the Agent Experience one a Memory process
-    published after its completion event.
+    A consolidation publishes inside the update's job after the look-back at
+    delivered help has ended, so its revision is the Agent Experience one a
+    Memory process published after its look-back's end; the look-back's own
+    come before it.
     """
 
     row = connection.execute(
@@ -355,7 +356,7 @@ def last_consolidated_applies_when_chars(
         ORDER BY published.process_event_rowid DESC
         LIMIT 1
         """,
-        (user_id, MEMORY_CATEGORY_PUBLISHED_EVENT, MEMORY_UPDATE_COMPLETED_EVENT),
+        (user_id, MEMORY_CATEGORY_PUBLISHED_EVENT, MEMORY_OUTCOMES_LOOKED_BACK_EVENT),
     ).fetchone()
     if row is None:
         return None

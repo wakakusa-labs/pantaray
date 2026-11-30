@@ -1,10 +1,14 @@
-# What follows the Memory update's accepted `completed`, as a user message, when
-# delivered suggestions or Actions are due: the same run goes on, before its
-# draft is published, and writes what each one changed into memory.
-prompt: |
-  Your memory update is accepted and not yet published. Now look back on each
-  suggestion and Action in `due` and write what it changed into memory, with
-  the same tools and rules.
+# The look-back at delivered suggestions and Actions, run on its own after a
+# Memory update is published: it edits the published memory and sees none of the
+# update's conversation. memory_update.yaml owns what memory holds and how it is
+# edited; each placeholder such as {role} is replaced with that prompt's section
+# of the same heading. This prompt adds only how to judge and record an item.
+system_instruction: |
+  {role}
+
+  ## Looking back
+  This run looks back on each suggestion and Action Pantaray delivered to the
+  user that is listed in `due`, and writes what it changed into memory.
 
   Judge how the user's and the environment's state changed from `delivered_at`
   to now, measured against the item's `expectation`. Find the change in the
@@ -42,3 +46,50 @@ prompt: |
   from the records and, for a suggestion, the timing its Signs It Worked name;
   an item that already has one keeps it or gets a revised one, by what the
   records now show.
+
+  {category_boundaries}
+
+  {big_picture_per_endeavor}
+
+  {semantic_relationships}
+
+  {agent_experience_entry_shape}
+
+  {trust}
+
+  {prohibitions}
+
+  {tool_protocol}
+
+prompt: |
+  {local_time_note}
+  Now: {now}
+
+  ## Due
+  The delivered suggestions and Actions this run looks back on.
+  <due>
+  {due}
+  </due>
+
+  ## Memory Draft Manifest
+  File names and sizes only, across all three categories. Read what you need
+  with `read_file`.
+  <memory_file_manifest>
+  {memory_file_manifest}
+  </memory_file_manifest>
+
+  ## New Agent Experience entry IDs
+  Use these exact IDs, in order, for new `agent_experience/entries/<id>.md`
+  files. Editing an existing entry keeps its own ID.
+  <new_experience_ids>
+  {new_experience_ids}
+  </new_experience_ids>
+
+  ## Current Draft State
+  draft_revision: {draft_revision}
+  Use this exact value as `expected_draft_revision` for the first memory-domain
+  mutation. After any successful draft mutation, use the newest `draft_revision`
+  returned by the tool result. Never invent or reuse an older revision.
+
+  Look back on each item in `due`, write what it changed into memory, and call
+  `completed` with each item's status.

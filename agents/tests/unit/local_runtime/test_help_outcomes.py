@@ -24,6 +24,7 @@ from pantaray_agents.local_runtime.runtime.help_outcomes import (
     record_outcome_statuses_in_connection,
 )
 from pantaray_agents.local_runtime.runtime.memory_update_progress import (
+    append_memory_outcomes_looked_back_in_connection,
     append_memory_update_completed_in_connection,
 )
 from pantaray_agents.local_runtime.runtime.utc_timestamps import format_utc_iso
@@ -234,7 +235,12 @@ def _act(
 
 
 def _memory_run(
-    db_path: Path, process_id: str, *, age: timedelta, completed: bool = True
+    db_path: Path,
+    process_id: str,
+    *,
+    age: timedelta,
+    completed: bool = True,
+    looked_back: bool = True,
 ) -> None:
     started = format_utc_iso(NOW - age)
     with (
@@ -258,6 +264,10 @@ def _memory_run(
                 process_id=process_id,
                 published_sources=(),
                 created_at=started,
+            )
+        if completed and looked_back:
+            append_memory_outcomes_looked_back_in_connection(
+                connection=connection, process_id=process_id, created_at=started
             )
 
 
@@ -397,14 +407,16 @@ def test_a_status_for_an_item_deleted_since_it_was_due_is_not_recorded(
         ).fetchone() == (0,)
 
 
-def test_the_range_starts_at_the_last_completed_run_before_this_one(
+def test_the_range_starts_at_the_last_run_whose_look_back_ended(
     tmp_path: Path,
 ) -> None:
     db_path = _database(tmp_path)
     _memory_run(db_path, "process-done", age=timedelta(days=3))
-    # A failed run showed nothing, and one enqueued after this run is not
-    # before it: neither moves the start.
+    # A failed run showed nothing, one that stopped after its update before
+    # its look-back ended recorded nothing, and one enqueued after this run is
+    # not before it: none moves the start.
     _memory_run(db_path, "process-failed", age=timedelta(days=2), completed=False)
+    _memory_run(db_path, "process-stopped", age=timedelta(days=1), looked_back=False)
     _memory_run(db_path, "process-later", age=-timedelta(hours=1))
     # Its 1-day checkpoint fell 4 days ago, before the last completed run.
     _deliver(db_path, "seen", age=timedelta(days=5))

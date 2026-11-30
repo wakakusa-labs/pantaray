@@ -200,7 +200,6 @@ def _publish(
         prompt_name=PROMPT_NAME,
         prompt_version=PROMPT_VERSION,
         applied_memory_request_ids=(),
-        outcome_statuses=(),
     )
 
 
@@ -938,7 +937,6 @@ async def test_memory_completion_requests_latest_insight_atomically_and_once(
             runtime=runtime,
             payload=payload,
             applied_note_record_ids=(),
-            outcome_statuses=(),
         )
     requested = _rows(runtime, _SUGGESTION_REQUESTS)
     assert len(requested) == 1

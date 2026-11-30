@@ -20,12 +20,14 @@ import re
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from typing import Final
+from urllib.parse import unquote
 
 from .memory_indexes import FACTS_INDEX_PATH, INSIGHTS_INDEX_PATH
 from .models import MemoryDocument
 
-# The destination of `[label](destination)`: up to the first space or `)`.
-_INLINE_LINK_DESTINATION: Final = re.compile(r"\]\(([^)\s]+)")
+# The destination of `[label](destination)`: `<...>`, which may hold spaces, or
+# up to the first space or `)`.
+_INLINE_LINK_DESTINATION: Final = re.compile(r"\]\((<[^>\n]*>|[^)\s]+)")
 _CODE_SPAN: Final = re.compile(r"`([^`\s]+)`")
 _URL_SCHEME: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 _INDEX_PATHS: Final = frozenset({FACTS_INDEX_PATH, INSIGHTS_INDEX_PATH})
@@ -64,12 +66,10 @@ def _file_links(document: MemoryDocument) -> Iterator[tuple[str, str]]:
     folder = posixpath.dirname(document.source_path)
     for match in _INLINE_LINK_DESTINATION.finditer(document.content):
         destination = match.group(1)
-        path = destination.partition("#")[0]
-        if (
-            _URL_SCHEME.match(destination)
-            or destination.startswith("/")
-            or not path.endswith(".md")
-        ):
+        # Markdown writes a destination percent-encoded or in angle brackets.
+        bare = destination.removeprefix("<").removesuffix(">")
+        path = unquote(bare.partition("#")[0])
+        if _URL_SCHEME.match(path) or path.startswith("/") or not path.endswith(".md"):
             continue
         yield destination, posixpath.normpath(posixpath.join(folder, path))
     if document.source_path in _INDEX_PATHS:

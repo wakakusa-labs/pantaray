@@ -46,6 +46,9 @@ from pantaray_agents.local_runtime.memory_catalog.domain_registration import (
 from pantaray_agents.local_runtime.memory_catalog.errors import (
     MemoryCatalogIntegrityError,
 )
+from pantaray_agents.local_runtime.memory_catalog.file_references import (
+    missing_file_links,
+)
 from pantaray_agents.local_runtime.memory_catalog.memory_run_binding import (
     derived_experience_ids,
     memory_run_binding_from_payload,
@@ -985,6 +988,23 @@ async def test_a_link_to_a_removed_or_moved_memory_file_holds_the_run_open(
         assert (
             "- `insights/index.md` links `insights/acme/checkout.md`."
         ) in correction
+
+
+def test_a_link_is_judged_by_the_file_its_written_destination_names() -> None:
+    documents = (
+        MemoryDocument("facts/acme/sales plan.md", "# Sales plan\n"),
+        MemoryDocument(
+            "facts/index.md",
+            "## Overview\n"
+            "- [Plan](acme/sales%20plan.md)\n"
+            "- [Plan](<acme/sales plan.md>)\n"
+            "- [Gone](<acme/gone.md>)\n",
+        ),
+    )
+
+    links = missing_file_links(documents, sources={"facts/index.md"})
+
+    assert [link.target_path for link in links] == ["facts/acme/gone.md"]
 
 
 @pytest.mark.asyncio

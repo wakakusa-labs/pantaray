@@ -105,6 +105,7 @@ async def test_patch_reference_rejection_reaches_next_turn_and_can_be_corrected(
                 usage=lambda: CountingSink().delta,
                 max_turns=5,
                 max_tool_calls=4,
+                required_fixes=lambda: "",
             )
         )
 

@@ -25,6 +25,10 @@ from pantaray_agents.local_runtime.memory_catalog.connection import (
 from pantaray_agents.local_runtime.memory_catalog.document_rendering import (
     render_artifact_manifest,
 )
+from pantaray_agents.local_runtime.memory_catalog.draft import replace_draft_documents
+from pantaray_agents.local_runtime.memory_catalog.file_references import (
+    missing_file_links,
+)
 from pantaray_agents.local_runtime.memory_catalog.memory_indexes import (
     FACTS_INDEX_PATH,
     INDEX_OVERVIEW_HEADING,
@@ -93,6 +97,10 @@ from pantaray_agents.utils.local_time import (
     local_time_note,
     local_zone_name,
 )
+
+# Memory no longer keeps this file. Revisions published before that still hold
+# it; a run edits and publishes its category without it.
+_RETIRED_DOCUMENT_PATH = "insights/todos.md"
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,7 +337,8 @@ def open_memory_drafts(
                         editable_policy=EditablePathPolicy(
                             _editable_globs(source, root)
                         ),
-                        draft=draft,
+                        # Opened without it, so a link to it reads as broken.
+                        draft=without_retired_document(draft),
                         memory_context=memory_context,
                     ),
                 )
@@ -361,6 +370,54 @@ def open_memory_drafts(
                 user_id=user_id,
             ).definition(),
         ),
+    )
+
+
+def without_retired_document(draft: MemoryDraftCheckpoint) -> MemoryDraftCheckpoint:
+    """The draft without the file memory no longer keeps, refs in it retired."""
+
+    documents = tuple(
+        item for item in draft.documents if item.source_path != _RETIRED_DOCUMENT_PATH
+    )
+    if len(documents) == len(draft.documents):
+        return draft
+    return replace_draft_documents(draft=draft, documents=documents)
+
+
+def missing_file_link_correction(router: MemoryDraftRouter) -> str:
+    """What the run fixes before it can complete: each link, in a file it can
+    edit, to a memory file it would not publish; "" when there is none."""
+
+    documents = tuple(
+        item
+        for item in router.draft.documents
+        if item.source_path != _RETIRED_DOCUMENT_PATH
+    )
+    editable = router.editable_policy
+    missing = missing_file_links(
+        documents,
+        sources=frozenset(
+            item.source_path for item in documents if editable.allows(item.source_path)
+        ),
+    )
+    if not missing:
+        return ""
+    return "\n".join(
+        (
+            "These links name a file that memory does not keep. Point each at "
+            "the file that now holds what it linked to, or remove it, then call "
+            "`completed` again.",
+            *(
+                f"- `{link.source_path}` links `{link.written}`"
+                + (
+                    ""
+                    if link.written == link.target_path
+                    else f", which is `{link.target_path}`"
+                )
+                + "."
+                for link in missing
+            ),
+        )
     )
 
 

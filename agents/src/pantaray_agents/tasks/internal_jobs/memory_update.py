@@ -47,6 +47,7 @@ from pantaray_agents.tasks.memory_update_completion import (
     publish_memory_update_run,
 )
 from pantaray_agents.tasks.memory_update_context import (
+    missing_file_link_correction,
     prepare_memory_update_run,
     resolve_memory_run_fact_id,
 )
@@ -60,6 +61,7 @@ class MemoryUpdateWorkerAgent(Protocol):
         context: MemoryUpdateContext,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> MemoryUpdateAgentResult: ...
@@ -78,6 +80,7 @@ class MemoryUpdateWorkerAgent(Protocol):
         request: OutcomesLookBackRequest,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> tuple[OutcomeStatus, ...]: ...
@@ -135,6 +138,9 @@ async def execute_memory_update_job(
                 result = await agent.update(
                     prepared.context,
                     tool_definitions=prepared.tool_definitions,
+                    required_fixes=lambda: missing_file_link_correction(
+                        prepared.router
+                    ),
                     tool_results_path=workspace_scope.require_tool_results_path(),
                     db_path=runtime.db_path,
                 )

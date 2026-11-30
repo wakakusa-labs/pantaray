@@ -209,6 +209,7 @@ async def test_the_look_back_is_a_conversation_of_its_own_ending_on_its_statuses
                 user_id="user-1",
             ).definition(),
         ),
+        required_fixes=lambda: "",
         tool_results_path=tool_results_path,
         db_path=tmp_path / "runtime.sqlite3",
     )

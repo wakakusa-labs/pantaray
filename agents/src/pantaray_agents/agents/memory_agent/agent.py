@@ -82,13 +82,14 @@ MEMORY_UPDATE_MAX_TOOL_CALLS = 96
 # The look-back at due suggestions and Actions that follows an update has its
 # own bound: a few reads per item, at most MAX_OUTCOMES_PER_RUN of them, and the
 # edits that record what they changed, each finding in the endeavor's insights
-# file and the big picture's summary beside it. Replays with two to five due
-# items took 25-40 turns and several stopped at 40, which discards the
-# look-back's edits; widen again when real runs stop at the limit.
+# file and the big picture's summary beside it. As a run of its own it first
+# reads the memory it edits: replays with five due items took 44-52 turns and
+# 44-52 tool calls. Stopping at the limit discards the look-back's edits; widen
+# again when real runs stop at it.
 OUTCOMES_PROMPT_NAME = "memory_update_outcomes"
 OUTCOMES_PROMPT_VERSION = "1.0"
-OUTCOMES_MAX_LLM_TURNS = 60
-OUTCOMES_MAX_TOOL_CALLS = 72
+OUTCOMES_MAX_LLM_TURNS = 80
+OUTCOMES_MAX_TOOL_CALLS = 96
 # The look-back's `completed` argument: where it left each due item.
 OUTCOMES_ARG = "outcomes"
 # A consolidation writes its one file whole, then may rewrite it after a refused

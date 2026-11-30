@@ -4,9 +4,10 @@ An item is looked back on by how the user's and the environment's state changed
 since its delivery -- never by the buttons pressed on it -- until a look-back
 settles it. While it is open it is due at checkpoints after its delivery, and
 from the time its outcome should become known by. A run takes the checkpoints
-that fell since the last completed Memory update and up to its own enqueue, and
-only the latest one per item: a checkpoint skipped while nothing ran is not
-looked back on afterward. A passed time stays due in every run until a
+that fell since the last Memory run whose look-back ended and up to its own
+enqueue, and only the latest one per item: a checkpoint skipped while nothing
+ran is not looked back on afterward, and one a run stopped before its
+look-back ended is taken again by the next. A passed time stays due in every run until a
 look-back records the item again, so an item left out by the cap, or by a
 look-back that failed, comes back in the next run.
 """
@@ -23,7 +24,7 @@ from pantaray_agents.local_runtime.runtime.action_suggestion_reply import (
 )
 from pantaray_agents.local_runtime.runtime.job_types import MEMORY_PROCESS_KIND
 from pantaray_agents.local_runtime.runtime.memory_update_progress import (
-    MEMORY_UPDATE_COMPLETED_EVENT,
+    MEMORY_OUTCOMES_LOOKED_BACK_EVENT,
 )
 from pantaray_agents.local_runtime.runtime.utc_timestamps import parse_utc_iso
 
@@ -98,10 +99,10 @@ def outcome_due_at(
     return max(moments, default=None)
 
 
-# The start of the last Memory update that completed, before this run was
+# The start of the last Memory run whose look-back ended, before this run was
 # enqueued: a memory process starts when it is enqueued, so consecutive runs'
-# ranges meet. A run that failed showed nothing and moves no boundary, and a
-# retry of this job keeps the same range.
+# ranges meet. A run that failed or stopped before then moves no boundary, and
+# a retry of this job keeps the same range.
 _BOUNDARY_SQL = """
 SELECT MAX(processes.started_at) FROM processes
 JOIN process_events AS completed
@@ -163,9 +164,9 @@ def load_due_outcomes(
     through = parse_utc_iso(enqueued_at)
     (boundary,) = connection.execute(
         _BOUNDARY_SQL,
-        (MEMORY_UPDATE_COMPLETED_EVENT, user_id, MEMORY_PROCESS_KIND, enqueued_at),
+        (MEMORY_OUTCOMES_LOOKED_BACK_EVENT, user_id, MEMORY_PROCESS_KIND, enqueued_at),
     ).fetchone()
-    # With no completed update before it, each open item's latest moment is due.
+    # With no ended look-back before it, each open item's latest moment is due.
     after = (
         datetime.min.replace(tzinfo=UTC)
         if boundary is None

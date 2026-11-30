@@ -152,8 +152,15 @@ async def execute_memory_update_job(
                     () if result is None else result.applied_memory_request_ids
                 ),
             )
-        # After completion: a crash from here leaves the update complete, and
-        # the next update that changes an oversized file consolidates it.
+        # After completion: a crash from here leaves the update complete; the
+        # next run looks back on the items this one did not record, and the
+        # next update that changes an oversized file consolidates it.
+        # The look-back reads the memory as published, with none of the
+        # update's conversation; its failure is reported there and leaves the
+        # update as published.
+        await look_back_on_due_outcomes(runtime=runtime, payload=payload, agent=agent)
+        # After the look-back's end, which is how a later run tells a
+        # consolidation's Agent Experience revision from the look-back's.
         await consolidate_memory_files(
             runtime=runtime,
             payload=payload,
@@ -161,9 +168,6 @@ async def execute_memory_update_job(
             targets=consolidation_targets(prepared, runtime=runtime),
             agent=agent,
         )
-        # On the memory as published, with none of the update's conversation;
-        # its failure is reported there and leaves the update as published.
-        await look_back_on_due_outcomes(runtime=runtime, payload=payload, agent=agent)
 
     await run_memory_update_job(
         runtime=runtime,

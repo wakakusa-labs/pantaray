@@ -77,7 +77,7 @@ from pantaray_agents.local_runtime.tooling.memory_file_editor import (
 )
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.agent.memory_update import MemoryUpdateContext
-from pantaray_agents.tasks import memory_update_completion
+from pantaray_agents.tasks import memory_outcomes_look_back, memory_update_completion
 from pantaray_agents.tasks.internal_jobs.memory_update import (
     MemoryUpdateWorkerAgent,
     execute_memory_update_job,
@@ -353,8 +353,8 @@ WHERE process_id = ? AND event_name = 'memory_update_completed'
 """
 
 
-def _due_later(runtime: LocalMemoryFileEditorRuntime) -> list[str]:
-    """What a later run, past the next checkpoints, looks back on."""
+def _due_at(runtime: LocalMemoryFileEditorRuntime, after: timedelta) -> list[str]:
+    """What a run enqueued ``after`` this one looks back on."""
 
     with open_memory_catalog_connection(
         db_path=runtime.db_path, busy_timeout_ms=BUSY_TIMEOUT_MS
@@ -362,9 +362,15 @@ def _due_later(runtime: LocalMemoryFileEditorRuntime) -> list[str]:
         due = load_due_outcomes(
             connection,
             user_id=USER_ID,
-            enqueued_at=format_utc_iso(DISPATCH_AT + timedelta(days=60)),
+            enqueued_at=format_utc_iso(DISPATCH_AT + after),
         )
     return [item.item_id for item in due]
+
+
+def _due_later(runtime: LocalMemoryFileEditorRuntime) -> list[str]:
+    """What a later run, past the next checkpoints, looks back on."""
+
+    return _due_at(runtime, timedelta(days=60))
 
 
 @pytest.mark.asyncio
@@ -504,6 +510,63 @@ async def test_a_rerun_after_every_category_was_published_completes_then_looks_b
         ("long_term_insight", 2),
     ]
     assert _due_later(runtime) == []
+
+
+class _Stop(BaseException):
+    """The process stopped mid-run."""
+
+
+class _AgentThatStopsInTheLookBack(_ScriptedMemoryAgent):
+    async def look_back_on_outcomes(
+        self,
+        request: OutcomesLookBackRequest,
+        *,
+        tool_definitions: tuple[ReactToolDefinition, ...],
+        tool_results_path: Path,
+        db_path: Path,
+    ) -> tuple[OutcomeStatus, ...]:
+        raise _Stop
+
+
+def _stop(*_args: object, **_kwargs: object) -> None:
+    raise _Stop
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stops", ["after_the_update", "before_the_statuses"])
+async def test_a_run_stopped_before_its_look_back_ended_leaves_its_items_due(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stops: str
+) -> None:
+    """The next run, even right after this one, looks back on them again."""
+    runtime = _bootstrap(tmp_path)
+    _deliver_suggestion(runtime)
+    payload = _claimed_payload(runtime)
+    edits = (("insights/patterns.md", "# Patterns\n\n- One run per user.\n"),)
+    agent = (
+        _AgentThatStopsInTheLookBack(edits)
+        if stops == "after_the_update"
+        else _ScriptedMemoryAgent(edits)
+    )
+    agent.look_back_edits = (("insights/help.md", "# Help\n\n- Moved.\n"),)
+    agent.look_back_statuses = (
+        OutcomeStatus(kind="suggestion", item_id="suggestion-1", expected_by=None),
+    )
+    if stops == "before_the_statuses":
+        monkeypatch.setattr(
+            memory_outcomes_look_back, "record_outcome_statuses_in_connection", _stop
+        )
+
+    with pytest.raises(_Stop):
+        await execute_memory_update_job(
+            payload=payload, runtime=runtime, build_agent=_builder(agent)
+        )
+
+    with sqlite3.connect(runtime.db_path) as connection:
+        revisions = connection.execute(_REVISIONS).fetchall()
+        completed = connection.execute(_COMPLETED, (payload["process_id"],)).fetchone()
+    assert completed == (1,)
+    assert revisions == [("long_term_insight", 1 if stops == "after_the_update" else 2)]
+    assert _due_at(runtime, timedelta(hours=1)) == ["suggestion-1"]
 
 
 class _AgentThatReplacesTheRoute(_ScriptedMemoryAgent):

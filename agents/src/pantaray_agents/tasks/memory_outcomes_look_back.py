@@ -9,6 +9,9 @@ is not the one judging whether past help worked. Its revisions and the items'
 statuses are its own: a look-back that fails publishes nothing it had not
 published already and records no status, the update stays as published, and
 each item comes back when it is next due.
+
+Its end, with the statuses or with nothing due, is recorded on the run's
+process; a run stopped before then leaves its items to the next run's range.
 """
 
 from __future__ import annotations
@@ -42,6 +45,9 @@ from pantaray_agents.local_runtime.runtime.help_outcomes import (
 )
 from pantaray_agents.local_runtime.runtime.job_route_identity import (
     require_current_route_identity,
+)
+from pantaray_agents.local_runtime.runtime.memory_update_progress import (
+    append_memory_outcomes_looked_back_in_connection,
 )
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso, utc_now
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
@@ -79,11 +85,7 @@ async def look_back_on_due_outcomes(
     payload: MemoryUpdateJobPayload,
     agent: OutcomesLookBackAgent,
 ) -> None:
-    """Look back on the items due at this run, if any, after its completion.
-
-    The completed update excludes its own process from the range, so the items
-    due are the ones it was due before it completed.
-    """
+    """Look back on the items due at this run, if any, after its completion."""
 
     with open_memory_catalog_connection(
         db_path=runtime.db_path, busy_timeout_ms=runtime.busy_timeout_ms
@@ -92,6 +94,7 @@ async def look_back_on_due_outcomes(
             connection, user_id=payload["user_id"], enqueued_at=payload["enqueued_at"]
         )
     if not due:
+        _record_look_back(runtime=runtime, payload=payload, statuses=())
         return
     try:
         await _look_back(runtime=runtime, payload=payload, due=due, agent=agent)
@@ -109,6 +112,8 @@ async def look_back_on_due_outcomes(
             job_id=payload["job_id"],
             error_class=exc.__class__.__name__,
         )
+        # Its items are not carried over (see MAX_OUTCOMES_PER_RUN).
+        _record_look_back(runtime=runtime, payload=payload, statuses=())
 
 
 async def _look_back(
@@ -162,15 +167,32 @@ async def _look_back(
         prompt_name=OUTCOMES_PROMPT_NAME,
         prompt_version=OUTCOMES_PROMPT_VERSION,
     )
+    _record_look_back(runtime=runtime, payload=payload, statuses=statuses)
+
+
+def _record_look_back(
+    *,
+    runtime: LocalMemoryFileEditorRuntime,
+    payload: MemoryUpdateJobPayload,
+    statuses: tuple[OutcomeStatus, ...],
+) -> None:
+    """Record the items' statuses and the look-back's end in one transaction."""
+
+    recorded_at = now_utc_iso()
     with open_memory_catalog_connection(
         db_path=runtime.db_path, busy_timeout_ms=runtime.busy_timeout_ms
     ) as connection:
         with immediate_transaction(connection):
             record_outcome_statuses_in_connection(
                 connection,
-                user_id=user_id,
+                user_id=payload["user_id"],
                 statuses=statuses,
-                recorded_at=now_utc_iso(),
+                recorded_at=recorded_at,
+            )
+            append_memory_outcomes_looked_back_in_connection(
+                connection=connection,
+                process_id=payload["process_id"],
+                created_at=recorded_at,
             )
 
 

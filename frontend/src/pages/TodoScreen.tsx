@@ -10,6 +10,7 @@ import { ProgressScreen } from '@/components/todo/progress/ProgressScreen';
 import { TodoConversationPane } from '@/components/todo/TodoConversationPane';
 import { TodoImportBar } from '@/components/todo/TodoImportBar';
 import { TodoImportPane } from '@/components/todo/TodoImportPane';
+import { TodoListHeader } from '@/components/todo/TodoListHeader';
 import { TodoNewLine } from '@/components/todo/TodoNewLine';
 import { TodoProjectGroup } from '@/components/todo/TodoProjectGroup';
 import { TodoProjectLine } from '@/components/todo/TodoProjectLine';
@@ -25,12 +26,14 @@ import type {
 } from '@/pages/settings/components/workspaceSettingsModel';
 import {
   groupTodosByProject,
+  placedTodos,
   todoProjectSlots,
   type TodoPlace,
+  type TodoPlaceName,
   type TodoProjectGroupView,
   type TodoProjectSlot,
 } from '@/todos/groupTodosByProject';
-import type { TodoListSort, TodoSelection } from '@/todos/todoSelection';
+import type { TodoSelection } from '@/todos/todoSelection';
 import { useDeletedTodos } from '@/todos/useDeletedTodos';
 import {
   useOpenTodoImports,
@@ -44,7 +47,8 @@ import { useTodoMutations, type TodoMutationFailure } from '@/todos/useTodoMutat
 import type { TodoView } from '../../electron/src/todos/todoContracts';
 import './todoScreen.css';
 
-const SORTS: readonly TodoListSort[] = ['added', 'due'];
+/** No project in no organization: where a TODO written in the list of every place goes. */
+const NO_PLACE: TodoPlace = { projectId: null, organizationId: null };
 
 /** A failed write, told under the row or the new line it was made from. */
 function FailureLine({ failure }: { failure: TodoMutationFailure }) {
@@ -72,11 +76,12 @@ const placeKey = (place: TodoPlace) =>
 const newLineId = (place: TodoPlace) => `todo-new-line:${placeKey(place)}`;
 
 /**
- * The home page's TODO list: every TODO in view, by project while several projects are in view
- * and as one list for one project (or their progress, or the deleted TODOs), each list ending in
- * the line a TODO is written on, and beside the list the conversation of the TODO selected, or
- * the draft of an import started from the import bar. The
- * conversation expands into the list's place and shrinks back beside it, the same pane all along.
+ * The home page's TODO list: every TODO in view, newest first with its place named while every
+ * place is in view, by project while one organization's are, and as one list for one project (or
+ * their progress, or the deleted TODOs), each list with the line a TODO is written on, and beside
+ * the list the conversation of the TODO selected, or the draft of an import started from the
+ * import bar. The conversation expands into the list's place and shrinks back beside it, the same
+ * pane all along.
  * What is shown is the page's URL; this reads and writes the TODOs through the TODO hooks and
  * draws them with the TODO parts.
  */
@@ -164,9 +169,11 @@ export function TodoScreen({
   }, [importId]);
   const selectedProjectId =
     selection.project.project === 'project' ? (selection.project.project_id ?? null) : null;
-  // One project in view is one list under its name; with several, the groups name them. No
-  // project across all organizations is a group for each organization.
+  // One project in view is one list under its name; with several, the groups name them, and every
+  // place is one list naming each TODO's. No project across all organizations is a group for each
+  // organization.
   const oneProject = selection.project.project !== 'any';
+  const everyPlace = selection.scope.scope === 'all' && !oneProject;
   // One organization's list (or the one of the projects in none) is a note of each of its places,
   // empty ones too, ending in the line a project is named on.
   const organizationNote = selection.scope.scope !== 'all' && !oneProject;
@@ -214,13 +221,8 @@ export function TodoScreen({
   );
 
   const projects = settings ? todoProjectSlots(settings, selection.scope, selection.project) : [];
+  // Every place in view, empty ones too, so no line goes while it is being written on.
   const groups = page ? groupTodosByProject(page, projects) : [];
-  // Across all organizations only the places holding TODOs show; an empty list is written into at
-  // the first place, drawn as the group it will be, so the line stays where it is once its first
-  // TODO is added. A note keeps every place, so no line goes while it is being written on.
-  const filled = groups.filter((group) => group.totalCount > 0);
-  const shown: TodoProjectGroupView[] =
-    oneProject || organizationNote ? groups : filled.length > 0 ? filled : groups.slice(0, 1);
 
   // A project made on the project line hands the focus to its group's new line once it shows: the
   // request renders the list again, and the workspace's change renders it once the group is there.
@@ -256,8 +258,8 @@ export function TodoScreen({
               : t('todo.rail.none'),
         }));
 
-  const todoRows = (items: TodoView[], today: string) =>
-    items.flatMap((todo) => {
+  const todoRows = (items: readonly { todo: TodoView; place?: TodoPlaceName }[], today: string) =>
+    items.flatMap(({ todo, place }) => {
       const rowFailure = failureFor(
         (target) => target.kind === 'todo' && target.todoId === todo.todo_id
       );
@@ -265,6 +267,7 @@ export function TodoScreen({
         <TodoRow
           key={todo.todo_id}
           todo={todo}
+          place={place}
           today={today}
           selected={todo.todo_id === selectedTodo?.todo_id}
           unread={todoList.unreadTodoIds.has(todo.todo_id)}
@@ -282,20 +285,19 @@ export function TodoScreen({
       ];
     });
 
-  /** A group's rows, then the line the next TODO in its place is written on. */
-  const renderRows = (group: TodoProjectGroupView, today: string) => {
-    const place = placeKey(group);
-    const addFailure = addedTo === place ? failureFor((target) => target.kind === 'add') : null;
+  /** The line the next TODO in a place is written on, and its add's failure. */
+  const newLine = (place: TodoPlace, name: string, today: string) => {
+    const key = placeKey(place);
+    const addFailure = addedTo === key ? failureFor((target) => target.kind === 'add') : null;
     return [
-      ...todoRows(group.items, today),
       <TodoNewLine
         key="new"
-        id={newLineId(group)}
-        placeName={placeName(group)}
+        id={newLineId(place)}
+        placeName={name}
         today={today}
         onCreate={(text, due) => {
-          setAddedTo(place);
-          return mutations.create(group, today, text, due);
+          setAddedTo(key);
+          return mutations.create(place, today, text, due);
         }}
       />,
       addFailure ? (
@@ -305,6 +307,14 @@ export function TodoScreen({
       ) : null,
     ];
   };
+  /** A group's rows, then its new line. */
+  const renderRows = (group: TodoProjectGroupView, today: string) => [
+    ...todoRows(
+      group.items.map((todo) => ({ todo })),
+      today
+    ),
+    ...newLine(group, placeName(group), today),
+  ];
 
   const renderList = (): ReactNode => {
     if (!page || !settings)
@@ -329,13 +339,21 @@ export function TodoScreen({
             onOpen={(id) => onSelect({ ...selection, todoId: null, importId: id })}
           />
           {/* An empty list that can be written into shows its new line instead. */}
-          {shown.length === 0 ? <p className="todo-screen__empty">{t('todo.page.empty')}</p> : null}
-          {oneProject && shown.length === 1 ? (
+          {groups.length === 0 ? (
+            <p className="todo-screen__empty">{t('todo.page.empty')}</p>
+          ) : null}
+          {everyPlace ? (
+            // Written on at the top, so a TODO added shows right under its line, newest first.
             <ul className="todo-list" aria-label={listName}>
-              {renderRows(shown[0], page.today)}
+              {newLine(NO_PLACE, t('todo.noProject'), page.today)}
+              {todoRows(placedTodos(settings, page, selection.sort), page.today)}
+            </ul>
+          ) : oneProject && groups.length === 1 ? (
+            <ul className="todo-list" aria-label={listName}>
+              {renderRows(groups[0], page.today)}
             </ul>
           ) : (
-            shown.map((group) => (
+            groups.map((group) => (
               <TodoProjectGroup
                 key={placeKey(group)}
                 projectName={group.projectName}
@@ -363,21 +381,6 @@ export function TodoScreen({
           ) : null}
         </fieldset>
       </>
-    );
-  };
-
-  /** How much of what is in view is done, in the header. */
-  const renderSummary = (): ReactNode => {
-    const done = groups.reduce((sum, group) => sum + group.doneCount, 0);
-    const total = groups.reduce((sum, group) => sum + group.totalCount, 0);
-    if (total === 0) return null;
-    return (
-      <span className="todo-screen__summary">
-        {t('todo.list.doneCount', { done, total })}
-        <span className="todo-screen__track" aria-hidden="true">
-          <span style={{ width: `${(done / total) * 100}%` }} />
-        </span>
-      </span>
     );
   };
 
@@ -493,23 +496,17 @@ export function TodoScreen({
         tabIndex={-1}
         hidden={expanded}
       >
-        <header className="history-pane-header todo-screen__header">
-          {showingList ? renderSummary() : null}
-          {showingList ? (
-            <select
-              className="todo-screen__sort"
-              aria-label={t('todo.list.sort')}
-              value={selection.sort}
-              onChange={(event) => {
-                const sort = SORTS.find((candidate) => candidate === event.target.value);
-                if (sort) onSelect({ ...selection, sort });
-              }}
-            >
-              <option value="added">{t('todo.list.sortAdded')}</option>
-              <option value="due">{t('todo.list.sortDue')}</option>
-            </select>
-          ) : null}
-        </header>
+        {showingList ? (
+          <TodoListHeader
+            doneCount={groups.reduce((sum, group) => sum + group.doneCount, 0)}
+            totalCount={groups.reduce((sum, group) => sum + group.totalCount, 0)}
+            sort={selection.sort}
+            newestFirst={everyPlace}
+            onSort={(sort) => onSelect({ ...selection, sort })}
+          />
+        ) : (
+          <header className="history-pane-header todo-screen__header" />
+        )}
         <div className="todo-screen__scroll">
           <AiConnectionNotice />
           {showingList && registered !== null ? (

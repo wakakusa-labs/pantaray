@@ -151,6 +151,44 @@
   background: var(--fog-light);
 }
 
+/* A place's name after the text, outlined in a hairline. Chips give up their room before the
+   text does, down to a few characters each, and go once the body is too narrow for the text to
+   keep a readable part beside them. */
+.todo-row__body:has(.todo-row__chip) {
+  container-type: inline-size;
+}
+
+.todo-row__chip {
+  flex: 0 100 auto;
+  min-width: 4em;
+  max-width: 12em;
+  box-sizing: border-box;
+  padding: 1px 7px;
+  overflow: hidden;
+  border: 1px solid var(--todo-line-strong);
+  border-radius: 5px;
+  color: var(--fog-text-3);
+  font-size: var(--text-meta-size);
+  line-height: 1.4;
+  /* A short name in a chip held at its least width sits in its middle. */
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Gone from sight only: assistive tech still reads the place with the text. */
+@container (max-width: 240px) {
+  .todo-row__chip {
+    position: absolute;
+    width: 1px;
+    min-width: 0;
+    height: 1px;
+    padding: 0;
+    border: 0;
+    clip-path: inset(50%);
+  }
+}
+
 .todo-row__state,
 .todo-row__due {
   justify-self: end;

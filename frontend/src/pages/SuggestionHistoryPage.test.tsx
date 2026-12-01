@@ -598,12 +598,27 @@ it('starts with the sidebar shown when storage is unavailable', () => {
 const projectGroups = () =>
   screen.getAllByRole('region').filter((region) => region.classList.contains('todo-group'));
 
-it('lists every TODO by project, counts open TODOs in the sidebar, and hands the rail its organizations', async () => {
+const checksIn = (listName: string) =>
+  within(screen.getByRole('list', { name: listName }))
+    .getAllByRole('checkbox')
+    .map((check) => check.getAttribute('aria-label'));
+
+it('lists every TODO newest first with its place, counts open TODOs in the sidebar, and hands the rail its organizations', async () => {
   renderPage(['/history']);
   expect(await screen.findByRole('checkbox', { name: '完了: TODO T1' })).toBeInTheDocument();
   expect(list).toHaveBeenCalledWith({ scope: 'all', project: 'any', sort: 'added' });
-  // Xer › 見積もり, then 組織なし › 採用 and 組織なし › その他.
-  expect(projectGroups()).toHaveLength(3);
+  // One list, not a group per place: the open ones newest first, then the done one.
+  expect(projectGroups()).toHaveLength(0);
+  expect(checksIn('すべての TODO')).toEqual([
+    '完了: TODO T4',
+    '完了: TODO T3',
+    '完了: TODO T1',
+    '完了: TODO T2',
+  ]);
+  expect(screen.getByRole('button', { name: 'TODO T1 Xer 見積もり' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'TODO T3 採用' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'TODO T4' })).toBeVisible();
+  expect(screen.getByRole('option', { name: '新しい順' })).toBeInTheDocument();
   expect(screen.getByText('1 / 4 完了')).toBeVisible();
   const sidebar = screen.getByRole('complementary', SIDEBAR);
   // T2 is done: one open TODO in 見積もり, one in 採用.
@@ -622,13 +637,13 @@ it('lists every TODO by project, counts open TODOs in the sidebar, and hands the
 it('marks the rows main reads as unread, a done one too, and drops the mark once it is read', async () => {
   unreadTodoIds = ['T1', 'T2'];
   renderPage(['/history']);
-  expect(await screen.findByRole('button', { name: 'TODO T1 未読' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'TODO T2 未読' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'TODO T3' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'TODO T1 未読 Xer 見積もり' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'TODO T2 未読 Xer 見積もり' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'TODO T3 採用' })).toBeVisible();
 
   unreadTodoIds = [];
   act(() => todosChanged());
-  expect(await screen.findByRole('button', { name: 'TODO T1' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'TODO T1 Xer 見積もり' })).toBeVisible();
   expect(screen.queryByRole('img', { name: '未読' })).not.toBeInTheDocument();
 });
 
@@ -791,13 +806,12 @@ it('orders the list by due date from the sort switch, and keeps the order in the
   renderPage(['/history']);
   await screen.findByRole('checkbox', { name: '完了: TODO T1' });
   const sidebar = screen.getByRole('complementary', SIDEBAR);
-  const shownIn = (projectName: string) =>
-    within(screen.getByRole('list', { name: projectName }))
-      .getAllByRole('checkbox')
-      .map((check) => check.getAttribute('aria-label'));
+  const shownIn = checksIn;
   expect(screen.getByRole('combobox', { name: '並び順' })).toHaveValue('added');
 
   await userEvent.click(within(sidebar).getByRole('button', { name: '見積もり' }));
+  // One project's list is in the order added, and says so.
+  expect(screen.getByRole('option', { name: '追加順' })).toBeInTheDocument();
   expect(shownIn('見積もり')).toEqual(['完了: TODO T1', '完了: TODO T5', '完了: TODO T2']);
   await userEvent.selectOptions(screen.getByRole('combobox', { name: '並び順' }), '期限順');
   expect(location()).toHaveTextContent('/history?project=project:P1&sort=due');
@@ -806,29 +820,44 @@ it('orders the list by due date from the sort switch, and keeps the order in the
     expect(shownIn('見積もり')).toEqual(['完了: TODO T5', '完了: TODO T1', '完了: TODO T2'])
   );
 
-  // Every TODO in view keeps the order chosen.
+  // Every TODO in view keeps the order chosen, as given.
   await userEvent.click(within(sidebar).getByRole('button', { name: 'すべての TODO' }));
   expect(location()).toHaveTextContent(/^\/history\?sort=due$/);
   expect(screen.getByRole('combobox', { name: '並び順' })).toHaveValue('due');
+  await waitFor(() => expect(shownIn('すべての TODO')[0]).toBe('完了: TODO T5'));
+});
+
+it('adds from the top line of every TODO to no project in no organization', async () => {
+  renderPage(['/history']);
+  await screen.findByRole('checkbox', { name: '完了: TODO T1' });
+  const line = screen.getByRole('textbox', { name: 'その他に TODO を追加' });
+  // Written on at the top, where the TODO added shows, newest first.
+  expect(
+    within(screen.getByRole('list', { name: 'すべての TODO' })).getAllByRole('listitem')[0]
+  ).toContainElement(line);
+  await userEvent.type(line, '請求書を送る{Enter}');
+  expect(createTodo).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ project_id: null, organization_id: null, text: '請求書を送る' })
+  );
 });
 
 it('adds to the project of the group’s new line from today with its due day, and tells a refused write under its row', async () => {
-  renderPage(['/history']);
+  renderPage(['/history?scope=organization:O1']);
   await screen.findByRole('checkbox', { name: '完了: TODO T1' });
   // The due day is picked on the line before Enter, on its calendar.
-  const due = screen.getByRole('button', { name: '期限なし: 採用に TODO を追加' });
+  const due = screen.getByRole('button', { name: '期限なし: 見積もりに TODO を追加' });
   const calendar = due.nextElementSibling as HTMLElement;
   act(() => {
     calendar.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'open' }));
   });
   fireEvent.click(within(calendar).getByRole('button', { name: /^2026年11月6日/ }));
   await userEvent.type(
-    screen.getByRole('textbox', { name: '採用に TODO を追加' }),
+    screen.getByRole('textbox', { name: '見積もりに TODO を追加' }),
     '請求書を送る{Enter}'
   );
   expect(createTodo).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
-      project_id: 'P2',
+      project_id: 'P1',
       starts_on: '2026-11-04',
       text: '請求書を送る',
       due: { date: '2026-11-06', repeat: 'none' },

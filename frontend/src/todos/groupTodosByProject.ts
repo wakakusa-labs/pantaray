@@ -9,7 +9,7 @@ import type {
   TodoScopeQuery,
   TodoView,
 } from '../../electron/src/todos/todoContracts';
-import type { TodoProjectFilter } from './todoSelection';
+import type { TodoListSort, TodoProjectFilter } from './todoSelection';
 
 /** The organization a group is shown under while all organizations are in view. */
 export type TodoGroupOrganization = { kind: 'organization'; name: string } | { kind: 'none' };
@@ -134,6 +134,28 @@ export const todoProjectSlots = (
   filter: TodoProjectFilter
 ): TodoProjectSlot[] =>
   scopeSlots(settings, scope).filter((slot) => inFilter(slot.projectId, filter));
+
+/** A TODO with the name of its place, as one list of every place shows it. */
+export type PlacedTodo = { todo: TodoView; place: TodoPlaceName };
+
+/**
+ * Every TODO of the page as one list, each named with its place: newest first by date added (the
+ * page gives open ones oldest first), and in the page's order by due date. Checked ones follow in
+ * the page's order. A TODO whose place the settings do not know yet is not shown, as in the groups.
+ */
+export function placedTodos(
+  settings: PlaceSettings,
+  page: TodoListPage,
+  sort: TodoListSort
+): PlacedTodo[] {
+  const placed = page.items.flatMap((todo) => {
+    const place = todoPlaceName(settings, todo);
+    return place ? [{ todo, place }] : [];
+  });
+  if (sort === 'due') return placed;
+  const done = (item: PlacedTodo) => item.todo.state.kind === 'done';
+  return [...placed.filter((item) => !done(item)).reverse(), ...placed.filter(done)];
+}
 
 /**
  * The list's TODOs by place, one group for every slot, empty or not. A TODO whose place is not in

@@ -1,7 +1,12 @@
 import { expect, it } from 'vitest';
 
 import type { TodoListPage, TodoView } from '../../electron/src/todos/todoContracts';
-import { groupTodosByProject, todoPlaceName, todoProjectSlots } from './groupTodosByProject';
+import {
+  groupTodosByProject,
+  placedTodos,
+  todoPlaceName,
+  todoProjectSlots,
+} from './groupTodosByProject';
 
 const settings = {
   organizations: [
@@ -161,4 +166,11 @@ it('names a TODO’s place as the list groups it', () => {
   // Not in the settings read yet: nothing rather than a wrong place.
   expect(place('p-new')).toBeNull();
   expect(place(null, 'org-new')).toBeNull();
+});
+
+it('leaves out of the list of every place a TODO whose place the settings do not know yet', () => {
+  const items = [todo('t1', 'p-alpha'), todo('t2', 'p-new'), todo('t3', null, false, 'org-new')];
+  expect(placedTodos(settings, page(items), 'added')).toEqual([
+    { todo: items[0], place: { organization: 'Alpha', project: 'Alpha only' } },
+  ]);
 });

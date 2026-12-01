@@ -2,6 +2,7 @@ import { Repeat, Trash2 } from 'lucide-react';
 
 import { useI18n } from '@/context/useI18n';
 import type { MessageKey } from '@/i18n/types';
+import type { TodoPlaceName } from '@/todos/groupTodosByProject';
 import type { TodoDatesChange } from '@/todos/useTodoMutations';
 
 import type { TodoView } from '../../../electron/src/todos/todoContracts';
@@ -50,15 +51,17 @@ function stateWord(todo: TodoView): { key: MessageKey; tone: StateTone; startsOn
 }
 
 /**
- * One TODO on one line: its check, a button that opens its conversation (its text, repeat mark and
- * unread dot), its state in a word, its due day, then its delete button. The due day, and the
- * state of a TODO not started yet, open its start and due day on one calendar. A start moved past today on
+ * One TODO on one line: its check, a button that opens its conversation (its text, repeat mark,
+ * unread dot and, in a list of every place, its organization and project), its state in a word,
+ * its due day, then its delete button. The due day, and the state of a TODO not started yet, open
+ * its start and due day on one calendar. A start moved past today on
  * work Pantaray started stops that work until the day comes, when it continues in the same
  * conversation. A checked TODO stays in its place, struck through, and only its due day changes.
  * The rows go in a list.
  */
 export function TodoRow({
   todo,
+  place,
   today,
   selected,
   unread,
@@ -69,6 +72,8 @@ export function TodoRow({
   onSetDates,
 }: {
   todo: TodoView;
+  /** Where the TODO sits, named after its text in one list of every place; absent in a group. */
+  place?: TodoPlaceName;
   /** The backend's today, which decides whether the due day has passed. */
   today: string;
   selected: boolean;
@@ -136,6 +141,11 @@ export function TodoRow({
           {unread ? (
             <span className="todo-row__unread" role="img" aria-label={t('todo.row.unread')} />
           ) : null}
+          {/* Read with the text as the button's name; a TODO in no place has none. */}
+          {place?.organization ? (
+            <span className="todo-row__chip">{place.organization}</span>
+          ) : null}
+          {place?.project ? <span className="todo-row__chip">{place.project}</span> : null}
         </span>
       </button>
       {/* Until Pantaray starts, the state word names the start, so it opens the calendar too. */}

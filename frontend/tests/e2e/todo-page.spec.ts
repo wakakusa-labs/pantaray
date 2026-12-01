@@ -872,18 +872,23 @@ const createRequests = (page: Page) =>
 const sidebarOf = (page: Page) => page.getByRole('complementary', { name: 'TODO', exact: true });
 const railOf = (page: Page) => page.getByRole('group', { name: '組織' });
 const groups = (page: Page) => page.locator('section.todo-group');
+/** Every organization's TODOs, as one list. */
+const allList = (page: Page) => page.getByRole('list', { name: 'すべての TODO' });
+const chipsOf = (row: Locator) => row.locator('.todo-row__chip');
 const rowOf = (scope: Page | Locator, text: string) =>
   scope.getByRole('listitem').filter({ hasText: text });
 const hasNoSideScroll = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 
-test('the home lists every organization’s TODOs by project, with the rail and the sidebar', async ({
+test('the home lists every organization’s TODOs newest first with their places, with the rail and the sidebar', async ({
   page,
 }, info) => {
   await openHome(page);
   await expect(page.getByRole('region', { name: 'すべての TODO' })).toBeVisible();
   await expect(page.locator('.todo-screen__summary')).toHaveText('2 / 7 完了');
-  await expect(page.getByRole('combobox', { name: '並び順' })).toHaveValue('added');
+  const sort = page.getByRole('combobox', { name: '並び順' });
+  await expect(sort).toHaveValue('added');
+  await expect(sort.locator('option:checked')).toHaveText('新しい順');
 
   // The rail: the organizations in place of Home, then Settings.
   const rail = railOf(page);
@@ -896,15 +901,26 @@ test('the home lists every organization’s TODOs by project, with the rail and 
   await expect(page.getByRole('navigation').getByRole('button', { name: '設定' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'ホーム' })).toHaveCount(0);
 
-  // Groups by organization, then the projects in none, then the TODOs in no project.
-  await expect(groups(page).locator('.todo-group__head')).toHaveText([
-    /^見積もりXer1 \/ 2$/,
-    /^採用Xer0 \/ 1$/,
-    /^プロダクトWakakusa0 \/ 2$/,
-    /^家のこと組織なし0 \/ 1$/,
-    /^その他組織なし1 \/ 1$/,
+  // One list, no group per place: the open TODOs newest first, then the done ones, the last
+  // checked first.
+  await expect(groups(page)).toHaveCount(0);
+  const estimate = allList(page);
+  await expect(estimate.locator('.todo-row__text')).toHaveText([
+    '粗大ごみの申し込み',
+    'リリースノートの下書きを書く',
+    '古いブランチを消す',
+    '来週の面接の質問リストを作る',
+    '見積書を再提出する',
+    'ふるさと納税の上限を調べる',
+    '名刺 40 枚を入れておく',
   ]);
-  const estimate = page.getByRole('region', { name: '見積もり Xer' });
+  // Each row names its organization and project, the ones it has.
+  await expect(chipsOf(rowOf(estimate, '見積書を再提出する'))).toHaveText(['Xer', '見積もり']);
+  await expect(chipsOf(rowOf(estimate, '粗大ごみの申し込み'))).toHaveText(['家のこと']);
+  await expect(chipsOf(rowOf(estimate, 'ふるさと納税の上限を調べる'))).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: /^見積書を再提出する Xer 見積もり$/ })
+  ).toBeVisible();
   await expect(
     estimate.getByRole('checkbox', { name: '完了: 名刺 40 枚を入れておく' })
   ).toBeChecked();
@@ -917,17 +933,12 @@ test('the home lists every organization’s TODOs by project, with the rail and 
   await expect(rowOf(page, '古いブランチを消す').locator('.todo-row__state')).toHaveText(
     '消してよい？'
   );
-  // Each group ends with the line its next TODO is written on, named by its place.
-  await expect(groups(page).locator('.todo-new-line')).toHaveCount(5);
-  await expect(estimate.getByRole('textbox', { name: '見積もりに TODO を追加' })).toHaveAttribute(
-    'placeholder',
-    'TODO を追加'
-  );
-  await expect(
-    page
-      .getByRole('region', { name: 'その他 組織なし' })
-      .getByRole('textbox', { name: 'その他（組織なし）に TODO を追加' })
-  ).toBeVisible();
+  // The list starts with the one line a TODO is written on, which adds to no place (その他).
+  await expect(page.locator('.todo-new-line')).toHaveCount(1);
+  const newLine = estimate.getByRole('textbox', { name: 'その他に TODO を追加' });
+  await expect(newLine).toHaveAttribute('placeholder', 'TODO を追加');
+  await expect(estimate.getByRole('listitem').first()).toContainText('期限なし');
+  await expect(estimate.getByRole('listitem').first().getByRole('textbox')).toHaveCount(1);
   // Every row, the new lines too, is one line.
   const heights = await page
     .locator('.todo-row')
@@ -960,19 +971,14 @@ test('the home lists every organization’s TODOs by project, with the rail and 
   await page.keyboard.press('Tab');
   await expect(estimate.getByRole('checkbox', { name: '完了: 見積書を再提出する' })).toBeFocused();
   await capture(page, info, 'list-focus');
-  // Past the group's last row, Tab reaches its new line and the line's due day, then the next
-  // group's first row.
-  await estimate.getByRole('button', { name: '削除: 名刺 40 枚を入れておく' }).focus();
-  await page.keyboard.press('Tab');
-  await expect(estimate.getByRole('textbox', { name: '見積もりに TODO を追加' })).toBeFocused();
+  // From the new line, Tab reaches the line's due day, then the first row.
+  await newLine.focus();
   await page.keyboard.press('Tab');
   await expect(
-    estimate.getByRole('button', { name: '期限なし: 見積もりに TODO を追加' })
+    estimate.getByRole('button', { name: '期限なし: その他に TODO を追加' })
   ).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(
-    page.getByRole('region', { name: '採用 Xer' }).getByRole('checkbox').first()
-  ).toBeFocused();
+  await expect(estimate.getByRole('checkbox', { name: '完了: 粗大ごみの申し込み' })).toBeFocused();
 });
 
 test('a selected TODO opens its conversation beside the list, where a reply accepts the suggestion', async ({
@@ -1106,18 +1112,22 @@ test('期限順 puts the open TODOs by due date before the done ones, and stays 
   page,
 }, info) => {
   await openHome(page);
-  const product = page.getByRole('region', { name: 'プロダクト Wakakusa' });
   const texts = (scope: Locator) => scope.locator('.todo-row__text');
-  await expect(texts(product)).toHaveText(['古いブランチを消す', 'リリースノートの下書きを書く']);
+  await expect(texts(allList(page)).first()).toHaveText('粗大ごみの申し込み');
 
   const sort = page.getByRole('combobox', { name: '並び順' });
   await sort.focus();
   await sort.selectOption({ label: '期限順' });
   await expect(page).toHaveURL(/#\/history\?sort=due$/);
-  await expect(texts(product)).toHaveText(['リリースノートの下書きを書く', '古いブランチを消す']);
-  // A done TODO follows the open ones whatever the order.
-  await expect(texts(page.getByRole('region', { name: '見積もり Xer' }))).toHaveText([
+  // Every organization's TODOs keep the backend's order: by due date, none last, then the done
+  // ones whatever the order.
+  await expect(texts(allList(page))).toHaveText([
+    'リリースノートの下書きを書く',
     '見積書を再提出する',
+    '粗大ごみの申し込み',
+    '来週の面接の質問リストを作る',
+    '古いブランチを消す',
+    'ふるさと納税の上限を調べる',
     '名刺 40 枚を入れておく',
   ]);
   await expect(sort).toBeFocused();
@@ -1151,7 +1161,7 @@ test('a row’s start and due day change on one calendar, also for a TODO just a
   page,
 }, info) => {
   await openHome(page);
-  const estimate = page.getByRole('region', { name: '見積もり Xer' });
+  const estimate = allList(page);
   // Pantaray started on it: its due day opens first, and its start can move too.
   const due = estimate.getByRole('button', { name: '期限 11/6(金): 見積書を再提出する' });
   await due.click();
@@ -1194,9 +1204,9 @@ test('a row’s start and due day change on one calendar, also for a TODO just a
   ).toHaveText('11/9(月)から');
   await capture(page, info, 'started-moved-later');
 
-  // A TODO added from its group's line starts today with no due day.
-  const hiring = page.getByRole('region', { name: '採用 Xer' });
-  const line = hiring.getByRole('textbox', { name: '採用に TODO を追加' });
+  // A TODO added from the list's line starts today with no due day.
+  const hiring = allList(page);
+  const line = hiring.getByRole('textbox', { name: 'その他に TODO を追加' });
   await line.fill('面接官の日程を押さえる');
   await line.press('Enter');
   await expect(line).toHaveValue('');
@@ -1657,15 +1667,12 @@ test('lines pasted into the bar open a draft beside the list, which registers wh
   await expect(openImportRows(page)).toHaveCount(0);
   await expect(page.getByText('3 件の TODO を登録しました。')).toHaveRole('status');
   await expect(page.getByRole('region', { name: 'すべての TODO' })).toBeFocused();
-  // The new organization's project is read with the workspace, and lists its TODO.
-  await expect(
-    rowOf(page.getByRole('region', { name: 'サイト改修 取引先 B' }), 'トップページの見出しを直す')
-  ).toBeVisible();
-  await expect(
-    page.getByRole('region', { name: '見積もり Xer' }).getByRole('listitem').filter({
-      hasText: '見積書を再提出する',
-    })
-  ).toHaveCount(2);
+  // The new organization's project is read with the workspace, and names its TODO's place.
+  await expect(chipsOf(rowOf(allList(page), 'トップページの見出しを直す'))).toHaveText([
+    '取引先 B',
+    'サイト改修',
+  ]);
+  await expect(rowOf(allList(page), '見積書を再提出する')).toHaveCount(2);
 });
 
 test('a file attached in an organization drafts inside it, and やめる closes the draft', async ({
@@ -1821,10 +1828,11 @@ test('an organization’s list keeps every place while it is written on, and nam
   ).toBeVisible();
   await capture(page, info, 'project-line-created');
 
-  // Across all organizations only the places with TODOs show, and no project is named there.
+  // Across all organizations the TODOs are one list with no places of their own, and no project
+  // is named there.
   await railOf(page).getByRole('button', { name: 'すべての組織' }).click();
   await expect(page.getByRole('region', { name: 'すべての TODO' })).toBeVisible();
-  await expect(page.getByRole('region', { name: '販路開拓 Xer' })).toHaveCount(0);
+  await expect(groups(page)).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: 'プロジェクトを追加' })).toHaveCount(0);
 });
 

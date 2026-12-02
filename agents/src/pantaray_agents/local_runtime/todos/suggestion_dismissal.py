@@ -1,8 +1,9 @@
 """A Suggestion's TODO the user deletes before taking it up dismisses the Suggestion.
 
 Only the user's own delete counts: a deletion the AI asked for and the user
-approved, or one after the user answered the Suggestion or the TODO was
-checked, is cleanup. The dismissal is recorded at the deletion's time, which is
+approved, or one after the user answered the Suggestion or checked the TODO
+off themselves, is cleanup. A TODO Pantaray checked, such as information
+delivered as done, still counts. The dismissal is recorded at the deletion's time, which is
 how the history and Memory tell it from other dismissals and how restoring the
 TODO finds the dismissal its deletion made.
 """
@@ -36,7 +37,7 @@ def dismiss_on_delete(
 
     if (
         deletion.by != "user"
-        or todo.check is not None
+        or (todo.check is not None and todo.check.by == "user")
         or not isinstance(todo.origin, SuggestionOrigin)
         or not isinstance(conversation, SuggestionConversation)
         or conversation.answered

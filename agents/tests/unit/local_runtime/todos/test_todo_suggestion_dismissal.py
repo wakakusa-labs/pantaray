@@ -96,11 +96,17 @@ def _history_line(db: Path) -> str:
     return format_recent_suggestion(entry, datetime(2026, 11, 6, tzinfo=UTC))
 
 
-@pytest.mark.parametrize("contract", ["action_offer", "message_only"])
+@pytest.mark.parametrize(
+    ("contract", "checked_by_ai"),
+    [("action_offer", False), ("message_only", False), ("message_only", True)],
+)
 def test_deleting_an_unanswered_suggestion_todo_dismisses_it_and_the_history_says_so(
-    db: Path, contract: str
+    db: Path, contract: str, checked_by_ai: bool
 ) -> None:
     todo_id = _seed_todo(db, "s-1", contract)
+    if checked_by_ai:
+        # Information Pantaray delivered as done: its TODO starts checked by the AI.
+        set_todo_check(user_id=USER, todo_id=todo_id, by="ai", checked=True, clock=NOW)
 
     _delete(todo_id)
 

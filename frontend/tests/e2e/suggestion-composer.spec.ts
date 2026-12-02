@@ -111,7 +111,7 @@ async function showSuggestion(
   raised = false
 ) {
   // prettier-ignore
-  const payload: OverlaySnapshotPayload = { initialUiState: raised ? null : { expand: true }, snapshot: {
+  const payload: OverlaySnapshotPayload = { openedFromMainWindow: !raised, snapshot: {
     suggestionId: id, commandId: kind === 'action_offer' ? 'command-1' : null, interactionContract: kind,
     suggestionText: kind === 'message_only'
       ? '午後の打ち合わせ、前回のメモに気になる点が残っていました。\n\n決めたいことを先に整理しておくと、話を進めやすそうです。'

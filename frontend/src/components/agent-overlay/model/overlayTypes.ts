@@ -85,7 +85,8 @@ export type OverlaySnapshot = {
 
 export type OverlaySnapshotPayload = {
   snapshot: OverlaySnapshot;
-  /** Only when the main window opens the suggestion in a panel; main's later updates omit it. */
+  /** Main sets it on every snapshot of a panel the main window opened for its suggestion. */
+  openedFromMainWindow?: boolean;
   initialUiState?: {
     expand?: boolean;
   } | null;

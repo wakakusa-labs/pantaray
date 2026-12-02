@@ -1334,7 +1334,7 @@ describe('AgentOverlay broader E2E', () => {
       </UiLanguageProvider>
     );
     const offer = createCommentOnlySnapshot();
-    offer.initialUiState = { expand: true };
+    offer.openedFromMainWindow = true;
     Object.assign(offer.snapshot, {
       suggestionId: 'sug-offer',
       interactionContract: 'action_offer',
@@ -1364,11 +1364,6 @@ describe('AgentOverlay broader E2E', () => {
     });
     expect(submitMessage).not.toHaveBeenCalled();
     expect(sendOrchestration).not.toHaveBeenCalled();
-
-    // Main's next update no longer says the main window opened it; the reply stays.
-    const refreshed = { snapshot: { ...offer.snapshot, lastSequence: 4 } };
-    await act(async () => snapshotListener?.(refreshed));
-    expect(screen.getByRole('textbox', { name: 'Message' })).toBeInTheDocument();
 
     // Once the reply carries the work on, its conversation tells how it stands.
     const accepted = createPendingSnapshot();

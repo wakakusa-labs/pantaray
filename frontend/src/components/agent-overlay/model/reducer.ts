@@ -157,10 +157,9 @@ export function reduceAgentOverlayState(
           ? action.payload.initialUiState.expand
           : null;
 
-      const applied = applySuggestionId(state, suggestionId);
       let next: AgentOverlayState = {
-        ...applied,
-        openedFromMainWindow: applied.openedFromMainWindow || action.payload.initialUiState != null,
+        ...applySuggestionId(state, suggestionId),
+        openedFromMainWindow: action.payload.openedFromMainWindow === true,
         suggestionId,
         currentCommandId: commandId,
         lastSequence: snapshot.lastSequence,

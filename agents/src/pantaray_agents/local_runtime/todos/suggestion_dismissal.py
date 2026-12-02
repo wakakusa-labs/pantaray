@@ -3,18 +3,33 @@
 Only the user's own delete counts: a deletion the AI asked for and the user
 approved, or one after the user answered the Suggestion or checked the TODO
 off themselves, is cleanup. A TODO Pantaray checked, such as information
-delivered as done, still counts. The dismissal is recorded at the deletion's time, which is
-how the history and Memory tell it from other dismissals and how restoring the
-TODO finds the dismissal its deletion made.
+delivered as done, still counts. The dismissal is recorded at the deletion's
+time, which is how the history and Memory tell it from other dismissals and how
+restoring the TODO finds the dismissal its deletion made.
+
+Like a dismissal in the popup, it is stored on the Suggestion and published as
+its `suggestion_reaction_committed` event, from which the popup's snapshot and
+the history projection are folded; a restore publishes a null reaction, which
+takes the dismissal back.
 """
 
 from __future__ import annotations
 
 import sqlite3
+import uuid
 
 from pantaray_agents.local_runtime.hooks.events import SuggestionDismissed
 from pantaray_agents.local_runtime.hooks.inbox import record_event
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
+from pantaray_agents.local_runtime.suggestion_state.event_names import (
+    EVENT_SUGGESTION_REACTION_COMMITTED,
+)
+from pantaray_agents.local_runtime.suggestion_state.public_process_events import (
+    append_public_process_event,
+)
+from pantaray_agents.local_runtime.suggestion_state.public_projection import (
+    rebuild_history_projection,
+)
 from pantaray_agents.local_runtime.todos.model import (
     SuggestionConversation,
     SuggestionOrigin,
@@ -55,6 +70,13 @@ def dismiss_on_delete(
             "suggestion_id": todo.origin.suggestion_id,
         },
     )
+    _publish_reaction(
+        connection,
+        user_id=user_id,
+        suggestion_id=todo.origin.suggestion_id,
+        reaction="rejected",
+        at=deletion.at,
+    )
     record_event(
         connection,
         user_id=user_id,
@@ -74,7 +96,8 @@ def withdraw_on_restore(
 
     if deletion.by != "user" or not isinstance(todo.origin, SuggestionOrigin):
         return
-    connection.execute(
+    now = now_utc_iso()
+    withdrawn = connection.execute(
         """
         UPDATE agent_suggestions
         SET user_reaction = NULL, rejected_at = NULL, updated_at = :now
@@ -82,9 +105,50 @@ def withdraw_on_restore(
           AND user_reaction = 'rejected' AND rejected_at = :at
         """,
         {
-            "now": now_utc_iso(),
+            "now": now,
             "user_id": user_id,
             "suggestion_id": todo.origin.suggestion_id,
             "at": deletion.at,
         },
+    )
+    if withdrawn.rowcount == 1:
+        _publish_reaction(
+            connection,
+            user_id=user_id,
+            suggestion_id=todo.origin.suggestion_id,
+            reaction=None,
+            at=now,
+        )
+
+
+def _publish_reaction(
+    connection: sqlite3.Connection,
+    *,
+    user_id: str,
+    suggestion_id: str,
+    reaction: str | None,
+    at: str,
+) -> None:
+    """Append the Suggestion's reaction event and refold its history row."""
+
+    append_public_process_event(
+        connection=connection,
+        event_id=str(uuid.uuid4()),
+        suggestion_id=suggestion_id,
+        user_id=user_id,
+        action_id=None,
+        event_name=EVENT_SUGGESTION_REACTION_COMMITTED,
+        payload={
+            "data": {
+                "suggestion_id": suggestion_id,
+                "reaction": reaction,
+                "committed_at": at,
+                "reason": None,
+            },
+            "meta": {"suggestion_id": suggestion_id, "kind": "suggestion"},
+        },
+        created_at=at,
+    )
+    rebuild_history_projection(
+        connection=connection, user_id=user_id, suggestion_id=suggestion_id
     )

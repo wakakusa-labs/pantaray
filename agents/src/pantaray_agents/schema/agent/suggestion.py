@@ -374,7 +374,8 @@ class SuggestionFinalState(BaseModel):
         default=None, description="提案の操作契約"
     )
     user_reaction: Literal["accepted", "rejected"] | None = Field(
-        default=None, description="ユーザー反応。message_only では常に null"
+        default=None,
+        description="The user's reaction; a message_only suggestion is only ever dismissed",
     )
     prompt_name: str | None = Field(default=None, description="使用したプロンプト名")
     prompt_version: str | None = Field(

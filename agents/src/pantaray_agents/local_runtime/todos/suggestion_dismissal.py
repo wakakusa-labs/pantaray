@@ -88,7 +88,8 @@ def dismiss_on_delete(
 def withdraw_on_restore(
     connection: sqlite3.Connection, *, user_id: str, todo: Todo, deletion: TodoDeletion
 ) -> None:
-    """Take back the dismissal that `deletion` of the restored TODO made.
+    """Take back the dismissal that `deletion` of the restored TODO made,
+    unless the user has replied to the Suggestion since.
 
     A pending dismissal event is dropped by the Memory update's gate, which
     hands on only Suggestions still dismissed.
@@ -103,6 +104,13 @@ def withdraw_on_restore(
         SET user_reaction = NULL, rejected_at = NULL, updated_at = :now
         WHERE user_id = :user_id AND suggestion_id = :suggestion_id
           AND user_reaction = 'rejected' AND rejected_at = :at
+          -- A reply has opened the Suggestion's conversation: the dismissal
+          -- stays, so accepting cannot open a second one.
+          AND NOT EXISTS (
+              SELECT 1 FROM agent_action_steps AS reply
+              WHERE reply.user_id = :user_id
+                AND reply.source_suggestion_id = :suggestion_id
+          )
         """,
         {
             "now": now,

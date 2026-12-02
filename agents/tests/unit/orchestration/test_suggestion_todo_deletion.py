@@ -209,3 +209,47 @@ async def test_a_deleted_message_only_suggestion_keeps_its_history_row(
 
     assert response.status_code == 200
     assert response.json()["status"] == "idle"
+
+
+async def test_a_reply_after_the_deletion_keeps_the_dismissal_through_a_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: None
+) -> None:
+    repository = await _shown(tmp_path, monkeypatch, "action_offer")
+    _delete()
+    replied = submit_action_message(
+        SubmitActionMessageCommand(
+            user_id=USER_ID,
+            target=NewActionTarget(reply_to_suggestion_id=SUGGESTION_ID),
+            message=ActionUserMessageInput(
+                message_id="message-1", content="Book it anyway.", language="ja"
+            ),
+        )
+    )
+    assert isinstance(replied, StartedActionMessageResult)
+    update_todo(
+        user_id=USER_ID,
+        todo_id=suggestion_todo_id(SUGGESTION_ID),
+        step=lambda todo: core.restore(todo, now=RESTORED_AT),
+    )
+
+    accepted = await accept_suggestion(
+        user_id=USER_ID,
+        suggestion_id=SUGGESTION_ID,
+        command_id="11111111-1111-4111-8111-111111111111",
+        language="ja",
+        supplement=None,
+        supplement_project_refs=(),
+        supplement_work_refs=(),
+        images=(),
+        files=(),
+    )
+
+    assert accepted == SuggestionAcceptanceRejected("not_allowed")
+    assert await _reaction(repository, tmp_path) == "rejected"
+    with sqlite3.connect(tmp_path / "runtime.db") as connection:
+        assert connection.execute("SELECT COUNT(*) FROM agent_actions").fetchone() == (
+            1,
+        )
+        assert connection.execute(
+            "SELECT COUNT(*) FROM jobs WHERE job_type = 'execute_action'"
+        ).fetchone() == (1,)

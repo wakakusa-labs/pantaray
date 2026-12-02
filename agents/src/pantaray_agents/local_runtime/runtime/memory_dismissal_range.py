@@ -33,12 +33,26 @@ _DISMISSED_WITHOUT_REPLY_SQL: Final[str] = """
 """
 
 
+def todo_deleted_sql(alias: str) -> str:
+    """Whether the Suggestion `alias` was dismissed by the user deleting its TODO,
+    which records the dismissal at the deletion's time."""
+
+    return f"""EXISTS (
+        SELECT 1 FROM todo_items AS deleted_todo
+        WHERE deleted_todo.user_id = {alias}.user_id
+          AND deleted_todo.suggestion_id = {alias}.suggestion_id
+          AND deleted_todo.deleted_by = 'user'
+          AND deleted_todo.deleted_at = {alias}.rejected_at
+    )"""
+
+
 @dataclass(frozen=True, slots=True)
 class DismissedSuggestion:
     suggestion_id: str
     rejected_at: str
     answer: str
     dismiss_reason: str | None
+    todo_deleted: bool
 
 
 def is_dismissed_without_reply(
@@ -97,7 +111,8 @@ def read_dismissed_suggestions(
     rows = connection.execute(
         f"""
         SELECT suggestions.suggestion_id, suggestions.rejected_at,
-               suggestions.answer, suggestions.dismiss_reason
+               suggestions.answer, suggestions.dismiss_reason,
+               {todo_deleted_sql("suggestions")}
         FROM agent_suggestions AS suggestions
         WHERE {_DISMISSED_WITHOUT_REPLY_SQL}
           AND suggestions.suggestion_id IN ({placeholders})
@@ -111,6 +126,7 @@ def read_dismissed_suggestions(
             rejected_at=str(row[1]),
             answer=str(row[2]),
             dismiss_reason=None if row[3] is None else str(row[3]),
+            todo_deleted=bool(row[4]),
         )
         for row in rows
     )
@@ -122,4 +138,5 @@ __all__ = [
     "dismissals_for_one_run",
     "is_dismissed_without_reply",
     "read_dismissed_suggestions",
+    "todo_deleted_sql",
 ]

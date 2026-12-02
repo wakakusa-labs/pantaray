@@ -279,7 +279,11 @@ class SuggestionHistoryEntry(BaseModel):
         description="保存済みの思考プロセス",
     )
     user_reaction: Literal["accepted", "rejected"] | None = Field(
-        default=None, description="承認・却下。未反応やmessage_onlyの場合はnull"
+        default=None, description="Accepted or dismissed; null while unanswered"
+    )
+    todo_deleted: bool = Field(
+        default=False,
+        description="Dismissed by the user deleting its TODO without taking it up",
     )
     dismiss_reason: str | None = Field(
         default=None, description="見送りと一緒にユーザーが書いた理由。なければ null"

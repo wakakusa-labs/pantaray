@@ -7,18 +7,22 @@ import sqlite3
 
 from pydantic import ValidationError
 
+from pantaray_agents.local_runtime.runtime.memory_dismissal_range import (
+    todo_deleted_sql,
+)
 from pantaray_agents.schema.agent.action_message_codec import (
     parse_action_user_message,
 )
 from pantaray_agents.schema.repositories.repository import DBRow
 
-_RECENT_SUGGESTION_HISTORY_SQL = """
+_RECENT_SUGGESTION_HISTORY_SQL = f"""
         WITH recent AS (
             SELECT suggestions.user_id, suggestions.suggestion_id,
                    suggestions.answer,
                    suggestions.interaction_contract,
                    suggestions.created_at, suggestions.user_reaction,
                    suggestions.dismiss_reason,
+                   {todo_deleted_sql("suggestions")} AS todo_deleted,
                    (
                        SELECT actions.action_id
                        FROM agent_actions AS actions
@@ -46,7 +50,7 @@ _RECENT_SUGGESTION_HISTORY_SQL = """
         )
         SELECT recent.answer, recent.interaction_contract,
                recent.created_at, recent.user_reaction,
-               recent.dismiss_reason,
+               recent.dismiss_reason, recent.todo_deleted,
                actions.status AS action_status,
                initial.user_message_json AS user_reply_json,
                -- Later turns the user sent in the same Action, such as

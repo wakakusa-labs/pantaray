@@ -7,6 +7,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from pantaray_agents.local_runtime.hooks.events import (
     InsightRecorded,
     SuggestionDismissed,
@@ -26,6 +28,11 @@ from pantaray_agents.local_runtime.runtime.session_store import import_desktop_s
 from pantaray_agents.local_runtime.storage.migrations import (
     apply_migrations,
     load_default_migrations,
+)
+from pantaray_agents.local_runtime.todos import core
+from pantaray_agents.local_runtime.todos.writes import (
+    suggestion_todo_id,
+    update_todo,
 )
 from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     LocalMemoryFileEditorRuntime,
@@ -256,6 +263,57 @@ def test_the_next_run_reads_each_unanswered_dismissal_with_its_reason(
     assert second.startswith("suggestion s-2 (dismissed ")
     assert second.endswith("Shall I file the invoice?\n\nDismissed")
     assert prepared.has_evidence
+
+
+def test_the_next_run_reads_a_deleted_suggestion_todo_as_such(
+    tmp_path: Path, tick: Tick, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = _db(tmp_path)
+    monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
+    monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", "1000")
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """
+            INSERT INTO agent_suggestions(
+                suggestion_id, user_id, status, answer, prompt_name, prompt_version,
+                has_suggestion, interaction_contract, created_at, updated_at
+            ) VALUES ('s-1', 'user-1', 'success', 'The venue closes early.',
+                      'suggestion', '1', 1, 'message_only', ?, ?)
+            """,
+            (_at(30), _at(30)),
+        )
+        connection.execute(
+            """
+            INSERT INTO todo_items(todo_id, user_id, text, author, origin_kind,
+              suggestion_id, starts_on, created_at)
+            VALUES (?, 'user-1', 'Move the dinner', 'ai', 'suggestion', 's-1',
+                    '2026-10-09', ?)
+            """,
+            (suggestion_todo_id("s-1"), _at(30)),
+        )
+    update_todo(
+        user_id="user-1",
+        todo_id=suggestion_todo_id("s-1"),
+        step=lambda todo: core.delete_by_user(todo, now=_at(20)),
+    )
+
+    tick(db_path, NOW)
+
+    with sqlite3.connect(db_path) as connection:
+        payload = parse_memory_update_job_payload_json(
+            connection.execute("SELECT payload_json FROM job_payloads").fetchone()[0]
+        )
+    runtime = LocalMemoryFileEditorRuntime(
+        artifact_root=tmp_path / "artifacts", db_path=db_path, busy_timeout_ms=1_000
+    )
+    with MemoryRunWorkspaceScope() as scope:
+        prepared = prepare_memory_update_run(
+            runtime=runtime, payload=payload, workspace_scope=scope
+        )
+
+    assert prepared.context.dismissed_suggestions.endswith(
+        "The venue closes early.\n\nThe user deleted its TODO without taking it up"
+    )
 
 
 def test_dismissals_recorded_before_the_cursor_existed_are_not_handed(

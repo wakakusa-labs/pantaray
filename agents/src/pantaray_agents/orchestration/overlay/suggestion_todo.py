@@ -30,6 +30,7 @@ def read_suggestion_todo(
     todo = entry.todo
     if entry.conversation.kind == "action":
         return SuggestionTodoView(
+            todo_id=todo.todo_id,
             text=todo.text,
             state=None,
             project_id=todo.project_id,
@@ -41,6 +42,7 @@ def read_suggestion_todo(
     if not isinstance(state, Done | Partial | Waiting | HandedOver):
         raise ValueError(f"A Suggestion's TODO without an Action is {state.kind}")
     return SuggestionTodoView(
+        todo_id=todo.todo_id,
         text=todo.text,
         state=state.kind,
         project_id=todo.project_id,

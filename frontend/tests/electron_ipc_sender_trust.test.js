@@ -198,6 +198,8 @@ test('Only the main window uses the chat and the TODO list; a panel adds a TODO'
   }
   assert.equal(security.authorize('todos:create', mainEvent), 'main');
   assert.equal(security.authorize('todos:create', overlayEvent), 'overlay');
+  // A suggestion's panel deletes its TODO by the suggestion; the main window by the TODO's id.
+  assert.equal(security.authorize('todos:deleteForSuggestion', overlayEvent), 'overlay');
 });
 
 test('Only the main window asks macOS for recording permissions or opens their panes', () => {

@@ -192,6 +192,42 @@ test('every route reaches its backend path with the token, and each response var
   );
 });
 
+test("a suggestion's panel deletes the TODO whose conversation is still that suggestion", async () => {
+  const items = [
+    { ...OPEN_TODO, todo_id: 'other', conversation: { kind: 'suggestion', suggestion_id: 's-1' } },
+    {
+      ...OPEN_TODO,
+      todo_id: 'taken',
+      conversation: { kind: 'action', action_id: 's-2', latest_completion_event_id: null },
+    },
+    { ...OPEN_TODO, todo_id: 'mine 1', conversation: { kind: 'suggestion', suggestion_id: 's-2' } },
+  ];
+  const page = { today: '2026-11-04', items };
+  const responses = [jsonResponse(200, page), jsonResponse(200, items[2]), jsonResponse(200, page)];
+  await withTodoBackend(
+    (count) => responses[count - 1],
+    async (todos, requests) => {
+      assert.deepEqual(await todos.deleteForSuggestion({ suggestion_id: 's-2' }), {
+        kind: 'ok',
+        result: items[2],
+      });
+      // An Action took this one over: nothing is deleted.
+      assert.deepEqual(await todos.deleteForSuggestion({ suggestion_id: 'a-1' }), {
+        kind: 'refused',
+        code: 'TODO_NOT_FOUND',
+      });
+      assert.deepEqual(
+        requests.map(({ url, options }) => [options.method, url.replace(BASE, '')]),
+        [
+          ['GET', '?scope=all&project=any'],
+          ['DELETE', '/mine%201'],
+          ['GET', '?scope=all&project=any'],
+        ]
+      );
+    }
+  );
+});
+
 /** A TODO whose conversation's latest run ended with `completion` (null: still going). */
 const inAction = (todoId, actionId, completion) => ({
   ...OPEN_TODO,
@@ -535,6 +571,7 @@ function todoHandlers() {
         setDue: record('setDue'),
         setStart: record('setStart'),
         delete: record('delete'),
+        deleteForSuggestion: record('deleteForSuggestion'),
         answerDeletion: record('answerDeletion'),
         restore: record('restore'),
         listDeleted: record('listDeleted'),
@@ -573,6 +610,7 @@ test('TODO IPC validates the renderer payload before anything reaches the backen
     'todos:setDue': { todo_id: 't-1', due: null },
     'todos:setStart': { todo_id: 't-1', starts_on: null },
     'todos:delete': { todo_id: 't-1' },
+    'todos:deleteForSuggestion': { suggestion_id: 's-1' },
     'todos:answerDeletion': { todo_id: 't-1', request_id: 'r-1', answer: 'approve' },
     'todos:restore': { todo_id: 't-1' },
     'todos:listDeleted': { scope: 'no_organization' },
@@ -624,6 +662,7 @@ test('TODO IPC validates the renderer payload before anything reaches the backen
     'todos:setDue': [{ todo_id: 't-1' }, { todo_id: 't-1', due: { date: '2026-11-06' } }],
     'todos:setStart': [{ todo_id: 't-1' }, { todo_id: 't-1', starts_on: '11/09/2026' }],
     'todos:delete': [{}, { todo_id: '' }],
+    'todos:deleteForSuggestion': [{ suggestion_id: '' }, { todo_id: 't-1' }],
     'todos:answerDeletion': [{ todo_id: 't-1', request_id: 'r-1', answer: 'delete' }],
     'todos:restore': [{ todo_id: 't-1', extra: 1 }],
     'todos:listDeleted': [{ scope: 'organization' }, { scope: 'all', project: 'any' }],

@@ -85,6 +85,7 @@ import type {
   TodoProgressQuery,
   TodoProjectRefRequest,
   TodoRefRequest,
+  SuggestionTodoRefRequest,
   TodoScopeQuery,
   TodoStartRequest,
   TodoView,
@@ -319,6 +320,10 @@ declare global {
         setDue: (request: TodoDueRequest) => Promise<TodoWriteResult<TodoView>>;
         setStart: (request: TodoStartRequest) => Promise<TodoWriteResult<TodoView>>;
         delete: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
+        /** The suggestion's panel's delete: the TODO its suggestion became, before an Action. */
+        deleteForSuggestion: (
+          request: SuggestionTodoRefRequest
+        ) => Promise<TodoWriteResult<TodoView>>;
         answerDeletion: (request: TodoDeletionAnswerRequest) => Promise<TodoWriteResult<TodoView>>;
         restore: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
         listDeleted: (query: TodoScopeQuery) => Promise<DeletedTodoView[]>;

@@ -2,7 +2,8 @@
  * todos:* IPC handlers: the main window's TODO list and its progress.
  *
  * Sender trust keeps every `todos:*` channel main-only, as for the chat, but `todos:create`: the
- * Option+Space panel adds a TODO too. An Overlay never reads the TODOs.
+ * Option+Space panel adds a TODO too, and `todos:deleteForSuggestion`, a suggestion's panel's
+ * only one. An Overlay never reads the TODOs.
  */
 
 import type { MainContext } from '../context';
@@ -10,6 +11,7 @@ import type { IpcRegistrar } from '../registrar';
 import {
   ProgressRecordCreateRequestSchema,
   ProgressRecordRefRequestSchema,
+  SuggestionTodoRefRequestSchema,
   TodoCheckRequestSchema,
   TodoCreateRequestSchema,
   TodoDeletionAnswerRequestSchema,
@@ -42,6 +44,11 @@ export function registerTodoHandlers(ctx: MainContext, registrar: IpcRegistrar):
   );
   registrar.handle('todos:delete', async (_event, request) =>
     ctx.todos.delete(parseInput(TodoRefRequestSchema, 'todos:delete', request))
+  );
+  registrar.handle('todos:deleteForSuggestion', async (_event, request) =>
+    ctx.todos.deleteForSuggestion(
+      parseInput(SuggestionTodoRefRequestSchema, 'todos:deleteForSuggestion', request)
+    )
   );
   registrar.handle('todos:answerDeletion', async (_event, request) =>
     ctx.todos.answerDeletion(

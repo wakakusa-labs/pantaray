@@ -130,6 +130,8 @@ export const ContentWrapper = styled.div`
  * 縦は visible のまま外側のスクロールに委ねる。
  */
 export const ContentInner = styled.div`
+  /* Holds its children's margins, so its measured height is the height the content takes. */
+  display: flow-root;
   overflow-x: clip;
   overflow-y: visible;
 `;

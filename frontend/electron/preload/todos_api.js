@@ -1,5 +1,6 @@
 // The TODO list, its progress and its imports, for the main window: main refuses these channels
-// from an Overlay, but `create`, which the Option+Space panel uses too.
+// from an Overlay, but `create`, which the Option+Space panel uses too, and `deleteForSuggestion`,
+// which only a suggestion's panel uses.
 function createTodosApi({ ipcRenderer }) {
   return {
     todos: {
@@ -9,6 +10,7 @@ function createTodosApi({ ipcRenderer }) {
       setDue: (request) => ipcRenderer.invoke('todos:setDue', request),
       setStart: (request) => ipcRenderer.invoke('todos:setStart', request),
       delete: (request) => ipcRenderer.invoke('todos:delete', request),
+      deleteForSuggestion: (request) => ipcRenderer.invoke('todos:deleteForSuggestion', request),
       answerDeletion: (request) => ipcRenderer.invoke('todos:answerDeletion', request),
       restore: (request) => ipcRenderer.invoke('todos:restore', request),
       listDeleted: (query) => ipcRenderer.invoke('todos:listDeleted', query),

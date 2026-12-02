@@ -78,6 +78,8 @@ const OVERLAY_ONLY_CHANNELS = new Set<IpcChannel>([
   'overlay:dragEnd',
   'overlay:openWorkspaceSettings',
   'overlay:openTask',
+  // A suggestion's panel deletes its TODO; the main window deletes by the TODO's id.
+  'todos:deleteForSuggestion',
 ]);
 
 export class IpcSenderRejectedError extends Error {

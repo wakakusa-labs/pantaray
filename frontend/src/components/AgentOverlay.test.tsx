@@ -1439,17 +1439,18 @@ describe('AgentOverlay broader E2E', () => {
   });
 
   describe('a suggestion Pantaray raises shows only its TODO', () => {
-    const deleteForSuggestion = vi.fn();
+    const deleteTodo = vi.fn();
     const raised = () => {
       const payload = createCommentOnlySnapshot();
       Object.assign(payload.snapshot, {
         interactionContract: 'action_offer',
-        todo: { text: 'Draft the deck', state: 'waiting', project_id: null, organization_id: null },
+        // prettier-ignore
+        todo: { todo_id: 'todo-1', text: 'Draft the deck', state: 'waiting', project_id: null, organization_id: null },
       });
       return payload;
     };
     const renderRaised = async () => {
-      Object.assign(window.electron!, { todos: { deleteForSuggestion } });
+      Object.assign(window.electron!, { todos: { delete: deleteTodo } });
       render(
         <UiLanguageProvider initialLanguage="en">
           <AgentOverlay />
@@ -1457,7 +1458,7 @@ describe('AgentOverlay broader E2E', () => {
       );
       await act(async () => snapshotListener?.(raised()));
     };
-    beforeEach(() => deleteForSuggestion.mockReset());
+    beforeEach(() => deleteTodo.mockReset());
 
     it('names the TODO with no message or reply, and opens its details in the main window', async () => {
       await renderRaised();
@@ -1484,17 +1485,17 @@ describe('AgentOverlay broader E2E', () => {
     });
 
     it('deletes the TODO and closes, or stays saying so when the delete fails', async () => {
-      deleteForSuggestion.mockResolvedValueOnce({ kind: 'refused', code: 'TODO_BUSY' });
+      deleteTodo.mockResolvedValueOnce({ kind: 'refused', code: 'TODO_BUSY' });
       await renderRaised();
       const remove = screen.getByRole('button', { name: 'Delete' });
       await act(async () => fireEvent.click(remove));
-      expect(deleteForSuggestion).toHaveBeenCalledExactlyOnceWith({ suggestion_id: 'sug-comment' });
+      expect(deleteTodo).toHaveBeenCalledExactlyOnceWith({ todo_id: 'todo-1' });
       expect(screen.getByRole('alert')).toHaveTextContent(/./);
       expect(hideOverlay).not.toHaveBeenCalled();
 
-      deleteForSuggestion.mockResolvedValueOnce({ kind: 'ok', result: {} });
+      deleteTodo.mockResolvedValueOnce({ kind: 'ok', result: {} });
       await act(async () => fireEvent.click(remove));
-      expect(deleteForSuggestion).toHaveBeenCalledTimes(2);
+      expect(deleteTodo).toHaveBeenCalledTimes(2);
       expect(hideOverlay).toHaveBeenCalledOnce();
       expect(screen.queryByRole('alert')).toBeNull();
     });

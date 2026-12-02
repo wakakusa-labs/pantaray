@@ -8,7 +8,6 @@ import type { ActionCompletion, ActionReadState } from '../history/actionReadSta
 import {
   TODO_REFUSAL_CODES,
   type DeletedTodoView,
-  type SuggestionTodoRefRequest,
   type GoalView,
   type ProgressRecordCreateRequest,
   type ProgressRecordRefRequest,
@@ -78,7 +77,6 @@ export function createTodoFetcher(params: {
   setDue: (request: TodoDueRequest) => Promise<TodoWriteResult<TodoView>>;
   setStart: (request: TodoStartRequest) => Promise<TodoWriteResult<TodoView>>;
   delete: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
-  deleteForSuggestion: (request: SuggestionTodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
   answerDeletion: (request: TodoDeletionAnswerRequest) => Promise<TodoWriteResult<TodoView>>;
   restore: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
   listDeleted: (query: TodoScopeQuery) => Promise<DeletedTodoView[]>;
@@ -154,21 +152,6 @@ export function createTodoFetcher(params: {
         parseTodoView
       ),
     delete: ({ todo_id }) => write({ path: todoPath(todo_id), method: 'DELETE' }, parseTodoView),
-    // The TODO whose conversation is still the suggestion: once an Action has taken it over, its
-    // panel shows the Action and offers no delete.
-    // Design limit: reads every TODO per delete, which is fine for a list read whole on screen;
-    // look the TODO up by suggestion in the backend if that read becomes slow.
-    deleteForSuggestion: async ({ suggestion_id }) => {
-      const { items } = parseTodoListPage(
-        await read({ path: todosPath(), method: 'GET', query: EVERY_TODO })
-      );
-      const todo = items.find(
-        ({ conversation }) =>
-          conversation.kind === 'suggestion' && conversation.suggestion_id === suggestion_id
-      );
-      if (!todo) return { kind: 'refused', code: 'TODO_NOT_FOUND' };
-      return write({ path: todoPath(todo.todo_id), method: 'DELETE' }, parseTodoView);
-    },
     answerDeletion: ({ todo_id, request_id, answer }) =>
       write(
         {

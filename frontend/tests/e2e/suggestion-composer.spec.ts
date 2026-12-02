@@ -116,7 +116,7 @@ async function showSuggestion(
     suggestionText: kind === 'message_only'
       ? '午後の打ち合わせ、前回のメモに気になる点が残っていました。\n\n決めたいことを先に整理しておくと、話を進めやすそうです。'
       : '午後の打ち合わせに向けて、前回のメモから未決事項をまとめておきましょうか。',
-    todo: { text: '打ち合わせの準備', state: kind === 'message_only' ? 'done' : 'waiting' },
+    todo: { todo_id: 'todo-1', text: '打ち合わせの準備', state: kind === 'message_only' ? 'done' : 'waiting', project_id: null, organization_id: null },
     reactionState: null, reactionTimestamp: null, actionPhase: 'idle', actionStatus: null,
     actionErrorCode: null, actionFailureStage: null, actionFailureMessagePublic: null,
     processId: null, actionId: null, updatedAt: '2026-09-11T00:00:00Z', lastSequence: 1, isLive: true,
@@ -207,7 +207,7 @@ test('a raised suggestion names its TODO, opens its details, and deletes it', as
       document.documentElement.dataset.hidden = 'true';
     };
     bridge.todos = {
-      deleteForSuggestion: async (request: unknown) => {
+      delete: async (request: unknown) => {
         document.documentElement.dataset.deleted = JSON.stringify(request);
         return { kind: 'ok', result: {} };
       },
@@ -228,7 +228,7 @@ test('a raised suggestion names its TODO, opens its details, and deletes it', as
   expect(await recorded(page, 'opened')).toEqual({ kind: 'suggestion', id: 'suggestion-1' });
   await page.getByRole('button', { name: '削除' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-hidden', 'true');
-  expect(await recorded(page, 'deleted')).toEqual({ suggestion_id: 'suggestion-1' });
+  expect(await recorded(page, 'deleted')).toEqual({ todo_id: 'todo-1' });
 });
 
 // The list stays outside the composer frame on either side.

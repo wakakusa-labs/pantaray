@@ -5,36 +5,16 @@ import { useI18n } from '@/context/useI18n';
 import type { MessageKey } from '@/i18n/types';
 import { todoRefusalMessage } from '@/todos/useTodoMutations';
 
+import { ApprovalDecisionButton } from './ApprovalDecisionButton';
+
 const Row = styled.div`
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-sm);
 `;
 
-// Neutral faces on the overlay's glass: the details read as the way on, the delete stays quiet.
-const ActionButton = styled.button<{ $quiet?: boolean }>`
-  min-height: 32px;
-  padding: 0 14px;
-  border: 1px solid ${({ $quiet }) => ($quiet ? 'transparent' : 'var(--control-border)')};
-  border-radius: var(--radius-control);
-  background: ${({ $quiet }) => ($quiet ? 'transparent' : 'var(--button-fill)')};
-  box-shadow: ${({ $quiet }) => ($quiet ? 'none' : 'var(--button-face-highlight)')};
-  color: ${({ $quiet }) => ($quiet ? 'var(--text-secondary)' : 'var(--text-primary)')};
-  font-family: var(--font-sans);
-  font-size: var(--text-ui-size-sm);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-
-  &:hover:not([aria-disabled='true']) {
-    background: var(--button-fill-hover);
-    color: var(--text-primary);
-  }
-
-  &:focus-visible {
-    outline: 2px solid rgba(255, 255, 255, 0.7);
-    outline-offset: 2px;
-  }
-
+// The approval panel's buttons; a delete in flight stays focusable, so it is dimmed, not disabled.
+const ActionButton = styled(ApprovalDecisionButton)`
   &[aria-disabled='true'] {
     cursor: default;
     opacity: 0.62;
@@ -53,11 +33,11 @@ const Failure = styled.p`
  * it back for 30 days. The panel closes once the TODO is deleted, and says so when it is not.
  */
 export function SuggestionTodoActions({
-  suggestionId,
+  todoId,
   onViewDetails,
   onDeleted,
 }: {
-  suggestionId: string;
+  todoId: string;
   onViewDetails: () => void;
   onDeleted: () => void;
 }) {
@@ -72,7 +52,7 @@ export function SuggestionTodoActions({
     try {
       const todos = window.electron?.todos;
       if (!todos) throw new Error('TODO bridge is unavailable.');
-      const result = await todos.deleteForSuggestion({ suggestion_id: suggestionId });
+      const result = await todos.delete({ todo_id: todoId });
       if (result.kind === 'ok') onDeleted();
       else setFailure(todoRefusalMessage(result.code));
     } catch (error) {
@@ -86,12 +66,12 @@ export function SuggestionTodoActions({
   return (
     <>
       <Row>
-        <ActionButton type="button" onClick={onViewDetails}>
+        <ActionButton type="button" $variant="primary" onClick={onViewDetails}>
           {t('overlay.viewDetails')}
         </ActionButton>
         <ActionButton
           type="button"
-          $quiet
+          $variant="secondary"
           aria-disabled={deleting}
           onClick={() => void deleteTodo()}
         >

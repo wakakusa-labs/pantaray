@@ -138,9 +138,6 @@ export const TodoStartRequestSchema = z
 /** Names one TODO: delete and restore carry nothing else. */
 export const TodoRefRequestSchema = z.object({ todo_id: TodoIdSchema }).strict();
 
-/** Names a suggestion's TODO by the suggestion, which is all its panel knows of it. */
-export const SuggestionTodoRefRequestSchema = z.object({ suggestion_id: TodoIdSchema }).strict();
-
 /** The answer to the AI's pending deletion request. */
 export const TodoDeletionAnswerRequestSchema = z
   .object({
@@ -408,7 +405,6 @@ export type TodoCheckRequest = z.infer<typeof TodoCheckRequestSchema>;
 export type TodoDueRequest = z.infer<typeof TodoDueRequestSchema>;
 export type TodoStartRequest = z.infer<typeof TodoStartRequestSchema>;
 export type TodoRefRequest = z.infer<typeof TodoRefRequestSchema>;
-export type SuggestionTodoRefRequest = z.infer<typeof SuggestionTodoRefRequestSchema>;
 export type TodoDeletionAnswerRequest = z.infer<typeof TodoDeletionAnswerRequestSchema>;
 export type TodoState = z.infer<typeof TodoStateSchema>;
 export type TodoConversationRef = z.infer<typeof TodoConversationRefSchema>;

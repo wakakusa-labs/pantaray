@@ -42,10 +42,12 @@ export type ProcessKind = 'suggestion' | 'action';
 export type SuggestionInteractionContract = 'action_offer' | 'message_only';
 /**
  * A shown Suggestion's TODO; `state`, the list's label, is null once an Action carries it.
- * `handed_over`: Pantaray has nothing left on it, so it shows no label. `project_id` and
- * `organization_id` are where it sits, as `TodoView` has them.
+ * `handed_over`: Pantaray has nothing left on it, so it shows no label. `todo_id` is its id in
+ * the TODO list, which the popup deletes it by. `project_id` and `organization_id` are where it
+ * sits, as `TodoView` has them.
  */
 export type SuggestionTodoView = {
+  todo_id: string;
   text: string;
   state: 'waiting' | 'partial' | 'done' | 'handed_over' | null;
   project_id: string | null;

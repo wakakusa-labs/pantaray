@@ -196,22 +196,22 @@ const ConversationOverlay = ({
     state.interactionContract === 'message_only' || state.reactionState === 'rejected';
   const approvedSuggestion = currentView?.action?.approved_suggestion ?? null;
   const todoPlace = useTodoPlaceName(state.todo);
-  // A suggestion Pantaray raises shows only its TODO, to open or delete, until an Action takes it
-  // over: a reply here would answer what the user has not read. One the main window opens here
-  // keeps its text and reply.
-  const todoCardSuggestionId =
+  // A raised suggestion shows only its TODO, to open or delete, until an Action takes it over (a
+  // delete would then take the Action too); one the main window opens keeps its text and reply.
+  const todoCard =
     entryMode === 'overlay' &&
     !state.openedFromMainWindow &&
     state.todo !== null &&
+    state.suggestionId !== null &&
     state.currentActionId === null &&
     state.requestState === 'idle' &&
     state.reactionState !== 'accepted'
-      ? state.suggestionId
+      ? { suggestionId: state.suggestionId, todoId: state.todo.todo_id }
       : null;
   const suggestionDisplay = {
     suggestionText:
       approvedSuggestion?.content ??
-      (todoCardSuggestionId !== null || (repliesToSuggestion && currentView?.action)
+      (todoCard !== null || (repliesToSuggestion && currentView?.action)
         ? ''
         : state.suggestionText),
     isSuggestionStreamFinished: approvedSuggestion !== null || state.isSuggestionStreamFinished,
@@ -542,11 +542,11 @@ const ConversationOverlay = ({
       actionText={operationalError}
       conversationContent={conversationContent}
       composer={
-        todoCardSuggestionId !== null ? (
+        todoCard !== null ? (
           <SuggestionTodoActions
-            key={todoCardSuggestionId}
-            suggestionId={todoCardSuggestionId}
-            onViewDetails={() => ctrl.openTask({ kind: 'suggestion', id: todoCardSuggestionId })}
+            key={todoCard.todoId}
+            todoId={todoCard.todoId}
+            onViewDetails={() => ctrl.openTask({ kind: 'suggestion', id: todoCard.suggestionId })}
             onDeleted={ctrl.onClose}
           />
         ) : repliesToOffer && ctrl.acceptFailed ? (
@@ -570,7 +570,7 @@ const ConversationOverlay = ({
       approvalErrorMessage={approval.approvalErrorMessage}
       showBusyIndicator={showBusyIndicator}
       showThinking={showThinking}
-      onToggleExpand={todoCardSuggestionId === null ? ctrl.onToggleExpand : undefined}
+      onToggleExpand={todoCard === null ? ctrl.onToggleExpand : undefined}
       onClose={ctrl.onClose}
       onDecideApproval={
         approvalUiState === 'approval_pending'
@@ -580,7 +580,7 @@ const ConversationOverlay = ({
       onOpenWorkspaceSettings={window.electron?.agentOverlay?.openWorkspaceSettings}
       actionId={currentView?.action?.action_id ?? null}
       suggestionId={state.suggestionId}
-      onOpenInMainWindow={todoCardSuggestionId === null ? ctrl.openTask : undefined}
+      onOpenInMainWindow={todoCard === null ? ctrl.openTask : undefined}
       openTaskFailed={ctrl.openTaskFailed}
       conversationCopy={conversationCopy}
       onHeaderPointerDown={headerDrag.onHeaderPointerDown}

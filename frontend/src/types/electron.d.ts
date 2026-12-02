@@ -85,7 +85,6 @@ import type {
   TodoProgressQuery,
   TodoProjectRefRequest,
   TodoRefRequest,
-  SuggestionTodoRefRequest,
   TodoScopeQuery,
   TodoStartRequest,
   TodoView,
@@ -310,7 +309,10 @@ declare global {
         /** Whether a turn is answering: the typing bubble. */
         onTurnState: (callback: (state: ChatTurnState) => void) => () => void;
       };
-      /** The TODO list and its progress; main accepts these from the main window only. */
+      /**
+       * The TODO list and its progress; main accepts these from the main window only, but for
+       * `create` and `delete`, which the panels use too.
+       */
       todos?: {
         /** Open TODOs first in the order asked for, then checked ones, last checked first. */
         list: (query: TodoListQuery) => Promise<TodoListResult>;
@@ -320,10 +322,6 @@ declare global {
         setDue: (request: TodoDueRequest) => Promise<TodoWriteResult<TodoView>>;
         setStart: (request: TodoStartRequest) => Promise<TodoWriteResult<TodoView>>;
         delete: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
-        /** The suggestion's panel's delete: the TODO its suggestion became, before an Action. */
-        deleteForSuggestion: (
-          request: SuggestionTodoRefRequest
-        ) => Promise<TodoWriteResult<TodoView>>;
         answerDeletion: (request: TodoDeletionAnswerRequest) => Promise<TodoWriteResult<TodoView>>;
         restore: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
         listDeleted: (query: TodoScopeQuery) => Promise<DeletedTodoView[]>;

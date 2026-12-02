@@ -88,6 +88,10 @@ export function TodoRow({
 }) {
   const { t, language } = useI18n();
   const done = todo.state.kind === 'done';
+  const placeText =
+    place?.organization && place.project
+      ? t('todo.place', { organization: place.organization, project: place.project })
+      : (place?.organization ?? place?.project);
   const state = stateWord(todo);
   const stateText =
     state === null
@@ -142,10 +146,7 @@ export function TodoRow({
             <span className="todo-row__unread" role="img" aria-label={t('todo.row.unread')} />
           ) : null}
           {/* Read with the text as the button's name; a TODO in no place has none. */}
-          {place?.organization ? (
-            <span className="todo-row__chip">{place.organization}</span>
-          ) : null}
-          {place?.project ? <span className="todo-row__chip">{place.project}</span> : null}
+          {placeText ? <span className="todo-row__chip">{placeText}</span> : null}
         </span>
       </button>
       {/* Until Pantaray starts, the state word names the start, so it opens the calendar too. */}

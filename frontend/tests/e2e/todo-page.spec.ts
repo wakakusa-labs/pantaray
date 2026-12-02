@@ -915,11 +915,11 @@ test('the home lists every organization’s TODOs newest first with their places
     '名刺 40 枚を入れておく',
   ]);
   // Each row names its organization and project, the ones it has.
-  await expect(chipsOf(rowOf(estimate, '見積書を再提出する'))).toHaveText(['Xer', '見積もり']);
+  await expect(chipsOf(rowOf(estimate, '見積書を再提出する'))).toHaveText(['Xer › 見積もり']);
   await expect(chipsOf(rowOf(estimate, '粗大ごみの申し込み'))).toHaveText(['家のこと']);
   await expect(chipsOf(rowOf(estimate, 'ふるさと納税の上限を調べる'))).toHaveCount(0);
   await expect(
-    page.getByRole('button', { name: /^見積書を再提出する Xer 見積もり$/ })
+    page.getByRole('button', { name: /^見積書を再提出する Xer › 見積もり$/ })
   ).toBeVisible();
   await expect(
     estimate.getByRole('checkbox', { name: '完了: 名刺 40 枚を入れておく' })
@@ -1669,8 +1669,7 @@ test('lines pasted into the bar open a draft beside the list, which registers wh
   await expect(page.getByRole('region', { name: 'すべての TODO' })).toBeFocused();
   // The new organization's project is read with the workspace, and names its TODO's place.
   await expect(chipsOf(rowOf(allList(page), 'トップページの見出しを直す'))).toHaveText([
-    '取引先 B',
-    'サイト改修',
+    '取引先 B › サイト改修',
   ]);
   await expect(rowOf(allList(page), '見積書を再提出する')).toHaveCount(2);
 });

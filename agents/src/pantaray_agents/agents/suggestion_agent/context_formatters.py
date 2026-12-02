@@ -61,6 +61,7 @@ _UNANSWERED_OFFER_AGE_STEPS = (
 )
 _UNANSWERED_OFFER_RECENT = "none yet (offered under 6 hours ago)"
 _MESSAGE_ONLY_REACTION = "none asked for (message only)"
+_TODO_DELETED_REACTION = "deleted its TODO without taking it up"
 # The history's period; the prompt lists the latest RECENT_SUGGESTIONS_SHOWN.
 SUGGESTION_HISTORY_DAYS = 28
 RECENT_SUGGESTIONS_SHOWN = 20
@@ -150,6 +151,8 @@ def format_recent_suggestions(
 
 
 def _reaction_text(row: SuggestionHistoryEntry, now: datetime) -> str:
+    if row.todo_deleted:
+        return _TODO_DELETED_REACTION
     if row.interaction_contract == "message_only":
         return _MESSAGE_ONLY_REACTION
     if row.user_reaction is not None:
@@ -221,6 +224,7 @@ def normalize_recent_suggestion_entry(
             "created_at": created_at,
             "thinking": thinking,
             "user_reaction": row.get("user_reaction"),
+            "todo_deleted": bool(row.get("todo_deleted")),
             "dismiss_reason": row.get("dismiss_reason"),
             "user_reply": row.get("user_reply"),
             "action_status": row.get("action_status"),

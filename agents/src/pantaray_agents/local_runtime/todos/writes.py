@@ -52,10 +52,15 @@ from pantaray_agents.local_runtime.todos.model import (
     SuggestionOrigin,
     Todo,
     TodoAuthor,
+    TodoConversation,
     TodoDue,
     TodoId,
     TodoOrigin,
     WrittenOrigin,
+)
+from pantaray_agents.local_runtime.todos.suggestion_dismissal import (
+    dismiss_on_delete,
+    withdraw_on_restore,
 )
 from pantaray_agents.schema.agent.action_message import FileAttachmentInput
 from pantaray_agents.schema.agent.image import ImageInput
@@ -274,7 +279,9 @@ def update_todo[R: str](
 
     A transition that deletes the TODO also deletes the hooks asked for in
     its conversation and those that send to it, as deleting the conversation
-    would; restoring the TODO does not bring them back.
+    would; restoring the TODO does not bring them back. Deleting a
+    Suggestion's TODO may dismiss the Suggestion, and restoring it takes that
+    dismissal back (`suggestion_dismissal`).
     """
 
     verify_current_owner(user_id)
@@ -286,7 +293,26 @@ def update_todo[R: str](
         if isinstance(result, Todo) and result != current:
             _update(connection, user_id=user_id, todo=result)
             if current.deletion is None and result.deletion is not None:
-                _delete_conversation_hooks(connection, user_id=user_id, todo=result)
+                conversation = resolve_todo_conversations(
+                    connection, user_id=user_id, todos=(result,)
+                )[todo_id]
+                _delete_conversation_hooks(
+                    connection, user_id=user_id, conversation=conversation
+                )
+                dismiss_on_delete(
+                    connection,
+                    user_id=user_id,
+                    todo=result,
+                    deletion=result.deletion,
+                    conversation=conversation,
+                )
+            elif current.deletion is not None and result.deletion is None:
+                withdraw_on_restore(
+                    connection,
+                    user_id=user_id,
+                    todo=result,
+                    deletion=current.deletion,
+                )
     return result
 
 
@@ -372,7 +398,7 @@ def _attachments_available(
 
 
 def _delete_conversation_hooks(
-    connection: sqlite3.Connection, *, user_id: str, todo: Todo
+    connection: sqlite3.Connection, *, user_id: str, conversation: TodoConversation
 ) -> None:
     """Delete the hooks whose origin or target is the TODO's conversation.
 
@@ -382,9 +408,6 @@ def _delete_conversation_hooks(
     trigger. A hook whose fire opened this TODO asked elsewhere, so it stays.
     """
 
-    conversation = resolve_todo_conversations(
-        connection, user_id=user_id, todos=(todo,)
-    )[todo.todo_id]
     if not isinstance(conversation, ActionConversation):
         return
     connection.execute(

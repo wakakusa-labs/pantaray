@@ -124,12 +124,11 @@ def _project_suggestion(
     normalized_search: str,
 ) -> SuggestionHistoryItem:
     reaction = candidate.user_reaction
+    # Either contract may be dismissed; only an offer's acceptance opens an
+    # Action, which lists the conversation in its place.
     _require(
-        (
-            candidate.interaction_contract == "action_offer"
-            and reaction in {None, "rejected"}
-        )
-        or (candidate.interaction_contract == "message_only" and reaction is None)
+        candidate.interaction_contract in {"action_offer", "message_only"}
+        and reaction in {None, "rejected"}
     )
     expected_status: Literal["approval_pending", "idle"] = (
         "approval_pending"

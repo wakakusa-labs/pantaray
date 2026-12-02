@@ -110,14 +110,16 @@ def seed_action(
     execute(db_path, script)
 
 
-def seed_suggestion(db_path: Path, suggestion_id: str) -> None:
+def seed_suggestion(
+    db_path: Path, suggestion_id: str, contract: str = "action_offer"
+) -> None:
     execute(
         db_path,
         f"""
         INSERT INTO agent_suggestions(suggestion_id, user_id, status, answer,
           has_suggestion, interaction_contract, created_at, updated_at)
           VALUES ('{suggestion_id}', '{USER}', 'success', 'Offer.', 1,
-                  'action_offer', '{T}', '{T}');
+                  '{contract}', '{T}', '{T}');
         """,
     )
 

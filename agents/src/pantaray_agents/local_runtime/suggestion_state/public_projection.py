@@ -133,7 +133,12 @@ def fold_suggestion_state_from_events(
             continue
         if event_name == "suggestion_reaction_committed":
             reaction = parse_stored_suggestion_user_reaction(data_obj.get("reaction"))
-            if reaction is not None:
+            if "reaction" in data_obj and data_obj["reaction"] is None:
+                # A null reaction takes back a dismissal: restoring the TODO
+                # whose deletion dismissed the Suggestion.
+                user_reaction = None
+                rejected_at = None
+            elif reaction is not None:
                 user_reaction = reaction
                 committed_at = _normalize_optional_string(data_obj.get("committed_at"))
                 if reaction == "accepted":

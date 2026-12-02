@@ -357,10 +357,14 @@ prompt: |
   </chat_messages>
 
   ## Dismissed suggestions
-  Suggestions the user dismissed without replying since the last memory run, with
-  any reason they gave. A reason is the user's own words about their work, such
-  as that it is already done or is not theirs, and counts as such; the dismissal
-  itself says nothing about the suggestion's value.
+  Suggestions the user dismissed without replying since the last memory run,
+  with any reason they gave, or whose TODO the user deleted without taking it
+  up. A reason is the user's own words about their work, such as that it is
+  already done or is not theirs, and counts as such; a dismissal alone says
+  nothing about the suggestion's value. A deleted TODO says the user did not
+  need that help, but on its own it is weak evidence, since the suggestion may
+  have been a duplicate or already handled; it becomes a lesson about a kind of
+  help only when such deletions repeat.
   <dismissed_suggestions>
   {dismissed_suggestions}
   </dismissed_suggestions>

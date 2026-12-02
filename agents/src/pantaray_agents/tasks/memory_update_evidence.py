@@ -36,7 +36,12 @@ def render_dismissed_suggestions(
     return "\n\n".join(
         f"### suggestion {suggestion.suggestion_id} "
         f"(dismissed {describe_utc_timestamp(suggestion.rejected_at)})\n"
-        f"{suggestion.answer}\n\nDismissed"
+        f"{suggestion.answer}\n\n"
+        + (
+            "The user deleted its TODO without taking it up"
+            if suggestion.todo_deleted
+            else "Dismissed"
+        )
         + (
             ""
             if suggestion.dismiss_reason is None

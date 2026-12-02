@@ -139,6 +139,7 @@ async def test_relayed_on_arrival_and_read_as_it_stands_when_opened_later(
     sent = [call.args[0] for call in websocket.send_json.call_args_list]
     assert [m["data"]["todo"] for m in sent if m["event"] == "process_completed"] == [
         {
+            "todo_id": suggestion_todo_id(SUGGESTION_ID),
             "text": "Draft the deck",
             "state": "waiting",
             "project_id": PROJECT_ID,
@@ -162,6 +163,7 @@ async def test_relayed_on_arrival_and_read_as_it_stands_when_opened_later(
         repository, db_path=tmp_path / "runtime.db"
     ).build_for_suggestion(user_id=USER_ID, suggestion_id=SUGGESTION_ID)
     assert bootstrap.snapshot.todo == SuggestionTodoView(
+        todo_id=suggestion_todo_id(SUGGESTION_ID),
         text="Draft the deck",
         state="done",
         project_id=PROJECT_ID,

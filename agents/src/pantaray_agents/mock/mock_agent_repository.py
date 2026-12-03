@@ -19,15 +19,6 @@ __all__ = [
 ]
 
 
-def parse_mock_iso_timestamp(value: object) -> datetime:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError("mock timestamp must be a non-empty ISO 8601 string")
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        raise ValueError("mock timestamp must include a UTC offset")
-    return parsed.astimezone(UTC)
-
-
 class MockInsightAgentRepository(MockRepository):
     """インサイトエージェント用のモックリポジトリ"""
 
@@ -139,82 +130,6 @@ class MockInsightAgentRepository(MockRepository):
         if result.error is not None:
             return RepositoryResult(data=None)
         return result
-
-    async def get_activity_summary(
-        self,
-        *,
-        user_id: str,
-        summary_id: str,
-    ) -> RepositoryResult[dict[str, Any]]:
-        rows = self.data.get("activity_summaries", [])
-        row = next(
-            (
-                item
-                for item in rows
-                if item.get("user_id") == user_id
-                and item.get("summary_id") == summary_id
-            ),
-            None,
-        )
-        return RepositoryResult(data=row)
-
-    async def get_previous_insight_before_summary(
-        self,
-        *,
-        user_id: str,
-        source_period_end: str,
-    ) -> RepositoryResult[dict[str, Any]]:
-        source_period_end_timestamp = parse_mock_iso_timestamp(source_period_end)
-        summary_periods = {
-            str(item.get("summary_id")): parse_mock_iso_timestamp(
-                item.get("period_end")
-            )
-            for item in self.data.get("activity_summaries", [])
-            if item.get("user_id") == user_id
-        }
-        candidates = [
-            item
-            for item in self.data.get("insights", [])
-            if item.get("user_id") == user_id
-            and item.get("status") in {"success", StatusType.SUCCESS}
-            and summary_periods.get(str(item.get("source_activity_summary_id")))
-            is not None
-            and summary_periods[str(item.get("source_activity_summary_id"))]
-            < source_period_end_timestamp
-        ]
-        candidates.sort(
-            key=lambda item: summary_periods[
-                str(item.get("source_activity_summary_id"))
-            ],
-            reverse=True,
-        )
-        return RepositoryResult(data=candidates[0] if candidates else None)
-
-    async def get_latest_activity_summary_as_of(
-        self,
-        *,
-        user_id: str,
-        summary_type: str,
-        as_of: str,
-    ) -> RepositoryResult[dict[str, Any]]:
-        as_of_timestamp = parse_mock_iso_timestamp(as_of)
-        candidates = [
-            item
-            for item in self.data.get("activity_summaries", [])
-            if item.get("user_id") == user_id
-            and item.get("summary_type") == summary_type
-            and item.get("status") in {"success", StatusType.SUCCESS}
-            and parse_mock_iso_timestamp(item.get("period_end")) <= as_of_timestamp
-            and parse_mock_iso_timestamp(item.get("created_at")) <= as_of_timestamp
-        ]
-        candidates.sort(
-            key=lambda item: (
-                parse_mock_iso_timestamp(item.get("period_end")),
-                parse_mock_iso_timestamp(item.get("created_at")),
-            ),
-            reverse=True,
-        )
-        return RepositoryResult(data=candidates[0] if candidates else None)
 
     async def get_user_actions(
         self, user_id: str, limit: int = 10

@@ -11,11 +11,11 @@ fingerprints, never keys.
 
 The two kinds of job part ways when the check fails:
 
-- A background job (activity summary, Insight, memory update, Suggestion) has
-  nobody waiting, and its edits stay in a run-only workspace until the single
-  publication at the end. It goes back to ``queued`` with no terminal row and
-  starts over under the new identity, so switching accounts never shows the user
-  a failed Insight and never republishes work done for the previous owner.
+- A background job (Insight, memory update, Suggestion) has nobody waiting,
+  and its edits stay in a run-only workspace until the single publication at
+  the end. It goes back to ``queued`` with no terminal row and starts over
+  under the new identity, so switching accounts never shows the user a failed
+  Insight and never republishes work done for the previous owner.
 - An Action and its subagent are not requeued. The barrier has already recorded
   the Stop fence that turns this run's terminal into ``canceled``, and a
   subagent can have changed the user's files through ``apply_patch`` / ``bash``

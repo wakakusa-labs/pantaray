@@ -201,7 +201,7 @@ async def _open_session(user_id: str) -> ZaneiTools | None:
         source=source,
         # The stream cursor is the short Insight's committed read position and
         # stays owned by that run: this session only starts there and never
-        # advances it, so "recent" means everything not summarized yet.
+        # advances it, so "recent" means everything that run has not read yet.
         cursor=load_stream_cursor(source.binding),
         upper_bound=None,
     )

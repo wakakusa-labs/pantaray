@@ -80,7 +80,7 @@ from pantaray_agents.local_runtime.web_tools.client import (
 )
 from pantaray_agents.tasks.types import ActionJobPayload, SuggestionJobPayload
 from pantaray_agents.utils.llm_types import types
-from pantaray_llm.profiles import ACTIVITY_SUMMARY_PROFILE_ID, WEB_SEARCH_PROFILE_ID
+from pantaray_llm.profiles import INSIGHT_PROFILE_ID, WEB_SEARCH_PROFILE_ID
 
 from .action_seed import insert_agent_action
 from .migrated_db import prepare_test_database
@@ -234,9 +234,7 @@ async def _generate(contents: list[object]) -> None:
     """
     await LocalLlmProxyClient(proxy_url=LLM_PROXY_URL).aio.models.generate_content(
         contents=contents,
-        config=types.GenerateContentConfig(
-            inference_profile=ACTIVITY_SUMMARY_PROFILE_ID
-        ),
+        config=types.GenerateContentConfig(inference_profile=INSIGHT_PROFILE_ID),
     )
 
 

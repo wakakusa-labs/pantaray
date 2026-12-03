@@ -11,12 +11,12 @@ from zoneinfo import ZoneInfo
 
 from pantaray_agents.hooks.definitions import At, Every, Trigger
 from pantaray_agents.hooks.schedule import next_occurrence_after
-from pantaray_agents.local_runtime.activity_summary_schedule import iso_z, parse_iso_z
 from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
 from pantaray_agents.local_runtime.storage.users import ensure_user_row
 from pantaray_agents.utils.local_time import local_zone_name
+from pantaray_agents.utils.timestamps import iso_z, parse_iso_z
 
 
 class UnknownLocalZoneError(RuntimeError):

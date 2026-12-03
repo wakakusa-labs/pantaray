@@ -1,10 +1,6 @@
 """エージェントスキーマモジュール"""
 
 from .action import ActionAgentRequest, ActionAgentResponse
-from .activity import (
-    ActivitySummaryAgentRequest,
-    ActivitySummaryAgentResponse,
-)
 from .base import (
     AgentContext,
     AgentError,
@@ -43,9 +39,6 @@ __all__ = [
     # Action types
     "ActionAgentRequest",
     "ActionAgentResponse",
-    # Activity types
-    "ActivitySummaryAgentRequest",
-    "ActivitySummaryAgentResponse",
     # Suggestion types
     "SuggestionAgentRequest",
     "SuggestionAgentResponse",

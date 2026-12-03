@@ -67,10 +67,8 @@ WEB_SEARCH_TOOL_ID = "web_search"
 GENERIC_FAILURE_MESSAGE = "Action execution failed."
 ACTION_SUCCESS_TIMEOUT_SECONDS = 900.0
 ACTION_FAILURE_TIMEOUT_SECONDS = 240.0
-BACKGROUND_JOB_TIMEOUT_SECONDS = 300.0
 TERMINAL_ACTION_STATUSES = frozenset({"success", "error", "canceled"})
 POLL_INTERVAL_SECONDS = 1.0
-ACTIVITY_SUMMARY_JOB_TYPE = "summarize_activity"
 
 # --- stop barrier scenario constants ---
 BARRIER_ACTION_PROMPT = (
@@ -86,9 +84,6 @@ OWNER_CHANGED_CLOSE_CODE = 1001
 CANCELED_TERMINAL_TIMEOUT_SECONDS = 240.0
 TOOL_STEP_WAIT_SECONDS = 180.0
 SOCKET_CLOSE_WAIT_SECONDS = 15.0
-RUNNING_BACKGROUND_JOB_WAIT_SECONDS = 90.0
-# `job_control.LOCAL_JOB_OPERATIONAL_RETRY_DELAY_SECONDS` is 5s, plus the run.
-REQUEUED_JOB_WAIT_SECONDS = 120.0
 RESTART_TERMINAL_TIMEOUT_SECONDS = 420.0
 BARRIER_ACCOUNT_USER_ID = "live-barrier-account"
 BARRIER_ACCOUNT_SESSION_VERSION = "1"
@@ -456,42 +451,6 @@ async def check_history_page(
     replayed = _read_outcome(state.json())
     assert replayed.final_output == outcome.final_output, replayed.final_output
     return f"title={item['title'][:60]!r} status={item['status']} final_output_matches"
-
-
-async def check_background_activity_summary(helper: HelperHandle) -> str:
-    """A background job runs only because the stored connection can send.
-
-    Nothing seeds this: the worker's periodic schedule enqueues the activity
-    summaries at startup, and `claimable_specs` releases them only once
-    `configure` has landed a connection the runtime could really send on.
-    """
-    deadline = time.monotonic() + BACKGROUND_JOB_TIMEOUT_SECONDS
-    while time.monotonic() < deadline:
-        jobs = _query(
-            helper,
-            "SELECT status, COUNT(*) FROM jobs WHERE job_type = ? GROUP BY status",
-            (ACTIVITY_SUMMARY_JOB_TYPE,),
-        )
-        summaries = _query(
-            helper,
-            "SELECT summary_type, status, substr(summary, 1, 80) FROM "
-            "activity_summaries WHERE user_id = ? AND status = 'success'",
-            (helper.owner_id,),
-        )
-        if summaries and not any(status == "queued" for status, _ in jobs):
-            statuses = dict(jobs)
-            assert statuses.get("completed"), statuses
-            assert "failed" not in statuses, statuses
-            summary_type, _, head = summaries[0]
-            return (
-                f"jobs={statuses} summaries={len(summaries)} "
-                f"first={summary_type} head={head!r}"
-            )
-        await asyncio.sleep(POLL_INTERVAL_SECONDS)
-    raise TimeoutError(
-        f"no activity summary completed: jobs="
-        f"{_query(helper, 'SELECT status, COUNT(*) FROM jobs WHERE job_type = ? GROUP BY status', (ACTIVITY_SUMMARY_JOB_TYPE,))}"
-    )
 
 
 def _query(helper: HelperHandle, sql: str, parameters: tuple[Any, ...]) -> list[Any]:
@@ -876,71 +835,6 @@ async def _report_restored_logged_out_owner(
         report.failed("owner_switch_restores_logged_out_owner", error)
 
 
-async def check_background_job_requeues_on_credential_clear(
-    helper: HelperHandle, *, api_key: str, to_model: str
-) -> str:
-    """A background job mid-call goes back to `queued` instead of failing.
-
-    The worker's periodic schedule enqueues the activity summaries at startup,
-    so one of them is claimed as soon as `configure` opens admission; this waits
-    for that claim and clears its LLM connection underneath it.
-    """
-    job_id = await _await_running_background_job(helper)
-    response, elapsed = await timed_control(helper, "clear_llm_connection", {})
-    try:
-        assert elapsed <= CONTROL_RESPONSE_BUDGET_SECONDS, elapsed
-        assert response["llm_route"] == "unconfigured", response
-        requeued = await _await_job_status(
-            helper, job_id=job_id, statuses={"queued"}, timeout_seconds=30.0
-        )
-    finally:
-        await timed_control(
-            helper,
-            "set_llm_connection",
-            llm_connection_payload(api_key, model=to_model),
-        )
-    assert requeued == "queued", requeued
-    completed = await _await_job_status(
-        helper,
-        job_id=job_id,
-        statuses={"completed", "failed"},
-        timeout_seconds=REQUEUED_JOB_WAIT_SECONDS,
-    )
-    assert completed == "completed", completed
-    return (
-        f"job={job_id} control={elapsed * 1000:.0f}ms requeued={requeued} "
-        f"then={completed} model={to_model}"
-    )
-
-
-async def _await_running_background_job(helper: HelperHandle) -> str:
-    deadline = time.monotonic() + RUNNING_BACKGROUND_JOB_WAIT_SECONDS
-    while time.monotonic() < deadline:
-        rows = _query(
-            helper,
-            "SELECT job_id FROM jobs WHERE job_type = ? AND status = 'running'",
-            (ACTIVITY_SUMMARY_JOB_TYPE,),
-        )
-        if rows:
-            return str(rows[0][0])
-        await asyncio.sleep(0.05)
-    raise TimeoutError("no activity summary job was claimed in time")
-
-
-async def _await_job_status(
-    helper: HelperHandle, *, job_id: str, statuses: set[str], timeout_seconds: float
-) -> str:
-    deadline = time.monotonic() + timeout_seconds
-    status: str | None = None
-    while time.monotonic() < deadline:
-        rows = _query(helper, "SELECT status FROM jobs WHERE job_id = ?", (job_id,))
-        status = None if not rows else str(rows[0][0])
-        if status in statuses:
-            return status
-        await asyncio.sleep(0.05)
-    raise TimeoutError(f"job {job_id} stayed {status!r}, never reached {statuses}")
-
-
 async def run_restart_scenario(
     helper: HelperHandle, report: Report, *, openai: str, tavily: str
 ) -> HelperHandle:
@@ -1028,13 +922,6 @@ async def run_barrier_checks(
     )
     async with open_live_session(helper) as session, open_api_client(helper) as client:
         owner_id = helper.owner_id
-        # First, while the startup activity summaries are still being claimed.
-        await report.run(
-            "background_job_requeues_on_credential_clear",
-            check_background_job_requeues_on_credential_clear(
-                helper, api_key=openai, to_model=ALTERNATE_MODEL
-            ),
-        )
         await report.run(
             "model_switch_keeps_running_action",
             check_model_switch_keeps_running_action(
@@ -1043,7 +930,7 @@ async def run_barrier_checks(
                 session,
                 owner_id=owner_id,
                 api_key=openai,
-                to_model=MODEL,
+                to_model=ALTERNATE_MODEL,
             ),
         )
         await report.run(
@@ -1055,7 +942,12 @@ async def run_barrier_checks(
         await report.run(
             "same_identity_stops_nothing",
             check_same_identity_stops_nothing(
-                helper, client, session, owner_id=owner_id, api_key=openai, model=MODEL
+                helper,
+                client,
+                session,
+                owner_id=owner_id,
+                api_key=openai,
+                model=ALTERNATE_MODEL,
             ),
         )
         await report.run(
@@ -1066,7 +958,7 @@ async def run_barrier_checks(
                 session,
                 owner_id=owner_id,
                 api_key=openai,
-                model=MODEL,
+                model=ALTERNATE_MODEL,
             ),
         )
         await report.run(
@@ -1138,9 +1030,6 @@ async def _run_api_checks(
             check_history_page(client, owner_id=owner_id, outcome=succeeded),
         )
 
-    await report.run(
-        "background_activity_summary", check_background_activity_summary(helper)
-    )
     await _report_failure_route(
         report,
         "missing_connection",

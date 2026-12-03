@@ -21,7 +21,6 @@ from pantaray_agents.agents.action_agent.tools.hook_tools import (
     DELETE_HOOK_TOOL_ID,
 )
 from pantaray_agents.hooks.definitions import hook_has_ended
-from pantaray_agents.local_runtime.activity_summary_schedule import iso_z
 from pantaray_agents.local_runtime.hooks.agent_tasks import (
     TaskRefusal,
     conversation_task_state,
@@ -48,6 +47,7 @@ from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.tool_result import build_runtime_tool_error_output
 from pantaray_agents.tools.contract import BrokerPolicyError
 from pantaray_agents.utils.local_time import describe_local_time, local_zone_name
+from pantaray_agents.utils.timestamps import iso_z
 from pantaray_agents.utils.trace_context import get_trace_context
 
 from .approval_preparation import (

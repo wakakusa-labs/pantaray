@@ -9,7 +9,6 @@ from pantaray_agents.tasks.types import (
     ActionContinuationRef,
     ActionJobPayload,
     ActionSubagentJobPayload,
-    ActivitySummaryJobPayload,
     MemoryUpdateJobPayload,
 )
 
@@ -113,32 +112,6 @@ def _require_continuation_string(
             f"Action continuation_ref field must be non-empty string: {field}"
         )
     return value
-
-
-class BuildActivitySummaryJobPayloadParams(TypedDict):
-    job_id: str
-    process_id: str
-    summary_id: str
-    user_id: str
-    enqueued_at: str
-    summary_type: str
-    period_start: str
-    period_end: str
-
-
-def build_activity_summary_job_payload(
-    params: BuildActivitySummaryJobPayloadParams,
-) -> ActivitySummaryJobPayload:
-    return {
-        "job_id": params["job_id"],
-        "process_id": params["process_id"],
-        "summary_id": params["summary_id"],
-        "user_id": params["user_id"],
-        "enqueued_at": params["enqueued_at"],
-        "summary_type": params["summary_type"],
-        "period_start": params["period_start"],
-        "period_end": params["period_end"],
-    }
 
 
 def build_memory_update_job_payload(

@@ -138,14 +138,16 @@ ZANEI_TIMELINE_TOOL = ToolDefinition.from_spec(
         tool_id=ZANEI_TIMELINE_TOOL_ID,
         name="Recent Computer Activity",
         description=(
-            "Read the user's own recent computer activity that has not been "
-            "summarized yet: which app, window and browser tab was in use, and when."
+            "Read the user's own recent computer activity that Pantaray's periodic "
+            "review has not read yet: which app, window and browser tab was in use, "
+            "and when."
         ),
         guide=ToolGuideSpec(
             what=(
                 "Reads one page of the local computer-activity recording, oldest "
-                "first, starting where the last activity summary stopped. Each event "
-                "carries its time, event type, app name, bundle id and window title. "
+                "first, starting where Pantaray's last periodic review stopped. Each "
+                "event carries its time, event type, app name, bundle id and window "
+                "title. "
                 "Captured bodies such as page text or copied text are not included "
                 "here; read them per event with zanei_query. A page too large for "
                 "one result keeps its newest events and reports the rest as "

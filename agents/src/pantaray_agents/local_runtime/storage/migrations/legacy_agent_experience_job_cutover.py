@@ -12,7 +12,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 
-from pantaray_agents.local_runtime.activity_summary_schedule import iso_z
+from pantaray_agents.utils.timestamps import iso_z
 
 _ACTIVE_JOB_STATUSES = ("queued", "running", "paused", "retryable_error")
 _ACTIVE_PROCESS_STATUSES = ("enqueued", "running", "paused")

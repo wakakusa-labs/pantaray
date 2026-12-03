@@ -1,17 +1,11 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
 import pytest
 
-from pantaray_agents.local_runtime.runtime.activity_queue import (
-    build_local_activity_summary_enqueue_request,
-)
-from pantaray_agents.local_runtime.runtime.job_enqueue import enqueue_local_job
-from pantaray_agents.local_runtime.runtime.job_payload_builder import (
-    build_activity_summary_job_payload,
-)
 from pantaray_agents.local_runtime.storage.migrations import (
     MigrationError,
     apply_migrations,
@@ -43,23 +37,48 @@ def _insert_user(connection: sqlite3.Connection) -> None:
     )
 
 
+def _summary_payload(job_id: str, process_id: str, summary_id: str) -> dict[str, str]:
+    return {
+        "job_id": job_id,
+        "process_id": process_id,
+        "summary_id": summary_id,
+        "user_id": USER_ID,
+        "enqueued_at": "2026-08-16T01:00:00Z",
+        "summary_type": "1h",
+        "period_start": "2026-08-16T00:00:00Z",
+        "period_end": "2026-08-16T01:00:00Z",
+    }
+
+
+def _insert_summary_job(
+    connection: sqlite3.Connection, payload: dict[str, str]
+) -> None:
+    """A queued summary job as the retired summary enqueue wrote it."""
+    at = payload["enqueued_at"]
+    connection.execute(
+        """INSERT INTO processes(process_id, user_id, kind, status, started_at,
+               updated_at, heartbeat_at, next_event_seq)
+           VALUES (?, ?, 'activity_summary', 'enqueued', ?, ?, ?, 1)""",
+        (payload["process_id"], USER_ID, at, at, at),
+    )
+    connection.execute(
+        """INSERT INTO jobs(job_id, user_id, job_type, process_id, status,
+               attempt, scheduled_at, logical_key)
+           VALUES (?, ?, 'summarize_activity', ?, 'queued', 0, ?, ?)""",
+        (payload["job_id"], USER_ID, payload["process_id"], at, payload["summary_id"]),
+    )
+    connection.execute(
+        "INSERT INTO job_payloads(job_id, payload_json) VALUES (?, ?)",
+        (payload["job_id"], json.dumps(payload)),
+    )
+
+
 def test_migration_cuts_over_inflight_summary_state_without_backfill(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "runtime.db"
     _apply_through_79(db_path)
-    payload = build_activity_summary_job_payload(
-        {
-            "job_id": "job-summary",
-            "process_id": "process-summary",
-            "summary_id": "summary-processing",
-            "user_id": USER_ID,
-            "enqueued_at": "2026-08-16T01:00:00Z",
-            "summary_type": "1h",
-            "period_start": "2026-08-16T00:00:00Z",
-            "period_end": "2026-08-16T01:00:00Z",
-        }
-    )
+    payload = _summary_payload("job-summary", "process-summary", "summary-processing")
     with sqlite3.connect(db_path) as connection:
         configure_connection(connection, BUSY_TIMEOUT_MS)
         with connection:
@@ -82,10 +101,7 @@ def test_migration_cuts_over_inflight_summary_state_without_backfill(
                     payload["enqueued_at"],
                 ),
             )
-            enqueue_local_job(
-                connection=connection,
-                request=build_local_activity_summary_enqueue_request(payload),
-            )
+            _insert_summary_job(connection, payload)
             connection.execute(
                 "UPDATE jobs SET status = 'running', attempt = 1 WHERE job_id = ?",
                 (payload["job_id"],),
@@ -161,12 +177,6 @@ def test_migration_cuts_over_inflight_summary_state_without_backfill(
         scheduler_run = connection.execute(
             "SELECT status, error_code FROM scheduler_job_runs WHERE run_id = 'scheduler-run'"
         ).fetchone()
-        scheduler_job = connection.execute(
-            """
-            SELECT cursor_value, next_run_after
-            FROM scheduler_jobs WHERE job_name = 'activity_summary_1h'
-            """
-        ).fetchone()
         trigger_count = connection.execute(
             "SELECT COUNT(*) FROM memory_agent_triggers"
         ).fetchone()
@@ -176,8 +186,6 @@ def test_migration_cuts_over_inflight_summary_state_without_backfill(
     assert process_status == ("canceled",)
     assert attempt_status == ("canceled",)
     assert scheduler_run == ("skipped", "MEMORY_AGENT_TRIGGER_CUTOVER")
-    assert scheduler_job is not None
-    assert all(value is not None for value in scheduler_job)
     assert trigger_count == (0,)
 
 
@@ -186,17 +194,8 @@ def test_migration_cancels_queued_summary_without_requiring_running_attempt(
 ) -> None:
     db_path = tmp_path / "runtime.db"
     _apply_through_79(db_path)
-    payload = build_activity_summary_job_payload(
-        {
-            "job_id": "job-summary-queued",
-            "process_id": "process-summary-queued",
-            "summary_id": "summary-queued",
-            "user_id": USER_ID,
-            "enqueued_at": "2026-08-16T01:00:00Z",
-            "summary_type": "1h",
-            "period_start": "2026-08-16T00:00:00Z",
-            "period_end": "2026-08-16T01:00:00Z",
-        }
+    payload = _summary_payload(
+        "job-summary-queued", "process-summary-queued", "summary-queued"
     )
     with sqlite3.connect(db_path) as connection:
         configure_connection(connection, BUSY_TIMEOUT_MS)
@@ -220,10 +219,7 @@ def test_migration_cancels_queued_summary_without_requiring_running_attempt(
                     payload["enqueued_at"],
                 ),
             )
-            enqueue_local_job(
-                connection=connection,
-                request=build_local_activity_summary_enqueue_request(payload),
-            )
+            _insert_summary_job(connection, payload)
 
     apply_migrations(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
 
@@ -255,18 +251,7 @@ def test_migration_rejects_active_job_without_active_owned_process(
 ) -> None:
     db_path = tmp_path / "runtime.db"
     _apply_through_79(db_path)
-    payload = build_activity_summary_job_payload(
-        {
-            "job_id": "job-summary",
-            "process_id": "process-summary",
-            "summary_id": "summary-processing",
-            "user_id": USER_ID,
-            "enqueued_at": "2026-08-16T01:00:00Z",
-            "summary_type": "1h",
-            "period_start": "2026-08-16T00:00:00Z",
-            "period_end": "2026-08-16T01:00:00Z",
-        }
-    )
+    payload = _summary_payload("job-summary", "process-summary", "summary-processing")
     with sqlite3.connect(db_path) as connection:
         configure_connection(connection, BUSY_TIMEOUT_MS)
         with connection:
@@ -289,10 +274,7 @@ def test_migration_rejects_active_job_without_active_owned_process(
                     payload["enqueued_at"],
                 ),
             )
-            enqueue_local_job(
-                connection=connection,
-                request=build_local_activity_summary_enqueue_request(payload),
-            )
+            _insert_summary_job(connection, payload)
             connection.execute(
                 "UPDATE jobs SET status = 'running', attempt = 1 WHERE job_id = ?",
                 (payload["job_id"],),
@@ -340,13 +322,14 @@ def test_migration_rolls_back_schema_and_cutover_together(tmp_path: Path) -> Non
         with connection:
             _insert_user(connection)
             connection.execute(
-                """
-                INSERT INTO scheduler_jobs(job_name, job_kind, status)
-                VALUES ('unknown_summary', 'activity_summary', 'active')
-                """
+                """INSERT INTO jobs(job_id, user_id, job_type, status, attempt,
+                       scheduled_at)
+                   VALUES ('job-without-process', ?, 'summarize_activity', 'queued',
+                           0, '2026-08-16T01:00:00Z')""",
+                (USER_ID,),
             )
 
-    with pytest.raises(MigrationError, match="unknown Activity Summary scheduler"):
+    with pytest.raises(MigrationError, match="envelope is incomplete"):
         apply_migrations(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
 
     with sqlite3.connect(db_path) as connection:
@@ -359,10 +342,10 @@ def test_migration_rolls_back_schema_and_cutover_together(tmp_path: Path) -> Non
             WHERE type = 'table' AND name = 'memory_agent_triggers'
             """
         ).fetchone()
-        scheduler = connection.execute(
-            "SELECT job_kind FROM scheduler_jobs WHERE job_name = 'unknown_summary'"
+        job = connection.execute(
+            "SELECT status FROM jobs WHERE job_id = 'job-without-process'"
         ).fetchone()
 
     assert version == (79,)
     assert trigger_table is None
-    assert scheduler == ("activity_summary",)
+    assert job == ("queued",)

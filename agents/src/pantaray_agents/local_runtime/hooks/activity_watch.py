@@ -33,7 +33,6 @@ from pantaray_agents.hooks.definitions import (
     fields_match,
     hook_has_ended,
 )
-from pantaray_agents.local_runtime.activity_summary_schedule import parse_iso_z
 from pantaray_agents.local_runtime.context.source_gate import (
     ActiveSource,
     SourceGate,
@@ -58,6 +57,7 @@ from pantaray_agents.local_runtime.storage.migrations.connection import (
 )
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
 from pantaray_agents.local_runtime.storage.users import ensure_user_row
+from pantaray_agents.utils.timestamps import parse_iso_z
 
 from . import microphone_watch
 from .controls import read_tasks

@@ -28,13 +28,13 @@ from pantaray_agents.hooks.definitions import (
     RunMessage,
     parse_time_trigger,
 )
-from pantaray_agents.local_runtime.activity_summary_schedule import iso_z, parse_iso_z
 from pantaray_agents.local_runtime.runtime.action_message_models import (
     action_hook_request_text,
 )
 from pantaray_agents.schema.agent.action_message import (
     ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
 )
+from pantaray_agents.utils.timestamps import iso_z, parse_iso_z
 
 from .events import USER_HOOK_EVENT_FIELDS, USER_HOOK_EVENTS_MATCHING_ALL
 

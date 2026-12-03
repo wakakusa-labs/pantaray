@@ -2,14 +2,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
-from pantaray_agents.local_runtime.activity_summary_schedule import (
-    ACTIVITY_SUMMARY_SCHEDULE_SPECS,
-    iso_z,
-    latest_eligible_window,
-    next_period_end,
-)
+from pantaray_agents.utils.timestamps import iso_z
 
 from .specs import MigrationError
 from .sql_script import execute_sql_statements
@@ -42,10 +37,6 @@ def apply_memory_agent_trigger_migration(
         cutover_at=cutover_at_iso,
     )
     _close_running_scheduler_runs(connection=connection, cutover_at=cutover_at_iso)
-    _rebase_activity_summary_schedulers(
-        connection=connection,
-        cutover_at=resolved_cutover,
-    )
 
 
 def _load_active_summary_jobs(
@@ -197,43 +188,6 @@ def _close_running_scheduler_runs(
             cutover_at,
         ),
     )
-
-
-def _rebase_activity_summary_schedulers(
-    *,
-    connection: sqlite3.Connection,
-    cutover_at: datetime,
-) -> None:
-    specs_by_name = {spec.job_name: spec for spec in ACTIVITY_SUMMARY_SCHEDULE_SPECS}
-    rows = connection.execute(
-        """
-        SELECT job_name
-        FROM scheduler_jobs
-        WHERE job_kind = 'activity_summary'
-        ORDER BY job_name
-        """
-    ).fetchall()
-    for row in rows:
-        job_name = str(row[0])
-        spec = specs_by_name.get(job_name)
-        if spec is None:
-            raise MigrationError(f"unknown Activity Summary scheduler: {job_name}")
-        window = latest_eligible_window(spec=spec, now=cutover_at)
-        next_run_after = next_period_end(
-            window.period_end, spec.summary_type
-        ) + timedelta(seconds=spec.grace_seconds)
-        connection.execute(
-            """
-            UPDATE scheduler_jobs
-            SET cursor_value = ?, next_run_after = ?
-            WHERE job_name = ?
-            """,
-            (
-                iso_z(window.period_start),
-                iso_z(next_run_after),
-                job_name,
-            ),
-        )
 
 
 __all__ = ["apply_memory_agent_trigger_migration"]

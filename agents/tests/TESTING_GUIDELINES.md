@@ -222,17 +222,8 @@ app ハーネス側で env・mock・ローカル API トークン・logged-out o
 サインイン中でもこの所有者を読むため、登録が無いテストは
 `LocalOwnerUnavailableError` で落ちます。
 
-`tests/integration/local_artifact_test_support.py` の `insert_user()` が起動と同じ
-手順で登録し、同モジュールの `reset_local_store_owner` fixture が前後で解除します。
-このプロセスグローバルをテスト間に持ち越さないでください。
-
-### 5.5 時刻に依存する fixture
-
-Activity Summary の window は period end から 24 時間で期限切れになります
-（`runtime.activity_summary_execution.is_activity_summary_window_expired`）。固定の
-カレンダー日付を書くと、その日付が 1 日古くなった時点でテストは黙って
-「期限切れで canceled」経路の確認に変わります。`live_summary_window()` を使い、
-Summary が `success` で終わったことまで表明してください。
+登録したテストは `reset_logged_out_owner()` で解除します。このプロセスグローバルを
+テスト間に持ち越さないでください。
 
 ## 6. 推奨コマンド
 

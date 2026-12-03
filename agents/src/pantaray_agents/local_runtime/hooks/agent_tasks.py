@@ -16,12 +16,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final, Literal
 
-from pantaray_agents.local_runtime.activity_summary_schedule import iso_z
 from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
 from pantaray_agents.local_runtime.storage.users import ensure_user_row
+from pantaray_agents.utils.timestamps import iso_z
 
 from .controls import NewConversation, TaskRow, read_tasks
 from .states import first_fire_after

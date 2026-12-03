@@ -38,10 +38,10 @@ def owner_is_settled() -> bool:
     replaced. Work created in either state is bound to an owner the worker stops
     claiming for milliseconds later -- ``claim_next_pending_job`` selects by
     ``user_id`` and nothing reclaims another owner's queue -- so the job stays
-    queued for good while what it recorded is spent all the same: the summary
-    cursor advanced past the window, the memory trigger marked dispatched. This
-    is the enqueue side of the gate ``claimable_specs`` already holds on the
-    claim side (design 6.2).
+    queued for good while what it recorded is spent all the same: the hook's
+    next fire time moved past the window, the inbox events it was handed
+    consumed. This is the enqueue side of the gate ``claimable_specs`` already
+    holds on the claim side (design 6.2).
     """
     return admission_is_open() and read_configured()
 

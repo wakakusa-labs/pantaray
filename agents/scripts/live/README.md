@@ -31,11 +31,11 @@ PYTHONPATH=src:packages/pantaray-llm/src .venv/bin/python scripts/live/direct_ac
 ```
 
 モデルは既定で `gpt-6-luna`。`SMOKE_MODEL` で変えられる。
-`direct_action_e2e.py` の 1 回の通しで OpenAI は 40 回前後、Tavily は数回呼ぶ
-（Action 本体に加えて、背景ジョブの活動要約 5 本と memory update が動くため）。
+`direct_action_e2e.py` の 1 回の通しで OpenAI は数十回、Tavily は数回呼ぶ
+（Action 本体に加えて、背景ジョブの memory update が動くため）。
 
-`direct_action_e2e.py --barrier` は、既定の 9 項目の代わりに**停止バリア**のシナリオを流す
-（下の「`--barrier` が確認していること」）。所要 15 分前後、OpenAI は 70 回前後。
+`direct_action_e2e.py --barrier` は、既定の 8 項目の代わりに**停止バリア**のシナリオを流す
+（下の「`--barrier` が確認していること」）。所要 15 分前後、OpenAI は数十回。
 切り替え先のモデルは既定で `gpt-5.6-terra`、`SMOKE_ALTERNATE_MODEL` で変えられる。
 
 ## `insight_replay.py` で変更前後を比べる
@@ -69,10 +69,7 @@ DB・artifact・ログ・ソケットを作り、Electron main と同じやり�
    WS に `process_started` / `action_step` / `process_completed` が流れること。
 4. `history_page` — `GET /api/agent/history` にその Action が出て、
    `GET .../actions/{id}/state` で最終応答が読み直せること。
-5. `background_activity_summary` — 何も仕込まずに、worker の定期スケジュールが入れた
-   活動要約ジョブが claim されて実 OpenAI で完了すること（未ログイン + 保存した接続だけで
-   背景ジョブが回ることの確認）。
-6. `missing_connection_*` / `invalid_key_*` — `llm_connection` を消した場合と不正なキーの場合に、
+5. `missing_connection_*` / `invalid_key_*` — `llm_connection` を消した場合と不正なキーの場合に、
    Action が黙って queued で止まらず利用者に見える `error` 終端へ到達すること
    （`*_reaches_terminal_error`）と、その終端が直し方を名指ししていること
    （`*_failure_is_actionable`: `ACTION_CONNECTION_NOT_CONFIGURED` /
@@ -87,24 +84,21 @@ DB・artifact・ログ・ソケットを作り、Electron main と同じやり�
 Action は worker のスレッド、WS は uvicorn のループにいる。ここはその 3 つを跨がせる。
 同じ接続先でのモデル変更は identity を変えず、進行中の Action を止めない。
 
-1. `background_job_requeues_on_credential_clear` — 起動時の活動要約ジョブが LLM を呼んでいる最中に
-   接続を解除する → そのジョブが `queued` に戻り、接続の復元後に `completed` になること
-   （publish の直前の `require_current_route_identity` が効いていること）。
-2. `model_switch_keeps_running_action` — 実行中にモデルを変更しても Action が `success` まで
+1. `model_switch_keeps_running_action` — 実行中にモデルを変更しても Action が `success` まで
    進み、WS が閉じないこと。送信本文のモデル切替は `test_next_request_uses_the_new_model_on_the_same_account` で検証する。
-3. `next_action_uses_the_new_connection` — その直後に始めた Action が新しい設定で `success` になること。
-4. `same_identity_stops_nothing` — 実行中に同じ内容の `set_llm_connection` を再送しても
+2. `next_action_uses_the_new_connection` — その直後に始めた Action が新しい設定で `success` になること。
+3. `same_identity_stops_nothing` — 実行中に同じ内容の `set_llm_connection` を再送しても
    identity が変わらないので何も止まらず、Action が `success` まで進むこと。
-5. `credential_clear_cancels_running_action` — 実行中の Action のツール実行を 1 回見てから
+4. `credential_clear_cancels_running_action` — 実行中の Action のツール実行を 1 回見てから
    接続を解除する → 制御ソケットの応答が 5 秒以内／Action が `canceled` で終端
    （`error` ではない）／所有者は変わらないので WS は閉じないこと。
-6. `owner_switch_closes_sockets` / `owner_switch_restores_logged_out_owner` —
+5. `owner_switch_closes_sockets` / `owner_switch_restores_logged_out_owner` —
    実行中に `set_cloud_session` で別アカウントに切り替える → 応答が 5 秒以内／旧所有者に
    束縛した WS がサーバー側から `1001 owner_changed` で閉じる／Action が `canceled`／
    `status` の所有者がアカウントに変わる／新しい所有者で WS の handshake が通る。
    そのあと `clear_cloud_session`（signed_out）で未ログインの owner に戻り、
    canceled の Action がその所有者として読み直せること。
-7. `restart_does_not_cancel` / `restart_resumes_to_terminal` — Action の実行中に helper を
+6. `restart_does_not_cancel` / `restart_resumes_to_terminal` — Action の実行中に helper を
    SIGKILL → 同じ隔離ディレクトリで起動し直す → 同じ接続で `configure` を送る →
    再開待ちの Action が `canceled` にならず（起動復旧がジョブを再投入しただけの
    `processing` のまま）、再開されて終端まで進むこと。

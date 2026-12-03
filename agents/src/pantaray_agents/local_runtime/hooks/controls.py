@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Literal
 
 from pantaray_agents.hooks.definitions import HookDefinition
-from pantaray_agents.local_runtime.activity_summary_schedule import parse_iso_z
+from pantaray_agents.utils.timestamps import parse_iso_z
 
 from .tasks import Task, stored_task
 

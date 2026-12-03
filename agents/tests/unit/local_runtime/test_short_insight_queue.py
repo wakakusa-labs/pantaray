@@ -119,17 +119,6 @@ def _jobs(db_path: Path) -> list[tuple[str, str, str]]:
         ]
 
 
-def test_a_window_never_crosses_a_clock_hour() -> None:
-    # The 1h Activity Summary selects logs whose whole period is inside one hour.
-    moment = datetime(2026, 9, 7, 9, 0, tzinfo=UTC)
-    for offset in range(0, 7200, 17):
-        start = short_insight_window_start(moment + timedelta(seconds=offset))
-        end = start + timedelta(seconds=SHORT_INSIGHT_WINDOW_SECONDS)
-        hour_start = start.replace(minute=0, second=0, microsecond=0)
-        assert hour_start <= start
-        assert end <= hour_start + timedelta(hours=1)
-
-
 def test_the_run_identity_is_stable_within_a_window() -> None:
     early = build_short_insight_job_payload(
         user_id=USER,

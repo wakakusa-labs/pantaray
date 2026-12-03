@@ -10,7 +10,6 @@ from pantaray_agents.routers import (
     action_messages,
     action_screen_capture,
     action_tool_output,
-    activity,
     chat,
     context_source,
     history,
@@ -38,7 +37,6 @@ def register_local_routers(app: FastAPI) -> None:
     app.include_router(workspace_organizations.router)
     app.include_router(integrations.router)
     app.include_router(context_source.router)
-    app.include_router(activity.router)
     app.include_router(history.router)
     app.include_router(chat.router)
     app.include_router(todos.router)

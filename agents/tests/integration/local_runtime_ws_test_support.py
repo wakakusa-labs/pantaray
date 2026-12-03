@@ -134,15 +134,11 @@ def _pin_pipeline_dependency_module(
 ) -> None:
     sys.modules["pantaray_agents.dependencies"] = dependency_module
 
-    from pantaray_agents.local_runtime.runtime import (
-        activity_local_executor as activity_local_executor_module,
-    )
     from pantaray_agents.orchestration.ws import base as ws_base_module
     from pantaray_agents.orchestration.ws import handler as ws_handler_module
     from pantaray_agents.tasks.internal_jobs import suggestion as suggestion_job_module
 
     target_modules = (
-        activity_local_executor_module,
         ws_base_module,
         ws_handler_module,
         suggestion_job_module,
@@ -277,17 +273,15 @@ def local_runtime_ws_harness(
     _pin_pipeline_dependency_module(monkeypatch, dependency_module=deps)
 
     from pantaray_agents.app.local_app import create_local_app
+    from pantaray_agents.auth_http import get_current_user_id_from_token
     from pantaray_agents.orchestration.ws.handler import WSOrchestrationHandler
-    from pantaray_agents.routers import activity as activity_router_module
 
     app = create_local_app()
 
     async def _fake_agents_user_id() -> str:
         return TEST_USER_ID
 
-    app.dependency_overrides[activity_router_module.get_current_user_id_from_token] = (
-        _fake_agents_user_id
-    )
+    app.dependency_overrides[get_current_user_id_from_token] = _fake_agents_user_id
     monkeypatch.setattr(
         WSOrchestrationHandler,
         "_get_suggestion_repository",

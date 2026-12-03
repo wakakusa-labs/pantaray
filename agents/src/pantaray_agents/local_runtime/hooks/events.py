@@ -56,15 +56,6 @@ class InsightRecorded(_DomainEvent):
 
 
 @dataclass(frozen=True, slots=True)
-class ActivitySummaryRecorded(_DomainEvent):
-    """An activity summary succeeded."""
-
-    NAME: ClassVar[str] = "activity_summary.recorded"
-    summary_id: str
-    summary_type: str
-
-
-@dataclass(frozen=True, slots=True)
 class ActionTurnEnded(_DomainEvent):
     """An Action turn reached its terminal, with what it completed.
 
@@ -170,7 +161,6 @@ class MicrophoneStarted(_DomainEvent):
 HookEvent = (
     JobLifecycleEvent
     | InsightRecorded
-    | ActivitySummaryRecorded
     | ActionTurnEnded
     | ChatMessageRecorded
     | SuggestionDismissed
@@ -197,7 +187,6 @@ EVENT_NAMES: Final = frozenset(
     event.NAME
     for event in (
         InsightRecorded,
-        ActivitySummaryRecorded,
         ActionTurnEnded,
         ChatMessageRecorded,
         SuggestionDismissed,

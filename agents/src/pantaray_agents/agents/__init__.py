@@ -4,14 +4,12 @@ from importlib import import_module
 
 _MODULE_BY_EXPORT = {
     "ActionAgent": ".action_agent",
-    "ActivitySummaryAgent": ".activity_summary_agent",
     "InsightAgent": ".insight_agent",
     "SuggestionAgent": ".suggestion_agent",
 }
 
 __all__ = [
     "ActionAgent",
-    "ActivitySummaryAgent",
     "InsightAgent",
     "SuggestionAgent",
 ]

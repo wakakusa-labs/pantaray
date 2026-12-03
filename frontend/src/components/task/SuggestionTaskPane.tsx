@@ -3,6 +3,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { DismissalReason } from '@/components/agent-overlay/DismissalReason';
 import { MarkdownBlock } from '@/components/agent-overlay/MarkdownRenderer';
+import { SuggestionRating } from '@/components/agent-overlay/SuggestionRating';
+import { useRatingBoxOpen } from '@/components/agent-overlay/useRatingBoxOpen';
 import { useClipboardCopy } from '@/components/agent-overlay/useClipboardCopy';
 import { useCopyWorkLink } from '@/history/useCopyWorkLink';
 import {
@@ -125,6 +127,8 @@ export function SuggestionTaskPane({
     if (task.actionId !== null) handOverRef.current(task.actionId);
   }, [task.actionId]);
 
+  const [ratingBoxOpen, showRatingBox] = useRatingBoxOpen(() => textareaRef.current);
+
   const dismissed = phase === 'dismissed';
   // A reply to an unanswered offer is its acceptance; while that is under way the composer stays.
   const repliesToOffer =
@@ -213,10 +217,15 @@ export function SuggestionTaskPane({
             </p>
           ) : null}
           {snapshot && snapshot.suggestionText !== '' ? (
-            <MarkdownBlock
-              text={snapshot.suggestionText}
-              isStreamFinished={snapshot.interactionContract !== null}
-            />
+            <div>
+              <MarkdownBlock
+                text={snapshot.suggestionText}
+                isStreamFinished={snapshot.interactionContract !== null}
+              />
+              {snapshot.interactionContract !== null ? (
+                <SuggestionRating suggestionId={suggestionId} onBoxOpenChange={showRatingBox} />
+              ) : null}
+            </div>
           ) : null}
           <FileChips
             owner="suggestion"
@@ -244,7 +253,9 @@ export function SuggestionTaskPane({
         </div>
       </div>
       <div className="suggestion-task__dock">
-        {phase === 'actionable' || dismissed || (repliesToOffer && phase === 'starting') ? (
+        {/* The suggestion's reason box is the only input while it is open. */}
+        {!ratingBoxOpen &&
+        (phase === 'actionable' || dismissed || (repliesToOffer && phase === 'starting')) ? (
           <OverlayComposer
             placeholder={t('overlay.composer.replyPlaceholder')}
             draft={draft.draft}

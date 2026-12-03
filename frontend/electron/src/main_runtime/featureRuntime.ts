@@ -25,6 +25,7 @@ import { openUserBrowser } from '../browser/userBrowserForward';
 import { createActionFetcher } from '../actions/actionFetch';
 import { createChatFetcher } from '../chat/chatFetch';
 import { createTodoFetcher } from '../todos/todoFetch';
+import { createSuggestionRatingFetcher } from '../suggestions/suggestionRating';
 import { createTodoImportFetcher } from '../todos/todoImportFetch';
 import { createActionLatestPageReader } from '../actions/actionLatestPageReader';
 import { createActionApprovalDecisionFetcher } from '../actions/actionApprovalDecisionFetch';
@@ -456,6 +457,7 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
           getTurnState: orchestration.getChatTurnState,
         },
         todos: createTodoFetcher({ requestJson, getUserId, readState: actionReadState }),
+        suggestionRatings: createSuggestionRatingFetcher({ requestJson, getUserId }),
         todoImports: createTodoImportFetcher({ requestJson, getUserId }),
         integrations: createIntegrationSettingsFetcher({ requestJson, getUserId }),
         hooks: createHooksFetcher({ requestJson, getUserId }),

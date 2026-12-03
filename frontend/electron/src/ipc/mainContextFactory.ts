@@ -64,6 +64,7 @@ export function buildMainContext(params: {
   actions: MainContext['actions'];
   chat: MainContext['chat'];
   todos: MainContext['todos'];
+  suggestionRatings: MainContext['suggestionRatings'];
   todoImports: MainContext['todoImports'];
   integrations: MainContext['integrations'];
   hooks: MainContext['hooks'];
@@ -304,6 +305,7 @@ export function buildMainContext(params: {
     actions: params.actions,
     chat: params.chat,
     todos: params.todos,
+    suggestionRatings: params.suggestionRatings,
     todoImports: params.todoImports,
     integrations: params.integrations,
     hooks: params.hooks,

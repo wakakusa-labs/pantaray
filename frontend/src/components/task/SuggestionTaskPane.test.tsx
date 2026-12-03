@@ -8,6 +8,7 @@ import type {
   OverlaySnapshot,
   OverlaySnapshotPayload,
 } from '../../../electron/src/orchestration/contracts';
+import type { SuggestionRateRequest } from '../../../electron/src/suggestions/suggestionRating';
 import { SuggestionTaskPane } from './SuggestionTaskPane';
 import { createTaskDraftBridge } from '@/tests/taskDraftBridge';
 import { expectTooltipIsName } from '@/tests/iconTooltip';
@@ -101,6 +102,8 @@ beforeEach(() => {
     value: {
       suggestions: {
         read,
+        readRating: async () => ({ rating: null, deletableTodoId: null }),
+        rate: async ({ rating }: SuggestionRateRequest) => ({ rating, deletableTodoId: null }),
         onSnapshot: (callback: typeof snapshotListener) => {
           snapshotListener = callback;
           return () => {
@@ -271,6 +274,32 @@ describe('SuggestionTaskPane', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent('Could not load this suggestion.');
     expect(screen.getByRole('button', { name: 'Open small' })).toBeDisabled();
+  });
+
+  it('hides the reply while the reason box is open and gives it back, draft kept, on × or send', async () => {
+    await renderPane();
+    write('Use the new unit price');
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Not good' })));
+    expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Close' })));
+
+    expect(field()).toHaveValue('Use the new unit price');
+    expect(screen.getByRole('button', { name: 'Not good' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.queryByRole('textbox', { name: 'What wasn’t good (optional)' })).toBeNull();
+
+    // Taking the rating back and pressing bad again opens the box anew.
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Not good' })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Not good' })));
+    const reason = screen.getByRole('textbox', { name: 'What wasn’t good (optional)' });
+    fireEvent.change(reason, { target: { value: 'Already sent' } });
+    await act(async () => fireEvent.keyDown(reason, { key: 'Enter' }));
+
+    expect(screen.getByText('Already sent')).toBeInTheDocument();
+    expect(field()).toHaveValue('Use the new unit price');
   });
 
   it('keeps an unsent reply for its return, and none that went with the acceptance', async () => {

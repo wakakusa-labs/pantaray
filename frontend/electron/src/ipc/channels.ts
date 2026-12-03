@@ -172,6 +172,9 @@ export const validInvokeChannels = [
   'todoImports:cancel',
   // Main window: read a suggestion into main's record without opening a panel
   'suggestion:read',
+  // Both windows: the user's rating of a suggestion they read
+  'suggestion:readRating',
+  'suggestion:rate',
   // Suggestion history (main SSOT)
   'history:fetch',
   'history:markCompletionViewed',

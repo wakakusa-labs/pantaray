@@ -2,6 +2,9 @@ const assert = require('assert');
 const { test } = require('node:test');
 
 const { registerSuggestionHandlers } = require('../electron/dist/ipc/handlers/suggestion.js');
+const {
+  createSuggestionRatingFetcher,
+} = require('../electron/dist/suggestions/suggestionRating.js');
 
 const SNAPSHOT = { suggestionId: 'sug-1', suggestionText: 'Draft the reply', lastSequence: 4 };
 
@@ -87,4 +90,74 @@ test('suggestion:read stores nothing when the owner changed during the read', as
   await assert.rejects(result, /Local owner changed/);
   assert.deepEqual(adopted, []);
   assert.deepEqual(opened, []);
+});
+
+test('suggestion:rate passes a rating on, and refuses a reason that is not on bad', async () => {
+  const handlers = new Map();
+  const rated = [];
+  registerSuggestionHandlers(
+    {
+      suggestionRatings: {
+        rate: async (request) => {
+          rated.push(request);
+          return { rating: request.rating, deletableTodoId: null };
+        },
+      },
+    },
+    { handle: (channel, handler) => handlers.set(channel, handler) }
+  );
+  const rate = (payload) => handlers.get('suggestion:rate')({ sender: { id: 1 } }, payload);
+
+  await rate({ suggestionId: 'sug-1', rating: { kind: 'bad', reason: ' Not mine ' } });
+  await rate({ suggestionId: 'sug-1', rating: null });
+  for (const rating of [
+    { kind: 'good', reason: 'Useful' },
+    { kind: 'bad', reason: '   ' },
+    { kind: 'bad' },
+    { kind: 'great' },
+  ]) {
+    await assert.rejects(
+      rate({ suggestionId: 'sug-1', rating }),
+      (error) => error?.name === 'IpcValidationError'
+    );
+  }
+  assert.deepEqual(rated, [
+    { suggestionId: 'sug-1', rating: { kind: 'bad', reason: 'Not mine' } },
+    { suggestionId: 'sug-1', rating: null },
+  ]);
+});
+
+test('the rating fetcher sends the runtime its body and reads back its view', async () => {
+  const requests = [];
+  const ratings = createSuggestionRatingFetcher({
+    getUserId: () => 'user-1',
+    requestJson: async (request) => {
+      requests.push(request);
+      return { rating: 'bad', reason: 'Not mine', deletable_todo_id: 'todo-1' };
+    },
+  });
+
+  const view = await ratings.rate({
+    suggestionId: 'sug/1',
+    rating: { kind: 'bad', reason: 'Not mine' },
+  });
+  await ratings.rate({ suggestionId: 'sug-1', rating: { kind: 'good' } });
+  await ratings.rate({ suggestionId: 'sug-1', rating: null });
+
+  assert.deepEqual(view, {
+    rating: { kind: 'bad', reason: 'Not mine' },
+    deletableTodoId: 'todo-1',
+  });
+  assert.deepEqual(
+    requests.map(({ path, method, body }) => [path, method, body]),
+    [
+      [
+        '/v1/agents/users/user-1/suggestions/sug%2F1/rating',
+        'PUT',
+        { rating: 'bad', reason: 'Not mine' },
+      ],
+      ['/v1/agents/users/user-1/suggestions/sug-1/rating', 'PUT', { rating: 'good' }],
+      ['/v1/agents/users/user-1/suggestions/sug-1/rating', 'PUT', { rating: null }],
+    ]
+  );
 });

@@ -108,6 +108,9 @@ test('Both windows act on an Action; History opens and suggestion reads belong t
     'action:discardAttachment',
     'actionImage:reveal',
     'actionFile:openInApp',
+    // The rating sits under a suggestion's text in either window.
+    'suggestion:readRating',
+    'suggestion:rate',
   ]) {
     assert.equal(security.authorize(channel, mainEvent), 'main', channel);
     assert.equal(security.authorize(channel, overlayEvent), 'overlay', channel);

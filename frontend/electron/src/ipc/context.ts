@@ -76,6 +76,7 @@ import type { ChatTurnState } from '../chat/chatContracts';
 import type { TaskDraftStore } from '../actions/taskDraftStore';
 import type { createChatFetcher } from '../chat/chatFetch';
 import type { createTodoFetcher } from '../todos/todoFetch';
+import type { createSuggestionRatingFetcher } from '../suggestions/suggestionRating';
 import type { createTodoImportFetcher } from '../todos/todoImportFetch';
 import type { IntegrationSettingsApi } from '../settings/integrationSettingsFetch';
 import type { HooksApi } from '../settings/hooksFetch';
@@ -219,6 +220,8 @@ export type MainContext = {
   };
 
   todos: ReturnType<typeof createTodoFetcher>;
+
+  suggestionRatings: ReturnType<typeof createSuggestionRatingFetcher>;
 
   todoImports: ReturnType<typeof createTodoImportFetcher>;
 

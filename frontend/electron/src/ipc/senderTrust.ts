@@ -63,6 +63,9 @@ const MAIN_AND_OVERLAY_CHANNELS = new Set<IpcChannel>([
   // the suggestion became; the list's reads and every other TODO write stay main-only.
   'todos:create',
   'todos:delete',
+  // Wherever a suggestion's text shows, the user rates it.
+  'suggestion:readRating',
+  'suggestion:rate',
   // The consent chip for a call is an Overlay panel: it reads the call and answers for it.
   'meeting:getCall',
   'meeting:record',

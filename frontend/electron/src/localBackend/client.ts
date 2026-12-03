@@ -47,6 +47,10 @@ const ALLOWED_LOCAL_BACKEND_ROUTES: ReadonlyArray<{
   { path: /^\/v1\/agents\/users\/[^/]+\/context-source$/, methods: new Set(['GET']) },
   { path: /^\/v1\/agents\/users\/[^/]+\/context-source\/transitions$/, methods: new Set(['POST']) },
   { path: /^\/v1\/agents\/users\/[^/]+\/suggestions\/welcome$/, methods: new Set(['POST']) },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/suggestions\/[^/]+\/rating$/,
+    methods: new Set(['GET', 'PUT']),
+  },
   { path: /^\/api\/agent\/history$/, methods: new Set(['GET']) },
   {
     path: /^\/api\/agent\/history\/items\/(conversation|suggestion)\/[^/]+$/,

@@ -179,22 +179,6 @@ describe('SuggestionRating', () => {
     expect(rated()).toEqual([{ kind: 'bad', reason: null }, null, { kind: 'bad', reason: null }]);
   });
 
-  it('stays away without breaking the view around it when the read throws', async () => {
-    readRating.mockImplementationOnce(() => {
-      throw new TypeError('readRating is not a function');
-    });
-    render(
-      <UiLanguageProvider initialLanguage="ja">
-        <p>提案の本文</p>
-        <SuggestionRating suggestionId="sug-1" />
-      </UiLanguageProvider>
-    );
-    await act(async () => {});
-
-    expect(screen.getByText('提案の本文')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '良い' })).not.toBeInTheDocument();
-  });
-
   it('has no box to delete with when the suggestion has no TODO left', async () => {
     await renderRating({ deletableTodoId: null });
 

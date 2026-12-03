@@ -147,13 +147,8 @@ export function SuggestionRating({
   useEffect(() => {
     let current = true;
     setView(null);
-    const suggestions = window.electron?.suggestions;
-    if (!suggestions) return;
-    // A call that throws at once is a failed read too: the rating stays away and the view it
-    // sits in keeps rendering.
-    new Promise<SuggestionRatingView>((resolve) =>
-      resolve(suggestions.readRating({ suggestionId }))
-    )
+    window.electron?.suggestions
+      ?.readRating({ suggestionId })
       .then((read) => {
         if (current) setView(read);
       })

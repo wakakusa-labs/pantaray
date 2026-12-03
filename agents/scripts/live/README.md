@@ -130,3 +130,21 @@ sends on the ChatGPT route the app uses, signed in with the Codex CLI's
 `~/.codex/auth.json` (read in-process, never printed), instead of an API key. Raw activity is never read,
 and memory search is lexical unless `LOCAL_EMBEDDING_MODEL_DIR` names the
 bundled model; both sides run under the same conditions.
+
+## `todo_completion_replay.py`: the TODO completion judge on past Insights
+
+Runs the judge in `agents/insight_agent/todo_completion.py` once per successful
+short Insight since `--since`, on the TODOs open when that Insight was saved
+and its activity log and verified records, and writes one JSON line per Insight
+(TODOs judged, raw answer, verified completions, token usage). The database is
+opened read-only. The connected services' change block is not stored, so it is
+not replayed. `--sample N --seed S` draws a random subset; `--insight-id`
+picks Insights. Keep the output outside the repository: it holds private data.
+
+```sh
+cd agents
+PYTHONPATH=src:packages/pantaray-llm/src .venv/bin/python \
+  scripts/live/todo_completion_replay.py \
+  --db "$PANTARAY_APP_DIR/local-backend.sqlite3" --provider chatgpt \
+  --out /tmp/todo-judge.jsonl
+```

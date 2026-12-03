@@ -182,6 +182,7 @@ def load_default_migrations() -> tuple[MigrationSpec, ...]:
         "0164_memory_update_without_activity_summaries.sql",
         "0165_retire_activity_summary_generation.sql",
         "0166_todo_suggestion_appends.sql",
+        "0167_todo_suggestion_append_handover.sql",
     )
     return tuple(
         MigrationSpec(

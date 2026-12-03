@@ -149,6 +149,9 @@ class AppendedSuggestion:
     # should do, by when, or whether to do it.
     notify: bool
     appended_at: str
+    # The USER message of the TODO's conversation that carried it to the
+    # Action; None until one has.
+    handed_message_id: str | None
 
 
 @dataclass(frozen=True, slots=True)

@@ -164,6 +164,14 @@ class TodoStartRequest(_Request):
     starts_on: dt.date | None  # null: no start, so the AI does not pick it up
 
 
+class TodoReplyRequest(_Request):
+    """The user's reply to what Pantaray added to a TODO nothing has started."""
+
+    content: Annotated[
+        str, Field(min_length=1, max_length=ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS)
+    ]
+
+
 class TodoDeletionAnswerRequest(_Request):
     answer: Literal["approve", "keep"]
 
@@ -242,6 +250,9 @@ class AppendedSuggestionView(_View):
     # any Suggestion's.
     artifacts: tuple[str, ...]
     appended_at: str
+    # The USER message of the TODO's conversation it came before, which
+    # carried it to the Action; null until one has.
+    handed_message_id: str | None
 
 
 class TodoView(_View):
@@ -329,6 +340,7 @@ def todo_view(entry: TodoEntry, *, today: LocalDate) -> TodoView:
                 text=added.answer,
                 artifacts=added.artifacts,
                 appended_at=added.appended_at,
+                handed_message_id=added.handed_message_id,
             )
             for added in entry.appended
         ),

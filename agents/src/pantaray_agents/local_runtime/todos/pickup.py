@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import uuid
-from typing import Final, assert_never
+from typing import Final, Literal, assert_never
 
 from pydantic import ValidationError
 
@@ -44,8 +44,14 @@ from pantaray_agents.local_runtime.todos.display import (
     StartWritten,
     pickup_target,
 )
-from pantaray_agents.local_runtime.todos.model import Todo, WrittenOrigin
+from pantaray_agents.local_runtime.todos.model import (
+    NoConversation,
+    SuggestionOrigin,
+    Todo,
+    WrittenOrigin,
+)
 from pantaray_agents.local_runtime.todos.reads import (
+    TodoEntry,
     read_pickup_candidates,
 )
 from pantaray_agents.local_runtime.todos.writes import release_todo_attachments
@@ -125,9 +131,51 @@ def _release_attachments(user_id: str, todo: Todo) -> None:
         )
 
 
+def start_with_reply(
+    *, user_id: str, entry: TodoEntry, content: str
+) -> Literal["deleted", "has_conversation"] | None:
+    """Open the TODO's conversation with the user's reply to what Pantaray added
+    to it, before the pickup started it: the message the pickup would send,
+    with the reply in place of Pantaray's request to start, or after the text
+    of a TODO the user wrote. A Suggestion's TODO opens in its Suggestion's own
+    conversation, so only a TODO with none is started here.
+
+    Raises:
+        MessageIdentityConflictError: the pickup started it meanwhile.
+    """
+
+    todo = entry.todo
+    if todo.deletion is not None:
+        return "deleted"
+    if not isinstance(entry.conversation, NoConversation) or isinstance(
+        todo.origin, SuggestionOrigin
+    ):
+        return "has_conversation"
+    target = (
+        StartWritten(todo_id=todo.todo_id)
+        if todo.author == "user"
+        else ContinueAiTodo(todo_id=todo.todo_id)
+    )
+    db_path, busy_timeout_ms = read_local_runtime_db_config()
+    settings = list_workspace_settings(
+        db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
+    )
+    command = _command(user_id, todo, target, todo_handoff(todo, settings), content)
+    submit_action_message(command)
+    if command.message.files or command.message.images:
+        _release_attachments(user_id, todo)
+    return None
+
+
 def _command(
-    user_id: str, todo: Todo, target: PickupTarget, handoff: TodoHandoffInput
+    user_id: str,
+    todo: Todo,
+    target: PickupTarget,
+    handoff: TodoHandoffInput,
+    reply: str | None = None,
 ) -> SubmitActionMessageCommand:
+    """The pickup's message for the TODO; with the user's `reply`, the one that
+    opens its conversation on that reply instead."""
     message_id = todo_message_id(todo.todo_id)
     match target:
         case StartWritten():
@@ -144,20 +192,21 @@ def _command(
                 target=NewActionTarget(),
                 message=ActionUserMessageInput(
                     message_id=message_id,
-                    content=todo.text,
+                    content=todo.text if reply is None else f"{todo.text}\n\n{reply}",
                     images=written.images,
                     files=written.files,
                     todo_handoff=handoff,
                 ),
             )
         case ContinueAiTodo():
+            # The TODO is Pantaray's words either way; a reply is the user's.
             return SubmitActionMessageCommand(
                 user_id=user_id,
-                origin="todo_pickup",
+                origin="todo_pickup" if reply is None else "user",
                 target=NewActionTarget(todo_text=todo.text),
                 message=ActionUserMessageInput(
                     message_id=message_id,
-                    content=ACTION_TODO_PICKUP_REQUEST_TEXT,
+                    content=ACTION_TODO_PICKUP_REQUEST_TEXT if reply is None else reply,
                     todo_handoff=handoff,
                 ),
             )
@@ -203,4 +252,4 @@ def todo_handoff(todo: Todo, settings: WorkspaceSettings) -> TodoHandoffInput:
     )
 
 
-__all__ = ["pick_up_todos", "todo_handoff"]
+__all__ = ["pick_up_todos", "start_with_reply", "todo_handoff"]

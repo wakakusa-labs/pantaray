@@ -598,3 +598,56 @@ def test_work_whose_start_moves_to_today_or_earlier_goes_on_as_it_was(
 
     assert len(_user_turns(db)) == 1
     assert _state(todo, NOW.today) == before
+
+
+def test_a_reply_starts_a_todo_nothing_started_in_its_one_conversation(
+    db: Path,
+) -> None:
+    # Not due to start until next week, the user answers what Pantaray added.
+    todo = _write("Send the quote", starts_on="2026-11-11")
+    entry = read_todo(user_id=USER, todo_id=todo.todo_id)
+    assert entry is not None
+
+    assert (
+        pickup.start_with_reply(user_id=USER, entry=entry, content="Use the new price")
+        is None
+    )
+
+    (row,) = _actions(db)
+    assert row["initial_user_message_id"] == todo_message_id(todo.todo_id)
+    message = json.loads(row["user_message_json"])
+    assert message["content"] == "Send the quote\n\nUse the new price"
+    started = read_todo(user_id=USER, todo_id=todo.todo_id)
+    assert started is not None
+    # Its conversation takes the next reply, and the pickup starts no other.
+    assert pickup.start_with_reply(user_id=USER, entry=started, content="Again") == (
+        "has_conversation"
+    )
+    set_todo_start(
+        user_id=USER, todo_id=todo.todo_id, starts_on="2026-11-04", today=NOW.today
+    )
+    pickup.pick_up_todos(user_id=USER)
+    assert len(_actions(db)) == 1
+
+
+def test_a_reply_to_an_ai_todo_nothing_started_opens_it_with_the_todo(
+    db: Path,
+) -> None:
+    _insert_ai_todo(db, "todo-ai", origin="recurrence")
+    entry = read_todo(user_id=USER, todo_id="todo-ai")
+    assert entry is not None
+
+    assert (
+        pickup.start_with_reply(user_id=USER, entry=entry, content="Use the card")
+        is None
+    )
+
+    [row] = _actions(db)
+    message = json.loads(row["user_message_json"])
+    # Pantaray wrote the TODO; the reply is the user's own message.
+    assert (row["initial_user_message_id"], row["step_name"], row["opening"]) == (
+        todo_message_id("todo-ai"),
+        "user_request",
+        "Renew the domain",
+    )
+    assert message["content"] == "Use the card"

@@ -73,9 +73,17 @@ def read_todo_for_action(*, user_id: str, action_id: str) -> TodoId | None:
     """The TODO whose conversation is this Action, or None for any other Action."""
 
     with todo_db_connection() as connection:
-        row = connection.execute(
-            _SERVED_TODO_SQL, {"user_id": user_id, "action_id": action_id}
-        ).fetchone()
+        return served_todo_id(connection, user_id=user_id, action_id=action_id)
+
+
+def served_todo_id(
+    connection: sqlite3.Connection, *, user_id: str, action_id: str
+) -> TodoId | None:
+    """`read_todo_for_action` in the caller's transaction."""
+
+    row = connection.execute(
+        _SERVED_TODO_SQL, {"user_id": user_id, "action_id": action_id}
+    ).fetchone()
     return None if row[0] is None else str(row[0])
 
 

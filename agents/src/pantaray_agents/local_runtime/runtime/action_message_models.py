@@ -161,8 +161,14 @@ class SubmitActionMessageCommand(BaseModel):
     def _require_todo_pickup_shape(self) -> Self:
         target = self.target
         if self.origin != "todo_pickup":
-            if isinstance(target, NewActionTarget) and target.todo_text is not None:
-                raise ValueError("Only a TODO pickup opens with TODO text")
+            # The user's reply to an AI-written TODO nothing has started opens
+            # with that TODO too.
+            if (
+                isinstance(target, NewActionTarget)
+                and target.todo_text is not None
+                and self.origin != "user"
+            ):
+                raise ValueError("Only a TODO pickup or reply opens with TODO text")
             return self
         if isinstance(target, ExistingActionTarget):
             if self.message.content != ACTION_TODO_CONTINUE_REQUEST_TEXT:

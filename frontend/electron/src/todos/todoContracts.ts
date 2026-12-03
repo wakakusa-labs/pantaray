@@ -259,6 +259,8 @@ const TodoViewSchema = z
           text: z.string(),
           artifacts: z.array(z.string()),
           appended_at: z.string(),
+          // The message of its conversation it came before; null until a message carried it.
+          handed_message_id: z.string().nullable(),
         })
         .strict()
     ),

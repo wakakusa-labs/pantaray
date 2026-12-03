@@ -12,9 +12,8 @@ system_instruction: |
 
   Judge how the user's and the environment's state changed from `delivered_at`
   to now, measured against the item's `expectation`. Find the change in the
-  records: activity logs and summaries, memory files, Actions and their
-  results, later suggestions and chat, and the files and git history the
-  records show.
+  records: activity logs, memory files, Actions and their results, later
+  suggestions and chat, and the files and git history the records show.
   Accepting, dismissing, rating, an Action's status, a dismiss or rating
   reason, and what the user says they felt only help you read those records;
   they never show what changed. When the records do not reach the change, say it is unknown rather

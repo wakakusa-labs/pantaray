@@ -35,8 +35,11 @@ TODO_TOOL_IDS: Final = (
 # Where the Supervisor's rules hold the line on these tools.
 _TODO_TOOL_RULE_PLACEHOLDER: Final = "{todo_tool_rule}"
 _TODO_TOOL_RULE: Final = (
-    "- When you have `update_todo`, this conversation works on a TODO: call it "
-    "once before you end the run."
+    "- When you have `update_todo`, this conversation works on a TODO, and the "
+    "user's TODO list shows only what you record about it. Before each reply to "
+    "the user, record where the TODO stands after their latest message and your "
+    "work, with `update_todo` or `request_todo_deletion`, even when an earlier "
+    "turn recorded it."
 )
 
 
@@ -115,9 +118,10 @@ UPDATE_TODO_TOOL = ToolDefinition.from_spec(
                 "the note under it."
             ),
             when=(
-                "Use done only when the TODO's outcome is achieved and verified, "
-                "partial when some of it is left, and needs_user when you stop "
-                "for the user's reply or decision."
+                "Use done when the TODO's work is done: you did it and verified "
+                "the outcome, or the user tells you it was done. Use partial when "
+                "some of it is left, and needs_user when you stop for the user's "
+                "reply or decision."
             ),
             pitfalls=(
                 "The note is one short line in the user's language, saying what "
@@ -170,8 +174,9 @@ REQUEST_TODO_DELETION_TOOL = ToolDefinition.from_spec(
                 "works on, with your reason. Only the user's approval deletes it."
             ),
             when=(
-                "Use when the TODO no longer needs doing, for example it was "
-                "already done elsewhere or the plan behind it changed."
+                "Use when the TODO no longer needs doing without its work being "
+                "done: the user says it is not needed, not theirs, or to drop or "
+                "end it, or the plan behind it changed."
             ),
             pitfalls=(
                 "Write the reason for the user in one or two sentences in their "

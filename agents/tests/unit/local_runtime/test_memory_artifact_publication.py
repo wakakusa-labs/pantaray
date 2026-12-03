@@ -104,7 +104,6 @@ MEMORY_JOB_PAYLOAD: MemoryUpdateJobPayload = {
     "user_id": "user-1",
     "enqueued_at": "2026-07-18T00:00:00Z",
     "short_insight_ids": ["insight-1"],
-    "summary_ids": [],
     "action_terminals": [],
 }
 

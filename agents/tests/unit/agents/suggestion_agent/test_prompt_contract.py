@@ -68,8 +68,6 @@ def test_real_prompt_renders_context_and_answer_language(
         "action_agent_capabilities": "action-capability-limits",
         "recent_suggestions": "suggestions-with-user-responses",
         "recent_activity_descriptions": "observed-activity-evidence",
-        "recent_activity_summary_1h": "hourly-summary-evidence",
-        "recent_activity_summary_24h": "daily-summary-evidence",
         "context_density_signal": "context-availability-signal",
         "workspace_context_prompt": "registered-workspace-context",
     }
@@ -120,8 +118,6 @@ def test_the_judge_reads_the_open_todos_only_while_the_todo_list_is_on(
         "action_agent_capabilities": "action-capability-limits",
         "recent_suggestions": "suggestions-with-user-responses",
         "recent_activity_descriptions": "observed-activity-evidence",
-        "recent_activity_summary_1h": "hourly-summary-evidence",
-        "recent_activity_summary_24h": "daily-summary-evidence",
         "context_density_signal": "context-availability-signal",
         "workspace_context_prompt": "registered-workspace-context",
     }
@@ -184,8 +180,6 @@ def test_open_todos_take_only_the_room_the_other_sections_leave(
         # Near the recent suggestions' 30,000-character bound.
         "recent_suggestions": "h" * 29_000,
         "recent_activity_descriptions": "activities",
-        "recent_activity_summary_1h": "hourly",
-        "recent_activity_summary_24h": "daily",
         "context_density_signal": "context_density: high",
         "workspace_context_prompt": "workspace",
     }

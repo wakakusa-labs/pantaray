@@ -323,39 +323,3 @@ class MockSuggestionAgentRepository(
         ]
         rows.sort(key=lambda r: r.get("created_at"), reverse=True)
         return RepositoryResult(data=rows[:limit])
-
-    async def get_recent_activity_summary_1h(
-        self, user_id: str, limit: int = 1
-    ) -> RepositoryResult[list[dict[str, Any]]]:
-        """直近の 1h Activity Summary を返す（モック）。"""
-        return await self.get_recent_activity_summary(
-            user_id, summary_type="1h", limit=limit
-        )
-
-    async def get_recent_activity_summary(
-        self, user_id: str, *, summary_type: str, limit: int = 1
-    ) -> RepositoryResult[list[dict[str, Any]]]:
-        """指定種別の直近 Activity Summary を返す（モック）。
-
-        - 本番は `activity_summaries` テーブル相当。
-        - モックでは `self.data["activity_summaries"]` を参照し、無ければ空配列。
-        """
-
-        target_types: tuple[str, ...]
-        if summary_type == "1h":
-            # 互換: 旧データが "60m" を使うケースを吸収
-            target_types = ("1h", "60m")
-        else:
-            target_types = (summary_type,)
-
-        rows = [
-            row
-            for row in (self.data.get("activity_summaries", []) or [])
-            if row.get("user_id") == user_id
-            and row.get("summary_type") in target_types
-            and (row.get("status") in (None, "success"))
-        ]
-        rows.sort(
-            key=lambda r: r.get("period_end") or r.get("created_at"), reverse=True
-        )
-        return RepositoryResult(data=rows[:limit])

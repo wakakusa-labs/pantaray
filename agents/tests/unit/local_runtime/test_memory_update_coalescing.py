@@ -7,15 +7,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from tests.activity_log_seed import seed_activity_log
 
 from pantaray_agents.local_runtime.hooks.events import (
     ActionTurnEnded,
     InsightRecorded,
-)
-from pantaray_agents.local_runtime.runtime.activity_source_rows import (
-    persist_activity_summary_result,
-    reserve_activity_summary_processing,
 )
 from pantaray_agents.local_runtime.runtime.job_payload_models import (
     MEMORY_UPDATE_SOURCE_MAX_ITEMS,
@@ -190,49 +185,3 @@ def test_a_failed_enqueue_consumes_nothing(
 
     tick(db_path, NOW + timedelta(minutes=1))
     assert [p["short_insight_ids"] for p in memory_payloads(db_path)] == [insights]
-
-
-def _persist_summary(db_path: Path, *, summary_id: str, summary_type: str) -> None:
-    period_start = (
-        "2026-08-15T00:00:00Z" if summary_type == "24h" else "2026-08-15T23:00:00Z"
-    )
-    common = {
-        "db_path": db_path,
-        "busy_timeout_ms": 1_000,
-        "summary_id": summary_id,
-        "user_id": "user-1",
-        "summary_type": summary_type,
-        "period_start": period_start,
-        "period_end": "2026-08-16T00:00:00Z",
-    }
-    reserve_activity_summary_processing(**common, created_at="2026-08-16T00:10:00Z")
-    persist_activity_summary_result(
-        **common,
-        summary="summary",
-        status="success",
-        error=None,
-        prompt_text="prompt",
-        thinking=None,
-        source_ids=["log-1"],
-        updated_at="2026-08-16T00:10:01Z",
-    )
-
-
-def test_only_a_daily_summary_starts_a_run(tmp_path: Path, tick: Tick) -> None:
-    # Catches an hourly summary starting a Memory update, and a daily one that
-    # starts none or waits like a ride-along.
-    db_path = _prepare_db(tmp_path)
-    seed_activity_log(
-        db_path,
-        log_id="log-1",
-        user_id="user-1",
-        period_start="2026-08-15T23:56:00Z",
-        period_end="2026-08-16T00:00:00Z",
-    )
-    _persist_summary(db_path, summary_id="summary-1h", summary_type="1h")
-    tick(db_path, datetime(2026, 8, 16, 0, 11, tzinfo=UTC))
-    assert (memory_payloads(db_path), _pending(db_path)) == ([], 0)
-
-    _persist_summary(db_path, summary_id="summary-24h", summary_type="24h")
-    tick(db_path, datetime(2026, 8, 16, 0, 11, tzinfo=UTC))
-    assert [p["summary_ids"] for p in memory_payloads(db_path)] == [["summary-24h"]]

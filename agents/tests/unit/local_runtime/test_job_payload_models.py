@@ -263,7 +263,6 @@ def test_build_memory_update_job_payload_round_trips_every_source() -> None:
             "user_id": "user-7",
             "enqueued_at": "2026-09-07T00:00:00Z",
             "short_insight_ids": ["insight-1", "insight-2"],
-            "summary_ids": ["summary-24h"],
             "action_terminals": [
                 {
                     "source_id": "turn-1",
@@ -293,7 +292,6 @@ def test_parse_memory_update_job_payload_json_rejects_an_empty_batch() -> None:
                     "user_id": "user-8",
                     "enqueued_at": "2026-09-07T00:00:00Z",
                     "short_insight_ids": [],
-                    "summary_ids": [],
                     "action_terminals": [],
                 }
             )
@@ -310,7 +308,6 @@ def test_parse_memory_update_job_payload_json_rejects_an_inverted_turn_range() -
                     "user_id": "user-9",
                     "enqueued_at": "2026-09-07T00:00:00Z",
                     "short_insight_ids": [],
-                    "summary_ids": [],
                     "action_terminals": [
                         {
                             "source_id": "turn-2",

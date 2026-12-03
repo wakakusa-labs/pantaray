@@ -249,7 +249,6 @@ def test_a_payload_may_carry_the_chat_as_its_only_source() -> None:
         "user_id": "user-1",
         "enqueued_at": "2026-10-09T03:00:00Z",
         "short_insight_ids": [],
-        "summary_ids": [],
         "action_terminals": [],
         "chat": {"after_sequence": 4, "through_sequence": 9},
     }

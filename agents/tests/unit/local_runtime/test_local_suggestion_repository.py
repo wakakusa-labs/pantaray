@@ -62,15 +62,6 @@ class _ActivityRepositoryStub:
     ) -> SimpleNamespace:
         return SimpleNamespace(data=[], error=None)
 
-    async def get_recent_activity_summary(
-        self,
-        *,
-        user_id: str,
-        summary_type: str,
-        limit: int,
-    ) -> SimpleNamespace:
-        return SimpleNamespace(data=[], error=None)
-
 
 def _bootstrap_db(tmp_path: Path) -> Path:
     db_path = tmp_path / "runtime.db"

@@ -19,7 +19,8 @@ from pantaray_agents.local_runtime.memory_catalog.search_policy import (
 def test_memory_search_source_registry_is_complete() -> None:
     catalog_sources = set(get_args(MemoryCatalogSource))
     search_sources = set(get_args(MemorySearchSource))
-    searchable_catalog_sources = catalog_sources
+    # Activity summaries stay in the catalog only for the refs that name them.
+    searchable_catalog_sources = catalog_sources - {"activity_summary"}
 
     assert set(MEMORY_CATALOG_TO_SEARCH_SOURCE) == searchable_catalog_sources
     assert set(MEMORY_CATALOG_TO_SEARCH_SOURCE.values()) == search_sources
@@ -32,7 +33,6 @@ def test_memory_search_focus_taxonomy_is_complete_and_separated() -> None:
     assert set(MEMORY_SEARCH_FOCUS_VALUES) == set(get_args(MemorySearchFocus))
     assert MEMORY_SEARCH_FOCUS_SOURCES["activity"] == (
         "short_term_insight",
-        "activity_summary",
         "activity_description",
         "source_records",
     )

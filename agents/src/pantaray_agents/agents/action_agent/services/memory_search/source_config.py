@@ -54,15 +54,6 @@ ROW_SEARCH_CONFIG: dict[str, TextSearchConfig] = {
         "order_column": "period_end",
         "status_policy": "success_only",
     },
-    "activity_summary": {
-        "table": "activity_summaries",
-        "fts_table": "memory_search_activity_summaries_fts",
-        "id_field": "summary_id",
-        "content_field": "summary",
-        "time_column": "period_end",
-        "order_column": "period_end",
-        "status_policy": "success_only",
-    },
 }
 
 

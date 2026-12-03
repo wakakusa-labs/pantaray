@@ -80,29 +80,6 @@ class SQLiteActivityRuntimeRepository:
             ).fetchall()
         return RepositoryResult(data=[_normalize_activity_row(row) for row in rows])
 
-    async def get_recent_activity_summary(
-        self,
-        user_id: str,
-        summary_type: str,
-        limit: int = 1,
-    ) -> RepositoryResult[list[DBRow]]:
-        with sqlite3.connect(self._db_path) as connection:
-            configure_connection(connection, self._busy_timeout_ms)
-            connection.row_factory = sqlite3.Row
-            rows = connection.execute(
-                """
-                SELECT *
-                FROM activity_summaries
-                WHERE user_id = ?
-                  AND summary_type = ?
-                  AND status = ?
-                ORDER BY period_end DESC
-                LIMIT ?
-                """,
-                (user_id, summary_type, _SUCCESS_STATUS, limit),
-            ).fetchall()
-        return RepositoryResult(data=[_normalize_activity_row(row) for row in rows])
-
     async def get_activity_logs_by_period_end_range(
         self,
         *,

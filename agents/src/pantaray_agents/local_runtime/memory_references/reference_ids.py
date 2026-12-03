@@ -62,23 +62,3 @@ def _build_reference_ids_for_targets_with_builder(
         used_reference_ids.add(reference_id)
         reference_ids.append(reference_id)
     return tuple(reference_ids)
-
-
-def build_activity_reference_id(
-    *,
-    target_memory_key: str,
-    disambiguation_index: int = 0,
-) -> str:
-    return build_reference_id(
-        target_memory_key=target_memory_key,
-        disambiguation_index=disambiguation_index,
-    )
-
-
-def build_activity_reference_ids_for_targets(
-    *, target_memory_keys: tuple[str, ...]
-) -> tuple[str, ...]:
-    return _build_reference_ids_for_targets_with_builder(
-        target_memory_keys=target_memory_keys,
-        builder=build_activity_reference_id,
-    )

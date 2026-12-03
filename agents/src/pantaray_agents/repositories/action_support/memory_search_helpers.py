@@ -112,17 +112,6 @@ ACTION_COLUMNS: set[str] = {
     "user_id",
 }
 
-ACTIVITY_SUMMARY_COLUMNS: set[str] = {
-    "summary_id",
-    "summary_type",
-    "summary",
-    "period_start",
-    "period_end",
-    "created_at",
-    "user_id",
-    "status",
-}
-
 ACTIVITY_DESCRIPTION_COLUMNS: set[str] = {
     "log_id",
     "period_start",
@@ -189,14 +178,6 @@ MEMORY_SOURCE_CONFIG: dict[str, MemorySourceConfig] = {
         "default_order_column": "updated_at",
         "allowed_columns": ACTION_COLUMNS,
     },
-    "activity_summary": {
-        "table": "activity_summaries",
-        "content_field": "summary",
-        "id_field": "summary_id",
-        "time_column": "period_end",
-        "default_order_column": "period_end",
-        "allowed_columns": ACTIVITY_SUMMARY_COLUMNS,
-    },
     "activity_description": {
         "table": "activity_logs",
         "content_field": "description",
@@ -248,10 +229,6 @@ def resolve_memory_order_column(source: str, order_by: str) -> str:
         raise InvalidMemoryColumnError(
             f"memory_search: source='{source}' はサポートされていません。"
         )
-
-    # activity_summaries は updated_at を持たないため、擬似的に period_end を updated_at 相当として扱う。
-    if source == "activity_summary" and order_by == "updated_at":
-        return "period_end"
 
     return resolve_memory_column(source, order_by)
 

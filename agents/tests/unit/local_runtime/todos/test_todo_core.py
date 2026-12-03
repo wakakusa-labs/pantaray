@@ -204,6 +204,20 @@ def test_a_request_pending_when_the_user_deleted_cannot_delete_after_restore() -
     assert isinstance(declined, Todo) and declined.deletion_request == DECLINED
 
 
+@pytest.mark.parametrize("by", ["ai", "user"])
+def test_a_check_answers_a_pending_request_so_it_cannot_delete_the_done_todo(
+    by: TodoAuthor,
+) -> None:
+    done = _set(make_todo(deletion_request=PENDING), by=by, checked=True).todo
+
+    assert done.deletion_request is None
+    assert answer_deletion(
+        done, request_id="req-1", answer="approve", now=LATER
+    ) == Rejected("stale_request")
+    kept = _set(make_todo(deletion_request=DECLINED), by=by, checked=True).todo
+    assert kept.deletion_request == DECLINED
+
+
 @pytest.mark.parametrize(
     ("todo", "expected"),
     [

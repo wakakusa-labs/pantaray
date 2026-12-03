@@ -20,7 +20,6 @@ from pantaray_agents.hooks.definitions import EventValue
 from pantaray_agents.hooks.engine import InboxEvent
 from pantaray_agents.local_runtime.hooks.events import (
     ActionTurnEnded,
-    ActivitySummaryRecorded,
     ChatMessageRecorded,
     InsightRecorded,
     SuggestionDismissed,
@@ -47,11 +46,8 @@ from .memory_dismissal_range import dismissals_for_one_run
 from .memory_rating_range import ratings_for_one_run
 from .process_events import append_process_event_in_connection
 
-# Insights, daily summaries and Action turns share one run's item bound, oldest
-# first.
-_SOURCE_EVENTS = frozenset(
-    {InsightRecorded.NAME, ActivitySummaryRecorded.NAME, ActionTurnEnded.NAME}
-)
+# Insights and Action turns share one run's item bound, oldest first.
+_SOURCE_EVENTS = frozenset({InsightRecorded.NAME, ActionTurnEnded.NAME})
 
 
 class MemoryUpdateEnqueueConflictError(MigrationError):
@@ -112,7 +108,6 @@ def enqueue_memory_update_from_inbox(
             "user_id": user_id,
             "enqueued_at": enqueued_at,
             "short_insight_ids": _ids(sources, InsightRecorded.NAME, "insight_id"),
-            "summary_ids": _ids(sources, ActivitySummaryRecorded.NAME, "summary_id"),
             "action_terminals": [
                 _action_terminal(event.payload)
                 for event in sources
@@ -218,7 +213,6 @@ def _enqueue_in_connection(
             "user_id": payload["user_id"],
             "enqueued_at": payload["enqueued_at"],
             "short_insight_count": len(payload["short_insight_ids"]),
-            "summary_count": len(payload["summary_ids"]),
             "action_terminal_count": len(payload["action_terminals"]),
         },
         created_at=payload["enqueued_at"],

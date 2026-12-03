@@ -79,7 +79,6 @@ from pantaray_agents.local_runtime.tooling.repository.workspace_context import (
 )
 from pantaray_agents.schema.agent.memory_update import MemoryUpdateContext
 from pantaray_agents.tasks.memory_update_evidence import (
-    render_activity_summaries,
     render_chat_messages,
     render_short_insights,
     render_suggestion_feedback,
@@ -136,7 +135,6 @@ class PreparedMemoryUpdateRun:
     def has_evidence(self) -> bool:
         return bool(
             self.context.short_term_insights
-            or self.context.activity_summaries
             or self.context.action_turns
             or self.context.chat_messages
             or self.context.suggestion_feedback
@@ -191,11 +189,6 @@ def prepare_memory_update_run(
             connection=connection,
             user_id=user_id,
             insight_ids=tuple(payload["short_insight_ids"]),
-        )
-        activity_summaries = render_activity_summaries(
-            connection=connection,
-            user_id=user_id,
-            summary_ids=tuple(payload["summary_ids"]),
         )
         memory_requests = _load_memory_requests(
             connection=connection, user_id=user_id, terminals=terminals
@@ -262,7 +255,6 @@ def prepare_memory_update_run(
         user_id=user_id,
         run_id=job_id,
         short_term_insights=short_term_insights,
-        activity_summaries=activity_summaries,
         action_turns=_render_action_turns(terminals),
         memory_requests=_render_memory_requests(memory_requests),
         memory_request_ids=tuple(request.request_id for request in memory_requests),

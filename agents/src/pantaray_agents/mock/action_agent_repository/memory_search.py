@@ -27,7 +27,6 @@ from ..mock_action_agent_repository_types import SourceOptionsPayload
 
 MOCK_MEMORY_KEY_SOURCES = {
     "activity_description": "activity_log",
-    "activity_summary": "activity_summary",
     "short_term_insight": "short_term_insight",
     "long_term_insight": "long_term_insight",
     "facts": "fact",

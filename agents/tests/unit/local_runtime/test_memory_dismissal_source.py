@@ -1,9 +1,10 @@
-"""Dismissed suggestions as a source of the unified Memory run."""
+"""Dismissed and rated suggestions as a source of the unified Memory run."""
 
 from __future__ import annotations
 
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from pantaray_agents.local_runtime.storage.migrations import (
     apply_migrations,
     load_default_migrations,
 )
+from pantaray_agents.local_runtime.suggestion_rating import Bad, Good, write_rating
 from pantaray_agents.local_runtime.todos import core
 from pantaray_agents.local_runtime.todos.writes import (
     suggestion_todo_id,
@@ -254,14 +256,15 @@ def test_the_next_run_reads_each_unanswered_dismissal_with_its_reason(
         )
 
     assert payload.get("dismissed_suggestion_ids") == ["s-1", "s-2", "s-3"]
-    first, second = prepared.context.dismissed_suggestions.split("\n\n### ")
-    assert first.startswith("### suggestion s-1 (dismissed ")
-    assert first.endswith(
-        "Shall I draft the release notes?\n\n"
-        "Dismissed, the user's reason: I write those myself."
+    first, second = prepared.context.suggestion_feedback.split("\n\n### ")
+    assert first.startswith(
+        "### suggestion s-1\nShall I draft the release notes?\n\n- Dismissed ("
     )
-    assert second.startswith("suggestion s-2 (dismissed ")
-    assert second.endswith("Shall I file the invoice?\n\nDismissed")
+    assert first.endswith("), the user's reason: I write those myself.")
+    assert second.startswith(
+        "suggestion s-2\nShall I file the invoice?\n\n- Dismissed ("
+    )
+    assert second.endswith(")")
     assert prepared.has_evidence
 
 
@@ -311,8 +314,9 @@ def test_the_next_run_reads_a_deleted_suggestion_todo_as_such(
             runtime=runtime, payload=payload, workspace_scope=scope
         )
 
-    assert prepared.context.dismissed_suggestions.endswith(
-        "The venue closes early.\n\nThe user deleted its TODO without taking it up"
+    assert prepared.context.suggestion_feedback.startswith(
+        "### suggestion s-1\nThe venue closes early.\n\n"
+        "- The user deleted its TODO without taking it up ("
     )
 
 
@@ -341,3 +345,131 @@ def test_dismissals_recorded_before_the_cursor_existed_are_not_handed(
     tick(db_path, NOW)
 
     assert _handed(db_path) == [["s-new"]]
+
+
+def _suggest(db_path: Path, suggestion_id: str, answer: str) -> None:
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """
+            INSERT INTO agent_suggestions(
+                suggestion_id, user_id, status, answer, prompt_name, prompt_version,
+                has_suggestion, interaction_contract, created_at, updated_at
+            ) VALUES (?, 'user-1', 'success', ?, 'suggestion', '1', 1,
+                      'message_only', ?, ?)
+            """,
+            (suggestion_id, answer, _at(60), _at(60)),
+        )
+
+
+def _rate(
+    db_path: Path, suggestion_id: str, rating: Good | Bad | None, *, minutes_ago: int
+) -> None:
+    with closing(sqlite3.connect(db_path)) as connection:
+        write_rating(
+            connection,
+            user_id="user-1",
+            suggestion_id=suggestion_id,
+            rating=rating,
+            now=_at(minutes_ago),
+        )
+
+
+def _prepared_feedback(tmp_path: Path, db_path: Path) -> str:
+    with sqlite3.connect(db_path) as connection:
+        payload = parse_memory_update_job_payload_json(
+            connection.execute("SELECT payload_json FROM job_payloads").fetchone()[0]
+        )
+    runtime = LocalMemoryFileEditorRuntime(
+        artifact_root=tmp_path / "artifacts", db_path=db_path, busy_timeout_ms=1_000
+    )
+    with MemoryRunWorkspaceScope() as scope:
+        prepared = prepare_memory_update_run(
+            runtime=runtime, payload=payload, workspace_scope=scope
+        )
+    return prepared.context.suggestion_feedback
+
+
+def test_a_rating_starts_a_run_and_is_read_with_its_reason(
+    tmp_path: Path, tick: Tick
+) -> None:
+    db_path = _db(tmp_path)
+    _suggest(db_path, "s-1", "Shall I draft the notes?")
+    _suggest(db_path, "s-2", "The venue closes early.")
+    _rate(db_path, "s-1", Bad(reason=None), minutes_ago=25)
+    _rate(db_path, "s-1", Bad(reason="I write those myself."), minutes_ago=24)
+    _rate(db_path, "s-2", Good(), minutes_ago=20)
+
+    tick(db_path, NOW)
+
+    assert [p.get("rated_suggestion_ids") for p in memory_payloads(db_path)] == [
+        ["s-1", "s-2"]
+    ]
+    first, second = _prepared_feedback(tmp_path, db_path).split("\n\n### ")
+    assert first.startswith(
+        "### suggestion s-1\nShall I draft the notes?\n\n- Rated bad by the user ("
+    )
+    assert first.endswith("), the user's reason: I write those myself.")
+    assert second.startswith(
+        "suggestion s-2\nThe venue closes early.\n\n- Rated good by the user ("
+    )
+
+
+def test_a_rating_taken_back_before_the_run_is_not_handed(
+    tmp_path: Path, tick: Tick
+) -> None:
+    # Catches a withdrawn rating reaching memory, either as a pending event or
+    # as a pinned id read after the user took it back.
+    db_path = _db(tmp_path)
+    _suggest(db_path, "s-1", "Shall I draft the notes?")
+    _suggest(db_path, "s-2", "Shall I file the invoice?")
+    _rate(db_path, "s-1", Good(), minutes_ago=20)
+    _rate(db_path, "s-1", None, minutes_ago=19)
+    _rate(db_path, "s-2", Bad(reason=None), minutes_ago=18)
+    _insight(db_path)
+
+    tick(db_path, NOW)
+    _rate(db_path, "s-2", None, minutes_ago=1)
+
+    assert [p.get("rated_suggestion_ids") for p in memory_payloads(db_path)] == [
+        ["s-2"]
+    ]
+    assert _prepared_feedback(tmp_path, db_path) == ""
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM hook_inbox").fetchone() == (0,)
+
+
+def test_a_bad_rating_whose_todo_was_deleted_is_one_entry_with_the_typed_reason(
+    tmp_path: Path, tick: Tick, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Catches the deletion's dismissal and the rating reaching memory as two
+    # copies of the suggestion, or the reason dropped from either.
+    db_path = _db(tmp_path)
+    monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
+    monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", "1000")
+    _suggest(db_path, "s-1", "The venue closes early.")
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """
+            INSERT INTO todo_items(todo_id, user_id, text, author, origin_kind,
+              suggestion_id, starts_on, created_at)
+            VALUES (?, 'user-1', 'Move the dinner', 'ai', 'suggestion', 's-1',
+                    '2026-10-09', ?)
+            """,
+            (suggestion_todo_id("s-1"), _at(30)),
+        )
+    _rate(db_path, "s-1", Bad(reason="We already moved it."), minutes_ago=21)
+    update_todo(
+        user_id="user-1",
+        todo_id=suggestion_todo_id("s-1"),
+        step=lambda todo: core.delete_by_user(todo, now=_at(20)),
+    )
+
+    tick(db_path, NOW)
+
+    feedback = _prepared_feedback(tmp_path, db_path)
+    assert feedback.count("### suggestion s-1") == 1
+    assert feedback.count("We already moved it.") == 1
+    rating, deletion = feedback.split("\n\n")[1].split("\n")
+    assert rating.endswith("), the user's reason: We already moved it.")
+    assert deletion.startswith("- The user deleted its TODO without taking it up (")
+    assert deletion.endswith(")")

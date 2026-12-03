@@ -53,6 +53,9 @@ from pantaray_agents.local_runtime.runtime.fact_identity import (
 from pantaray_agents.local_runtime.runtime.memory_dismissal_range import (
     read_dismissed_suggestions,
 )
+from pantaray_agents.local_runtime.runtime.memory_rating_range import (
+    read_rated_suggestions,
+)
 from pantaray_agents.local_runtime.runtime.memory_update_progress import (
     load_published_memory_categories,
 )
@@ -78,8 +81,8 @@ from pantaray_agents.schema.agent.memory_update import MemoryUpdateContext
 from pantaray_agents.tasks.memory_update_evidence import (
     render_activity_summaries,
     render_chat_messages,
-    render_dismissed_suggestions,
     render_short_insights,
+    render_suggestion_feedback,
 )
 from pantaray_agents.tasks.types import (
     MemoryUpdateActionTerminal,
@@ -136,7 +139,7 @@ class PreparedMemoryUpdateRun:
             or self.context.activity_summaries
             or self.context.action_turns
             or self.context.chat_messages
-            or self.context.dismissed_suggestions
+            or self.context.suggestion_feedback
         )
 
     def base_draft(self, source: MemorySource) -> MemoryDraftCheckpoint:
@@ -213,12 +216,17 @@ def prepare_memory_update_run(
                 )
             )
         )
-        dismissed_suggestions = render_dismissed_suggestions(
+        suggestion_feedback = render_suggestion_feedback(
             read_dismissed_suggestions(
                 connection,
                 user_id=user_id,
                 suggestion_ids=tuple(payload.get("dismissed_suggestion_ids", ())),
-            )
+            ),
+            read_rated_suggestions(
+                connection,
+                user_id=user_id,
+                suggestion_ids=tuple(payload.get("rated_suggestion_ids", ())),
+            ),
         )
         workspace_scope.create(
             artifact_root=runtime.artifact_root,
@@ -260,7 +268,7 @@ def prepare_memory_update_run(
         memory_request_ids=tuple(request.request_id for request in memory_requests),
         session_memories=session_memories,
         chat_messages=chat_messages,
-        dismissed_suggestions=dismissed_suggestions,
+        suggestion_feedback=suggestion_feedback,
         local_time_note=local_time_note(local_zone_name()),
         memory_file_manifest=render_artifact_manifest(drafts.router.draft.documents),
         facts_index=_index_text(drafts.router.draft.documents, FACTS_INDEX_PATH),

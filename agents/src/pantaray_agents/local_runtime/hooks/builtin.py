@@ -28,7 +28,7 @@ GATE_NAMES: Final = frozenset(
 # Not a job: the pickup's own submits are idempotent per TODO, so the hook runs
 # it in place rather than through the queue.
 TODO_PICKUP_RUN: Final = "todo_pickup"
-PREDICATE_NAMES: Final = frozenset({"still_dismissed_without_reply"})
+PREDICATE_NAMES: Final = frozenset({"still_dismissed_without_reply", "still_rated"})
 
 
 def summary_type(run: RunJob) -> SummaryType:

@@ -11,14 +11,16 @@ their events are consumed when that job is enqueued.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
 from .job_payload_models import MEMORY_UPDATE_SOURCE_MAX_ITEMS
 
 # Design limit: as with the chat, one run reads at most this many characters of
-# suggestion text and reasons, and a longer backlog waits for the next runs.
-# Raise it if dismissal backlogs are seen to lag behind by several runs.
+# suggestion text and reasons for each of dismissals and ratings, and a longer
+# backlog waits for the next runs. Raise it if backlogs are seen to lag behind
+# by several runs.
 MEMORY_DISMISSAL_MAX_CHARS: Final[int] = 60_000
 
 # A reply after a dismissal is recorded as an Action step that names the
@@ -91,6 +93,15 @@ def dismissals_for_one_run(
         """,
         (user_id, *suggestion_ids),
     ).fetchall()
+    return fit_one_run(rows)
+
+
+def fit_one_run(
+    rows: Sequence[tuple[str, int]],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Of suggestion ids with their text's length, oldest first, those that fit
+    one run and the rest; the first goes even when it alone is over the bound."""
+
     handed = [str(row[0]) for row in rows[:1]]
     total = sum(int(row[1]) for row in rows[:1])
     for row in rows[1:MEMORY_UPDATE_SOURCE_MAX_ITEMS]:
@@ -136,6 +147,7 @@ __all__ = [
     "MEMORY_DISMISSAL_MAX_CHARS",
     "DismissedSuggestion",
     "dismissals_for_one_run",
+    "fit_one_run",
     "is_dismissed_without_reply",
     "read_dismissed_suggestions",
     "todo_deleted_sql",

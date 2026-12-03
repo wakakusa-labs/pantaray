@@ -76,9 +76,9 @@ const placeKey = (place: TodoPlace) =>
 const newLineId = (place: TodoPlace) => `todo-new-line:${placeKey(place)}`;
 
 /**
- * The home page's TODO list: every TODO in view, newest first with its place named while every
- * place is in view, by project while one organization's are, and as one list for one project (or
- * their progress, or the deleted TODOs), each list with the line a TODO is written on, and beside
+ * The home page's TODO list: every TODO in view, with its place named while every place is in
+ * view, by project while one organization's are, and as one list for one project (or their
+ * progress, or the deleted TODOs), each list headed by the line a TODO is written on, and beside
  * the list the conversation of the TODO selected, or the draft of an import started from the
  * import bar. The conversation expands into the list's place and shrinks back beside it, the same
  * pane all along.
@@ -222,7 +222,7 @@ export function TodoScreen({
 
   const projects = settings ? todoProjectSlots(settings, selection.scope, selection.project) : [];
   // Every place in view, empty ones too, so no line goes while it is being written on.
-  const groups = page ? groupTodosByProject(page, projects) : [];
+  const groups = page ? groupTodosByProject(page, projects, selection.sort) : [];
 
   // A project made on the project line hands the focus to its group's new line once it shows: the
   // request renders the list again, and the workspace's change renders it once the group is there.
@@ -307,13 +307,13 @@ export function TodoScreen({
       ) : null,
     ];
   };
-  /** A group's rows, then its new line. */
+  /** A group's new line, then its rows, so a TODO added shows right under the line. */
   const renderRows = (group: TodoProjectGroupView, today: string) => [
+    ...newLine(group, placeName(group), today),
     ...todoRows(
       group.items.map((todo) => ({ todo })),
       today
     ),
-    ...newLine(group, placeName(group), today),
   ];
 
   const renderList = (): ReactNode => {
@@ -343,7 +343,6 @@ export function TodoScreen({
             <p className="todo-screen__empty">{t('todo.page.empty')}</p>
           ) : null}
           {everyPlace ? (
-            // Written on at the top, so a TODO added shows right under its line, newest first.
             <ul className="todo-list" aria-label={listName}>
               {newLine(NO_PLACE, t('todo.noProject'), page.today)}
               {todoRows(placedTodos(settings, page, selection.sort), page.today)}
@@ -501,7 +500,6 @@ export function TodoScreen({
             doneCount={groups.reduce((sum, group) => sum + group.doneCount, 0)}
             totalCount={groups.reduce((sum, group) => sum + group.totalCount, 0)}
             sort={selection.sort}
-            newestFirst={everyPlace}
             onSort={(sort) => onSelect({ ...selection, sort })}
           />
         ) : (

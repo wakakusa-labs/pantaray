@@ -5,8 +5,8 @@ import { useI18n } from '@/context/useI18n';
 import './todo.css';
 
 /**
- * One project's TODOs: its heading, how many are done, and its rows (`TodoRow`s, in the order
- * given, then its `TodoNewLine`).
+ * One project's TODOs: its heading, how many are done, and its rows (its `TodoNewLine`, then
+ * `TodoRow`s in the order given).
  */
 export function TodoProjectGroup({
   projectName,

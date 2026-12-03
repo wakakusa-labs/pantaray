@@ -796,13 +796,10 @@ it('keeps the scope while a conversation is shown, and drops an organization tha
 });
 
 it('orders the list by due date from the sort switch, and keeps the order in the URL', async () => {
-  // T5 was added after T1 and falls due before it; the done T2 follows the open ones either way.
+  // T5 was added after T1 and falls due after it; the done T2 follows the open ones either way.
   const [t1, t2, ...rest] = PAGE.items;
   const t5 = todo('T5', 'P1');
-  list.mockImplementation(async ({ sort }) => ({
-    ...PAGE,
-    items: sort === 'due' ? [t5, t1, t2, ...rest] : [t1, t5, t2, ...rest],
-  }));
+  list.mockImplementation(async () => ({ ...PAGE, items: [t1, t5, t2, ...rest] }));
   renderPage(['/history']);
   await screen.findByRole('checkbox', { name: '完了: TODO T1' });
   const sidebar = screen.getByRole('complementary', SIDEBAR);
@@ -810,21 +807,21 @@ it('orders the list by due date from the sort switch, and keeps the order in the
   expect(screen.getByRole('combobox', { name: '並び順' })).toHaveValue('added');
 
   await userEvent.click(within(sidebar).getByRole('button', { name: '見積もり' }));
-  // One project's list is in the order added, and says so.
-  expect(screen.getByRole('option', { name: '追加順' })).toBeInTheDocument();
-  expect(shownIn('見積もり')).toEqual(['完了: TODO T1', '完了: TODO T5', '完了: TODO T2']);
+  // One project's list is newest first too, and says so.
+  expect(screen.getByRole('option', { name: '新しい順' })).toBeInTheDocument();
+  expect(shownIn('見積もり')).toEqual(['完了: TODO T5', '完了: TODO T1', '完了: TODO T2']);
   await userEvent.selectOptions(screen.getByRole('combobox', { name: '並び順' }), '期限順');
   expect(location()).toHaveTextContent('/history?project=project:P1&sort=due');
   expect(list).toHaveBeenLastCalledWith({ scope: 'all', project: 'any', sort: 'due' });
   await waitFor(() =>
-    expect(shownIn('見積もり')).toEqual(['完了: TODO T5', '完了: TODO T1', '完了: TODO T2'])
+    expect(shownIn('見積もり')).toEqual(['完了: TODO T1', '完了: TODO T5', '完了: TODO T2'])
   );
 
   // Every TODO in view keeps the order chosen, as given.
   await userEvent.click(within(sidebar).getByRole('button', { name: 'すべての TODO' }));
   expect(location()).toHaveTextContent(/^\/history\?sort=due$/);
   expect(screen.getByRole('combobox', { name: '並び順' })).toHaveValue('due');
-  await waitFor(() => expect(shownIn('すべての TODO')[0]).toBe('完了: TODO T5'));
+  await waitFor(() => expect(shownIn('すべての TODO')[0]).toBe('完了: TODO T1'));
 });
 
 it('adds from the top line of every TODO to no project in no organization', async () => {
@@ -868,9 +865,9 @@ it('adds to the project of the group’s new line from today with its due day, a
   await userEvent.click(within(estimate).getByRole('button', { name: '削除: TODO T1' }));
   const alert = await within(estimate).findByRole('alert');
   expect(alert).toHaveTextContent('この TODO の会話が進んでいるあいだは消せません。');
-  // Under the row it was made from, before the next one.
+  // Under the row it was made from (after the new line heading the group), before the next one.
   const rows = within(estimate).getAllByRole('listitem');
-  expect(rows.findIndex((row) => row.contains(alert))).toBe(1);
+  expect(rows.findIndex((row) => row.contains(alert))).toBe(2);
 });
 
 const addFields = () => screen.getAllByRole('textbox', { name: /TODO を追加/ });

@@ -11,14 +11,11 @@ export function TodoListHeader({
   doneCount,
   totalCount,
   sort,
-  newestFirst,
   onSort,
 }: {
   doneCount: number;
   totalCount: number;
   sort: TodoListSort;
-  /** The list by date added shows the newest first, and its order is named so. */
-  newestFirst: boolean;
   onSort: (sort: TodoListSort) => void;
 }) {
   const { t } = useI18n();
@@ -41,9 +38,7 @@ export function TodoListHeader({
           if (next) onSort(next);
         }}
       >
-        <option value="added">
-          {t(newestFirst ? 'todo.list.sortNewest' : 'todo.list.sortAdded')}
-        </option>
+        <option value="added">{t('todo.list.sortNewest')}</option>
         <option value="due">{t('todo.list.sortDue')}</option>
       </select>
     </header>

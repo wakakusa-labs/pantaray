@@ -1055,15 +1055,17 @@ test('the rail scopes the list to one organization, and a project shows its TODO
   await expect(page.getByRole('textbox', { name: 'プロジェクトを追加' })).toBeVisible();
   await capture(page, info, 'list-organization');
 
-  // A group's new line adds to its project, and stays focused for the next line.
+  // A group's new line heads its rows, adds to its project, and stays focused for the next line.
   const hiring = page.getByRole('region', { name: '採用' });
   const field = hiring.getByRole('textbox', { name: '採用に TODO を追加' });
+  await expect(hiring.getByRole('listitem').first().getByRole('textbox')).toHaveCount(1);
   await field.fill('請求書の送り先をまとめる');
   await capture(page, info, 'new-line-typed');
   await field.press('Enter');
   await expect(field).toHaveValue('');
   await expect(field).toBeFocused();
-  await expect(rowOf(hiring, '請求書の送り先をまとめる')).toBeVisible();
+  // The TODO added shows right under the line, newest first.
+  await expect(hiring.getByRole('listitem').nth(1)).toContainText('請求書の送り先をまとめる');
   expect((await createRequests(page)).at(-1)).toMatchObject({
     project_id: 'hiring',
     organization_id: null,
@@ -1144,14 +1146,18 @@ test('期限順 puts the open TODOs by due date before the done ones, and stays 
   ]);
 });
 
-test('a project’s TODO opens beside its list, which ends with the line that adds to it', async ({
+test('a project’s TODO opens beside its list, which starts with the line that adds to it', async ({
   page,
 }, info) => {
   await openHome(page, '?project=project:hiring&todo=t-questions');
   const pane = page.getByRole('region', { name: '来週の面接の質問リストを作る' });
   await expect(pane.getByRole('textbox', { name: 'メッセージ' })).toBeVisible();
   await expect(
-    page.getByRole('list', { name: '採用' }).getByRole('textbox', { name: '採用に TODO を追加' })
+    page
+      .getByRole('list', { name: '採用' })
+      .getByRole('listitem')
+      .first()
+      .getByRole('textbox', { name: '採用に TODO を追加' })
   ).toBeVisible();
   expect(await hasNoSideScroll(page)).toBe(true);
   await capture(page, info, 'project-conversation');
@@ -1771,7 +1777,7 @@ test('an organization with no project yet adds a TODO in no project, and takes a
   await field.fill('見積書を送る');
   await field.press('Enter');
   await expect(field).toHaveValue('');
-  // The line stays where it was, now under its first TODO, and keeps the focus.
+  // The line stays where it was, now above its first TODO, and keeps the focus.
   await expect(field).toBeFocused();
   await expect(groups(page).locator('.todo-group__head')).toHaveText([/^その他0 \/ 1$/]);
   const importField = await openImportField(page);

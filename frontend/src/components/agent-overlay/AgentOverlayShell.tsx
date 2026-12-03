@@ -31,6 +31,7 @@ import { MarkdownBlock } from './MarkdownRenderer';
 import { DismissalReason } from './DismissalReason';
 import { SuggestionArtifactChips } from './SuggestionArtifactChips';
 import { SuggestionRating } from './SuggestionRating';
+import { useRatingBoxOpen } from './useRatingBoxOpen';
 import { HeaderIconButton } from './IconButton';
 import {
   Check,
@@ -312,6 +313,9 @@ const AgentOverlayShell = ({
     ? (key: WorkKey) => onOpenInMainWindow(splitWorkKey(key))
     : null;
   const showApprovalPanel = approvalUiState === 'approval_pending' && approvalBlockers.length > 0;
+  const [ratingBoxOpen, showRatingBox] = useRatingBoxOpen(() =>
+    composerRef?.current?.querySelector('textarea')
+  );
   const copyConversationFailed =
     conversationCopy?.status === 'failed' ? t('overlay.copyConversationFailed') : null;
   const suppressNextCloseClickRef = useRef(false);
@@ -471,7 +475,7 @@ const AgentOverlayShell = ({
                     isStreamFinished={isSuggestionStreamFinished}
                   />
                   {suggestionId !== null && isSuggestionStreamFinished ? (
-                    <SuggestionRating suggestionId={suggestionId} />
+                    <SuggestionRating suggestionId={suggestionId} onBoxOpenChange={showRatingBox} />
                   ) : null}
                   {suggestionId !== null && onOpenInMainWindow && artifacts.length > 0 ? (
                     <SuggestionArtifactChips
@@ -553,7 +557,8 @@ const AgentOverlayShell = ({
             )}
           </p>
         ) : null}
-        {composer}
+        {/* The suggestion's reason box is the only input while it is open. */}
+        {ratingBoxOpen ? null : composer}
       </ComposerDock>
     </PopupContainer>
   );

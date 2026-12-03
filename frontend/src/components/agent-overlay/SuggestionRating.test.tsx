@@ -150,6 +150,35 @@ describe('SuggestionRating', () => {
     expect(screen.getByText('自分の担当ではない')).toBeInTheDocument();
   });
 
+  it('tells the view when the box opens and closes, by ×, by send, or not after a failed delete', async () => {
+    const opened: boolean[] = [];
+    stored = { rating: null, deletableTodoId: TODO_ID };
+    render(
+      <UiLanguageProvider initialLanguage="ja">
+        <SuggestionRating suggestionId="sug-1" onBoxOpenChange={(open) => opened.push(open)} />
+      </UiLanguageProvider>
+    );
+    await act(async () => {});
+    const close = () => screen.getByRole('button', { name: '閉じる' });
+
+    await press(bad());
+    await press(close());
+    expect(bad()).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    await press(bad());
+    await press(bad());
+    deleteTodo.mockImplementationOnce(async () => {
+      throw new Error('backend unavailable');
+    });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'TODO を削除する' }));
+    await press(send());
+    expect(close()).toBeInTheDocument();
+    await press(send());
+
+    expect(opened).toEqual([true, false, true, false]);
+    expect(rated()).toEqual([{ kind: 'bad', reason: null }, null, { kind: 'bad', reason: null }]);
+  });
+
   it('has no box to delete with when the suggestion has no TODO left', async () => {
     await renderRating({ deletableTodoId: null });
 

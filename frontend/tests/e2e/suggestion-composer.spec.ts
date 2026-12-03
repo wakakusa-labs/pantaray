@@ -67,6 +67,16 @@ test.beforeEach(async ({ page }) => {
             document.documentElement.dataset.overlayHeight = String(height);
           },
         },
+        // The rating under the suggestion's text, held as main holds it; it shows only where a
+        // test sets data-rating, so the others keep their panel's height.
+        suggestions: {
+          readRating: () =>
+            document.documentElement.dataset.rating
+              ? Promise.resolve({ rating: null, deletableTodoId: 'todo-1' })
+              : new Promise(() => {}),
+          rate: async ({ rating }: { rating: unknown }) => ({ rating, deletableTodoId: 'todo-1' }),
+        },
+        todos: { delete: async () => ({ kind: 'ok', result: {} }) },
         orchestration: {
           onEvent: () => noop,
           onStatus: () => noop,
@@ -190,6 +200,36 @@ test('narrow English layout and reduced motion keep the controls reachable', asy
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
   await capture(page, info, 'offer-narrow-reduced-motion');
+});
+
+test('rating: the reason box is the only input until its × or a send gives the reply back', async ({
+  page,
+}, info) => {
+  await page.goto(`${baseUrl}notification.html`);
+  await page.evaluate(() => (document.documentElement.dataset.rating = 'true'));
+  await showSuggestion(page, 'message_only');
+  const reply = page.getByRole('textbox', { name: 'メッセージ', exact: true });
+  await reply.fill('決めたいことを3つに整理して');
+
+  // capture() also checks that the window follows the panel's height as the reply hides and returns.
+  await page.getByRole('button', { name: '良くない' }).click();
+  const reason = page.getByRole('textbox', { name: 'どこが良くなかったか（任意）' });
+  await expect(reason).toBeFocused();
+  await expect(reply).toHaveCount(0);
+  await capture(page, info, 'rating-box');
+  await page.getByRole('button', { name: '閉じる' }).click();
+
+  await expect(reply).toHaveValue('決めたいことを3つに整理して');
+  await expect(reply).toBeFocused();
+  await expect(reason).toHaveCount(0);
+  await capture(page, info, 'rating-box-closed');
+
+  await page.getByRole('button', { name: '良くない' }).click();
+  await page.getByRole('button', { name: '良くない' }).click();
+  await reason.fill('会議中に自分で拾っている');
+  await reason.press('Enter');
+  await expect(page.getByText('会議中に自分で拾っている')).toBeVisible();
+  await expect(reply).toHaveValue('決めたいことを3つに整理して');
 });
 
 const recorded = async (page: Page, key: string) =>

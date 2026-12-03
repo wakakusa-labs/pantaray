@@ -8,6 +8,7 @@ import { WatchBrowserContext } from '@/components/action-conversation/watchBrows
 import { ApprovalPanel } from '@/components/agent-overlay/ApprovalPanel';
 import { MarkdownBlock } from '@/components/agent-overlay/MarkdownRenderer';
 import { SuggestionRating } from '@/components/agent-overlay/SuggestionRating';
+import { useRatingBoxOpen } from '@/components/agent-overlay/useRatingBoxOpen';
 import {
   ComposerSubmissionStatus,
   OverlayComposer,
@@ -145,6 +146,7 @@ export function ActionTaskPane({
     if (page?.next_cursor === null && document.activeElement === button) answerRef.current?.focus();
   };
 
+  const [ratingBoxOpen, showRatingBox] = useRatingBoxOpen(() => textareaRef.current);
   const preview = renderPreview?.(view) ?? null;
   // An Action started from a suggestion opens with it, as the Overlay does.
   const approvedSuggestion = view?.action?.approved_suggestion ?? null;
@@ -231,7 +233,10 @@ export function ActionTaskPane({
                   {suggestionLabel}
                 </span>
                 <MarkdownBlock text={approvedSuggestion.content} isStreamFinished />
-                <SuggestionRating suggestionId={approvedSuggestion.suggestion_id} />
+                <SuggestionRating
+                  suggestionId={approvedSuggestion.suggestion_id}
+                  onBoxOpenChange={showRatingBox}
+                />
               </section>
             ) : null}
             {view?.action &&
@@ -322,42 +327,45 @@ export function ActionTaskPane({
           </div>
         ) : null}
         <ConversationSchedules actionId={actionId} />
-        <OverlayComposer
-          draft={draft.draft}
-          mentions={draft.mentions}
-          quoting={{ ...composer.quoting, sourceRef: contentRef }}
-          submissionControls={
-            draft.submission ? (
-              <ComposerSubmissionStatus
-                composer={draft}
-                controlRef={submissionControlRef}
-                onRetry={composer.retrySubmission}
-                onRefresh={(button) => void composer.refreshSubmission(button)}
-                onStop={composer.stopShown ? task.stop : undefined}
-                stopState={composer.stopState}
-              />
-            ) : null
-          }
-          retryAcceptance={false}
-          attachments={draft.attachments}
-          attachmentFailure={draft.attachmentFailure}
-          validationFailed={draft.validationFailed}
-          canAttach={composer.canAttach}
-          action={composer.action}
-          canSend={composer.canSend}
-          resumeFailed={draft.resume?.state === 'failed'}
-          stopState={composer.stopState}
-          sendSuperseded={draft.failureKind === 'superseded'}
-          canResume={composer.canResume}
-          textareaRef={textareaRef}
-          onAddProject={onAddProject}
-          onDraftChange={composer.changeDraft}
-          onAttachFiles={(files) => void composer.attachFiles(files)}
-          onRemoveAttachment={composer.removeAttachment}
-          onSubmit={task.send}
-          onStop={task.stop}
-          onResume={task.resume}
-        />
+        {/* The suggestion's reason box is the only input while it is open. */}
+        {ratingBoxOpen ? null : (
+          <OverlayComposer
+            draft={draft.draft}
+            mentions={draft.mentions}
+            quoting={{ ...composer.quoting, sourceRef: contentRef }}
+            submissionControls={
+              draft.submission ? (
+                <ComposerSubmissionStatus
+                  composer={draft}
+                  controlRef={submissionControlRef}
+                  onRetry={composer.retrySubmission}
+                  onRefresh={(button) => void composer.refreshSubmission(button)}
+                  onStop={composer.stopShown ? task.stop : undefined}
+                  stopState={composer.stopState}
+                />
+              ) : null
+            }
+            retryAcceptance={false}
+            attachments={draft.attachments}
+            attachmentFailure={draft.attachmentFailure}
+            validationFailed={draft.validationFailed}
+            canAttach={composer.canAttach}
+            action={composer.action}
+            canSend={composer.canSend}
+            resumeFailed={draft.resume?.state === 'failed'}
+            stopState={composer.stopState}
+            sendSuperseded={draft.failureKind === 'superseded'}
+            canResume={composer.canResume}
+            textareaRef={textareaRef}
+            onAddProject={onAddProject}
+            onDraftChange={composer.changeDraft}
+            onAttachFiles={(files) => void composer.attachFiles(files)}
+            onRemoveAttachment={composer.removeAttachment}
+            onSubmit={task.send}
+            onStop={task.stop}
+            onResume={task.resume}
+          />
+        )}
       </div>
     </section>
   );

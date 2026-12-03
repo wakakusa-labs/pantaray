@@ -1,4 +1,4 @@
-import { ArrowUp, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { ArrowUp, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import styled from 'styled-components';
 
@@ -66,6 +66,7 @@ const ReasonField = styled.textarea`
   border: 0;
   color: var(--text-primary);
   background: transparent;
+  padding-right: 32px;
   font: inherit;
   field-sizing: content;
   min-height: calc(2lh + 8px);
@@ -79,6 +80,17 @@ const ReasonField = styled.textarea`
   &:focus-visible {
     outline: none;
   }
+`;
+
+// The box is the only input while it is open; its × gives the reply field back.
+const Box = styled(ComposerForm)`
+  position: relative;
+`;
+
+const CloseBox = styled(RatingButton)`
+  position: absolute;
+  top: 6px;
+  right: 6px;
 `;
 
 const DeleteTodo = styled.label`
@@ -109,7 +121,14 @@ const Failure = styled.p`
  * back. Bad opens a box for what was not good, which can also delete the suggestion's TODO; a
  * rating by itself accepts, dismisses, checks or deletes nothing.
  */
-export function SuggestionRating({ suggestionId }: { suggestionId: string }) {
+export function SuggestionRating({
+  suggestionId,
+  onBoxOpenChange,
+}: {
+  suggestionId: string;
+  /** Hears whether the reason box is open, for a view that hides its reply field meanwhile. */
+  onBoxOpenChange?: (open: boolean) => void;
+}) {
   const { t } = useI18n();
   const [view, setView] = useState<SuggestionRatingView | null>(null);
   const [writing, setWriting] = useState(false);
@@ -120,6 +139,8 @@ export function SuggestionRating({ suggestionId }: { suggestionId: string }) {
   const [sent, setSent] = useState(false);
   // The reason may be saved while the TODO's delete was refused or failed: the box stays for it.
   const [deleteFailed, setDeleteFailed] = useState(false);
+  // Closed with ×: the bad rating stays, and pressing bad again opens the box anew.
+  const [closed, setClosed] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const [focusField, setFocusField] = useState(false);
 
@@ -140,6 +161,19 @@ export function SuggestionRating({ suggestionId }: { suggestionId: string }) {
     };
   }, [suggestionId]);
 
+  const rating = view?.rating ?? null;
+  const boxOpen =
+    rating?.kind === 'bad' && !closed && ((rating.reason === null && !sent) || deleteFailed);
+  const onBoxOpenChangeRef = useRef(onBoxOpenChange);
+  useEffect(() => {
+    onBoxOpenChangeRef.current = onBoxOpenChange;
+  });
+  useEffect(() => {
+    if (!boxOpen) return;
+    onBoxOpenChangeRef.current?.(true);
+    return () => onBoxOpenChangeRef.current?.(false);
+  }, [boxOpen]);
+
   useEffect(() => {
     if (!focusField) return;
     fieldRef.current?.focus();
@@ -148,18 +182,20 @@ export function SuggestionRating({ suggestionId }: { suggestionId: string }) {
 
   const suggestions = window.electron?.suggestions;
   if (view === null || !suggestions) return null;
-  const rating = view.rating;
 
   const rate = async (next: Rating) => {
     if (writing) return;
     setWriting(true);
     setFailure(null);
-    setDraft('');
-    setDeleteTodo(false);
-    setSent(false);
-    setDeleteFailed(false);
     try {
-      setView(await suggestions.rate({ suggestionId, rating: next }));
+      const written = await suggestions.rate({ suggestionId, rating: next });
+      // A new rating starts the box afresh; until it is stored the box stays as it is.
+      setDraft('');
+      setDeleteTodo(false);
+      setSent(false);
+      setDeleteFailed(false);
+      setClosed(false);
+      setView(written);
       setFocusField(next?.kind === 'bad');
     } catch (error) {
       console.error('Failed to rate the suggestion:', error);
@@ -215,45 +251,55 @@ export function SuggestionRating({ suggestionId }: { suggestionId: string }) {
     void send();
   };
 
-  const box =
-    rating?.kind === 'bad' && ((rating.reason === null && !sent) || deleteFailed) ? (
-      <ComposerForm
-        onSubmit={(event) => {
-          event.preventDefault();
-          void send();
+  const box = boxOpen ? (
+    <Box
+      onSubmit={(event) => {
+        event.preventDefault();
+        void send();
+      }}
+    >
+      <ReasonField
+        ref={fieldRef}
+        value={draft}
+        rows={2}
+        aria-label={t('overlay.rating.reasonPlaceholder')}
+        placeholder={t('overlay.rating.reasonPlaceholder')}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      <ComposerActions>
+        {view.deletableTodoId !== null ? (
+          <DeleteTodo>
+            <input
+              type="checkbox"
+              checked={deleteTodo}
+              onChange={(event) => setDeleteTodo(event.target.checked)}
+            />
+            {t('overlay.rating.deleteTodo')}
+          </DeleteTodo>
+        ) : null}
+        <ComposerPrimaryButton
+          type="submit"
+          disabled={!canSend}
+          aria-label={t('overlay.composer.send')}
+          data-tooltip={t('overlay.composer.send')}
+        >
+          <ArrowUp strokeWidth={2.25} aria-hidden />
+        </ComposerPrimaryButton>
+      </ComposerActions>
+      <CloseBox
+        type="button"
+        aria-label={t('overlay.rating.closeBox')}
+        data-tooltip={t('overlay.rating.closeBox')}
+        onClick={() => {
+          setClosed(true);
+          setFailure(null);
         }}
       >
-        <ReasonField
-          ref={fieldRef}
-          value={draft}
-          rows={2}
-          aria-label={t('overlay.rating.reasonPlaceholder')}
-          placeholder={t('overlay.rating.reasonPlaceholder')}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={onKeyDown}
-        />
-        <ComposerActions>
-          {view.deletableTodoId !== null ? (
-            <DeleteTodo>
-              <input
-                type="checkbox"
-                checked={deleteTodo}
-                onChange={(event) => setDeleteTodo(event.target.checked)}
-              />
-              {t('overlay.rating.deleteTodo')}
-            </DeleteTodo>
-          ) : null}
-          <ComposerPrimaryButton
-            type="submit"
-            disabled={!canSend}
-            aria-label={t('overlay.composer.send')}
-            data-tooltip={t('overlay.composer.send')}
-          >
-            <ArrowUp strokeWidth={2.25} aria-hidden />
-          </ComposerPrimaryButton>
-        </ComposerActions>
-      </ComposerForm>
-    ) : null;
+        <X strokeWidth={1.75} aria-hidden />
+      </CloseBox>
+    </Box>
+  ) : null;
 
   return (
     <Root>

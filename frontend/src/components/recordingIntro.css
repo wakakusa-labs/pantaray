@@ -1,5 +1,5 @@
 .recording-intro-dialog {
-  background: #20252d;
+  background: #24262a;
   border: 1px solid var(--border-color);
   border-radius: 12px;
   color: var(--text-primary);
@@ -32,10 +32,10 @@
 }
 
 .recording-intro-primary {
-  background: #dfe7f0;
+  background: #e6e8ec;
   border: 0;
   border-radius: 8px;
-  color: #171b21;
+  color: #1a1b1e;
   cursor: pointer;
   font: inherit;
   font-size: 13px;

@@ -55,7 +55,7 @@ const PopoverButton = styled.button<{ $primary?: boolean }>`
   padding: 5px 12px;
   border: 0;
   border-radius: 8px;
-  color: ${({ $primary }) => ($primary ? '#12161c' : 'var(--fog-text)')};
+  color: ${({ $primary }) => ($primary ? '#141518' : 'var(--fog-text)')};
   background: ${({ $primary }) => ($primary ? 'rgba(255, 255, 255, 0.92)' : 'transparent')};
   font: inherit;
   font-size: 12px;

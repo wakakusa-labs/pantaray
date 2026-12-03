@@ -27,7 +27,7 @@ import type { ComposerState } from './useOverlayComposerController';
  */
 export const ComposerForm = styled.form`
   /* Also the tones of the quote popover opened from inside this form. */
-  --composer-surface: rgba(10, 14, 20, 0.34);
+  --composer-surface: rgba(13, 14, 17, 0.34);
   --composer-border: var(--border-color);
   display: grid;
   gap: 8px;
@@ -122,7 +122,7 @@ export const ComposerPrimaryButton = styled.button`
   /* 行の他の操作から離し、枠の右端へ寄せる。 */
   margin-left: auto;
   border-radius: 50%;
-  color: #12161c;
+  color: #141518;
   background: rgba(255, 255, 255, 0.92);
   cursor: pointer;
   transition: background-color 120ms ease;

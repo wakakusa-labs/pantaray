@@ -42,7 +42,8 @@ READY = "ready"
 ONE_SHOT_TIMEOUT_MS = 100
 ONE_SHOT_OUTPUT_MAX_BYTES = 1024
 # Reaches the parent-exit watch: the helper is spawned by a parent that exits
-# once the command is ready, without killing anything.
+# once the command is ready, without killing anything. It also ends on its own
+# when the helper never gets there, so a killed test run leaves nothing behind.
 ORPHANING_PARENT = """
 import asyncio, os, sys
 from pantaray_agents.local_runtime.tooling.sandbox.command_sandbox_client import (
@@ -51,12 +52,16 @@ from pantaray_agents.local_runtime.tooling.sandbox.command_sandbox_client import
 
 async def main():
     helper = await spawn_sandbox_helper(asyncio.create_subprocess_exec)
-    helper.stdin.write(sys.stdin.buffer.readline())
-    await helper.stdin.drain()
-    while b"ready" not in await helper.stdout.readline():
-        pass
-    print(helper.pid, flush=True)
-    os._exit(0)
+    async with asyncio.timeout(60):
+        helper.stdin.write(sys.stdin.buffer.readline())
+        await helper.stdin.drain()
+        # An empty line is the end of the output, which every later read repeats.
+        while line := await helper.stdout.readline():
+            if b"ready" in line:
+                print(helper.pid, flush=True)
+                os._exit(0)
+        sys.stderr.buffer.write(await helper.stderr.read(8192))
+        sys.exit("the helper's output ended before the command was ready")
 
 asyncio.run(main())
 """
@@ -306,10 +311,18 @@ async def test_the_helper_kills_the_command_when_its_parent_dies(
         ORPHANING_PARENT,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
     )
-    output, _ = await asyncio.wait_for(
-        parent.communicate(encode_message(request)), timeout=15
-    )
+    try:
+        output, errors = await asyncio.wait_for(
+            parent.communicate(encode_message(request)), timeout=15
+        )
+    finally:
+        # Ending a parent that is still there also ends its helper's group.
+        if parent.returncode is None:
+            parent.kill()
+            await parent.wait()
+    assert parent.returncode == 0, errors.decode()
     helper_pid = int(output)
     try:
         await _wait_until_gone(temp_dir / "descendant.pid")

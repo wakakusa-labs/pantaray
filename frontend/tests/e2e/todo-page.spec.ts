@@ -815,6 +815,8 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
             read: async ({ suggestionId }: { suggestionId: string }) =>
               suggestionId === suggestion.suggestionId ? suggestion : new Promise(() => {}),
             onSnapshot: () => noop,
+            readRating: async () => ({ rating: null, deletableTodoId: null }),
+            rate: async ({ rating }: { rating: unknown }) => ({ rating, deletableTodoId: null }),
           },
           agentOverlay: {},
           actions: {

@@ -11,6 +11,7 @@ from pantaray_agents.local_runtime.todos.core import (
     answer_deletion,
     create_todo,
     delete_by_user,
+    open_suggestion,
     purge_due,
     report_progress,
     request_deletion,
@@ -25,6 +26,8 @@ from pantaray_agents.local_runtime.todos.model import (
     DeletionRequest,
     NoConversation,
     RecurrenceOrigin,
+    SuggestionConversation,
+    SuggestionOrigin,
     Todo,
     TodoAuthor,
     TodoCheck,
@@ -279,3 +282,34 @@ def test_a_start_past_today_puts_started_work_back(
 
     assert isinstance(moved, Todo)
     assert (moved.starts_on, moved.deferred_run_id) == (starts_on, deferred_run_id)
+
+
+OPENING = make_todo(author="ai", origin=SuggestionOrigin("sug-1", "opening"))
+UNANSWERED = SuggestionConversation("sug-1", answered=False)
+
+
+@pytest.mark.parametrize(
+    ("todo", "conversation"),
+    [
+        # Done once its work is done, not by being looked at.
+        (replace(OPENING, origin=SuggestionOrigin("sug-1", "work")), UNANSWERED),
+        # A reply started an Action, whose work may still wait on Pantaray.
+        (OPENING, ActionConversation("a-1", ActiveRun("run-1"))),
+        (replace(OPENING, deletion=DELETED), UNANSWERED),
+    ],
+)
+def test_opening_leaves_any_other_todo_as_it_is(
+    todo: Todo, conversation: TodoConversation
+) -> None:
+    assert open_suggestion(
+        todo, conversation=conversation, now=NOW, zone=TOKYO
+    ) == CheckSet(todo=todo, next_todo=None)
+
+
+def test_opening_a_weekly_todo_checks_it_and_adds_its_next_instance() -> None:
+    opened = open_suggestion(
+        replace(OPENING, due=WEEKLY_DUE), conversation=UNANSWERED, now=NOW, zone=TOKYO
+    )
+
+    assert opened.next_todo is not None
+    assert opened.next_todo.origin == RecurrenceOrigin(previous_todo_id=OPENING.todo_id)

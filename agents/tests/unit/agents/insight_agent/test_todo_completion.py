@@ -129,7 +129,7 @@ def test_only_open_one_off_todos_free_of_pending_work_are_judged() -> None:
         _entry(
             "suggested",
             SuggestionConversation("s1", answered=False),
-            origin=SuggestionOrigin("s1"),
+            origin=SuggestionOrigin("s1", "work"),
             author="ai",
         ),
     )

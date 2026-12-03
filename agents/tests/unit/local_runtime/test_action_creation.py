@@ -57,6 +57,7 @@ from pantaray_agents.local_runtime.runtime.suggestion_from_insight import (
     suggestion_id_for_insight,
 )
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
+from pantaray_agents.local_runtime.todos.db import TODO_COLUMNS
 from pantaray_agents.schema.agent.action import (
     ActionUserMessageInput,
     SuggestionApprovalInput,
@@ -270,6 +271,10 @@ def _create_schema(db_path: Path) -> None:
             INSERT INTO users(user_id, ui_language, created_at, updated_at)
             VALUES ('user-1', 'ja', '2026-08-16T00:00:00Z', '2026-08-16T00:00:00Z');
             """
+        )
+        # Read by a reply, which reopens its Suggestion's TODO; none are written.
+        connection.execute(
+            f"CREATE TABLE todo_items (user_id TEXT, {', '.join(TODO_COLUMNS)})"
         )
 
 

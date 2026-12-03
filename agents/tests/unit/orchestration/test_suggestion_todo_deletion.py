@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -96,7 +97,13 @@ async def _shown(
             answer="The venue closes at nine.",
             status=StatusType.SUCCESS,
             has_suggestion=True,
-            todo=SuggestionTodo(text="Move the dinner", outcome="open", note=None),
+            todo=SuggestionTodo(
+                text="Move the dinner",
+                outcome="open",
+                note=None,
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
             interaction_contract=contract,
         ),
         prompt_name="suggestion",

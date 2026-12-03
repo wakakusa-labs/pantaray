@@ -87,6 +87,7 @@ export function createTodoFetcher(params: {
     request: ProgressRecordCreateRequest
   ) => Promise<TodoWriteResult<ProgressRecordView>>;
   deleteProgressRecord: (request: ProgressRecordRefRequest) => Promise<void>;
+  openSuggestion: (suggestionId: string) => Promise<void>;
 } {
   const userId = (): string => {
     const id = params.getUserId();
@@ -182,6 +183,13 @@ export function createTodoFetcher(params: {
       await read({
         path: `${todosPath()}/progress-records/${encodeURIComponent(record_id)}`,
         method: 'DELETE',
+      });
+    },
+    // 204 whether or not the suggestion has a TODO that opening checks off.
+    openSuggestion: async (suggestionId) => {
+      await read({
+        path: `${todosPath()}/suggestions/${encodeURIComponent(suggestionId)}/opened`,
+        method: 'POST',
       });
     },
   };

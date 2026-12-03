@@ -32,4 +32,15 @@ prompt: |
   - `key_point`: describe the artifact from what you actually made, in the
     same language and voice as before.
   - `artifacts`: the files to show, relative to the folder, or empty.
+  {todo_due_field}
   If making it shows the premise is wrong, call it with `has_suggestion=false`.
+
+# The TODO list's part of the prompt, which takes the place of
+# `{todo_due_field}` and is left out while the TODO list is off
+# (`pantaray_agents.todo_ux_feature`).
+role_rules:
+  todo_due_field: |
+    - `todo_due`: the due date, YYYY-MM-DD, of the TODO this suggestion
+      becomes, which the user plans their days by: the date the records say
+      the work is needed by when they give one, otherwise the last day acting
+      on it still pays off. Not before today.

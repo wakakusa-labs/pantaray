@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -13,6 +14,10 @@ from pantaray_agents.local_runtime.agent_state import LocalSuggestionRepository
 from pantaray_agents.local_runtime.agent_state import (
     suggestion_repository as suggestion_repository_module,
 )
+from pantaray_agents.local_runtime.runtime.identity import (
+    register_logged_out_owner,
+    reset_logged_out_owner,
+)
 from pantaray_agents.local_runtime.storage.migrations import (
     load_default_migrations,
 )
@@ -23,9 +28,17 @@ from pantaray_agents.local_runtime.todos.display import (
     Waiting,
     display_state,
 )
-from pantaray_agents.local_runtime.todos.model import SuggestionConversation
+from pantaray_agents.local_runtime.todos.model import (
+    SuggestionConversation,
+    SuggestionOrigin,
+    TodoCheck,
+)
 from pantaray_agents.local_runtime.todos.reads import read_todo
-from pantaray_agents.local_runtime.todos.writes import suggestion_todo_id
+from pantaray_agents.local_runtime.todos.writes import (
+    open_suggestion_todo,
+    set_todo_check,
+    suggestion_todo_id,
+)
 from pantaray_agents.schema.agent.base import StatusType
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionAgentResponse,
@@ -105,7 +118,13 @@ def _success_response(*, answer: str) -> SuggestionAgentResponse:
         status=StatusType.SUCCESS,
         has_suggestion=True,
         interaction_contract="action_offer",
-        todo=SuggestionTodo(text="Reply", outcome="continue", note="Not sent yet."),
+        todo=SuggestionTodo(
+            text="Reply",
+            outcome="continue",
+            note="Not sent yet.",
+            due_on=date(2026, 12, 31),
+            completion="work",
+        ),
     )
 
 
@@ -119,7 +138,13 @@ def _message_only_response(*, answer: str) -> SuggestionAgentResponse:
         status=StatusType.SUCCESS,
         has_suggestion=True,
         interaction_contract="message_only",
-        todo=SuggestionTodo(text="Read the notice", outcome="open", note=None),
+        todo=SuggestionTodo(
+            text="Read the notice",
+            outcome="open",
+            note=None,
+            due_on=date(2026, 12, 31),
+            completion="work",
+        ),
     )
 
 
@@ -936,16 +961,34 @@ def _offer(todo: SuggestionTodo) -> SuggestionAgentResponse:
     ("todo", "expected"),
     [
         (
-            SuggestionTodo(text="Send the reply", outcome="open", note=None),
+            SuggestionTodo(
+                text="Send the reply",
+                outcome="open",
+                note=None,
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
             HandedOver(),
         ),
         (
-            SuggestionTodo(text="Send the reply", outcome="partial", note="Drafted."),
+            SuggestionTodo(
+                text="Send the reply",
+                outcome="partial",
+                note="Drafted.",
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
             Partial(note="Drafted."),
         ),
         # Continued work waits for the user's answer to the offer.
         (
-            SuggestionTodo(text="Send the reply", outcome="continue", note="Not sent."),
+            SuggestionTodo(
+                text="Send the reply",
+                outcome="continue",
+                note="Not sent.",
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
             Waiting(reason="approval", note="Not sent."),
         ),
     ],
@@ -983,7 +1026,7 @@ async def test_an_offer_is_saved_with_exactly_one_ai_todo_in_its_state(
         SUGGESTION_ID,
         "project-p",
         "2026-11-04",
-        None,
+        "2026-12-31",
     )
     entry = read_todo(user_id=USER_ID, todo_id=str(row["todo_id"]))
     assert entry is not None
@@ -1014,10 +1057,48 @@ async def test_a_message_only_suggestion_is_an_unchecked_ai_todo_without_a_repor
 
 
 @pytest.mark.asyncio
+async def test_a_todo_that_opening_completes_is_checked_only_the_first_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    todo = SuggestionTodo(
+        text="Check the new rate",
+        outcome="open",
+        note=None,
+        due_on=date(2026, 12, 31),
+        completion="opening",
+    )
+    response = _message_only_response(answer="FYI").model_copy(update={"todo": todo})
+    await _save_with_todo(tmp_path, monkeypatch, response)
+    todo_id = suggestion_todo_id(SUGGESTION_ID)
+    register_logged_out_owner(USER_ID)
+    request.addfinalizer(reset_logged_out_owner)
+
+    open_suggestion_todo(user_id=USER_ID, suggestion_id=SUGGESTION_ID, clock=NOW)
+
+    entry = read_todo(user_id=USER_ID, todo_id=todo_id)
+    assert entry is not None
+    assert entry.todo.origin == SuggestionOrigin(SUGGESTION_ID, "opened")
+    assert entry.todo.check == TodoCheck(by="user", at=NOW.now)
+    # Once the user unchecks it, opening it again leaves it unchecked.
+    set_todo_check(
+        user_id=USER_ID, todo_id=todo_id, by="user", checked=False, clock=NOW
+    )
+    open_suggestion_todo(user_id=USER_ID, suggestion_id=SUGGESTION_ID, clock=NOW)
+    entry = read_todo(user_id=USER_ID, todo_id=todo_id)
+    assert entry is not None and entry.todo.check is None
+
+
+@pytest.mark.asyncio
 async def test_a_notice_asking_the_user_waits_on_their_reply(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    todo = SuggestionTodo(text="Reply to A", outcome="needs_user", note="Is Friday ok?")
+    todo = SuggestionTodo(
+        text="Reply to A",
+        outcome="needs_user",
+        note="Is Friday ok?",
+        due_on=date(2026, 12, 31),
+        completion="work",
+    )
     response = _message_only_response(answer="Is Friday ok?").model_copy(
         update={"todo": todo}
     )
@@ -1035,7 +1116,13 @@ async def test_a_project_name_that_is_not_exactly_a_project_leaves_the_todo_with
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     response = _offer(
-        SuggestionTodo(text="Send the reply", outcome="open", note=None)
+        SuggestionTodo(
+            text="Send the reply",
+            outcome="open",
+            note=None,
+            due_on=date(2026, 12, 31),
+            completion="work",
+        )
     ).model_copy(
         update={
             "target_context": SuggestionTargetContext(
@@ -1062,7 +1149,15 @@ async def test_a_todo_the_list_cannot_hold_fails_the_whole_save(
     )
 
     saved = await repo.save_suggestion(
-        _offer(SuggestionTodo(text="Send\nthe reply", outcome="open", note=None)),
+        _offer(
+            SuggestionTodo(
+                text="Send\nthe reply",
+                outcome="open",
+                note=None,
+                due_on=date(2026, 12, 31),
+                completion="work",
+            )
+        ),
         prompt_name="suggestion",
         prompt_version="1.0",
         on_committed=lambda: pytest.fail("nothing was committed"),

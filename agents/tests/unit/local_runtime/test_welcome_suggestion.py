@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -240,7 +240,13 @@ async def test_the_suggestion_agent_does_not_see_the_welcome_as_a_past_suggestio
             thinking="thinking",
             status=StatusType.SUCCESS,
             has_suggestion=True,
-            todo=SuggestionTodo(text="Reply", outcome="open", note=None),
+            todo=SuggestionTodo(
+                text="Reply",
+                outcome="open",
+                note=None,
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
             interaction_contract="message_only",
         ),
         prompt_name="suggestion",

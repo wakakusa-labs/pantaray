@@ -17,9 +17,17 @@ from pantaray_agents.agents.suggestion_agent.context_formatters import (
 from pantaray_agents.local_runtime.agent_state.recent_suggestion_history import (
     load_recent_suggestion_history,
 )
+from pantaray_agents.local_runtime.runtime.action_message_models import (
+    NewActionTarget,
+)
+from pantaray_agents.local_runtime.runtime.action_suggestion_reply import (
+    insert_opening_assistant_message,
+)
 from pantaray_agents.local_runtime.todos import core
-from pantaray_agents.local_runtime.todos.model import Todo
+from pantaray_agents.local_runtime.todos.model import ActionConversation, Todo
+from pantaray_agents.local_runtime.todos.reads import read_todo
 from pantaray_agents.local_runtime.todos.writes import (
+    open_suggestion_todo,
     set_todo_check,
     suggestion_todo_id,
     update_todo,
@@ -129,7 +137,17 @@ def _checked(db: Path, todo_id: str) -> None:
     set_todo_check(user_id=USER, todo_id=todo_id, by="user", checked=True, clock=NOW)
 
 
-@pytest.mark.parametrize("taken_up", [_replied, _accepted, _checked])
+def _opened(db: Path, todo_id: str) -> None:
+    # A TODO whose whole content is the finding: opening it checks it off.
+    execute(
+        db,
+        "UPDATE todo_items SET suggestion_completion = 'opening' "
+        f"WHERE todo_id = '{todo_id}'",
+    )
+    open_suggestion_todo(user_id=USER, suggestion_id="s-1", clock=NOW)
+
+
+@pytest.mark.parametrize("taken_up", [_replied, _accepted, _checked, _opened])
 def test_deleting_a_suggestion_todo_the_user_took_up_is_cleanup(
     db: Path, taken_up: Callable[[Path, str], None]
 ) -> None:
@@ -204,3 +222,41 @@ def test_a_message_only_suggestion_still_never_carries_acceptance_or_action_stat
             connection.execute(
                 f"UPDATE agent_suggestions SET {assignment} WHERE suggestion_id = 's-1'"
             )
+
+
+def _reply_through_the_store(db: Path) -> None:
+    """The user's reply opens an Action the way the message route does."""
+
+    seed_action(db, "replied", message_id="m-1", status="processing", run="running")
+    with closing(sqlite3.connect(db)) as connection:
+        connection.row_factory = sqlite3.Row
+        with connection:
+            insert_opening_assistant_message(
+                connection=connection,
+                user_id=USER,
+                action_id="replied",
+                process_id="run-replied",
+                target=NewActionTarget(reply_to_suggestion_id="s-1"),
+                created_at=T,
+            )
+
+
+@pytest.mark.parametrize("opened_first", [True, False])
+def test_a_reply_leaves_a_todo_that_opening_completes_open_while_it_works(
+    db: Path, opened_first: bool
+) -> None:
+    todo_id = _seed_todo(db, "s-1", "message_only")
+    execute(
+        db,
+        "UPDATE todo_items SET suggestion_completion = 'opening' "
+        f"WHERE todo_id = '{todo_id}'",
+    )
+    if opened_first:
+        open_suggestion_todo(user_id=USER, suggestion_id="s-1", clock=NOW)
+    _reply_through_the_store(db)
+    open_suggestion_todo(user_id=USER, suggestion_id="s-1", clock=NOW)
+
+    entry = read_todo(user_id=USER, todo_id=todo_id)
+    assert entry is not None
+    assert entry.todo.check is None
+    assert isinstance(entry.conversation, ActionConversation)

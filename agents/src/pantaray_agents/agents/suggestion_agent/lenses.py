@@ -378,6 +378,7 @@ def _declined(extraction: SuggestionExtraction) -> SuggestionExtraction:
         "target_context": None,
         "has_suggestion": False,
         "interaction_contract": None,
+        "todo_due": None,
         "todo": None,
     }
 

@@ -128,6 +128,7 @@ test('every route reaches its backend path with the token, and each response var
     jsonResponse(200, [DELETED_TODO]),
     jsonResponse(200, { today: '2026-11-04', items: [OPEN_TODO, next] }),
     jsonResponse(200, { ...OPEN_TODO, starts_on: '2026-11-09' }),
+    new Response(null, { status: 204 }),
   ];
   await withTodoBackend(
     (count) => responses[count - 1],
@@ -163,6 +164,7 @@ test('every route reaches its backend path with the token, and each response var
         unreadTodoIds: [],
       });
       await todos.setStart({ todo_id: 'todo 1', starts_on: '2026-11-09' });
+      await todos.openSuggestion('sug 1');
 
       assert.deepEqual(
         requests.map(({ url, options }) => [
@@ -182,6 +184,7 @@ test('every route reaches its backend path with the token, and each response var
           ['GET', '/deleted?scope=all', undefined],
           ['GET', '?scope=all&project=no_project&sort=due', undefined],
           ['PUT', '/todo%201/start', { starts_on: '2026-11-09' }],
+          ['POST', '/suggestions/sug%201/opened', undefined],
         ]
       );
       for (const { options } of requests) {

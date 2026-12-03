@@ -79,6 +79,7 @@ def parse_suggestion_output(
             "has_suggestion": True,
             "interaction_contract": parsed.interaction_contract,
             "artifacts": [],
+            "todo_due": None,
             "todo": None,
         }
 
@@ -101,5 +102,6 @@ def parse_suggestion_output(
         "has_suggestion": False,
         "interaction_contract": None,
         "artifacts": [],
+        "todo_due": None,
         "todo": None,
     }

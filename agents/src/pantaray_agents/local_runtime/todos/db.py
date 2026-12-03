@@ -35,7 +35,7 @@ from pantaray_agents.schema.agent.image import ImageInput
 
 TODO_COLUMNS: Final = tuple(
     """todo_id project_id organization_id text author origin_kind suggestion_id
-    previous_todo_id hook_origin_action_id starts_on due_date due_repeat
+    suggestion_completion previous_todo_id hook_origin_action_id starts_on due_date due_repeat
     checked_by checked_at report_kind report_note report_run_id report_at
     deletion_request_id deletion_request_reason deletion_requested_at
     deletion_request_state deleted_by deleted_at created_at attachments_json deferred_run_id""".split()
@@ -223,6 +223,12 @@ def todo_params(todo: Todo) -> dict[str, str | None]:
         "suggestion_id": (
             origin.suggestion_id if isinstance(origin, SuggestionOrigin) else None
         ),
+        # NULL is `work`, as every Suggestion's TODO stored before the column is.
+        "suggestion_completion": (
+            origin.completion
+            if isinstance(origin, SuggestionOrigin) and origin.completion != "work"
+            else None
+        ),
         "previous_todo_id": (
             origin.previous_todo_id if isinstance(origin, RecurrenceOrigin) else None
         ),
@@ -310,7 +316,10 @@ def _origin(row: sqlite3.Row) -> TodoOrigin:
         "Literal['written', 'suggestion', 'recurrence', 'hook']", row["origin_kind"]
     )
     if kind == "suggestion":
-        return SuggestionOrigin(suggestion_id=row["suggestion_id"])
+        return SuggestionOrigin(
+            suggestion_id=row["suggestion_id"],
+            completion=row["suggestion_completion"] or "work",
+        )
     if kind == "recurrence":
         return RecurrenceOrigin(previous_todo_id=row["previous_todo_id"])
     if kind == "hook":

@@ -18,6 +18,8 @@ from pantaray_agents.local_runtime.todos.model import (
     DeletionRequest,
     LocalDate,
     RecurrenceOrigin,
+    SuggestionConversation,
+    SuggestionOrigin,
     Todo,
     TodoAuthor,
     TodoCheck,
@@ -187,6 +189,42 @@ def deferred_run(
     if starts_on is not None and starts_on <= today:
         return None
     return conversation.latest_run
+
+
+def open_suggestion(
+    todo: Todo, *, conversation: TodoConversation, now: str, zone: ZoneInfo
+) -> CheckSet:
+    """The user opened the Suggestion of this TODO, whose conversation is
+    `conversation`. The first opening checks off a TODO that opening completes,
+    as the user's own check, while no Action has taken its Suggestion up;
+    any other opening changes nothing."""
+
+    origin = todo.origin
+    if (
+        not isinstance(origin, SuggestionOrigin)
+        or origin.completion != "opening"
+        or todo.deletion is not None
+        or not isinstance(conversation, SuggestionConversation)
+    ):
+        return CheckSet(todo=todo, next_todo=None)
+    opened = replace(todo, origin=replace(origin, completion="opened"))
+    checked = set_check(opened, by="user", checked=True, now=now, zone=zone)
+    assert isinstance(checked, CheckSet)  # Only a deleted TODO is refused.
+    return checked
+
+
+def reopen_on_reply(todo: Todo) -> Todo:
+    """A reply takes the TODO's Suggestion up as a new request, so a TODO that
+    opening checked off is open again while that work goes on."""
+
+    origin = todo.origin
+    if (
+        not isinstance(origin, SuggestionOrigin)
+        or origin.completion != "opened"
+        or todo.deletion is not None
+    ):
+        return todo
+    return replace(todo, check=None)
 
 
 def report_progress(todo: Todo, report: AiReport) -> Todo | Rejected[ReportRejection]:

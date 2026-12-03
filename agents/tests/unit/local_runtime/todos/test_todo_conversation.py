@@ -79,7 +79,7 @@ def test_a_suggestion_todo_is_the_suggestions_conversation_until_an_action_takes
     seed_action(db, "replied", message_id="m-2", reply_to="s-replied")
     seed_action(db, "picked", message_id=todo_message_id("todo-picked"))
     todos = [
-        make_todo(todo_id=f"todo-{name}", origin=SuggestionOrigin(f"s-{name}"))
+        make_todo(todo_id=f"todo-{name}", origin=SuggestionOrigin(f"s-{name}", "work"))
         for name in ("alone", "accepted", "replied", "picked", "gone")
     ]
 

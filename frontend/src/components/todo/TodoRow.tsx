@@ -116,7 +116,9 @@ export function TodoRow({
     else onSetDates({ startsOn: next.start, due });
   };
   return (
-    <li className={done ? 'todo-row todo-row--done' : 'todo-row'}>
+    <li
+      className={done ? 'todo-row todo-row--done' : late ? 'todo-row todo-row--late' : 'todo-row'}
+    >
       {/* Named with the text so each row's check is told apart; the backend's answer checks it. */}
       <input
         type="checkbox"

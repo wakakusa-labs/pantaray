@@ -23,6 +23,7 @@ const OPEN_TODO = {
   due: { date: '2026-11-06', repeat: 'weekly' },
   state: { kind: 'not_started', reason: 'starting' },
   deletion_request: null,
+  auto_completion: null,
   conversation: { kind: 'none' },
 };
 

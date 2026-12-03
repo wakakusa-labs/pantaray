@@ -240,6 +240,16 @@ const TodoViewSchema = z
     // Only while the request is pending.
     deletion_request: z.object({ request_id: z.string(), reason: z.string() }).strict().nullable(),
     conversation: TodoConversationRefSchema,
+    // Pantaray's comment while its check of the TODO on what it observed stands.
+    auto_completion: z
+      .object({
+        completion_id: z.string(),
+        reason: z.string(),
+        quotes: z.array(z.string()).min(1),
+        completed_at: z.string(),
+      })
+      .strict()
+      .nullable(),
   })
   .strict();
 
@@ -408,6 +418,7 @@ export type TodoRefRequest = z.infer<typeof TodoRefRequestSchema>;
 export type TodoDeletionAnswerRequest = z.infer<typeof TodoDeletionAnswerRequestSchema>;
 export type TodoState = z.infer<typeof TodoStateSchema>;
 export type TodoConversationRef = z.infer<typeof TodoConversationRefSchema>;
+export type TodoAutoCompletion = NonNullable<TodoView['auto_completion']>;
 export type TodoView = z.infer<typeof TodoViewSchema>;
 export type TodoCheckResult = z.infer<typeof TodoCheckResultSchema>;
 export type TodoListPage = z.infer<typeof TodoListPageSchema>;

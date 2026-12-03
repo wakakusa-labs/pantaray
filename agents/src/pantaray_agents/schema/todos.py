@@ -19,7 +19,10 @@ from pydantic import (
     model_validator,
 )
 
-from pantaray_agents.local_runtime.todos.core import DELETED_TODO_RETENTION
+from pantaray_agents.local_runtime.todos.core import (
+    DELETED_TODO_RETENTION,
+    shown_auto_completion,
+)
 from pantaray_agents.local_runtime.todos.db import (
     AllScope,
     AnyProject,
@@ -50,7 +53,7 @@ from pantaray_agents.local_runtime.todos.model import (
     TodoOrigin,
     WrittenOrigin,
 )
-from pantaray_agents.local_runtime.todos.reads import TodoListSort
+from pantaray_agents.local_runtime.todos.reads import TodoEntry, TodoListSort
 from pantaray_agents.schema.agent.action_message import (
     ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
     FileAttachmentInput,
@@ -220,6 +223,16 @@ class PendingDeletionRequestView(_View):
     reason: str
 
 
+class AutoCompletionView(_View):
+    """Pantaray's comment on a TODO it checked off: why, and the excerpts of
+    what it observed that show it."""
+
+    completion_id: str
+    reason: str
+    quotes: tuple[str, ...]
+    completed_at: str
+
+
 class TodoView(_View):
     todo_id: str
     project_id: str | None
@@ -233,6 +246,8 @@ class TodoView(_View):
     state: Annotated[TodoDisplayState, Field(discriminator="kind")]
     deletion_request: PendingDeletionRequestView | None  # only while pending
     conversation: TodoConversationRef
+    # While Pantaray's check of it on what it observed stands.
+    auto_completion: AutoCompletionView | None
 
 
 class TodoCheckResult(_View):
@@ -262,10 +277,10 @@ class TodoChangedMessage(_View):
     revision: int
 
 
-def todo_view(
-    todo: Todo, conversation: TodoConversation, *, today: LocalDate
-) -> TodoView:
+def todo_view(entry: TodoEntry, *, today: LocalDate) -> TodoView:
+    todo, conversation = entry.todo, entry.conversation
     request = todo.deletion_request
+    completion = shown_auto_completion(todo, entry.auto_completions)
     return TodoView(
         todo_id=todo.todo_id,
         project_id=todo.project_id,
@@ -284,6 +299,16 @@ def todo_view(
             else None
         ),
         conversation=_conversation_ref(conversation),
+        auto_completion=(
+            None
+            if completion is None
+            else AutoCompletionView(
+                completion_id=completion.completion_id,
+                reason=completion.reason,
+                quotes=completion.quotes,
+                completed_at=completion.created_at,
+            )
+        ),
     )
 
 

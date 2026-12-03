@@ -101,6 +101,7 @@ def _entry(todo_id: str, conversation: Any = None, **changes: Any) -> TodoEntry:
     return TodoEntry(
         todo=make_todo(todo_id=todo_id, **changes),
         conversation=conversation or NoConversation(),
+        auto_completions=(),
     )
 
 

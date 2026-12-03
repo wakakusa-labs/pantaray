@@ -176,6 +176,7 @@ function todo(todoId: string, projectId: string | null, extra: Partial<TodoView>
     due: null,
     state: { kind: 'working', note: null },
     deletion_request: null,
+    auto_completion: null,
     conversation: { kind: 'none' },
     ...extra,
   };

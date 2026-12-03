@@ -11,7 +11,6 @@ on text it wrote itself.
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, assert_never
@@ -20,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pantaray_agents.agents.core.mixins.llm_usage import TokenSink
 from pantaray_agents.agents.core.tool_llm_runner import ToolLlmRunner
+from pantaray_agents.local_runtime.todos.core import auto_completable, quote_identity
 from pantaray_agents.local_runtime.todos.display import (
     Done,
     HandedOver,
@@ -30,12 +30,7 @@ from pantaray_agents.local_runtime.todos.display import (
     Working,
     display_state,
 )
-from pantaray_agents.local_runtime.todos.model import (
-    ActionConversation,
-    ActiveRun,
-    ApprovalPendingRun,
-    TodoId,
-)
+from pantaray_agents.local_runtime.todos.model import TodoId
 from pantaray_agents.local_runtime.todos.reads import TodoList
 from pantaray_agents.local_runtime.tooling.suggestion_research.snapshot import (
     OPEN_TODO_TEXT_MAX_CHARS,
@@ -54,8 +49,6 @@ TODO_COMPLETION_PROMPT_NAME: Final = "insight_todo_completion"
 PROPOSAL_START_MAX_CHARS: Final = 200
 # A finishing act is one message or line; more excerpts only argue weaker cases.
 MAX_QUOTES_PER_TODO: Final = 3
-
-_WHITESPACE = re.compile(r"\s+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,36 +108,23 @@ def todos_to_judge(
     """The TODOs the judge may complete, newest last, at most `OPEN_TODOS_MAX`.
 
     `todo_list` is `read_todo_list` over every project, sorted by date added;
-    `proposals` maps a suggestion id to its summary. A weekly TODO recurs, so
-    finishing one occurrence is not finishing it; a pending deletion request
-    already asks the user; a running or approval-pending Action is the AI's
-    own work in progress, which reports its own end. A text too long to send
-    whole is left to the user: a condition cut off its end would be judged met.
+    `proposals` maps a suggestion id to its summary. Each is one
+    `auto_completable`, whose text can be sent whole: a condition cut off its
+    end would be judged met.
     """
 
     judged: list[JudgedTodo] = []
     for item in todo_list.items:
         todo, conversation = item.todo, item.conversation
-        if (
-            (todo.due is not None and todo.due.repeat == "weekly")
-            or len(todo.text) > OPEN_TODO_TEXT_MAX_CHARS
-            or (
-                todo.deletion_request is not None
-                and todo.deletion_request.state == "pending"
-            )
-            or (
-                isinstance(conversation, ActionConversation)
-                and isinstance(conversation.latest_run, (ActiveRun, ApprovalPendingRun))
-            )
+        if len(todo.text) > OPEN_TODO_TEXT_MAX_CHARS or not auto_completable(
+            todo, conversation, started_action_id=None
         ):
             continue
         state = display_state(todo, conversation, todo_list.today)
         match state:
-            case Done():
-                continue
             case Working() | Waiting() | Partial():
                 note = state.note
-            case Stopped() | HandedOver() | NotStarted():
+            case Stopped() | HandedOver() | NotStarted() | Done():
                 note = None
             case _:
                 assert_never(state)
@@ -256,7 +236,7 @@ def verify_completions(
 
     by_key = {_key(index): todo for index, todo in enumerate(todos)}
     haystacks = tuple(
-        _collapse(text)
+        quote_identity(text)
         for text in (
             evidence.activity,
             evidence.external_changes or "",
@@ -272,7 +252,7 @@ def verify_completions(
         quotes = tuple(
             quote
             for quote in dict.fromkeys(claim.quotes[:MAX_QUOTES_PER_TODO])
-            if (body := _collapse(quote))
+            if (body := quote_identity(quote))
             and any(body in haystack for haystack in haystacks)
         )
         if not quotes or not claim.reason.strip():
@@ -294,10 +274,6 @@ def _clip(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[:limit].rstrip() + " [truncated]"
-
-
-def _collapse(value: str) -> str:
-    return _WHITESPACE.sub("", value)
 
 
 __all__ = [

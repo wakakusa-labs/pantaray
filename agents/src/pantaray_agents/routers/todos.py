@@ -149,7 +149,7 @@ def _entry(user_id: str, todo_id: TodoId) -> TodoEntry:
 
 
 def _view(entry: TodoEntry, clock: TodoClock) -> TodoView:
-    return todo_view(entry.todo, entry.conversation, today=clock.today)
+    return todo_view(entry, today=clock.today)
 
 
 def _read_view(user_id: str, todo_id: TodoId, clock: TodoClock) -> TodoView:

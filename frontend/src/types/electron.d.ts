@@ -309,7 +309,10 @@ declare global {
         /** Whether a turn is answering: the typing bubble. */
         onTurnState: (callback: (state: ChatTurnState) => void) => () => void;
       };
-      /** The TODO list and its progress; main accepts these from the main window only. */
+      /**
+       * The TODO list and its progress; main accepts these from the main window only, but for
+       * `create` and `delete`, which the panels use too.
+       */
       todos?: {
         /** Open TODOs first in the order asked for, then checked ones, last checked first. */
         list: (query: TodoListQuery) => Promise<TodoListResult>;

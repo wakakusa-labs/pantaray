@@ -1327,13 +1327,14 @@ describe('AgentOverlay broader E2E', () => {
     expect(screen.queryByText('Just a comment, nothing to approve')).toBeNull();
   });
 
-  it('continues an unanswered offer with the reply, under its TODO and how it stands', async () => {
+  it('continues an unanswered offer opened from the main window with the reply, under its TODO', async () => {
     render(
       <UiLanguageProvider initialLanguage="en">
         <AgentOverlay />
       </UiLanguageProvider>
     );
     const offer = createCommentOnlySnapshot();
+    offer.openedFromMainWindow = true;
     Object.assign(offer.snapshot, {
       suggestionId: 'sug-offer',
       interactionContract: 'action_offer',
@@ -1430,6 +1431,69 @@ describe('AgentOverlay broader E2E', () => {
     });
     await act(async () => snapshotListener?.(next));
     expect(await screen.findByText('Acme › Slides')).toBeInTheDocument();
+  });
+
+  describe('a suggestion Pantaray raises shows only its TODO', () => {
+    const deleteTodo = vi.fn();
+    const raised = () => {
+      const payload = createCommentOnlySnapshot();
+      Object.assign(payload.snapshot, {
+        interactionContract: 'action_offer',
+        // prettier-ignore
+        todo: { todo_id: 'todo-1', text: 'Draft the deck', state: 'waiting', project_id: null, organization_id: null },
+      });
+      return payload;
+    };
+    const renderRaised = async () => {
+      Object.assign(window.electron!, { todos: { delete: deleteTodo } });
+      render(
+        <UiLanguageProvider initialLanguage="en">
+          <AgentOverlay />
+        </UiLanguageProvider>
+      );
+      await act(async () => snapshotListener?.(raised()));
+    };
+    beforeEach(() => deleteTodo.mockReset());
+
+    it('names the TODO with no message or reply, and opens its details in the main window', async () => {
+      await renderRaised();
+      expect(screen.getByRole('heading', { level: 1, name: 'Draft the deck' })).toBeInTheDocument();
+      expect(screen.getByText('Your reply')).toBeInTheDocument();
+      expect(screen.queryByText('Just a comment, nothing to approve')).toBeNull();
+      expect(screen.queryByRole('textbox')).toBeNull();
+      for (const name of ['Open in main window', 'Collapse', 'Expand']) {
+        expect(screen.queryByRole('button', { name })).toBeNull();
+      }
+      expect(screen.getByRole('button', { name: 'Hide Notification' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+      expect(openTask).toHaveBeenCalledExactlyOnceWith({ kind: 'suggestion', id: 'sug-comment' });
+
+      // An Action taking the suggestion over shows its conversation, as before.
+      await act(async () =>
+        snapshotListener?.({
+          snapshot: { ...createPendingSnapshot().snapshot, suggestionId: 'sug-comment' },
+        })
+      );
+      expect(screen.queryByRole('button', { name: 'View details' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Open in main window' })).toBeInTheDocument();
+    });
+
+    it('deletes the TODO and closes, or stays saying so when the delete fails', async () => {
+      deleteTodo.mockResolvedValueOnce({ kind: 'refused', code: 'TODO_BUSY' });
+      await renderRaised();
+      const remove = screen.getByRole('button', { name: 'Delete' });
+      await act(async () => fireEvent.click(remove));
+      expect(deleteTodo).toHaveBeenCalledExactlyOnceWith({ todo_id: 'todo-1' });
+      expect(screen.getByRole('alert')).toHaveTextContent(/./);
+      expect(hideOverlay).not.toHaveBeenCalled();
+
+      deleteTodo.mockResolvedValueOnce({ kind: 'ok', result: {} });
+      await act(async () => fireEvent.click(remove));
+      expect(deleteTodo).toHaveBeenCalledTimes(2);
+      expect(hideOverlay).toHaveBeenCalledOnce();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
   });
 
   it('stays open when the suggestion it shows is dismissed in the main window', async () => {

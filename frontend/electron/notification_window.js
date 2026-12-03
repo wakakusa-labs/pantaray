@@ -151,6 +151,8 @@ function getOverlayRuntimeState(id) {
     awaitsLayout: false,
     queue: [],
     shellMode: PASSIVE_SHELL_MODE,
+    // The main window opened this panel for its suggestion; every snapshot it is sent says so.
+    openedFromMainWindow: false,
   };
   overlayState.set(normalizedId, created);
   return created;
@@ -222,12 +224,17 @@ function flushOverlayQueue(id) {
   }
 }
 
+// The panel's snapshot as sent: main's latest one, marked when the main window opened the panel.
+function overlaySnapshotFor(runtime, payload) {
+  return runtime.openedFromMainWindow ? { ...payload, openedFromMainWindow: true } : payload;
+}
+
 function deliverOverlayState(id, win, runtime) {
   runtime.ready = true;
   const payload = overlaySnapshotPayloads.get(id);
   if (payload) {
     try {
-      win.webContents.send('overlay:snapshot', payload);
+      win.webContents.send('overlay:snapshot', overlaySnapshotFor(runtime, payload));
     } catch {}
   }
   flushOverlayQueue(id);
@@ -353,8 +360,16 @@ function getOrCreateHistoryOverlayWindow(id) {
   const runtime = getOverlayRuntimeState(id);
   if (!runtime) return null;
   runtime.shellMode = INTERACTIVE_SHELL_MODE;
+  runtime.openedFromMainWindow = true;
   const win = overlayWindows.get(id);
   if (win && !win.isDestroyed()) {
+    // A panel Pantaray raised for the suggestion becomes the one the main window opened.
+    const payload = overlaySnapshotPayloads.get(id);
+    if (runtime.ready && payload) {
+      try {
+        win.webContents.send('overlay:snapshot', overlaySnapshotFor(runtime, payload));
+      } catch {}
+    }
     placeHiddenOverlayWindow(win, 'history');
     showInteractiveOverlayWindow(win);
     return win;
@@ -503,7 +518,7 @@ function setOverlaySnapshot(id, payload) {
   const win = overlayWindows.get(normalizedId);
   if (runtime.ready && win && !win.isDestroyed()) {
     try {
-      win.webContents.send('overlay:snapshot', payload);
+      win.webContents.send('overlay:snapshot', overlaySnapshotFor(runtime, payload));
     } catch {}
   }
 }

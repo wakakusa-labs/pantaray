@@ -86,6 +86,7 @@ export function createInitialAgentOverlayState(): AgentOverlayState {
     isOverlayVisible: false,
     isActionPhase: false,
 
+    openedFromMainWindow: false,
     historyFooterOverride: null,
     historyExpandOverride: null,
     isExpanded: true,
@@ -158,6 +159,7 @@ export function reduceAgentOverlayState(
 
       let next: AgentOverlayState = {
         ...applySuggestionId(state, suggestionId),
+        openedFromMainWindow: action.payload.openedFromMainWindow === true,
         suggestionId,
         currentCommandId: commandId,
         lastSequence: snapshot.lastSequence,

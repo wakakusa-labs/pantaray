@@ -288,6 +288,10 @@ for (const language of ['ja', 'en'] as const) {
         suggestionText: PROPOSAL,
         reactionState: null,
         reactionTimestamp: null,
+        dismissReason: null,
+        artifacts: [],
+        // A suggestion with no TODO: its raised popup keeps the reply.
+        todo: null,
         actionPhase: 'idle',
         actionStatus: null,
         actionErrorCode: null,

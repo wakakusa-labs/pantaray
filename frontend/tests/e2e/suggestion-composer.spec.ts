@@ -102,18 +102,21 @@ test.beforeEach(async ({ page }) => {
   await installTaskDrafts(page);
 });
 
+// The panel the main window opens for a suggestion, which keeps the reply; one Pantaray raises
+// names only the TODO (`raised`).
 async function showSuggestion(
   page: Page,
   kind: 'message_only' | 'action_offer',
-  id = 'suggestion-1'
+  id = 'suggestion-1',
+  raised = false
 ) {
   // prettier-ignore
-  const payload: OverlaySnapshotPayload = { snapshot: {
+  const payload: OverlaySnapshotPayload = { openedFromMainWindow: !raised, snapshot: {
     suggestionId: id, commandId: kind === 'action_offer' ? 'command-1' : null, interactionContract: kind,
     suggestionText: kind === 'message_only'
       ? '午後の打ち合わせ、前回のメモに気になる点が残っていました。\n\n決めたいことを先に整理しておくと、話を進めやすそうです。'
       : '午後の打ち合わせに向けて、前回のメモから未決事項をまとめておきましょうか。',
-    todo: { text: '打ち合わせの準備', state: kind === 'message_only' ? 'done' : 'waiting' },
+    todo: { todo_id: 'todo-1', text: '打ち合わせの準備', state: kind === 'message_only' ? 'done' : 'waiting', project_id: null, organization_id: null },
     reactionState: null, reactionTimestamp: null, actionPhase: 'idle', actionStatus: null,
     actionErrorCode: null, actionFailureStage: null, actionFailureMessagePublic: null,
     processId: null, actionId: null, updatedAt: '2026-09-11T00:00:00Z', lastSequence: 1, isLive: true,
@@ -123,7 +126,8 @@ async function showSuggestion(
     (detail) => window.dispatchEvent(new CustomEvent('test:snapshot', { detail })),
     payload
   );
-  await expect(page.getByText(payload.snapshot.suggestionText.split('\n')[0])).toBeVisible();
+  if (!raised)
+    await expect(page.getByText(payload.snapshot.suggestionText.split('\n')[0])).toBeVisible();
 }
 
 async function capture(page: Page, info: TestInfo, name: string) {
@@ -190,6 +194,42 @@ test('narrow English layout and reduced motion keep the controls reachable', asy
 
 const recorded = async (page: Page, key: string) =>
   JSON.parse((await page.locator('html').getAttribute(`data-${key}`))!);
+
+test('a raised suggestion names its TODO, opens its details, and deletes it', async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    const bridge = window.electron as unknown as Record<string, Record<string, unknown>>;
+    bridge.agentOverlay.openTask = async (request: unknown) => {
+      document.documentElement.dataset.opened = JSON.stringify(request);
+    };
+    bridge.agentOverlay.hide = () => {
+      document.documentElement.dataset.hidden = 'true';
+    };
+    bridge.todos = {
+      delete: async (request: unknown) => {
+        document.documentElement.dataset.deleted = JSON.stringify(request);
+        return { kind: 'ok', result: {} };
+      },
+    };
+  });
+  await page.goto(`${baseUrl}notification.html`);
+  await showSuggestion(page, 'action_offer', 'suggestion-1', true);
+  await expect(page.getByRole('heading', { level: 1, name: '打ち合わせの準備' })).toBeVisible();
+  await expect(page.getByRole('textbox')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'メイン画面で開く' })).toHaveCount(0);
+  const details = page.getByRole('button', { name: '詳細を見る' });
+  await details.focus();
+  await expect(details).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: '削除' })).toBeFocused();
+  await capture(page, info, 'raised-todo');
+  await details.click();
+  expect(await recorded(page, 'opened')).toEqual({ kind: 'suggestion', id: 'suggestion-1' });
+  await page.getByRole('button', { name: '削除' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-hidden', 'true');
+  expect(await recorded(page, 'deleted')).toEqual({ todo_id: 'todo-1' });
+});
 
 // The list stays outside the composer frame on either side.
 async function expectPlacement(input: Locator, listbox: Locator, placement: 'above' | 'below') {

@@ -32,6 +32,7 @@ import {
   OverlayComposer,
 } from './agent-overlay/OverlayComposer';
 import { QuickTodoPanel } from './agent-overlay/QuickTodoPanel';
+import { SuggestionTodoActions } from './agent-overlay/SuggestionTodoActions';
 import { useTodoPlaceName } from './agent-overlay/useTodoPlaceName';
 type AgentOverlayProps = {
   entryMode?: 'overlay' | 'standalone';
@@ -195,10 +196,24 @@ const ConversationOverlay = ({
     state.interactionContract === 'message_only' || state.reactionState === 'rejected';
   const approvedSuggestion = currentView?.action?.approved_suggestion ?? null;
   const todoPlace = useTodoPlaceName(state.todo);
+  // A raised suggestion shows only its TODO, to open or delete, until an Action takes it over (a
+  // delete would then take the Action too); one the main window opens keeps its text and reply.
+  const todoCard =
+    entryMode === 'overlay' &&
+    !state.openedFromMainWindow &&
+    state.todo !== null &&
+    state.suggestionId !== null &&
+    state.currentActionId === null &&
+    state.requestState === 'idle' &&
+    state.reactionState !== 'accepted'
+      ? { suggestionId: state.suggestionId, todoId: state.todo.todo_id }
+      : null;
   const suggestionDisplay = {
     suggestionText:
       approvedSuggestion?.content ??
-      (repliesToSuggestion && currentView?.action ? '' : state.suggestionText),
+      (todoCard !== null || (repliesToSuggestion && currentView?.action)
+        ? ''
+        : state.suggestionText),
     isSuggestionStreamFinished: approvedSuggestion !== null || state.isSuggestionStreamFinished,
     isSuggestionAccepted:
       approvedSuggestion !== null ||
@@ -527,7 +542,14 @@ const ConversationOverlay = ({
       actionText={operationalError}
       conversationContent={conversationContent}
       composer={
-        repliesToOffer && ctrl.acceptFailed ? (
+        todoCard !== null ? (
+          <SuggestionTodoActions
+            key={todoCard.todoId}
+            todoId={todoCard.todoId}
+            onViewDetails={() => ctrl.openTask({ kind: 'suggestion', id: todoCard.suggestionId })}
+            onDeleted={ctrl.onClose}
+          />
+        ) : repliesToOffer && ctrl.acceptFailed ? (
           <>
             <p role="alert">{t('overlay.replyFailed')}</p>
             {composerContent}
@@ -548,7 +570,7 @@ const ConversationOverlay = ({
       approvalErrorMessage={approval.approvalErrorMessage}
       showBusyIndicator={showBusyIndicator}
       showThinking={showThinking}
-      onToggleExpand={ctrl.onToggleExpand}
+      onToggleExpand={todoCard === null ? ctrl.onToggleExpand : undefined}
       onClose={ctrl.onClose}
       onDecideApproval={
         approvalUiState === 'approval_pending'
@@ -558,7 +580,7 @@ const ConversationOverlay = ({
       onOpenWorkspaceSettings={window.electron?.agentOverlay?.openWorkspaceSettings}
       actionId={currentView?.action?.action_id ?? null}
       suggestionId={state.suggestionId}
-      onOpenInMainWindow={ctrl.openTask}
+      onOpenInMainWindow={todoCard === null ? ctrl.openTask : undefined}
       openTaskFailed={ctrl.openTaskFailed}
       conversationCopy={conversationCopy}
       onHeaderPointerDown={headerDrag.onHeaderPointerDown}

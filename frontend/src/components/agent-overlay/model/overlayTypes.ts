@@ -85,6 +85,8 @@ export type OverlaySnapshot = {
 
 export type OverlaySnapshotPayload = {
   snapshot: OverlaySnapshot;
+  /** Main sets it on every snapshot of a panel the main window opened for its suggestion. */
+  openedFromMainWindow?: boolean;
   initialUiState?: {
     expand?: boolean;
   } | null;
@@ -138,6 +140,8 @@ export type AgentOverlayState = {
   isActionPhase: boolean;
 
   // history overrides
+  /** The main window opened this suggestion here, rather than Pantaray raising it. */
+  openedFromMainWindow: boolean;
   historyFooterOverride: boolean | null;
   historyExpandOverride: boolean | null;
   isExpanded: boolean;

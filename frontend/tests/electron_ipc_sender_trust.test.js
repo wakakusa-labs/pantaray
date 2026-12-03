@@ -158,7 +158,7 @@ test('Only the Overlay asks main to open the workspace settings page', () => {
 
 // Design 8: the chat belongs to the main window; the Overlay keeps its own Action path. The
 // Option+Space panel adds a TODO, but the list stays the main window's.
-test('Only the main window uses the chat and the TODO list; a panel adds a TODO', () => {
+test('Only the main window uses the chat and the TODO list; a panel adds or deletes a TODO', () => {
   const { mainEvent, security } = createSecurityHarness();
   const overlayEvent = createSender('http://127.0.0.1:3001/notification.html', 2);
   security.registerWindow('overlay', overlayEvent.sender);
@@ -173,7 +173,6 @@ test('Only the main window uses the chat and the TODO list; a panel adds a TODO'
     'todos:setCheck',
     'todos:setDue',
     'todos:setStart',
-    'todos:delete',
     'todos:answerDeletion',
     'todos:restore',
     'todos:listDeleted',
@@ -198,6 +197,9 @@ test('Only the main window uses the chat and the TODO list; a panel adds a TODO'
   }
   assert.equal(security.authorize('todos:create', mainEvent), 'main');
   assert.equal(security.authorize('todos:create', overlayEvent), 'overlay');
+  // A suggestion's panel deletes the TODO the suggestion became.
+  assert.equal(security.authorize('todos:delete', mainEvent), 'main');
+  assert.equal(security.authorize('todos:delete', overlayEvent), 'overlay');
 });
 
 test('Only the main window asks macOS for recording permissions or opens their panes', () => {

@@ -1,5 +1,6 @@
 // The TODO list, its progress and its imports, for the main window: main refuses these channels
-// from an Overlay, but `create`, which the Option+Space panel uses too.
+// from an Overlay, but `create`, which the Option+Space panel uses too, and `delete`, which a
+// suggestion's panel uses.
 function createTodosApi({ ipcRenderer }) {
   return {
     todos: {

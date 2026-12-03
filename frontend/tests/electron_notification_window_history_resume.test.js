@@ -554,6 +554,7 @@ test('history overlay restores canonical Action live state after reload and reop
   assert.deepEqual(instances[0].sent[0].payload, {
     snapshot: createSnapshot({ suggestionId: 'S1', actionId: 'A1', isLive: true }),
     initialUiState: { expand: true },
+    openedFromMainWindow: true,
   });
   assert.equal(notificationWindow.resolveOverlayId({ actionId: 'A1' }), 'S1');
   instances[0].webContentsEvents.emit('did-finish-load');
@@ -704,6 +705,39 @@ test('history open resumes live suggestion using backend live resume hint', asyn
       fromStart: true,
     },
   ]);
+});
+
+test('a panel the main window opened says so in every snapshot, even one that replaced the first', async () => {
+  const { notificationWindow, instances } = loadNotificationWindowModule();
+  const handlers = notificationWindow.createNotificationIpcHandlers({
+    resumeLiveProcess: () => {},
+    refreshActionConversation: () => {},
+    resolveOverlayBootstrap: async (suggestionId) =>
+      createBootstrapResponse({ suggestionId, snapshot: createSnapshot({ suggestionId }) }),
+  });
+  await handlers.onHistoryOpenOverlay({}, { suggestionId: 'S1', initialUiState: { expand: true } });
+  // Main's next update for the suggestion replaces the first snapshot before the panel loads.
+  const update = { snapshot: createSnapshot({ suggestionId: 'S1', lastSequence: 9 }) };
+  notificationWindow.setOverlaySnapshot('S1', update);
+  instances[0].webContentsEvents.emit('did-finish-load');
+  notificationWindow.setOverlaySnapshot('S1', update);
+
+  const snapshots = instances[0].sent.filter(({ channel }) => channel === 'overlay:snapshot');
+  assert.deepEqual(
+    snapshots.map(({ payload }) => payload),
+    [
+      { ...update, openedFromMainWindow: true },
+      { ...update, openedFromMainWindow: true },
+    ]
+  );
+
+  // A panel Pantaray raised carries no mark until the main window opens its suggestion there.
+  notificationWindow.showNotification('S2');
+  notificationWindow.setOverlaySnapshot('S2', { snapshot: createSnapshot({ suggestionId: 'S2' }) });
+  instances[1].webContentsEvents.emit('did-finish-load');
+  assert.equal(instances[1].sent.at(-1).payload.openedFromMainWindow, undefined);
+  await handlers.onHistoryOpenOverlay({}, { suggestionId: 'S2' });
+  assert.equal(instances[1].sent.at(-1).payload.openedFromMainWindow, true);
 });
 
 test('live overlay receives overlay:snapshot before ws events', () => {

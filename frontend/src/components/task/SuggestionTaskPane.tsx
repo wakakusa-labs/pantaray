@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { DismissalReason } from '@/components/agent-overlay/DismissalReason';
 import { MarkdownBlock } from '@/components/agent-overlay/MarkdownRenderer';
+import { SuggestionRating } from '@/components/agent-overlay/SuggestionRating';
 import { useClipboardCopy } from '@/components/agent-overlay/useClipboardCopy';
 import { useCopyWorkLink } from '@/history/useCopyWorkLink';
 import {
@@ -213,10 +214,15 @@ export function SuggestionTaskPane({
             </p>
           ) : null}
           {snapshot && snapshot.suggestionText !== '' ? (
-            <MarkdownBlock
-              text={snapshot.suggestionText}
-              isStreamFinished={snapshot.interactionContract !== null}
-            />
+            <div>
+              <MarkdownBlock
+                text={snapshot.suggestionText}
+                isStreamFinished={snapshot.interactionContract !== null}
+              />
+              {snapshot.interactionContract !== null ? (
+                <SuggestionRating suggestionId={suggestionId} />
+              ) : null}
+            </div>
           ) : null}
           <FileChips
             owner="suggestion"

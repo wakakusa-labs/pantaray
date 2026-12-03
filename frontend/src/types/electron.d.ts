@@ -55,6 +55,10 @@ import type {
 } from '../../electron/src/browser/pageViewer';
 import type { ActionLiveUpdate } from '../../electron/src/actions/actionLiveCore';
 import type { TaskDraftChange } from '../../electron/src/actions/taskDraftStore';
+import type {
+  SuggestionRateRequest,
+  SuggestionRatingView,
+} from '../../electron/src/suggestions/suggestionRating';
 import type { TaskDraft, TaskDraftWork } from '../../electron/src/ipc/schemas/taskDrafts';
 import type {
   ChatItem,
@@ -357,6 +361,10 @@ declare global {
       suggestions?: {
         /** Reads a suggestion without opening a panel; changes arrive on onSnapshot. */
         read: (request: { suggestionId: string }) => Promise<ElectronOverlaySnapshot>;
+        /** The user's rating of the suggestion; either window reads and sets it. */
+        readRating: (request: { suggestionId: string }) => Promise<SuggestionRatingView>;
+        /** Holds this rating, or none to take it back; returns the rating as stored. */
+        rate: (request: SuggestionRateRequest) => Promise<SuggestionRatingView>;
         /** Each change to a suggestion record main holds, and a dismissal before it is cleared. */
         onSnapshot: (callback: (payload: ElectronOverlaySnapshotPayload) => void) => () => void;
       };

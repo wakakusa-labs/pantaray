@@ -7,6 +7,7 @@ import { UserBrowserWaitLine } from '@/components/action-conversation/UserBrowse
 import { WatchBrowserContext } from '@/components/action-conversation/watchBrowserContext';
 import { ApprovalPanel } from '@/components/agent-overlay/ApprovalPanel';
 import { MarkdownBlock } from '@/components/agent-overlay/MarkdownRenderer';
+import { SuggestionRating } from '@/components/agent-overlay/SuggestionRating';
 import {
   ComposerSubmissionStatus,
   OverlayComposer,
@@ -230,6 +231,7 @@ export function ActionTaskPane({
                   {suggestionLabel}
                 </span>
                 <MarkdownBlock text={approvedSuggestion.content} isStreamFinished />
+                <SuggestionRating suggestionId={approvedSuggestion.suggestion_id} />
               </section>
             ) : null}
             {view?.action &&

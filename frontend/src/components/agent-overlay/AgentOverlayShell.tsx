@@ -30,6 +30,7 @@ import {
 import { MarkdownBlock } from './MarkdownRenderer';
 import { DismissalReason } from './DismissalReason';
 import { SuggestionArtifactChips } from './SuggestionArtifactChips';
+import { SuggestionRating } from './SuggestionRating';
 import { HeaderIconButton } from './IconButton';
 import {
   Check,
@@ -469,6 +470,9 @@ const AgentOverlayShell = ({
                     text={suggestionText}
                     isStreamFinished={isSuggestionStreamFinished}
                   />
+                  {suggestionId !== null && isSuggestionStreamFinished ? (
+                    <SuggestionRating suggestionId={suggestionId} />
+                  ) : null}
                   {suggestionId !== null && onOpenInMainWindow && artifacts.length > 0 ? (
                     <SuggestionArtifactChips
                       suggestionId={suggestionId}

@@ -101,6 +101,8 @@ beforeEach(() => {
     value: {
       suggestions: {
         read,
+        readRating: async () => ({ rating: null, deletableTodoId: null }),
+        rate: async () => ({ rating: null, deletableTodoId: null }),
         onSnapshot: (callback: typeof snapshotListener) => {
           snapshotListener = callback;
           return () => {

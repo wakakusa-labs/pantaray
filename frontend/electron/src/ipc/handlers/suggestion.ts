@@ -4,6 +4,7 @@ import type { MainContext } from '../context';
 import type { IpcRegistrar } from '../registrar';
 import { parseInput } from '../schemas/error';
 import { IdSchema } from '../schemas/workspaceSettings';
+import { SuggestionRateRequestSchema } from '../../suggestions/suggestionRating';
 
 const SuggestionReadRequestSchema = z.object({ suggestionId: IdSchema }).strict();
 
@@ -30,4 +31,17 @@ export function registerSuggestionHandlers(ctx: MainContext, registrar: IpcRegis
     });
     return ctx.overlay.adoptSuggestionSnapshot(bootstrap.snapshot);
   });
+
+  // Either window: the rating is the backend's alone, read where the suggestion shows.
+  registrar.handle('suggestion:readRating', async (_event, request) => {
+    const { suggestionId } = parseInput(
+      SuggestionReadRequestSchema,
+      'suggestion:readRating',
+      request
+    );
+    return ctx.suggestionRatings.read(suggestionId);
+  });
+  registrar.handle('suggestion:rate', async (_event, request) =>
+    ctx.suggestionRatings.rate(parseInput(SuggestionRateRequestSchema, 'suggestion:rate', request))
+  );
 }

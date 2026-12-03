@@ -118,7 +118,8 @@ def todos_to_judge(
     `proposals` maps a suggestion id to its summary. A weekly TODO recurs, so
     finishing one occurrence is not finishing it; a pending deletion request
     already asks the user; a running or approval-pending Action is the AI's
-    own work in progress, which reports its own end.
+    own work in progress, which reports its own end. A text too long to send
+    whole is left to the user: a condition cut off its end would be judged met.
     """
 
     judged: list[JudgedTodo] = []
@@ -126,6 +127,7 @@ def todos_to_judge(
         todo, conversation = item.todo, item.conversation
         if (
             (todo.due is not None and todo.due.repeat == "weekly")
+            or len(todo.text) > OPEN_TODO_TEXT_MAX_CHARS
             or (
                 todo.deletion_request is not None
                 and todo.deletion_request.state == "pending"
@@ -154,7 +156,7 @@ def todos_to_judge(
         judged.append(
             JudgedTodo(
                 todo_id=todo.todo_id,
-                text=_clip(todo.text, OPEN_TODO_TEXT_MAX_CHARS),
+                text=todo.text,
                 project_name=(
                     None
                     if todo.project_id is None

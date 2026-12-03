@@ -110,6 +110,7 @@ def test_only_open_one_off_todos_free_of_pending_work_are_judged() -> None:
         _entry("open"),
         _entry("checked", check=TodoCheck(by="user", at="t")),
         _entry("weekly", due=WEEKLY_DUE),
+        _entry("too-long", text="送る。" * 200 + "承認が出るまで完了にしない"),
         _entry(
             "asked",
             deletion_request=DeletionRequest("r", "済み", "t", state="pending"),

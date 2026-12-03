@@ -607,13 +607,13 @@ it('lists every TODO newest first with its place, counts open TODOs in the sideb
   renderPage(['/history']);
   expect(await screen.findByRole('checkbox', { name: '完了: TODO T1' })).toBeInTheDocument();
   expect(list).toHaveBeenCalledWith({ scope: 'all', project: 'any', sort: 'added' });
-  // One list, not a group per place: the open ones newest first, then the done one.
+  // One list, not a group per place: newest first, the done one in its place.
   expect(projectGroups()).toHaveLength(0);
   expect(checksIn('すべての TODO')).toEqual([
     '完了: TODO T4',
     '完了: TODO T3',
-    '完了: TODO T1',
     '完了: TODO T2',
+    '完了: TODO T1',
   ]);
   expect(screen.getByRole('button', { name: 'TODO T1 Xer › 見積もり' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'TODO T3 採用' })).toBeVisible();
@@ -796,7 +796,7 @@ it('keeps the scope while a conversation is shown, and drops an organization tha
 });
 
 it('orders the list by due date from the sort switch, and keeps the order in the URL', async () => {
-  // T5 was added after T1 and falls due after it; the done T2 follows the open ones either way.
+  // T5 was added after T1 and falls due after it; the done T2 keeps its place in either order.
   const [t1, t2, ...rest] = PAGE.items;
   const t5 = todo('T5', 'P1');
   list.mockImplementation(async () => ({ ...PAGE, items: [t1, t5, t2, ...rest] }));
@@ -809,7 +809,7 @@ it('orders the list by due date from the sort switch, and keeps the order in the
   await userEvent.click(within(sidebar).getByRole('button', { name: '見積もり' }));
   // One project's list is newest first too, and says so.
   expect(screen.getByRole('option', { name: '新しい順' })).toBeInTheDocument();
-  expect(shownIn('見積もり')).toEqual(['完了: TODO T5', '完了: TODO T1', '完了: TODO T2']);
+  expect(shownIn('見積もり')).toEqual(['完了: TODO T2', '完了: TODO T5', '完了: TODO T1']);
   await userEvent.selectOptions(screen.getByRole('combobox', { name: '並び順' }), '期限順');
   expect(location()).toHaveTextContent('/history?project=project:P1&sort=due');
   expect(list).toHaveBeenLastCalledWith({ scope: 'all', project: 'any', sort: 'due' });
@@ -865,9 +865,9 @@ it('adds to the project of the group’s new line from today with its due day, a
   await userEvent.click(within(estimate).getByRole('button', { name: '削除: TODO T1' }));
   const alert = await within(estimate).findByRole('alert');
   expect(alert).toHaveTextContent('この TODO の会話が進んでいるあいだは消せません。');
-  // Under the row it was made from (after the new line heading the group), before the next one.
+  // Under the row it was made from: after the new line heading the group, the newer done T2 and T1.
   const rows = within(estimate).getAllByRole('listitem');
-  expect(rows.findIndex((row) => row.contains(alert))).toBe(2);
+  expect(rows.findIndex((row) => row.contains(alert))).toBe(3);
 });
 
 const addFields = () => screen.getAllByRole('textbox', { name: /TODO を追加/ });

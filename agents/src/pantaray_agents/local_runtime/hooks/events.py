@@ -102,6 +102,15 @@ class SuggestionDismissed(_DomainEvent):
 
 
 @dataclass(frozen=True, slots=True)
+class SuggestionRated(_DomainEvent):
+    """The user rated a suggestion good or bad, or gave a reason for a bad one;
+    they may take the rating back later."""
+
+    NAME: ClassVar[str] = "suggestion.rated"
+    suggestion_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class SuggestionRequested(_DomainEvent):
     """A Memory update finished with a short Insight that asks to reconsider.
 
@@ -165,6 +174,7 @@ HookEvent = (
     | ActionTurnEnded
     | ChatMessageRecorded
     | SuggestionDismissed
+    | SuggestionRated
     | SuggestionRequested
     | SuggestionGenerationStarted
     | TodoSaved
@@ -191,6 +201,7 @@ EVENT_NAMES: Final = frozenset(
         ActionTurnEnded,
         ChatMessageRecorded,
         SuggestionDismissed,
+        SuggestionRated,
         SuggestionRequested,
         SuggestionGenerationStarted,
         TodoSaved,

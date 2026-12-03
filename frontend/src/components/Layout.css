@@ -6,7 +6,7 @@
   overflow: hidden;
   /* Muted text keeps 4.5:1 on the dark ground and on dialogs. Scoped to the main window so
      the overlay's own text colours stay as they are. */
-  --text-muted: rgba(200, 210, 220, 0.6);
+  --text-muted: rgba(208, 211, 218, 0.6);
   /* The main window's text runs a size up from the shared scale, which the overlay and the
      notifications keep. */
   --text-body-size: 15px;
@@ -50,7 +50,7 @@
   border-radius: 11px;
   padding: 0;
   background: transparent;
-  color: #7d889c;
+  color: #8d929b;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -69,7 +69,7 @@
 .app-rail-item--active,
 .app-rail-item--active:hover {
   background: var(--fog-mist-strong);
-  color: #eef3fb;
+  color: #f1f2f5;
 }
 
 /* New messages from Pantaray in the chat; static, so there is no motion to reduce. */
@@ -81,7 +81,7 @@
   height: 7px;
   border-radius: 50%;
   background: #7dabdc;
-  box-shadow: 0 0 0 2px #121720;
+  box-shadow: 0 0 0 2px #17181b;
 }
 
 .app-rail-item:focus-visible {
@@ -143,7 +143,7 @@
   /* A panel below the title bar, joined to the rail, as History's sidebar. */
   /* Its top border sits on the detail header's bottom line, so the two read as one line. */
   margin-top: calc(var(--app-pane-header-height) - 1px);
-  background: rgba(170, 186, 212, 0.03);
+  background: rgba(182, 188, 200, 0.03);
   border-top: 1px solid var(--fog-line);
   border-left: 1px solid var(--fog-line);
   border-right: 1px solid var(--fog-line);
@@ -217,7 +217,7 @@
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #4d576a;
+  background: #565a63;
   transition:
     background-color 0.2s ease,
     box-shadow 0.2s ease;
@@ -256,7 +256,7 @@
   border-radius: 14px;
   background: var(--fog-popover);
   box-shadow:
-    0 0 0 1px rgba(214, 226, 248, 0.1),
+    0 0 0 1px rgba(222, 226, 236, 0.1),
     0 18px 40px rgba(0, 0, 0, 0.45);
   -webkit-app-region: no-drag;
 }

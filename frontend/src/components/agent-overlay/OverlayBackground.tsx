@@ -27,10 +27,13 @@ const EDGE_FADE_PX = 22;
 const EDGE_FADE_ALPHA = 0.58;
 
 /**
- * 明るいティントの上に一様に重ねる紺。面全体を黒寄りの紺に沈め、白い本文を読みやすくする。
+ * 明るいティントの上に一様に重ねる暗色。面全体を黒に寄せて、白い本文を読みやすくする。
  * 縁の透け方（`EDGE_FADE_ALPHA`）は変えない。
  */
-const SHADE_RGB = '8, 16, 40';
+const SHADE_RGB = '13, 14, 18';
+
+/** 背景画像の紺を、アプリの地色（わずかに寒色のグレー）まで落とす彩度。 */
+const BACKGROUND_SATURATION = 0.25;
 const SHADE_ALPHA = 0.45;
 
 /** 帯を折れ線で近似するときの分割数。曲線の折れ目が見えない程度に細かくする。 */
@@ -121,9 +124,9 @@ export const PopupContainer = styled.div<{
     background-image: ${(props) =>
       `linear-gradient(rgba(${SHADE_RGB}, ${SHADE_ALPHA}), rgba(${SHADE_RGB}, ${SHADE_ALPHA})),
         linear-gradient(135deg,
-          rgba(228, 240, 255, 0.20),
-          rgba(170, 205, 245, 0.10),
-          rgba(205, 228, 255, 0.14)
+          rgba(237, 239, 244, 0.20),
+          rgba(202, 206, 216, 0.10),
+          rgba(226, 229, 236, 0.14)
         )${props.$bg ? `, url(${props.$bg})` : ''}`};
     opacity: ${(props) => (props.$isVisible ? '1' : '0')};
     transition: ${(props) => {
@@ -135,7 +138,7 @@ export const PopupContainer = styled.div<{
     background-size: auto, auto, cover;
     background-position: center;
     background-repeat: no-repeat;
-    filter: none;
+    filter: saturate(${BACKGROUND_SATURATION});
     border: 0;
     box-shadow: none;
     pointer-events: none;

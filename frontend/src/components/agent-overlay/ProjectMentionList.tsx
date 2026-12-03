@@ -31,7 +31,7 @@ const MentionPanel = styled.div<{ $placement: MentionPlacement }>`
   border: 1px solid var(--border-color);
   border-radius: 12px;
   /* Opaque so the conversation underneath does not show through. */
-  background: rgb(26, 30, 36);
+  background: rgb(29, 30, 34);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
   font-size: var(--text-body-size);
   -webkit-app-region: no-drag;

@@ -350,7 +350,7 @@ function createMainWindow(options = {}) {
     transparent: false,
     // The renderer's fog ground (index.css --app-background), so the window shows the same
     // color before the first paint.
-    backgroundColor: '#13171e',
+    backgroundColor: '#17181b',
     hasShadow: true,
     resizable: true,
     fullscreenable: true,

@@ -1171,3 +1171,46 @@ async def test_a_record_quoting_an_external_change_never_reaches_the_store(
     (block,) = agent.external_changes
     assert block is not None and mail_body in block
     assert [record[-1] for record in _stored(db_path)["records"]] == [QUOTE]
+
+
+@dataclass
+class _FailingJudgeAgent(_FakeAgent):
+    judged: int = 0
+
+    async def generate_structured(self, **_kwargs: object) -> object:
+        self.judged += 1
+        raise RuntimeError("upstream down")
+
+
+async def test_a_failed_todo_judgement_leaves_the_insight_saved_and_nothing_checked(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
+    monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", "1000")
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "INSERT INTO todo_items(todo_id, user_id, text, author, origin_kind, "
+            "created_at) VALUES ('todo-1', ?, 'Fix the parser', 'user', 'written', "
+            "'2026-09-06T00:00:00.000Z')",
+            (USER,),
+        )
+    gate = SourceGate()
+    await _active_source(gate)
+    agent = _FailingJudgeAgent(output=_output())
+
+    await _run(
+        db_path=db_path,
+        gate=gate,
+        reader=_FakeReader(pages=[_page(observations=2, next_cursor="cursor-2")]),
+        agent=agent,
+    )
+
+    assert agent.judged == 1
+    assert _stored(db_path)["insight"] is not None
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute(
+            "SELECT checked_at FROM todo_items WHERE todo_id = 'todo-1'"
+        ).fetchone() == (None,)
+        assert connection.execute(
+            "SELECT COUNT(*) FROM todo_auto_completions"
+        ).fetchone() == (0,)

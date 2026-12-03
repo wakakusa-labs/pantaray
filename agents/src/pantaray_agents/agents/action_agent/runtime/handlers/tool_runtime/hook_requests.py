@@ -19,7 +19,6 @@ from pantaray_agents.agents.action_agent.runtime.handlers.tool_args import (
     require_string_arg,
 )
 from pantaray_agents.hooks.definitions import FieldMatch, HookDefinitionError, MatchOp
-from pantaray_agents.local_runtime.activity_summary_schedule import iso_z
 from pantaray_agents.local_runtime.hooks.agent_tasks import new_task_id
 from pantaray_agents.local_runtime.hooks.controls import NewConversation
 from pantaray_agents.local_runtime.hooks.tasks import (
@@ -34,6 +33,7 @@ from pantaray_agents.local_runtime.tooling.repository.workspace_settings_models 
     WorkspaceSettings,
 )
 from pantaray_agents.schema.agent.base import JSONValue
+from pantaray_agents.utils.timestamps import iso_z
 
 SendTo = Literal["this_session", "new_session"]
 

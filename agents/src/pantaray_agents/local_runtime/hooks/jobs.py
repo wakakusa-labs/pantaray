@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
 from pantaray_agents.hooks.definitions import RunJob
 from pantaray_agents.hooks.engine import Fire, FireOutcome
-from pantaray_agents.local_runtime.runtime.activity_summary_scheduler import (
-    enqueue_scheduled_activity_summary,
-)
 from pantaray_agents.local_runtime.runtime.insight_queue import (
     enqueue_short_insight_job,
 )
@@ -35,7 +31,7 @@ from pantaray_agents.local_runtime.storage.migrations.connection import (
 )
 from pantaray_agents.local_runtime.todos.pickup import pick_up_todos
 
-from .builtin import TODO_PICKUP_RUN, summary_type
+from .builtin import TODO_PICKUP_RUN
 from .inbox import SqliteHookInbox
 
 
@@ -94,23 +90,15 @@ def enqueue_hook_job(
             enqueued_at=format_utc_iso(fire.now),
         )
         return "done"
-    if run.job == TODO_PICKUP_RUN:
-        # A pass starts every TODO that is ready, so the events say only that
-        # one may be; one saved during the pass stays for the next.
-        if not pick_up_todos(user_id=user_id):
-            return "retry"
-        SqliteHookInbox(
-            db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
-        ).drop(
-            fire.hook.id,
-            [*(event.delivery_id for event in fire.events), *fire.superseded],
-        )
-        return "done"
-    return asyncio.run(
-        enqueue_scheduled_activity_summary(
-            db_path=db_path,
-            busy_timeout_ms=busy_timeout_ms,
-            summary_type=summary_type(run),
-            now=fire.now,
-        )
+    assert run.job == TODO_PICKUP_RUN  # `builtin._validate_run` admits no other.
+    # A pass starts every TODO that is ready, so the events say only that one
+    # may be; one saved during the pass stays for the next.
+    if not pick_up_todos(user_id=user_id):
+        return "retry"
+    SqliteHookInbox(
+        db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
+    ).drop(
+        fire.hook.id,
+        [*(event.delivery_id for event in fire.events), *fire.superseded],
     )
+    return "done"

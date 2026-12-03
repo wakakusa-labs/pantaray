@@ -16,7 +16,6 @@ from pantaray_agents.agents.insight_agent.record_verification import (
     SourceRecordClaim,
     VerifiedRecord,
 )
-from pantaray_agents.local_runtime.activity_summary_schedule import iso_z, parse_iso_z
 from pantaray_agents.local_runtime.context import store
 from pantaray_agents.local_runtime.context.source_control import SourceControl
 from pantaray_agents.local_runtime.context.source_gate import (
@@ -39,17 +38,10 @@ from pantaray_agents.local_runtime.memory_catalog.connection import (
     open_memory_catalog_connection,
 )
 from pantaray_agents.local_runtime.runtime import identity, short_insight
-from pantaray_agents.local_runtime.runtime.activity_local_repository import (
-    SQLiteActivityRuntimeRepository,
-)
-from pantaray_agents.local_runtime.runtime.activity_summary_scheduler import (
-    calculate_summary_window,
-)
 from pantaray_agents.local_runtime.runtime.insight_queue import (
     SHORT_INSIGHT_WINDOW_SECONDS,
     build_local_insight_enqueue_request,
     build_short_insight_job_payload,
-    short_insight_window_start,
 )
 from pantaray_agents.local_runtime.runtime.job_claim import claim_next_pending_job
 from pantaray_agents.local_runtime.runtime.job_control import DeferredLocalJob
@@ -88,6 +80,7 @@ from pantaray_agents.tools.zanei import (
     PAGE_TOOL,
     ZaneiTools,
 )
+from pantaray_agents.utils.timestamps import iso_z, parse_iso_z
 
 from .migrated_db import prepare_test_database
 from .test_integration_change_probe import _account, _FakeGateway, _gmail
@@ -722,46 +715,6 @@ async def test_a_replayed_run_is_a_no_op_and_another_users_run_is_rejected(
             agent=agent,
             user_id="other",
         )
-
-
-async def test_a_stored_run_is_selected_by_the_hourly_activity_summary(
-    db_path: Path,
-) -> None:
-    gate = SourceGate()
-    await _active_source(gate)
-    reader = _FakeReader(pages=[_page(observations=1, next_cursor="cursor-2")])
-    payload = build_short_insight_job_payload(
-        user_id=USER,
-        window_start=short_insight_window_start(
-            datetime(2026, 9, 7, 10, 58, 30, tzinfo=UTC)
-        ),
-    )
-
-    await run_short_insight(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        user_id=USER,
-        run_id=payload["insight_id"],
-        period_start=payload["period_start"],
-        period_end=payload["period_end"],
-        gate=gate,
-        reader=reader,  # type: ignore[arg-type]
-        agent=_FakeAgent(output=_output()),
-    )
-
-    window = calculate_summary_window(
-        summary_type="1h", now=datetime(2026, 9, 7, 11, 5, tzinfo=UTC)
-    )
-    repository = SQLiteActivityRuntimeRepository(db_path=db_path, busy_timeout_ms=1_000)
-    selected = await repository.get_source_data_for_summary(
-        USER,
-        "1h",
-        iso_z(window.period_start),
-        iso_z(window.period_end),
-    )
-
-    assert selected.data is not None
-    assert [row["log_id"] for row in selected.data] == [payload["insight_id"]]
 
 
 @pytest.mark.parametrize("reason", [None, ""])

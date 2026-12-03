@@ -8,22 +8,6 @@ def _prompt_text(prompt_name: str) -> str:
     )
 
 
-def test_activity_summary_tracks_decision_progression_without_inferring_why() -> None:
-    prompt = _prompt_text("activity_summary")
-
-    assert "## Activity and Workspace Progress" in prompt
-    assert "## Decision Progression" in prompt
-    assert "## Evidence Over Time" in prompt
-    assert "considered, adopted, rejected, enacted, changed, reversed" in prompt
-    assert "Do not infer why" in prompt
-    assert "preserve the source wording verbatim with attribution" in prompt
-    assert "Do not attribute AI-generated" in prompt
-    assert "unknown-authorship text to the user" in prompt
-    assert "Do not invent motivations, emotions, capabilities" in prompt
-    assert "leave final user-level interpretation to the insight agents" in prompt
-    assert "Decisions & Working Rules" not in prompt
-
-
 def test_short_insight_separates_evidence_from_inference_and_permission() -> None:
     prompt = _prompt_text("insight")
 

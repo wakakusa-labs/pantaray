@@ -11,7 +11,7 @@ per ``blob_ref`` alongside the `request` part. Dispatch is by
 - ``action.executing`` (parent Action THINK): replies with the next native
   tool call of the script selected by ``--script``. No ``continuation`` is
   ever returned (the Action THINK request uses continuation_mode=disabled).
-- ``action.tool_thinking`` / ``activity_summary`` / ``activity_description``:
+- ``action.tool_thinking`` / ``activity_description``:
   plain-text assistant reply.
 - ``memory_update``: HTTP 400 PROXY_INVALID_INPUT (non-retryable) so the
   post-success background job gives up immediately without touching the
@@ -54,9 +54,7 @@ from pantaray_agents.agents.action_agent.tools.native_tool_use import STEP_NOTE_
 from pantaray_llm.contracts.tool_use import LlmToolCall, LlmToolUseResponse
 
 ACTION_EXECUTING_PROFILE = "action.executing"
-TEXT_PROFILES = frozenset(
-    {"action.tool_thinking", "activity_summary", "activity_description"}
-)
+TEXT_PROFILES = frozenset({"action.tool_thinking", "activity_description"})
 MEMORY_UPDATE_PROFILE = "memory_update"
 REQUEST_FORM_FIELD = "request"
 INPUT_IMAGE_BLOCK_TYPE = "input_image"

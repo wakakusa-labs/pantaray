@@ -15,10 +15,10 @@ from pantaray_agents.hooks.definitions import (
     inbox_events,
 )
 from pantaray_agents.hooks.engine import InboxEvent
-from pantaray_agents.local_runtime.activity_summary_schedule import parse_iso_z
 from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
+from pantaray_agents.utils.timestamps import parse_iso_z
 
 from .builtin import builtin_hooks
 from .events import HookEvent

@@ -25,17 +25,6 @@ type PatchRunStepStatus = Literal["processing", "success", "error"]
 
 
 class ActivityRepositoryPort(Protocol):
-    async def get_source_data_for_summary(
-        self,
-        user_id: str,
-        summary_type: str,
-        period_start: str,
-        period_end: str,
-        *,
-        prompt_name: str | None = None,
-        prompt_version: str | None = None,
-    ) -> RepositoryResult[list[DBRow]]: ...
-
     async def get_recent_activity_logs(
         self,
         user_id: str,

@@ -15,7 +15,6 @@ from pantaray_agents.agents.insight_agent.record_verification import (
     verify_source_records,
 )
 from pantaray_agents.agents.insight_agent.todo_completion import CompletionEvidence
-from pantaray_agents.local_runtime.activity_summary_schedule import parse_iso_z
 from pantaray_agents.local_runtime.context import store
 from pantaray_agents.local_runtime.context.source_gate import (
     SourceGate,
@@ -58,6 +57,7 @@ from pantaray_agents.local_runtime.tooling.repository.workspace_context import (
 )
 from pantaray_agents.schema.context_source import SourceBinding
 from pantaray_agents.tools.zanei import PAGE_LIMIT, ZaneiTools
+from pantaray_agents.utils.timestamps import parse_iso_z
 
 logger = logging.getLogger(__name__)
 

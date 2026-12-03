@@ -7,6 +7,10 @@ history rejects anything else. Produce the current time with
 
 The microsecond form exists only for Action terminal payloads and run times,
 whose already-stored values use it.
+
+``iso_z`` writes Python's own ISO form with a ``Z`` suffix (seconds, or
+microseconds when present); hook fire times, task schedules and some
+migration cutovers are stored in it and compared as strings.
 """
 
 from __future__ import annotations
@@ -37,6 +41,14 @@ def normalize_iso8601_utc_z_microseconds(value: str) -> str:
     return (
         f"{parsed.year:04d}{parsed.strftime(_MICROSECOND_UTC_TIMESTAMP_SUFFIX_FORMAT)}"
     )
+
+
+def iso_z(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def parse_iso_z(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
 
 
 def parse_iso8601_utc(value: str) -> datetime:

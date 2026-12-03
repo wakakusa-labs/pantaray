@@ -9,7 +9,6 @@ from pantaray_agents.tasks.types import (
     ActionContinuationRef,
     ActionJobRuntimePayload,
     ActionSubagentJobPayload,
-    ActivitySummaryJobPayload,
     InsightJobPayload,
     LanguageCode,
     MemoryUpdateActionTerminal,
@@ -126,22 +125,6 @@ def parse_suggestion_job_payload_json(
         "user_id": _require_string(payload, "user_id"),
         "enqueued_at": _require_string(payload, "enqueued_at"),
         "insight_id": _require_string(payload, "insight_id"),
-    }
-
-
-def parse_activity_summary_job_payload_json(
-    payload_json: str,
-) -> ActivitySummaryJobPayload:
-    payload = _load_payload_object(payload_json)
-    return {
-        "job_id": _require_string(payload, "job_id"),
-        "process_id": _require_string(payload, "process_id"),
-        "summary_id": _require_string(payload, "summary_id"),
-        "user_id": _require_string(payload, "user_id"),
-        "enqueued_at": _require_string(payload, "enqueued_at"),
-        "summary_type": _require_string(payload, "summary_type"),
-        "period_start": _require_string(payload, "period_start"),
-        "period_end": _require_string(payload, "period_end"),
     }
 
 

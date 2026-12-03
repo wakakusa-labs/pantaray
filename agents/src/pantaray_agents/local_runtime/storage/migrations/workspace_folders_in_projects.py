@@ -4,7 +4,7 @@ import sqlite3
 import uuid
 from datetime import UTC, datetime
 
-from pantaray_agents.local_runtime.activity_summary_schedule import iso_z
+from pantaray_agents.utils.timestamps import iso_z
 
 
 def apply_workspace_folders_in_projects_migration(

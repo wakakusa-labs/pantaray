@@ -18,11 +18,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final
 
-from pantaray_agents.local_runtime.activity_summary_schedule import iso_z
 from pantaray_agents.local_runtime.tooling.repository.integration_permissions import (
     resolve_integration_tool,
 )
 from pantaray_agents.schema.agent.base import JSONValue
+from pantaray_agents.utils.timestamps import iso_z
 
 from .contracts import ChangeProbe, IntegrationGateway, ToolFailed
 from .registry import get_integration_gateway

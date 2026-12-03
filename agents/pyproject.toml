@@ -120,7 +120,6 @@ files = [
     "src/pantaray_agents/utils/public_error.py",
     "src/pantaray_agents/utils/trace_context.py",
     # utils（stdlib中心で閉じている小さなユーティリティから段階導入）
-    "src/pantaray_agents/utils/activity_ids.py",
     "src/pantaray_agents/utils/markdown_sections.py",
     "src/pantaray_agents/utils/unified_diff.py",
     "src/pantaray_agents/utils/tag_streaming.py",

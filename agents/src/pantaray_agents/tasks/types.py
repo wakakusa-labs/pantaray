@@ -92,19 +92,6 @@ class SuggestionJobRuntimePayload(TypedDict):
     insight_id: str
 
 
-class ActivitySummaryJobPayload(TypedDict):
-    """Payload enqueued to the local activity-summary worker."""
-
-    job_id: str
-    process_id: str
-    summary_id: str
-    user_id: str
-    enqueued_at: str
-    summary_type: str
-    period_start: str
-    period_end: str
-
-
 class InsightJobPayload(TypedDict):
     """Payload enqueued to the local short Insight worker.
 
@@ -170,7 +157,6 @@ __all__ = [
     "ActionContinuationRef",
     "ActionToolApprovalContinuationRef",
     "ActionUserStepContinuationRef",
-    "ActivitySummaryJobPayload",
     "ActionJobPayload",
     "ActionJobRuntimePayload",
     "ActionSubagentJobPayload",

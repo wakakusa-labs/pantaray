@@ -85,7 +85,7 @@ def test_selected_responses_model_controls_provider_parameters(
     ("purpose", "effort"),
     [
         ("action.executing", "high"),
-        ("activity_summary", "medium"),
+        ("insight", "medium"),
         ("approval_review", "low"),
     ],
 )
@@ -164,11 +164,11 @@ def test_text_only_model_rejects_actual_image_input_with_actionable_details() ->
     }
 
 
-def test_text_only_summary_does_not_require_its_image_preference() -> None:
+def test_an_image_preference_does_not_require_image_input() -> None:
     profile = resolve_direct_profile(
         provider="fireworks",
         model=_FIREWORKS_MODEL,
-        request=_request(purpose="activity_summary"),
+        request=_request(purpose="insight"),
     )
     assert profile.model == _FIREWORKS_MODEL
 

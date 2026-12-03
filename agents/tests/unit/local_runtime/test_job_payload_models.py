@@ -15,7 +15,6 @@ from pantaray_agents.local_runtime.runtime.job_payload_builder import (
 )
 from pantaray_agents.local_runtime.runtime.job_payload_models import (
     parse_action_job_payload_json,
-    parse_activity_summary_job_payload_json,
     parse_insight_job_payload_json,
     parse_memory_update_job_payload_json,
     parse_suggestion_job_payload_json,
@@ -210,27 +209,6 @@ def test_parse_suggestion_job_payload_json_rejects_a_missing_insight_id() -> Non
                 }
             )
         )
-
-
-def test_parse_activity_summary_job_payload_json_validates_required_fields() -> None:
-    payload = parse_activity_summary_job_payload_json(
-        json.dumps(
-            {
-                "job_id": "job-activity-summary-1",
-                "process_id": "process-activity-summary-1",
-                "summary_id": "summary-1",
-                "user_id": "user-1",
-                "enqueued_at": "2026-03-27T00:00:03Z",
-                "summary_type": "24h",
-                "period_start": "2026-03-26T00:00:00Z",
-                "period_end": "2026-03-27T00:00:00Z",
-                "trigger_fact_structuring_after_success": True,
-            }
-        )
-    )
-
-    assert payload["summary_id"] == "summary-1"
-    assert "trigger_fact_structuring_after_success" not in payload
 
 
 def test_parse_insight_job_payload_json_keeps_only_the_run_window() -> None:

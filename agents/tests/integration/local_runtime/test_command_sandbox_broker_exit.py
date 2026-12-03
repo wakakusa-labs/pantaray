@@ -101,7 +101,8 @@ def test_command_dies_with_its_broker(
         cwd=AGENTS_ROOT,
         env={
             **os.environ,
-            "PYTHONPATH": f"{AGENTS_ROOT}:{AGENTS_ROOT / 'src'}",
+            # AGENTS_ROOT for the script's `tests` imports.
+            "PYTHONPATH": f"{AGENTS_ROOT}:{os.environ['PYTHONPATH']}",
             "HOME": str(home),
         },
         stdout=subprocess.DEVNULL,

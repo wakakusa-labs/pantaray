@@ -99,6 +99,15 @@ with open(_APP_RUNTIME_MANIFEST_PATH, "w", encoding="utf-8") as handle:
     )
 
 os.environ.update(_TEST_SESSION_PATHS)
+
+# pytest.ini's `pythonpath` reaches this interpreter only. A Python that a test
+# starts, such as the sandbox helper, would import whichever checkout the venv's
+# editable install points at, so it gets this checkout's sources too.
+_AGENTS_ROOT = Path(__file__).resolve().parents[1]
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    str(_AGENTS_ROOT / source) for source in ("src", "packages/pantaray-llm/src")
+)
+
 for env_key, env_value in _TEST_ENV_DEFAULTS.items():
     os.environ.setdefault(env_key, env_value)
 

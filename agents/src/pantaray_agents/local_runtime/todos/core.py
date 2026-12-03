@@ -117,7 +117,12 @@ def create_todo(
 def set_check(
     todo: Todo, *, by: TodoAuthor, checked: bool, now: str, zone: ZoneInfo
 ) -> CheckSet | Rejected[CheckRejection]:
-    """The AI may check a TODO but never remove a check; the user may do both."""
+    """The AI may check a TODO but never remove a check; the user may do both.
+
+    A check answers a pending deletion request: the work is done, not dropped,
+    and approving the request then would delete the done TODO. A declined
+    request stays so the AI still cannot ask again.
+    """
 
     if todo.deletion is not None:
         return Rejected("deleted")
@@ -126,8 +131,13 @@ def set_check(
             return Rejected("ai_cannot_uncheck")
         return CheckSet(todo=replace(todo, check=None), next_todo=None)
     check = todo.check or TodoCheck(by=by, at=now)
+    request = todo.deletion_request
+    if request is not None and request.state == "pending":
+        request = None
     next_todo = _next_recurrence(todo, checked_at=check.at, now=now, zone=zone)
-    return CheckSet(todo=replace(todo, check=check), next_todo=next_todo)
+    return CheckSet(
+        todo=replace(todo, check=check, deletion_request=request), next_todo=next_todo
+    )
 
 
 @dataclass(frozen=True, slots=True)

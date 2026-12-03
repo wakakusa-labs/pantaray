@@ -20,7 +20,11 @@ from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.todo impo
     run_todo_tool,
 )
 from pantaray_agents.agents.action_agent.runtime.state import ActionAgentState
-from pantaray_agents.agents.action_agent.tools import TODO_TOOL_IDS, TOOL_REGISTRY
+from pantaray_agents.agents.action_agent.tools import (
+    TODO_TOOL_IDS,
+    TOOL_REGISTRY,
+    todo_tools,
+)
 from pantaray_agents.agents.action_agent.tools.todo_tools import TODO_REFUSALS
 from pantaray_agents.local_runtime.todos import core, pickup
 from pantaray_agents.local_runtime.todos.action_link import (
@@ -170,10 +174,7 @@ def test_the_supervisor_reads_the_todo_tool_rule_only_while_the_todo_list_is_on(
         cast("ActionAgent", agent), language="en"
     )
 
-    rule = (
-        "- When you have `update_todo`, this conversation works on a TODO: call it "
-        "once before you end the run.\n"
-    )
+    rule = f"{todo_tools._TODO_TOOL_RULE}\n"  # noqa: SLF001
     # Off, the Supervisor's rules read as they did before the TODO list.
     assert (
         "the result line of that step.\n"

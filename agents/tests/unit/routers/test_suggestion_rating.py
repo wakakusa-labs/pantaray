@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -79,8 +81,16 @@ def client(db: Path, checks: list[str]) -> Iterator[TestClient]:
         yield test_client
 
 
-def test_good_asks_for_the_completion_check_once_and_a_resend_asks_nothing(
-    client: TestClient, checks: list[str]
+def _rated_events(db: Path) -> int:
+    with closing(sqlite3.connect(db)) as connection:
+        row = connection.execute(
+            "SELECT COUNT(*) FROM hook_inbox WHERE event_name = 'suggestion.rated'"
+        ).fetchone()
+    return int(row[0])
+
+
+def test_good_asks_for_the_completion_check_once_and_a_resend_records_nothing(
+    client: TestClient, db: Path, checks: list[str]
 ) -> None:
     first = client.put(RATING, json={"rating": "good"})
     again = client.put(RATING, json={"rating": "good"})
@@ -92,6 +102,7 @@ def test_good_asks_for_the_completion_check_once_and_a_resend_asks_nothing(
         "deletable_todo_id": suggestion_todo_id("s-1"),
     }
     assert checks == ["s-1"]
+    assert _rated_events(db) == 1
 
 
 def test_bad_and_taking_a_rating_back_ask_for_no_check(
@@ -130,10 +141,11 @@ def test_a_reason_stays_with_bad_and_goes_when_the_rating_turns_good(
     ],
 )
 def test_a_reason_without_bad_or_an_unknown_rating_is_refused(
-    client: TestClient, body: dict[str, object]
+    client: TestClient, db: Path, body: dict[str, object]
 ) -> None:
     assert client.put(RATING, json=body).status_code == 422
     assert client.get(RATING).json()["rating"] is None
+    assert _rated_events(db) == 0
 
 
 def test_a_run_that_suggested_nothing_or_another_id_cannot_be_rated(

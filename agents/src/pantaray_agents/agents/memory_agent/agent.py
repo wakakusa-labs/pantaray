@@ -87,7 +87,7 @@ MEMORY_UPDATE_MAX_TOOL_CALLS = 96
 # 44-52 tool calls. Stopping at the limit discards the look-back's edits; widen
 # again when real runs stop at it.
 OUTCOMES_PROMPT_NAME = "memory_update_outcomes"
-OUTCOMES_PROMPT_VERSION = "1.0"
+OUTCOMES_PROMPT_VERSION = "1.1"
 OUTCOMES_MAX_LLM_TURNS = 80
 OUTCOMES_MAX_TOOL_CALLS = 96
 # The look-back's `completed` argument: where it left each due item.
@@ -151,7 +151,7 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
     """ReAct editor for one user's Fact, Insight and Agent Experience memory."""
 
     PROMPT_NAME = "memory_update"
-    PROMPT_VERSION = "1.7"
+    PROMPT_VERSION = "1.8"
     TOOL_IDS = (
         READ_FILE_TOOL_NAME,
         SEARCH_FILES_TOOL_NAME,
@@ -204,7 +204,7 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
             memory_requests=context.memory_requests or "- none",
             session_memories=context.session_memories or "- none",
             chat_messages=context.chat_messages or "- none",
-            dismissed_suggestions=context.dismissed_suggestions or "- none",
+            suggestion_feedback=context.suggestion_feedback or "- none",
             local_time_note=context.local_time_note,
             memory_file_manifest=context.memory_file_manifest,
             facts_index=context.facts_index or "- none",

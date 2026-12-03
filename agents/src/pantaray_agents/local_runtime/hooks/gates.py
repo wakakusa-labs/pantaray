@@ -4,8 +4,10 @@ each a check of current runtime state."""
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Protocol
 
 from pantaray_agents import todo_ux_feature
 from pantaray_agents.hooks.engine import InboxEvent
@@ -21,6 +23,7 @@ from pantaray_agents.local_runtime.runtime.local_worker import (
 from pantaray_agents.local_runtime.runtime.memory_dismissal_range import (
     is_dismissed_without_reply,
 )
+from pantaray_agents.local_runtime.runtime.memory_rating_range import is_rated
 from pantaray_agents.local_runtime.runtime.session_store import read_configured
 
 from .builtin import GATE_NAMES, PREDICATE_NAMES
@@ -81,19 +84,31 @@ def build_gates(
     return gates
 
 
+class _SuggestionCheck(Protocol):
+    def __call__(
+        self, connection: sqlite3.Connection, *, user_id: str, suggestion_id: str
+    ) -> bool: ...
+
+
 def build_predicates(
     *, db_path: Path, busy_timeout_ms: int, user_id: str
 ) -> Mapping[str, Callable[[InboxEvent], bool]]:
-    def still_dismissed_without_reply(event: InboxEvent) -> bool:
-        with open_memory_catalog_connection(
-            db_path=db_path, busy_timeout_ms=busy_timeout_ms
-        ) as connection:
-            return is_dismissed_without_reply(
-                connection,
-                user_id=user_id,
-                suggestion_id=str(event.payload["suggestion_id"]),
-            )
+    def holds(check: _SuggestionCheck) -> Callable[[InboxEvent], bool]:
+        def predicate(event: InboxEvent) -> bool:
+            with open_memory_catalog_connection(
+                db_path=db_path, busy_timeout_ms=busy_timeout_ms
+            ) as connection:
+                return check(
+                    connection,
+                    user_id=user_id,
+                    suggestion_id=str(event.payload["suggestion_id"]),
+                )
 
-    predicates = {"still_dismissed_without_reply": still_dismissed_without_reply}
+        return predicate
+
+    predicates = {
+        "still_dismissed_without_reply": holds(is_dismissed_without_reply),
+        "still_rated": holds(is_rated),
+    }
     assert predicates.keys() == PREDICATE_NAMES
     return predicates

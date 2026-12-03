@@ -41,7 +41,8 @@ _TABLE_GUIDE = "\n".join(
         "(action_offer for work that can be taken up, message_only for information; NULL on the many rows of runs that made no "
         "suggestion, so keep interaction_contract IS NOT NULL to list suggestions), "
         "user_reaction (accepted, rejected for a dismissed suggestion, or NULL when the user has not answered), accepted_at, "
-        "rejected_at, dismiss_reason (the user's own words when dismissing, or NULL).",
+        "rejected_at, dismiss_reason (the user's own words when dismissing, or NULL), rating (good or bad, the user's own "
+        "verdict on the suggestion, or NULL), rating_reason (the user's own words on a bad rating, or NULL), rated_at.",
         "- agent_actions: executed action results; key columns action_id, suggestion_id, user_id, final_output, status, created_at, updated_at.",
         "- agent_insights: short-term insight rows; key columns insight_id, source_activity_summary_id, short_term_insight_data, status, created_at, updated_at.",
         "- agent_facts: structured fact generation rows; key columns fact_id, user_id, structured_fact_sha256, status, created_at, updated_at.",

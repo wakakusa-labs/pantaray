@@ -163,6 +163,8 @@ class MemoryUpdateJobPayload(TypedDict):
     chat: NotRequired[MemoryUpdateChatRange]
     # Suggestions the user dismissed without replying, which no Action carries.
     dismissed_suggestion_ids: NotRequired[list[str]]
+    # Suggestions the user rated, read as each rating stands when the run starts.
+    rated_suggestion_ids: NotRequired[list[str]]
 
 
 __all__ = [

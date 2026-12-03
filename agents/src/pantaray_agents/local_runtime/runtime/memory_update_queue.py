@@ -14,6 +14,7 @@ import sqlite3
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Protocol
 
 from pantaray_agents.hooks.definitions import EventValue
 from pantaray_agents.hooks.engine import InboxEvent
@@ -23,6 +24,7 @@ from pantaray_agents.local_runtime.hooks.events import (
     ChatMessageRecorded,
     InsightRecorded,
     SuggestionDismissed,
+    SuggestionRated,
 )
 from pantaray_agents.local_runtime.hooks.inbox import consume_in_connection
 from pantaray_agents.local_runtime.memory_catalog.connection import (
@@ -42,6 +44,7 @@ from .job_status import PROCESS_STATUS_ENQUEUED
 from .job_types import LOCAL_MEMORY_UPDATE_JOB_TYPE, MEMORY_PROCESS_KIND
 from .memory_chat_range import chat_range
 from .memory_dismissal_range import dismissals_for_one_run
+from .memory_rating_range import ratings_for_one_run
 from .process_events import append_process_event_in_connection
 
 # Insights, daily summaries and Action turns share one run's item bound, oldest
@@ -88,7 +91,8 @@ def enqueue_memory_update_from_inbox(
     """Enqueue one run with what fits of the events, and consume what it took
     and the superseded events.
 
-    Dismissals no longer unanswered are consumed without being handed.
+    Dismissals no longer unanswered, and ratings taken back, are consumed
+    without being handed.
     """
     with (
         open_memory_catalog_connection(
@@ -130,27 +134,26 @@ def enqueue_memory_update_from_inbox(
                 for event in chat
                 if _int(event.payload, "sequence") <= pinned["through_sequence"]
             )
-        dismissals = [
-            event for event in events if event.name == SuggestionDismissed.NAME
-        ]
-        if dismissals:
-            handed, rest = dismissals_for_one_run(
-                connection,
-                user_id=user_id,
-                suggestion_ids=tuple(
-                    dict.fromkeys(
-                        _ids(dismissals, SuggestionDismissed.NAME, "suggestion_id")
-                    )
-                ),
-            )
-            if handed:
-                payload["dismissed_suggestion_ids"] = list(handed)
-            consumed.extend(
-                event
-                for event in dismissals
-                if _str(event.payload, "suggestion_id") not in rest
-            )
-        if sources or chat or payload.get("dismissed_suggestion_ids"):
+        dismissed, dismissals = _pinned_suggestions(
+            connection,
+            user_id=user_id,
+            events=events,
+            name=SuggestionDismissed.NAME,
+            one_run=dismissals_for_one_run,
+        )
+        if dismissed:
+            payload["dismissed_suggestion_ids"] = list(dismissed)
+        rated, ratings = _pinned_suggestions(
+            connection,
+            user_id=user_id,
+            events=events,
+            name=SuggestionRated.NAME,
+            one_run=ratings_for_one_run,
+        )
+        if rated:
+            payload["rated_suggestion_ids"] = list(rated)
+        consumed.extend([*dismissals, *ratings])
+        if sources or chat or dismissed or rated:
             _enqueue_in_connection(
                 connection=connection, payload=build_memory_update_job_payload(payload)
             )
@@ -159,6 +162,40 @@ def enqueue_memory_update_from_inbox(
             hook_id=hook_id,
             delivery_ids=[*(event.delivery_id for event in consumed), *superseded],
         )
+
+
+class _OneRun(Protocol):
+    def __call__(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        user_id: str,
+        suggestion_ids: tuple[str, ...],
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]: ...
+
+
+def _pinned_suggestions(
+    connection: sqlite3.Connection,
+    *,
+    user_id: str,
+    events: Sequence[InboxEvent],
+    name: str,
+    one_run: _OneRun,
+) -> tuple[tuple[str, ...], list[InboxEvent]]:
+    """The suggestions the `name` events name that one run takes, and the
+    events to consume: all but those of the suggestions left for later runs."""
+
+    named = [event for event in events if event.name == name]
+    if not named:
+        return (), []
+    handed, rest = one_run(
+        connection,
+        user_id=user_id,
+        suggestion_ids=tuple(dict.fromkeys(_ids(named, name, "suggestion_id"))),
+    )
+    return handed, [
+        event for event in named if _str(event.payload, "suggestion_id") not in rest
+    ]
 
 
 def _enqueue_in_connection(

@@ -349,6 +349,22 @@ def open_suggestion_todo(*, user_id: str, suggestion_id: str, clock: TodoClock) 
         _store_check(connection, user_id=user_id, current=current, result=result)
 
 
+def reopen_suggestion_todo_on_reply(
+    connection: sqlite3.Connection, *, user_id: str, suggestion_id: str
+) -> None:
+    """In the transaction that opens the reply's Action: `core.reopen_on_reply`
+    on the Suggestion's TODO, if any."""
+
+    current = read_todo_row(
+        connection, user_id=user_id, todo_id=suggestion_todo_id(suggestion_id)
+    )
+    if current is None:
+        return
+    result = core.reopen_on_reply(current)
+    if result != current:
+        _update(connection, user_id=user_id, todo=result)
+
+
 def release_todo_attachments(*, user_id: str, todo_id: TodoId) -> None:
     """Drop a written TODO's attachments once its Action has taken them."""
 

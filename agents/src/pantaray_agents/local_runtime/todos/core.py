@@ -213,6 +213,20 @@ def open_suggestion(
     return checked
 
 
+def reopen_on_reply(todo: Todo) -> Todo:
+    """A reply takes the TODO's Suggestion up as a new request, so a TODO that
+    opening checked off is open again while that work goes on."""
+
+    origin = todo.origin
+    if (
+        not isinstance(origin, SuggestionOrigin)
+        or origin.completion != "opened"
+        or todo.deletion is not None
+    ):
+        return todo
+    return replace(todo, check=None)
+
+
 def report_progress(todo: Todo, report: AiReport) -> Todo | Rejected[ReportRejection]:
     if todo.deletion is not None:
         return Rejected("deleted")

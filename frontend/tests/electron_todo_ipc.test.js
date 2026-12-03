@@ -256,6 +256,48 @@ test('a TODO is unread from each final output until it is seen; the first read s
   }
 });
 
+// Catches Pantaray's comment on a TODO never marking its row, or staying unread once it is seen.
+test('a TODO is unread from Pantaray’s comment on it until that comment is seen', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pantaray-todo-comment-'));
+  const readState = createActionReadState({ userDataDir: root });
+  readState.setSubject('user-1');
+  const commented = (completionId) => ({
+    ...OPEN_TODO,
+    todo_id: 'todo-done',
+    state: { kind: 'done', by: 'ai', at: '2026-11-04T01:00:00.000Z' },
+    auto_completion: {
+      completion_id: completionId,
+      reason: 'You sent the estimate.',
+      quotes: ['Estimate attached.'],
+      completed_at: '2026-11-04T01:00:00.000Z',
+    },
+  });
+  let todo = OPEN_TODO;
+  const unread = async (todos) => (await todos.list({ scope: 'all', project: 'any' })).unreadTodoIds;
+  try {
+    await withTodoBackend(
+      () => jsonResponse(200, { today: '2026-11-04', items: [todo] }),
+      async (todos) => {
+        assert.deepEqual(await unread(todos), []);
+        todo = commented('completion-1');
+        assert.deepEqual(await unread(todos), ['todo-done']);
+        readState.markCompletionViewed({
+          subjectId: 'user-1',
+          actionId: 'todo-done',
+          completionEventId: 'completion-1',
+        });
+        assert.deepEqual(await unread(todos), []);
+        // Undone and completed again on new evidence: a new comment.
+        todo = commented('completion-2');
+        assert.deepEqual(await unread(todos), ['todo-done']);
+      },
+      { readState, userId: 'user-1' }
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a refusal keeps its error code; other failures and off-contract responses throw', async () => {
   const responses = [
     refusal(409, 'TODO_BUSY'),

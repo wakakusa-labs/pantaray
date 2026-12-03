@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -11,10 +11,24 @@ import type { HookList } from '../../../electron/src/settings/hooksFetch';
 import type { TodoView } from '../../../electron/src/todos/todoContracts';
 import { TodoConversationPane } from './TodoConversationPane';
 
-// The conversation itself is the task pane's; only what it opens with is drawn here.
+// The conversation itself is the task panes'; only what it opens and ends with is drawn here.
 vi.mock('@/components/task/TaskWorkspace', () => ({
-  TaskWorkspace: ({ conversationStart }: { conversationStart?: ReactNode }) => (
-    <section aria-label="conversation">{conversationStart}</section>
+  TaskWorkspace: ({
+    conversationStart,
+    conversationEnd,
+  }: {
+    conversationStart?: ReactNode;
+    conversationEnd?: ReactNode;
+  }) => (
+    <section aria-label="conversation">
+      {conversationStart}
+      {conversationEnd}
+    </section>
+  ),
+}));
+vi.mock('@/components/task/SuggestionTaskPane', () => ({
+  SuggestionTaskPane: ({ conversationEnd }: { conversationEnd?: ReactNode }) => (
+    <section aria-label="suggestion">{conversationEnd}</section>
   ),
 }));
 
@@ -39,7 +53,11 @@ const scheduled = (overrides: Partial<TodoView> = {}): TodoView => ({
   ...overrides,
 });
 
-function renderPane(todo: TodoView, list: HookList | Error) {
+function renderPane(
+  todo: TodoView,
+  list: HookList | Error,
+  onUndoCompletion: () => void = vi.fn()
+) {
   const hooks = {
     list: vi.fn(async () => {
       if (list instanceof Error) throw list;
@@ -55,7 +73,8 @@ function renderPane(todo: TodoView, list: HookList | Error) {
           todo={todo}
           settings={null}
           pending={false}
-          deletionFailure={null}
+          conversationFailure={null}
+          onUndoCompletion={onUndoCompletion}
           onAnswerDeletion={vi.fn()}
           onAddProject={vi.fn()}
           requestedFile={null}
@@ -112,4 +131,95 @@ it('shows no line on a conversation the user or a suggestion started', async () 
     expect(await screen.findByRole('region', { name: 'conversation' })).toBeEmptyDOMElement();
     expect(hooks.list).not.toHaveBeenCalled();
   }
+});
+
+const COMPLETED: Partial<TodoView> = {
+  state: { kind: 'done', by: 'ai', at: '2026-12-04T01:00:00.000Z' },
+  origin: { kind: 'written' },
+  auto_completion: {
+    completion_id: 'completion-1',
+    reason: '先方に見積書を送っています。',
+    quotes: ['見積書を送付しました。'],
+    completed_at: '2026-12-04T01:00:00.000Z',
+  },
+};
+
+// Catches the comment missing from one kind of conversation, a button that does not undo, and
+// the note that the TODO has no conversation shown over Pantaray's reply.
+it('ends every kind of conversation with Pantaray’s comment, whose button marks it not done', async () => {
+  const conversations = [
+    { kind: 'action', action_id: 'action-1', latest_completion_event_id: null },
+    { kind: 'suggestion', suggestion_id: 'suggestion-1' },
+    { kind: 'none' },
+  ] as const;
+  for (const conversation of conversations) {
+    cleanup();
+    const onUndo = vi.fn();
+    renderPane(scheduled({ ...COMPLETED, conversation }), LIST, onUndo);
+    const comment = screen.getByRole('region', { name: 'Pantaray のコメント' });
+    expect(comment).toHaveTextContent('完了にしました。');
+    expect(comment).toHaveTextContent('先方に見積書を送っています。');
+    // The excerpts wait behind 根拠 until asked for.
+    const quote = within(comment).getByText('見積書を送付しました。');
+    expect(quote).not.toBeVisible();
+    await userEvent.click(within(comment).getByText('根拠'));
+    expect(quote).toBeVisible();
+    await userEvent.click(within(comment).getByRole('button', { name: '未完了に戻す' }));
+    expect(onUndo).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/まだ会話はありません/)).toBeNull();
+  }
+});
+
+// Catches the comment read under another key than the one the row's unread mark is read by.
+it('marks the comment seen by its TODO and completion once its end is in view', async () => {
+  let intersect: IntersectionObserverCallback = () => undefined;
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(callback: IntersectionObserverCallback) {
+        intersect = callback;
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  const markCompletionViewed = vi.fn(async () => undefined);
+  const owner = { kind: 'account', id: 'user-a' };
+  window.electron = {
+    hooks: { list: vi.fn(async () => LIST) },
+    auth: {
+      getState: vi.fn(async () => ({ runtimeState: { status: 'ready', owner } })),
+    },
+    history: { markCompletionViewed },
+  } as unknown as Window['electron'];
+  render(
+    <UiLanguageProvider initialLanguage="ja">
+      <TodoConversationPane
+        todo={scheduled({ ...COMPLETED, conversation: { kind: 'none' } })}
+        settings={null}
+        pending={false}
+        conversationFailure={null}
+        onAnswerDeletion={vi.fn()}
+        onUndoCompletion={vi.fn()}
+        onAddProject={vi.fn()}
+        requestedFile={null}
+        handedPreview={null}
+        pageControls={null}
+      />
+    </UiLanguageProvider>
+  );
+  await act(async () => undefined);
+  act(() =>
+    intersect(
+      [{ isIntersecting: true, intersectionRatio: 1 } as IntersectionObserverEntry],
+      {} as IntersectionObserver
+    )
+  );
+  expect(markCompletionViewed).toHaveBeenCalledExactlyOnceWith({
+    subjectId: 'user-a',
+    actionId: 'todo-fired',
+    completionEventId: 'completion-1',
+  });
+  vi.unstubAllGlobals();
 });

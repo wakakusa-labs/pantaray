@@ -424,7 +424,7 @@ export type TodoCheckResult = z.infer<typeof TodoCheckResultSchema>;
 export type TodoListPage = z.infer<typeof TodoListPageSchema>;
 /**
  * What `todos:list` answers: the backend's page, and its TODOs whose conversation has a final
- * output the user has not seen (Electron main's read state).
+ * output, or Pantaray's comment, the user has not seen (Electron main's read state).
  */
 export type TodoListResult = { page: TodoListPage; unreadTodoIds: string[] };
 export type DeletedTodoView = z.infer<typeof DeletedTodoViewSchema>;

@@ -1,0 +1,59 @@
+/* Pantaray's comment on a TODO it marked done: its next reply in the thread, not a card. */
+.todo-completion {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  color: var(--fog-text);
+  font-size: 14px;
+}
+
+.todo-completion__speaker {
+  margin: 0;
+  color: var(--fog-text-3);
+  font-size: var(--text-meta-size);
+}
+
+.todo-completion__text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.todo-completion__evidence > summary {
+  color: var(--fog-text-3);
+  font-size: var(--text-meta-size);
+  cursor: pointer;
+}
+
+.todo-completion__quotes {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0 0 0 12px;
+  border-left: 1px solid var(--fog-line);
+  color: var(--fog-text-2);
+  list-style: none;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.todo-completion__actions {
+  margin-top: 4px;
+}
+
+.todo-completion__alert {
+  margin: 0;
+  color: var(--danger-color);
+  font-size: var(--text-meta-size);
+}
+
+/* Read once its end has been in view, as an answer's end is. */
+.todo-completion__end {
+  height: 1px;
+}
+
+/* A TODO with no conversation shows the comment where the conversation would be. */
+.todo-conversation-none__thread {
+  max-width: 720px;
+  padding: 24px 28px;
+}

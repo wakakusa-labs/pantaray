@@ -188,3 +188,18 @@ it('writes a row’s start, then its due day, in one pending span, and stops at 
   expect(setDue).toHaveBeenCalledOnce();
   expect(result.current.pending.size).toBe(0);
 });
+
+// Catches the comment's button checking instead of unchecking, or telling its failure on a row a
+// narrow window hides rather than in the conversation where it was pressed.
+it('undoes Pantaray’s completion as an uncheck, and tells a failure in the conversation', async () => {
+  const setCheck = vi.fn().mockResolvedValue({ kind: 'refused', code: 'TODO_DELETED' });
+  window.electron = { todos: { setCheck } } as unknown as Window['electron'];
+  const { result } = renderHook(() => useTodoMutations({ reloadList, reloadDeleted }), { wrapper });
+
+  await act(async () => {
+    await result.current.undoCompletion('t1');
+  });
+
+  expect(setCheck).toHaveBeenCalledExactlyOnceWith({ todo_id: 't1', checked: false });
+  expect(result.current.failure?.target).toEqual({ kind: 'conversation', todoId: 't1' });
+});

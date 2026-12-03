@@ -11,10 +11,12 @@ import type { WorkspaceSettings } from '@/pages/settings/components/workspaceSet
 import { todoPlaceName, type TodoPlaceName } from '@/todos/groupTodosByProject';
 
 import type { TodoView } from '../../../electron/src/todos/todoContracts';
+import { AutoCompletionComment } from './AutoCompletionComment';
 
 /**
  * A TODO's conversation beside the list, or in its place: its Action, its suggestion while no Action answers it
- * yet, or a short note while it has neither. Under it, Pantaray's pending request to delete the
+ * yet, or a short note while it has neither. Pantaray's comment on a TODO it marked done ends the
+ * conversation, whichever it is. Under it, Pantaray's pending request to delete the
  * TODO, which only the user's 「消す」 carries out. The conversation itself is the task panes' to
  * hold; the page's controls (expand or shrink, close) sit at the end of whichever header it has.
  */
@@ -22,8 +24,9 @@ export function TodoConversationPane({
   todo,
   settings,
   pending,
-  deletionFailure,
+  conversationFailure,
   onAnswerDeletion,
+  onUndoCompletion,
   onAddProject,
   requestedFile,
   handedPreview,
@@ -34,9 +37,11 @@ export function TodoConversationPane({
   settings: WorkspaceSettings | null;
   /** A write on the TODO is waiting for its answer; the request's buttons wait with it. */
   pending: boolean;
-  /** Why the last answer to the request failed, told under it. */
-  deletionFailure: ReactNode;
+  /** Why the last answer made in the conversation failed, told under what was answered. */
+  conversationFailure: ReactNode;
   onAnswerDeletion: (requestId: string, answer: 'approve' | 'keep') => void;
+  /** Marks the TODO not done, from Pantaray's comment. */
+  onUndoCompletion: () => void;
   onAddProject: () => void;
   /** One of its suggestion's files to preview, asked for by an Overlay chip. */
   requestedFile: string | null;
@@ -45,10 +50,22 @@ export function TodoConversationPane({
   pageControls: ReactNode;
 }) {
   const request = todo.deletion_request;
+  const completion = todo.auto_completion;
   return (
     <>
       <Conversation
         todo={todo}
+        end={
+          completion ? (
+            <AutoCompletionComment
+              todoId={todo.todo_id}
+              completion={completion}
+              pending={pending}
+              failure={request ? null : conversationFailure}
+              onUndo={onUndoCompletion}
+            />
+          ) : null
+        }
         place={settings && todoPlaceName(settings, todo)}
         onAddProject={onAddProject}
         requestedFile={requestedFile}
@@ -62,7 +79,7 @@ export function TodoConversationPane({
           onAnswer={(answer) => onAnswerDeletion(request.request_id, answer)}
         />
       ) : null}
-      {request ? deletionFailure : null}
+      {request ? conversationFailure : null}
     </>
   );
 }
@@ -108,6 +125,7 @@ function DeletionRequest({
 
 function Conversation({
   todo,
+  end,
   place,
   onAddProject,
   requestedFile,
@@ -115,6 +133,8 @@ function Conversation({
   pageControls,
 }: {
   todo: TodoView;
+  /** What ends the conversation: Pantaray's comment, when it has one. */
+  end: ReactNode;
   place: TodoPlaceName | null;
   onAddProject: () => void;
   requestedFile: string | null;
@@ -151,6 +171,7 @@ function Conversation({
             <HookStartLine askedIn={todo.origin.origin_action_id} />
           ) : null
         }
+        conversationEnd={end}
       />
     );
   if (conversation.kind === 'suggestion')
@@ -164,6 +185,7 @@ function Conversation({
         onStarted={(id, preview) => setStarted({ actionId: id, preview })}
         onAddProject={onAddProject}
         pageControls={pageControls}
+        conversationEnd={end}
       />
     );
   return (
@@ -172,7 +194,11 @@ function Conversation({
         <TaskTitle id={titleId} title={todo.text} place={place} />
         <div className="action-task__header-actions">{pageControls}</div>
       </header>
-      <p className="todo-conversation-none__text">{t('todo.conversation.none')}</p>
+      {end ? (
+        <div className="todo-conversation-none__thread">{end}</div>
+      ) : (
+        <p className="todo-conversation-none__text">{t('todo.conversation.none')}</p>
+      )}
     </section>
   );
 }

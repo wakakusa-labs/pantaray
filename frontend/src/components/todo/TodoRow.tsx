@@ -77,7 +77,10 @@ export function TodoRow({
   /** The backend's today, which decides whether the due day has passed. */
   today: string;
   selected: boolean;
-  /** Its conversation has a final output the user has not seen; a done row shows it too. */
+  /**
+   * Its conversation has a final output, or Pantaray's comment, the user has not seen; a done row
+   * shows it too.
+   */
   unread: boolean;
   /** A write on this row is waiting for its answer; its controls wait with it. */
   pending: boolean;

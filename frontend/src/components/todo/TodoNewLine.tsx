@@ -11,10 +11,10 @@ import { dueDay } from './todoDates';
 import './todo.css';
 
 /**
- * The empty line after a list's rows, where a TODO is written as on a note: Enter adds the line
+ * The empty line heading a list's rows, where a TODO is written as on a note: Enter adds the line
  * as a TODO, with the due day picked on the line, and leaves the focus here for the next one,
  * which has no due day. Not an IME's Enter, nor Shift+Enter, and not a blank line. Escape clears
- * the line and leaves it. A TODO is one line, so pasted lines are joined. It goes in a list after
+ * the line and leaves it. A TODO is one line, so pasted lines are joined. It goes in a list before
  * the `TodoRow`s, its due day where theirs is.
  */
 export function TodoNewLine({

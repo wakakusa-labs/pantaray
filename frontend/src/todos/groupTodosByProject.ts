@@ -32,7 +32,7 @@ export type TodoProjectSlot = TodoPlace & {
 export type TodoProjectGroupView = TodoProjectSlot & {
   doneCount: number;
   totalCount: number;
-  /** In the order the list gave them: open ones first, then done ones. */
+  /** In the list's order: open ones first, then done ones. */
   items: TodoView[];
 };
 
@@ -135,39 +135,47 @@ export const todoProjectSlots = (
 ): TodoProjectSlot[] =>
   scopeSlots(settings, scope).filter((slot) => inFilter(slot.projectId, filter));
 
+/**
+ * The page's TODOs in the list's order: newest first by date added (the page gives open ones
+ * oldest first), and in the page's order by due date. Checked ones follow in the page's order.
+ */
+function inListOrder(page: TodoListPage, sort: TodoListSort): TodoView[] {
+  if (sort === 'due') return [...page.items];
+  const done = (todo: TodoView) => todo.state.kind === 'done';
+  return [...page.items.filter((todo) => !done(todo)).reverse(), ...page.items.filter(done)];
+}
+
 /** A TODO with the name of its place, as one list of every place shows it. */
 export type PlacedTodo = { todo: TodoView; place: TodoPlaceName };
 
 /**
- * Every TODO of the page as one list, each named with its place: newest first by date added (the
- * page gives open ones oldest first), and in the page's order by due date. Checked ones follow in
- * the page's order. A TODO whose place the settings do not know yet is not shown, as in the groups.
+ * Every TODO of the page as one list in the list's order, each named with its place. A TODO
+ * whose place the settings do not know yet is not shown, as in the groups.
  */
 export function placedTodos(
   settings: PlaceSettings,
   page: TodoListPage,
   sort: TodoListSort
 ): PlacedTodo[] {
-  const placed = page.items.flatMap((todo) => {
+  return inListOrder(page, sort).flatMap((todo) => {
     const place = todoPlaceName(settings, todo);
     return place ? [{ todo, place }] : [];
   });
-  if (sort === 'due') return placed;
-  const done = (item: PlacedTodo) => item.todo.state.kind === 'done';
-  return [...placed.filter((item) => !done(item)).reverse(), ...placed.filter(done)];
 }
 
 /**
- * The list's TODOs by place, one group for every slot, empty or not. A TODO whose place is not in
+ * The list's TODOs by place in the list's order, one group for every slot, empty or not. A TODO whose place is not in
  * `slots` is not shown: the settings are read with the page, and a deleted project's TODOs move
  * to no project, a deleted organization's own ones to no organization.
  */
 export function groupTodosByProject(
   page: TodoListPage,
-  slots: readonly TodoProjectSlot[]
+  slots: readonly TodoProjectSlot[],
+  sort: TodoListSort
 ): TodoProjectGroupView[] {
+  const ordered = inListOrder(page, sort);
   return slots.map((slot) => {
-    const items = page.items.filter(
+    const items = ordered.filter(
       (item) => item.project_id === slot.projectId && item.organization_id === slot.organizationId
     );
     return {

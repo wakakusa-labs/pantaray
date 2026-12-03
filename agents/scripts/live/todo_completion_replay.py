@@ -53,6 +53,9 @@ from pantaray_agents.local_runtime.runtime.connection_store import (
 )
 from pantaray_agents.local_runtime.runtime.identity import register_logged_out_owner
 from pantaray_agents.local_runtime.runtime.session_store import mark_configured
+from pantaray_agents.local_runtime.runtime.todo_completion_check import (
+    read_judge_context,
+)
 from pantaray_agents.local_runtime.todos.db import TODO_SELECT, todo_from_row
 from pantaray_agents.local_runtime.todos.model import Todo
 from pantaray_agents.local_runtime.todos.reads import TodoList, read_entries
@@ -150,6 +153,7 @@ def _evidence(
         activity=activity,
         records=tuple(VerifiedRecord(*record) for record in records),
         external_changes=None,
+        user_message=None,
     )
 
 
@@ -163,19 +167,7 @@ async def _replay_one(
 ) -> dict[str, Any]:
     insight_id, user_id, at, activity = row
     todo_list = _todo_list(connection, user_id=user_id, at=at, zone=zone)
-    projects = dict(
-        connection.execute(
-            "SELECT project_id, display_name FROM workspace_projects WHERE user_id = ?",
-            (user_id,),
-        ).fetchall()
-    )
-    proposals = dict(
-        connection.execute(
-            "SELECT suggestion_id, suggestion_summary FROM agent_suggestions "
-            "WHERE user_id = ? AND suggestion_summary IS NOT NULL",
-            (user_id,),
-        ).fetchall()
-    )
+    projects, proposals = read_judge_context(connection, user_id=user_id)
     todos = todos_to_judge(todo_list, project_names=projects, proposals=proposals)
     evidence = _evidence(connection, insight_id=insight_id, activity=activity)
     answers = len(recorder.answers)

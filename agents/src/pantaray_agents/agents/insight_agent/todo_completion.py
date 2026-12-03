@@ -30,8 +30,8 @@ from pantaray_agents.local_runtime.todos.display import (
     Working,
     display_state,
 )
-from pantaray_agents.local_runtime.todos.model import TodoId
-from pantaray_agents.local_runtime.todos.reads import TodoList
+from pantaray_agents.local_runtime.todos.model import AutoCompletion, LocalDate, TodoId
+from pantaray_agents.local_runtime.todos.reads import TodoEntry, TodoList
 from pantaray_agents.local_runtime.tooling.suggestion_research.snapshot import (
     OPEN_TODO_TEXT_MAX_CHARS,
     OPEN_TODOS_MAX,
@@ -63,16 +63,21 @@ class JudgedTodo:
     note: str | None
     # The start of the Suggestion's summary, for a TODO a Suggestion wrote.
     proposal: str | None
+    # Earlier completions of it the user took back: it was not done then.
+    undone: tuple[AutoCompletion, ...]
 
 
 @dataclass(frozen=True, slots=True)
 class CompletionEvidence:
     """What one short Insight run observed: its activity log, the screen
-    records the host verified, and the connected services' change block."""
+    records the host verified, and the connected services' change block; and
+    the user's own message on the TODO when the judgement answers one."""
 
-    activity: str
+    # None before the first short Insight is saved.
+    activity: str | None
     records: tuple[VerifiedRecord, ...]
     external_changes: str | None
+    user_message: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,50 +113,67 @@ def todos_to_judge(
     """The TODOs the judge may complete, newest last, at most `OPEN_TODOS_MAX`.
 
     `todo_list` is `read_todo_list` over every project, sorted by date added;
-    `proposals` maps a suggestion id to its summary. Each is one
-    `auto_completable`, whose text can be sent whole: a condition cut off its
-    end would be judged met.
+    `proposals` maps a suggestion id to its summary.
     """
 
-    judged: list[JudgedTodo] = []
-    for item in todo_list.items:
-        todo, conversation = item.todo, item.conversation
-        if len(todo.text) > OPEN_TODO_TEXT_MAX_CHARS or not auto_completable(
-            todo, conversation, started_action_id=None
-        ):
-            continue
-        state = display_state(todo, conversation, todo_list.today)
-        match state:
-            case Working() | Waiting() | Partial():
-                note = state.note
-            case Stopped() | HandedOver() | NotStarted() | Done():
-                note = None
-            case _:
-                assert_never(state)
-        proposal = (
-            proposals.get(todo.origin.suggestion_id)
-            if todo.origin.kind == "suggestion"
-            else None
+    judged = (
+        judged_todo(
+            item,
+            today=todo_list.today,
+            project_names=project_names,
+            proposals=proposals,
+            started_action_id=None,
         )
-        judged.append(
-            JudgedTodo(
-                todo_id=todo.todo_id,
-                text=todo.text,
-                project_name=(
-                    None
-                    if todo.project_id is None
-                    else project_names.get(todo.project_id)
-                ),
-                state=state.kind,
-                note=note,
-                proposal=(
-                    None
-                    if not proposal
-                    else _clip(proposal.strip(), PROPOSAL_START_MAX_CHARS)
-                ),
-            )
-        )
-    return tuple(judged[-OPEN_TODOS_MAX:])
+        for item in todo_list.items
+    )
+    return tuple([todo for todo in judged if todo is not None][-OPEN_TODOS_MAX:])
+
+
+def judged_todo(
+    entry: TodoEntry,
+    *,
+    today: LocalDate,
+    project_names: Mapping[str, str],
+    proposals: Mapping[str, str],
+    started_action_id: str | None,
+) -> JudgedTodo | None:
+    """The TODO as the judge sees it, or None when it may not complete it.
+
+    It is one `auto_completable`, whose text can be sent whole: a condition
+    cut off its end would be judged met.
+    """
+
+    todo, conversation = entry.todo, entry.conversation
+    if len(todo.text) > OPEN_TODO_TEXT_MAX_CHARS or not auto_completable(
+        todo, conversation, started_action_id=started_action_id
+    ):
+        return None
+    state = display_state(todo, conversation, today)
+    match state:
+        case Working() | Waiting() | Partial():
+            note = state.note
+        case Stopped() | HandedOver() | NotStarted() | Done():
+            note = None
+        case _:
+            assert_never(state)
+    proposal = (
+        proposals.get(todo.origin.suggestion_id)
+        if todo.origin.kind == "suggestion"
+        else None
+    )
+    return JudgedTodo(
+        todo_id=todo.todo_id,
+        text=todo.text,
+        project_name=(
+            None if todo.project_id is None else project_names.get(todo.project_id)
+        ),
+        state=state.kind,
+        note=note,
+        proposal=(
+            None if not proposal else _clip(proposal.strip(), PROPOSAL_START_MAX_CHARS)
+        ),
+        undone=tuple(c for c in entry.auto_completions if c.undone_at is not None),
+    )
 
 
 def build_todo_completion_request(
@@ -172,6 +194,10 @@ def build_todo_completion_request(
                 "state": todo.state,
                 "pantaray_note": todo.note,
                 "proposal": todo.proposal,
+                "undone": [
+                    {"reason": completion.reason, "quotes": list(completion.quotes)}
+                    for completion in todo.undone
+                ],
             }
             for index, todo in enumerate(todos)
         ],
@@ -188,6 +214,7 @@ def build_todo_completion_request(
                 for record in evidence.records
             ],
             "external_changes": evidence.external_changes,
+            "user_message": evidence.user_message,
         },
     }
     return json.dumps(payload, ensure_ascii=False, indent=1)
@@ -238,8 +265,9 @@ def verify_completions(
     haystacks = tuple(
         quote_identity(text)
         for text in (
-            evidence.activity,
+            evidence.activity or "",
             evidence.external_changes or "",
+            evidence.user_message or "",
             *(record.quote for record in evidence.records),
         )
     )
@@ -286,6 +314,7 @@ __all__ = [
     "TodoCompletion",
     "build_todo_completion_request",
     "judge_todo_completions",
+    "judged_todo",
     "todos_to_judge",
     "verify_completions",
 ]

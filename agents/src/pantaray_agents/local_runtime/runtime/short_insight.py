@@ -14,6 +14,7 @@ from pantaray_agents.agents.insight_agent.record_verification import (
     VerifiedRecord,
     verify_source_records,
 )
+from pantaray_agents.agents.insight_agent.todo_completion import CompletionEvidence
 from pantaray_agents.local_runtime.activity_summary_schedule import parse_iso_z
 from pantaray_agents.local_runtime.context import store
 from pantaray_agents.local_runtime.context.source_gate import (
@@ -47,6 +48,9 @@ from pantaray_agents.local_runtime.runtime.insight_queue import (
 )
 from pantaray_agents.local_runtime.runtime.job_route_identity import (
     require_current_route_identity,
+)
+from pantaray_agents.local_runtime.runtime.todo_completion_check import (
+    complete_todos_after_insight,
 )
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
 from pantaray_agents.local_runtime.tooling.repository.workspace_context import (
@@ -201,6 +205,20 @@ async def run_short_insight(
                             period_start=period_start,
                             period_end=period_end,
                         )
+                # Saved: the TODOs this run shows done are judged on what it
+                # observed, still under the source scope. It never fails the
+                # run, so the Insight stands whatever happens to the check.
+                await complete_todos_after_insight(
+                    runner=agent,
+                    user_id=user_id,
+                    run_id=run_id,
+                    evidence=CompletionEvidence(
+                        activity=output.activity,
+                        records=verification.accepted,
+                        external_changes=external_changes,
+                        user_message=None,
+                    ),
+                )
     except asyncio.CancelledError:
         # `SourceGate.revoke` cancels this task when stored-context access is
         # revoked or the store is replaced. It drops the permit before it

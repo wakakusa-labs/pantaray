@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -13,7 +14,9 @@ from pantaray_agents.agents.insight_agent.todo_completion import (
     CompletionClaim,
     CompletionEvidence,
     JudgedTodo,
+    build_todo_completion_request,
     judge_todo_completions,
+    judged_todo,
     todos_to_judge,
     verify_completions,
 )
@@ -22,6 +25,7 @@ from pantaray_agents.local_runtime.todos.model import (
     ActiveRun,
     AiReport,
     ApprovalPendingRun,
+    AutoCompletion,
     DeletionRequest,
     EndedRun,
     NoConversation,
@@ -50,6 +54,7 @@ EVIDENCE = CompletionEvidence(
     activity="11:00 見積の件のスレッドを開いた。",
     records=(RECORD,),
     external_changes=None,
+    user_message=None,
 )
 
 
@@ -61,6 +66,7 @@ def _judged(todo_id: str = "todo-1", proposal: str | None = None) -> JudgedTodo:
         state="not_started",
         note=None,
         proposal=proposal,
+        undone=(),
     )
 
 
@@ -204,3 +210,46 @@ async def test_no_open_todo_sends_no_request() -> None:
         sink=CountingSink(),
     )
     assert completions == () and models.requests == []
+
+
+def test_the_users_message_is_evidence_and_an_undo_goes_to_the_judge() -> None:
+    undone = AutoCompletion(
+        completion_id="c-1",
+        run_id="insight-0",
+        reason="送ったようです。",
+        quotes=(SENT,),
+        created_at="2026-11-04T01:00:00.000Z",
+        undone_at="2026-11-04T02:00:00.000Z",
+    )
+    replied = ActionConversation("a1", ActiveRun("run-1"))
+    entry = TodoEntry(
+        todo=make_todo(todo_id="todo-1"),
+        conversation=replied,
+        auto_completions=(undone,),
+    )
+
+    # The Action the user's message started does not hold that message's check back.
+    assert (
+        judged_todo(
+            entry, today=WEEK, project_names={}, proposals={}, started_action_id="a2"
+        )
+        is None
+    )
+    judged = judged_todo(
+        entry, today=WEEK, project_names={}, proposals={}, started_action_id="a1"
+    )
+    assert judged is not None and judged.undone == (undone,)
+    request = json.loads(
+        build_todo_completion_request(
+            (judged,), replace(EVIDENCE, user_message="もう送りました")
+        )
+    )
+    assert request["todos"][0]["undone"] == [
+        {"reason": "送ったようです。", "quotes": [SENT]}
+    ]
+    kept = verify_completions(
+        [_claim("t1", "もう送りました")],
+        todos=(judged,),
+        evidence=replace(EVIDENCE, user_message="もう送りました"),
+    )
+    assert [completion.quotes for completion in kept] == [("もう送りました",)]

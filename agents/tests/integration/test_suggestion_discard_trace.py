@@ -60,11 +60,6 @@ class _NoActivity:
     async def get_recent_activity_logs(self, *, user_id: str, limit: int):
         return RepositoryResult(data=[])
 
-    async def get_recent_activity_summary(
-        self, *, user_id: str, summary_type: str, limit: int
-    ):
-        return RepositoryResult(data=[])
-
 
 def _rows_containing(db_path: Path, text: str) -> dict[str, int]:
     """Every ordinary table, every column: where does `text` still appear?"""

@@ -199,7 +199,6 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
         )
         initial_prompt = self._prompt_config.prompt.format(
             short_term_insights=context.short_term_insights or "- none",
-            activity_summaries=context.activity_summaries or "- none",
             action_turns=context.action_turns or "- none",
             memory_requests=context.memory_requests or "- none",
             session_memories=context.session_memories or "- none",

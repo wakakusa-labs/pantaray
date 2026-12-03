@@ -114,32 +114,7 @@ def render_short_insights(
     )
 
 
-def render_activity_summaries(
-    *, connection: sqlite3.Connection, user_id: str, summary_ids: tuple[str, ...]
-) -> str:
-    if not summary_ids:
-        return ""
-    placeholders = ",".join("?" for _ in summary_ids)
-    rows = connection.execute(
-        f"""
-        SELECT summary_id, summary, period_start, period_end
-        FROM activity_summaries
-        WHERE user_id = ? AND status = 'success' AND summary_type = '24h'
-          AND summary_id IN ({placeholders})
-        ORDER BY period_end ASC, summary_id ASC
-        """,
-        (user_id, *summary_ids),
-    ).fetchall()
-    return "\n\n".join(
-        f"### 24h Activity Summary {row['summary_id']} "
-        f"({local_period(row['period_start'], row['period_end'])})\n"
-        f"{str(row['summary'] or '').strip()}"
-        for row in rows
-    )
-
-
 __all__ = [
-    "render_activity_summaries",
     "render_chat_messages",
     "render_suggestion_feedback",
     "render_short_insights",

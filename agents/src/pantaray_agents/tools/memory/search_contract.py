@@ -58,8 +58,7 @@ _FOCUS_DESCRIPTIONS: dict[MemorySearchFocus, str] = {
         "applies to"
     ),
     "activity": (
-        "what the user did recently: activity logs and summaries, source records, "
-        "short-term insights"
+        "what the user did recently: activity logs, source records, short-term insights"
     ),
     "stable_knowledge": "long-term insights and facts",
 }

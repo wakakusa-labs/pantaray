@@ -106,7 +106,6 @@ def state(tmp_path: Path) -> Iterator[State]:
         "user_id": "user-1",
         "enqueued_at": "2026-01-01T00:00:00Z",
         "short_insight_ids": ["insight-1"],
-        "summary_ids": [],
         "action_terminals": [],
     }
     with open_memory_catalog_connection(

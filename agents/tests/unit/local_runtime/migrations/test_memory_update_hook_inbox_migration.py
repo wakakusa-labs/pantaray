@@ -136,7 +136,6 @@ def test_work_pending_before_the_upgrade_reaches_the_first_run_once(
 
     (payload,) = memory_payloads(path)
     assert payload["short_insight_ids"] == ["insight-pending"]
-    assert payload["summary_ids"] == ["summary-pending"]
     assert [turn["source_id"] for turn in payload["action_terminals"]] == ["action-1:4"]
     assert payload["chat"] == {
         "after_sequence": handed,

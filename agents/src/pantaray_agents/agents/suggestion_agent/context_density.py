@@ -3,21 +3,15 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from .context_types import (
-    ActivityDescriptionRow,
-    ActivitySummaryRow,
-    ContextDensitySlotStatus,
-)
+from .context_types import ActivityDescriptionRow, ContextDensitySlotStatus
 
 CONTEXT_DENSITY_SLOT_ORDER: tuple[tuple[str, str], ...] = (
     ("activity_descriptions", "Activity Description (recent 3)"),
-    ("activity_summary_1h", "Activity Summary (1h)"),
-    ("activity_summary_24h", "Activity Summary (24h)"),
     ("long_term_insight", "Long-term Insight"),
     ("long_term_facts", "Long-term Facts"),
 )
-CONTEXT_DENSITY_LOW_MAX_PRESENT = 2
-CONTEXT_DENSITY_MEDIUM_MAX_PRESENT = 4
+CONTEXT_DENSITY_LOW_MAX_PRESENT = 1
+CONTEXT_DENSITY_MEDIUM_MAX_PRESENT = 2
 
 
 def parse_iso_datetime(value: str | datetime | None) -> datetime | None:
@@ -52,33 +46,15 @@ def is_activity_description_present(
     return False
 
 
-def is_activity_summary_row_present(row: ActivitySummaryRow | None) -> bool:
-    """Activity Summary 1スロット分（1h/24h）の present 判定を返す。
-
-    `source_ids` が空の行は ActivitySummaryAgent が下位レコードを1件も要約できず
-    「活動なし」定型文だけを書いた行なので、参照可能なコンテキストとしては missing。
-    """
-    if not row or not row.get("source_ids"):
-        return False
-
-    summary = str(row.get("summary") or "").strip()
-    period_end = parse_iso_datetime(row.get("period_end"))
-    return bool(summary) and period_end is not None
-
-
 def build_context_density_slot_status(
     *,
     has_long_term_insight: bool,
     has_long_term_facts: bool,
     activity_desc_rows: Sequence[ActivityDescriptionRow] | None,
-    summary_1h_row: ActivitySummaryRow | None,
-    summary_24h_row: ActivitySummaryRow | None,
 ) -> ContextDensitySlotStatus:
-    """5スロット分の present/missing 判定を構築する。"""
+    """3スロット分の present/missing 判定を構築する。"""
     return {
         "activity_descriptions": is_activity_description_present(activity_desc_rows),
-        "activity_summary_1h": is_activity_summary_row_present(summary_1h_row),
-        "activity_summary_24h": is_activity_summary_row_present(summary_24h_row),
         "long_term_insight": has_long_term_insight,
         "long_term_facts": has_long_term_facts,
     }

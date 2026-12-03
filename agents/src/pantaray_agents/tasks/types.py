@@ -158,7 +158,6 @@ class MemoryUpdateJobPayload(TypedDict):
     user_id: str
     enqueued_at: str
     short_insight_ids: list[str]
-    summary_ids: list[str]
     action_terminals: list[MemoryUpdateActionTerminal]
     chat: NotRequired[MemoryUpdateChatRange]
     # Suggestions the user dismissed without replying, which no Action carries.

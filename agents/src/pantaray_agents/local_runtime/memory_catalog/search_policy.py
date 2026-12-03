@@ -7,7 +7,6 @@ from pantaray_agents.schema.memory_catalog import MemoryCatalogSource
 MemorySearchSource = Literal[
     "activity_description",
     "source_records",
-    "activity_summary",
     "suggestion",
     "action",
     "action_file_read",
@@ -20,7 +19,6 @@ MemorySearchSource = Literal[
 MemorySearchSelectionSource = Literal[
     "activity_description",
     "source_records",
-    "activity_summary",
     "suggestion",
     "suggestions",
     "action",
@@ -46,7 +44,6 @@ MEMORY_SEARCH_TO_CATALOG_SOURCE: dict[
 ] = {
     "activity_description": "activity_log",
     "source_records": "source_records",
-    "activity_summary": "activity_summary",
     "suggestion": "suggestion",
     "suggestions": "suggestion",
     "action": "action",
@@ -61,7 +58,6 @@ MEMORY_SEARCH_TO_CATALOG_SOURCE: dict[
 MEMORY_CATALOG_TO_SEARCH_SOURCE: dict[MemoryCatalogSource, MemorySearchSource] = {
     "activity_log": "activity_description",
     "source_records": "source_records",
-    "activity_summary": "activity_summary",
     "suggestion": "suggestion",
     "action": "action",
     "action_file_read": "action_file_read",
@@ -83,7 +79,6 @@ MEMORY_SEARCH_FOCUS_SOURCES: dict[
         "actions",
         "action_file_read",
         "agent_experience",
-        "activity_summary",
         "activity_description",
         "source_records",
     ),
@@ -92,7 +87,6 @@ MEMORY_SEARCH_FOCUS_SOURCES: dict[
     "agent_experience": ("agent_experience",),
     "activity": (
         "short_term_insight",
-        "activity_summary",
         "activity_description",
         "source_records",
     ),

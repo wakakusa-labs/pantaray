@@ -25,7 +25,7 @@ from pantaray_agents.schema.read_access import (
 MEMORY_CONTEXT_MODEL_TEXT = """Memory sources describe the same user reality at different levels of organization and freshness.
 
 - Stock knowledge: organized, durable context such as long-term insights, structured facts, and registered workspace context. Use it to understand projects, user preferences, recurring tendencies, accepted facts, constraints, and long-lived decisions. It may be stale.
-- Flow knowledge: timestamped context such as activity descriptions, activity summaries, and short-term insights. Use it to understand recent behavior, current state, and evidence trails. It is fresher, but noisier and less organized.
+- Flow knowledge: timestamped context such as activity descriptions and short-term insights. Use it to understand recent behavior, current state, and evidence trails. It is fresher, but noisier and less organized.
 - Agent work records: prior suggestions and actions. Use them to trace previous recommendations, execution results, and unresolved work, but do not treat them as direct observations unless backed by evidence.
 - The same project, repository, document, person, issue, decision, or topic may appear across stock and flow memory. Search by shared anchors such as project names, repo paths, file paths, issue IDs, people, and domain terms. Reconcile stock and flow evidence before acting when context materially affects the answer or action."""
 

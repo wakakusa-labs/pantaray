@@ -30,7 +30,6 @@ class MemorySearchResultRow(TypedDict, total=False):
     storage_path: str
     block_id: str
     heading_path: str
-    summary_type: JSONValue
     period_start: JSONValue
     period_end: JSONValue
     score: JSONValue

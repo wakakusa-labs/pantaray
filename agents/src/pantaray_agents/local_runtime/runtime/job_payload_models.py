@@ -170,7 +170,6 @@ def parse_memory_update_job_payload_json(
             "user_id",
             "enqueued_at",
             "short_insight_ids",
-            "summary_ids",
             "action_terminals",
             "chat",
             "dismissed_suggestion_ids",
@@ -184,7 +183,6 @@ def parse_memory_update_job_payload_json(
         "user_id": _require_string(payload, "user_id"),
         "enqueued_at": _require_string(payload, "enqueued_at"),
         "short_insight_ids": _require_source_ids(payload, "short_insight_ids"),
-        "summary_ids": _require_source_ids(payload, "summary_ids"),
         "action_terminals": _require_action_terminals(payload),
     }
     if "chat" in payload:
@@ -199,7 +197,6 @@ def parse_memory_update_job_payload_json(
         )
     if not (
         parsed["short_insight_ids"]
-        or parsed["summary_ids"]
         or parsed["action_terminals"]
         or "chat" in parsed
         or "dismissed_suggestion_ids" in parsed

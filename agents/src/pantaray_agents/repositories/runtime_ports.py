@@ -42,13 +42,6 @@ class ActivityRepositoryPort(Protocol):
         limit: int = 3,
     ) -> RepositoryResult[list[DBRow]]: ...
 
-    async def get_recent_activity_summary(
-        self,
-        user_id: str,
-        summary_type: str,
-        limit: int = 1,
-    ) -> RepositoryResult[list[DBRow]]: ...
-
     async def get_activity_logs_by_period_end_range(
         self,
         *,
@@ -281,18 +274,4 @@ class SuggestionRepositoryPort(Protocol):
         self,
         user_id: str,
         limit: int = 3,
-    ) -> RepositoryResult[list[DBRow]]: ...
-
-    async def get_recent_activity_summary_1h(
-        self,
-        user_id: str,
-        limit: int = 1,
-    ) -> RepositoryResult[list[DBRow]]: ...
-
-    async def get_recent_activity_summary(
-        self,
-        user_id: str,
-        *,
-        summary_type: str,
-        limit: int = 1,
     ) -> RepositoryResult[list[DBRow]]: ...

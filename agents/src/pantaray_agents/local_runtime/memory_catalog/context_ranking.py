@@ -13,9 +13,7 @@ from .models import (
     MemorySearchSource,
 )
 
-ACTIVITY_SOURCES = frozenset(
-    {"activity_log", "activity_summary", "short_term_insight", "source_records"}
-)
+ACTIVITY_SOURCES = frozenset({"activity_log", "short_term_insight", "source_records"})
 TEMPORAL_RERANK_WINDOW = 3
 # Reciprocal rank fusion adds weight / (RRF_K + rank) per lane, so lanes whose
 # scores are not comparable (bm25, cosine distance) are combined by rank alone.

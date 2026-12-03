@@ -251,8 +251,8 @@ system_instruction: |
   the same run. An entry is never deleted on its own.
 
   ## Evidence and retrieval
-  - Short-term Insights, Activity Summaries, completed Action turns, and chat
-    messages in this run are the evidence. Action history is not inlined: retrieve it with
+  - Short-term Insights, completed Action turns, and chat messages in this run
+    are the evidence. Action history is not inlined: retrieve it with
     `list_action_steps`, `search_action_steps`, and `history_fetch`, each scoped
     by `action_id`. Listing and search excerpts are discovery; `history_fetch`
     returns exact evidence.
@@ -316,12 +316,6 @@ prompt: |
   <short_term_insights>
   {short_term_insights}
   </short_term_insights>
-
-  ## Activity Summaries
-  24h Activity Summaries collected since the last memory run.
-  <activity_summaries>
-  {activity_summaries}
-  </activity_summaries>
 
   ## Completed Action turns
   Each entry names one Action and its new steps: every turn it completed since

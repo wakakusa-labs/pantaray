@@ -15,7 +15,6 @@ class MemoryUpdateContext(BaseModel):
     user_id: str = Field(min_length=1)
     run_id: str = Field(min_length=1)
     short_term_insights: str
-    activity_summaries: str
     action_turns: str
     memory_requests: str
     memory_request_ids: tuple[str, ...]

@@ -17,26 +17,14 @@ from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import (
     LlmToolCallTurn,
 )
 from pantaray_agents.agents.suggestion_agent.context_density import (
-    CONTEXT_DENSITY_LOW_MAX_PRESENT as DENSITY_LOW_MAX_PRESENT,
-)
-from pantaray_agents.agents.suggestion_agent.context_density import (
-    CONTEXT_DENSITY_MEDIUM_MAX_PRESENT as DENSITY_MEDIUM_MAX_PRESENT,
-)
-from pantaray_agents.agents.suggestion_agent.context_density import (
-    CONTEXT_DENSITY_SLOT_ORDER as DENSITY_SLOT_ORDER,
-)
-from pantaray_agents.agents.suggestion_agent.context_density import (
     build_context_density_signal,
     build_context_density_slot_status,
     classify_context_density,
 )
 from pantaray_agents.agents.suggestion_agent.context_formatters import (
-    NO_ACTIVITY_SUMMARY_1H_TEXT,
-    NO_ACTIVITY_SUMMARY_24H_TEXT,
     RECENT_SUGGESTIONS_SHOWN,
     SUGGESTION_HISTORY_DAYS,
     format_activity_descriptions,
-    format_activity_summary,
     format_open_todos,
     format_recent_suggestions,
     normalize_recent_suggestion_entry,
@@ -46,7 +34,6 @@ from pantaray_agents.agents.suggestion_agent.context_types import (
     SuggestionFetchedContext,
     SuggestionStableMemoryContext,
     normalize_activity_description_rows,
-    normalize_activity_summary_rows,
 )
 from pantaray_agents.agents.suggestion_agent.lenses import (
     SUGGESTION_LENS_PROMPT_NAME,
@@ -137,9 +124,6 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
 
     llm_config: dict[str, object]
     LLM_INFERENCE_PROFILE_ID = SUGGESTION_PROFILE_ID
-    CONTEXT_DENSITY_LOW_MAX_PRESENT = DENSITY_LOW_MAX_PRESENT
-    CONTEXT_DENSITY_MEDIUM_MAX_PRESENT = DENSITY_MEDIUM_MAX_PRESENT
-    CONTEXT_DENSITY_SLOT_ORDER: tuple[tuple[str, str], ...] = DENSITY_SLOT_ORDER
     ANSWER_LANGUAGE_LABELS = {
         "en": "English",
         "ja": "Japanese",
@@ -304,33 +288,10 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         )
         activity_desc_text = self._format_activity_descriptions(activity_desc_rows)
 
-        # 直近1時間サマリ（1件）
-        recent_summary_1h_rows = repository_data_or_raise(
-            await self.repository.get_recent_activity_summary_1h(
-                suggestion_request.user_id, limit=1
-            ),
-            safe_message="failed to fetch recent 1h activity summary",
-        )
-        summary_1h_rows = normalize_activity_summary_rows(recent_summary_1h_rows)
-        summary_1h_row = summary_1h_rows[0] if summary_1h_rows else None
-
-        # Longer summaries stay out of the prompt: the research tools read older
-        # periods from their source records when a suggestion needs them.
-        recent_summary_24h_rows = repository_data_or_raise(
-            await self.repository.get_recent_activity_summary(
-                suggestion_request.user_id, summary_type="24h", limit=1
-            ),
-            safe_message="failed to fetch recent 24h activity summary",
-        )
-        summary_24h_rows = normalize_activity_summary_rows(recent_summary_24h_rows)
-        summary_24h_row = summary_24h_rows[0] if summary_24h_rows else None
-
         slot_status = build_context_density_slot_status(
             has_long_term_insight=self.stable_memory.has_insights,
             has_long_term_facts=self.stable_memory.has_facts,
             activity_desc_rows=activity_desc_rows,
-            summary_1h_row=summary_1h_row,
-            summary_24h_row=summary_24h_row,
         )
         present_count = sum(1 for is_present in slot_status.values() if is_present)
         density = classify_context_density(present_count)
@@ -347,12 +308,6 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             "action_agent_capabilities": (self._action_agent_capabilities_prompt_text),
             "recent_suggestions": recent_suggestions_text,
             "recent_activity_descriptions": activity_desc_text,
-            "recent_activity_summary_1h": format_activity_summary(
-                summary_1h_row, NO_ACTIVITY_SUMMARY_1H_TEXT
-            ),
-            "recent_activity_summary_24h": format_activity_summary(
-                summary_24h_row, NO_ACTIVITY_SUMMARY_24H_TEXT
-            ),
             "context_density_signal": context_density_signal,
             "workspace_context_prompt": suggestion_request.workspace_context_prompt
             or "",
@@ -372,8 +327,6 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             "recent_activity_descriptions": context_data[
                 "recent_activity_descriptions"
             ],
-            "recent_activity_summary_1h": context_data["recent_activity_summary_1h"],
-            "recent_activity_summary_24h": context_data["recent_activity_summary_24h"],
             "context_density_signal": context_data["context_density_signal"],
             "workspace_context_prompt": context_data["workspace_context_prompt"],
             "answer_language": self._answer_language_label(),

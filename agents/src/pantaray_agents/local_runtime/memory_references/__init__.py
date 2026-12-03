@@ -1,8 +1,6 @@
 from .keys import build_memory_key, split_memory_key
 from .models import MemoryKeyParts
 from .reference_ids import (
-    build_activity_reference_id,
-    build_activity_reference_ids_for_targets,
     build_reference_id,
     build_reference_ids_for_targets,
 )
@@ -23,8 +21,6 @@ from .runtime_config import (
 __all__ = [
     "MarkdownReferenceOccurrence",
     "MemoryKeyParts",
-    "build_activity_reference_id",
-    "build_activity_reference_ids_for_targets",
     "build_memory_key",
     "build_reference_id",
     "build_reference_ids_for_targets",

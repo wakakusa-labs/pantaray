@@ -481,7 +481,6 @@ def test_worker_daemon_runs_insight_while_memory_update_job_is_active(
                 "user_id": "user-daemon",
                 "enqueued_at": "2026-03-22T00:00:01Z",
                 "short_insight_ids": ["insight-1"],
-                "summary_ids": [],
                 "action_terminals": [],
             }
         )

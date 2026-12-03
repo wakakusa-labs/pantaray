@@ -52,8 +52,6 @@ def _prompt_context() -> SuggestionFetchedContext:
         "action_agent_capabilities": "capabilities",
         "recent_suggestions": "suggestions",
         "recent_activity_descriptions": "activities",
-        "recent_activity_summary_1h": "hourly",
-        "recent_activity_summary_24h": "summaries",
         "context_density_signal": "context_density: low",
         "workspace_context_prompt": "workspace",
     }
@@ -169,22 +167,7 @@ async def test_suggestion_agent_sends_large_activity_context_without_truncation(
     mock_repository: MockSuggestionAgentRepository,
     mock_llm_client: MockLLMClient,
 ) -> None:
-    summaries = {
-        "1h": "直近一時間の活動。" * 400,
-        "24h": "一日の活動要約。" * 600,
-    }
     description = "直近の作業を調査しています。" * 100
-    mock_repository.data["activity_summaries"] = [
-        {
-            "user_id": "user-test",
-            "summary_type": kind,
-            "summary": summary,
-            "period_start": "2026-09-08T19:00:00+00:00",
-            "period_end": "2026-09-08T20:00:00+00:00",
-            "source_ids": [f"src-{kind}"],
-        }
-        for kind, summary in summaries.items()
-    ]
     mock_repository.data["activity_descriptions"] = [
         {
             "user_id": "user-test",
@@ -215,9 +198,6 @@ async def test_suggestion_agent_sends_large_activity_context_without_truncation(
     assert response.status == StatusType.SUCCESS
     prompt = mock_llm_client.last_prompt
     assert prompt is not None
-    assert 12_000 < len(prompt) < 124_000
-    for summary in summaries.values():
-        assert summary in prompt
     for i in range(3):
         assert f"作業{i}: {description}" in prompt
 
@@ -278,7 +258,7 @@ async def test_suggestion_agent_process_includes_action_capabilities_in_prompt(
         assert "Create or modify files" in prompt_used
         assert "tests, and verification" in prompt_used
         assert "ID:" not in prompt_used
-        assert "context_density: low" in prompt_used
+        assert "context_density: medium" in prompt_used
 
 
 @pytest.mark.asyncio
@@ -509,35 +489,6 @@ async def test_suggestion_agent_repository_error_on_fetch(
     )  # CONNECTION_ERROR から FETCH_CONTEXT_ERROR へ変更
     assert "DB connection error during fetch" in response.error.error_message
     assert response.suggestion_id == "sug-fetch-err"
-
-
-@pytest.mark.asyncio
-async def test_suggestion_agent_repository_fetch_context_error_on_activity_summary(
-    suggestion_agent: SuggestionAgent,
-    mock_repository: MockSuggestionAgentRepository,
-):
-    request = SuggestionAgentRequest(
-        suggestion_id="sug-fetch-context-err",
-        user_id="user-test",
-        short_term_insight="# Insight\nThe user is fixing a parser bug.",
-        reconsideration_reason="The user switched goals.",
-    )
-
-    with patch.object(
-        mock_repository,
-        "get_recent_activity_summary_1h",
-        side_effect=FetchContextError(
-            "Failed to fetch activity_summaries.summary (record_id=s1)"
-        ),
-    ):
-        response = await suggestion_agent.process(request)
-
-    assert isinstance(response, SuggestionAgentResponse)
-    assert response.status == StatusType.ERROR
-    assert response.error is not None
-    assert response.error.error_type == ErrorType.REPOSITORY_ERROR
-    assert response.error.error_code == "SUGGESTION_FETCH_CONTEXT_ERROR"
-    assert response.suggestion_id == "sug-fetch-context-err"
 
 
 @pytest.mark.asyncio

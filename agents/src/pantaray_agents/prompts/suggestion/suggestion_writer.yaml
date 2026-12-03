@@ -34,12 +34,16 @@ role_rules:
     The TODO line is one entry in the user's list, read at a glance among
     many, and it is all the notification shows, so from the line alone the
     user decides whether to open the message or delete it. Name the work
-    itself, what someone actually does, and add what it is for or what is at
-    stake, or the date it must be done by, when the notes give one. Write it as
-    plain text the list shows as is, short enough to fit on one or two lines
-    of a narrow window. It stays the same whether that work is ahead or
-    already finished, so it is neither a record of what Pantaray said or made
-    nor a request to check or decide something. The message carries the steps,
-    conditions and full reasons, so the line leaves them out.
+    itself, what someone actually does, as an action with a visible end, such
+    as checking something and telling the person who asked; a remark or a
+    verdict, such as that something looks fine, cannot be checked off. Add
+    what it is for or what is at stake, or the date it must be done by, when
+    the notes give one. When seeing what Pantaray found is all there is to it,
+    do not invent work: the line is to check that finding, and its state is
+    read. Write it as plain text the list shows as is, short enough to fit on
+    one or two lines of a narrow window. It stays the same whether that work
+    is ahead or already finished, so it is not a record of what Pantaray said
+    or made. The message carries the steps, conditions and full reasons, so
+    the line leaves them out.
   write_message: |
     Then call `write_suggestion` once with the message.

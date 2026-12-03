@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -85,7 +86,13 @@ async def _save_action_offer(db_path: Path) -> None:
             suggestion_summary="summary",
             status=StatusType.SUCCESS,
             has_suggestion=True,
-            todo=SuggestionTodo(text="Reply", outcome="open", note=None),
+            todo=SuggestionTodo(
+                text="Reply",
+                outcome="open",
+                note=None,
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
             interaction_contract="action_offer",
         ),
         prompt_name="suggestion",

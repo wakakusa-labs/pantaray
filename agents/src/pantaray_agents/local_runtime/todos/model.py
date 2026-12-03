@@ -24,9 +24,16 @@ class WrittenOrigin:
     kind: Literal["written"] = "written"
 
 
+# How a Suggestion's TODO gets checked: once its work is done (`work`), or
+# when the user first opens its Suggestion (`opening`), which then becomes
+# `opened`, so opening it again after the user unchecked it leaves it so.
+type SuggestionTodoCompletion = Literal["work", "opening", "opened"]
+
+
 @dataclass(frozen=True, slots=True)
 class SuggestionOrigin:
     suggestion_id: str
+    completion: SuggestionTodoCompletion
     kind: Literal["suggestion"] = "suggestion"
 
 

@@ -1,5 +1,6 @@
 """提案エージェント関連のスキーマ定義"""
 
+from datetime import date
 from typing import Annotated, Literal, Self, TypedDict
 
 from pydantic import (
@@ -21,8 +22,11 @@ type SuggestionInteractionContract = Literal["action_offer", "message_only"]
 # Where the Suggestion's work stands when its TODO is written: nothing left for
 # Pantaray, so the user takes it from here; made in part with the rest left to
 # the user; for Pantaray to carry on with; or waiting on the user's answer to a
-# notice. None of them starts the TODO checked; the user checks it off.
+# notice. None of them starts the TODO checked.
 type SuggestionTodoOutcome = Literal["open", "partial", "continue", "needs_user"]
+# How the TODO gets checked: once its work is done, or when the user first opens
+# the Suggestion, for a TODO whose whole content is what Pantaray found.
+type SuggestionTodoCompletion = Literal["work", "opening"]
 
 # File chips one notice can show; a run that names more is refused, not trimmed.
 SUGGESTION_ARTIFACTS_MAX_COUNT = 20
@@ -89,11 +93,17 @@ class SuggestionTodo(BaseModel):
     outcome: SuggestionTodoOutcome
     # Pantaray's line on where the work stands; an open TODO has none.
     note: str | None
+    # The user's local date it is due, chosen when the Suggestion was made.
+    due_on: date
+    completion: SuggestionTodoCompletion
 
     @model_validator(mode="after")
     def _note_follows_outcome(self) -> Self:
         if (self.outcome == "open") != (self.note is None):
             raise ValueError("note is required unless the TODO is open, then null")
+        # Opening it must not complete work that waits on Pantaray or the user.
+        if self.completion == "opening" and self.outcome != "open":
+            raise ValueError("only an open TODO completes by opening")
         return self
 
 
@@ -223,6 +233,9 @@ class SuggestionExtraction(TypedDict):
     has_suggestion: bool
     interaction_contract: SuggestionInteractionContract | None
     artifacts: list[str]
+    # The TODO's due date the make stage chose; None until then, when nothing
+    # is suggested and while the TODO list is off.
+    todo_due: date | None
     # Written with the answer; None until then and when nothing is suggested.
     todo: SuggestionTodo | None
 

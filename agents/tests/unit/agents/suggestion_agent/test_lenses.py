@@ -11,6 +11,7 @@ from tests.unit.agents.suggestion_agent.prompt_support import (
     MAKE_CONFIG,
     NO_SUGGESTION,
     NUDGE_CONFIG,
+    TODO_DUE,
 )
 
 from pantaray_agents.agents.artifact_react import ReactLoopStep
@@ -76,6 +77,7 @@ def _kept(submission: dict[str, object]) -> dict[str, object]:
         "interaction_contract": submission["interaction_contract"],
         "key_point": submission["key_point"],
         "artifacts": [],
+        "todo_due": TODO_DUE.isoformat(),
     }
 
 

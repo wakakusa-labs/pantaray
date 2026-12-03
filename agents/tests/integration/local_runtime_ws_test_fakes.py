@@ -58,6 +58,8 @@ def keep_decision(contract: str, key_point: str) -> dict[str, object]:
             "interaction_contract": contract,
             "key_point": key_point,
             "artifacts": [],
+            # Any day the tests run on is before it.
+            "todo_due": "2099-12-31",
         },
     }
 

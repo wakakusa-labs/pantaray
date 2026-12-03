@@ -454,6 +454,7 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
                 step_number=self._last_step_number + 1,
                 decided=decided,
                 answer_language=self._answer_language_label(),
+                todo_due=extracted["todo_due"],
                 config=self._writer_prompt_config,
                 generate_tool_call=generate_tool_call,
                 record_step=self._record_react_step,

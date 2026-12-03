@@ -8,12 +8,15 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from pantaray_agents import todo_ux_feature
 from pantaray_agents.conversation.loop import Continue, Finish, IdleTurn
 from pantaray_agents.conversation.window import ConversationEntry
+from pantaray_agents.local_runtime.todos.clock import read_todo_clock
 from pantaray_agents.schema.agent.action_message import (
     ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
 )
@@ -56,6 +59,8 @@ MAKE_STAGE_TOOL_IDS = (
     "render_html_page",
     "save_html_as_pdf",
 )
+# The make prompt's line on the TODO's due date, left out while the TODO list is off.
+TODO_DUE_FIELD = "todo_due_field"
 _FINISH_REQUIRED = (
     "Respond with tool calls. When you are done, call "
     f"`{FINISH_SUGGESTION_TOOL_NAME}` alone with your decision."
@@ -69,15 +74,28 @@ class _MadeOutput(BaseModel):
     interaction_contract: SuggestionInteractionContract | None
     key_point: str = Field(max_length=ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS)
     artifacts: SuggestionArtifacts
+    # Offered only while the TODO list is on.
+    todo_due: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class _Made:
     decided: SuggestionDecidedContent | None  # None drops the Suggestion
     artifacts: list[str]
+    todo_due: date | None  # None while the TODO list is off
 
 
-def _finish_tool() -> LlmToolDefinition:
+def _finish_tool(*, with_todo: bool) -> LlmToolDefinition:
+    todo_due: dict[str, object] = (
+        {
+            "todo_due": {
+                "type": ["string", "null"],
+                "description": "The TODO's due date, YYYY-MM-DD; null when dropped.",
+            }
+        }
+        if with_todo
+        else {}
+    )
     return LlmToolDefinition(
         name=FINISH_SUGGESTION_TOOL_NAME,
         description=(
@@ -92,8 +110,10 @@ def _finish_tool() -> LlmToolDefinition:
                 "interaction_contract",
                 "key_point",
                 "artifacts",
+                *todo_due,
             ],
             "properties": {
+                **todo_due,
                 "has_suggestion": {"type": "boolean"},
                 "interaction_contract": {
                     "type": ["string", "null"],
@@ -117,21 +137,35 @@ def _finish_tool() -> LlmToolDefinition:
     )
 
 
-def _parse_made(arguments: Mapping[str, object], folder: Path) -> _Made:
+def _parse_made(
+    arguments: Mapping[str, object], folder: Path, *, today: date | None
+) -> _Made:
+    """`today` is the user's date while the TODO list is on, and None while it is off."""
+
     output = _MadeOutput.model_validate(arguments)
     key_point = output.key_point.strip()
     contract = output.interaction_contract
     if not output.has_suggestion:
-        if key_point or contract is not None or output.artifacts:
+        if (
+            key_point
+            or contract is not None
+            or output.artifacts
+            or output.todo_due is not None
+        ):
             raise ValueError(
-                "key_point must be empty, interaction_contract null and "
-                "artifacts empty when has_suggestion=false"
+                "key_point must be empty, interaction_contract and todo_due null "
+                "and artifacts empty when has_suggestion=false"
             )
-        return _Made(None, [])
+        return _Made(None, [], None)
     if not key_point or contract is None:
         raise ValueError(
             "key_point and interaction_contract are required when has_suggestion=true"
         )
+    if today is not None:
+        if output.todo_due is None:
+            raise ValueError("todo_due is required when has_suggestion=true")
+        if output.todo_due < today:
+            raise ValueError(f"todo_due must be today ({today}) or later")
     for path in output.artifacts:
         try:
             os.close(
@@ -140,7 +174,9 @@ def _parse_made(arguments: Mapping[str, object], folder: Path) -> _Made:
         except (WorkspacePathMissingError, BrokerPolicyError) as exc:
             raise ValueError(f"{path} is not a file in the artifact folder") from exc
     return _Made(
-        {"interaction_contract": contract, "key_point": key_point}, output.artifacts
+        {"interaction_contract": contract, "key_point": key_point},
+        output.artifacts,
+        output.todo_due if today is not None else None,
     )
 
 
@@ -167,13 +203,22 @@ async def make_suggestion_artifacts(
         user_id=user_id, run_id=suggestion_id
     )
     folder = make_tools.folder
-    instruction = make_config.prompt.strip()
+    with_todo = todo_ux_feature.TODO_UX_ENABLED
+    instruction = make_instruction(make_config, with_todo=with_todo)
 
     def decide(turn: IdleTurn) -> Finish[_Made] | Continue:
         if turn.ending_call is None:
             return Continue(_FINISH_REQUIRED)
         try:
-            made = _parse_made(turn.ending_call.arguments, folder)
+            made = _parse_made(
+                turn.ending_call.arguments,
+                folder,
+                # Read at each submission, so a run that crosses midnight
+                # is held to the new day.
+                today=date.fromisoformat(read_todo_clock().today)
+                if with_todo
+                else None,
+            )
         except (ValidationError, ValueError) as exc:
             return Continue(
                 f"{FINISH_SUGGESTION_TOOL_NAME} was rejected: {str(exc)[:1200]}"
@@ -197,7 +242,7 @@ async def make_suggestion_artifacts(
             definitions=make_tools.definitions,
             tool_ids=offered_tool_ids(make_tools.definitions, MAKE_STAGE_TOOL_IDS),
         ),
-        ending_tool=_finish_tool(),
+        ending_tool=_finish_tool(with_todo=with_todo),
         opening=(
             ConversationEntry(
                 LlmTurnToolResultItem(
@@ -220,12 +265,23 @@ async def make_suggestion_artifacts(
         "decided": made.decided,
         "interaction_contract": made.decided["interaction_contract"],
         "artifacts": made.artifacts,
+        "todo_due": made.todo_due,
     }
+
+
+def make_instruction(config: PromptConfig, *, with_todo: bool) -> str:
+    """The make prompt, with its line on the TODO's due date only while the
+    TODO list is on."""
+
+    placeholder = f"{{{TODO_DUE_FIELD}}}\n"
+    rule = config.require_role_rule(TODO_DUE_FIELD) if with_todo else ""
+    return config.prompt.replace(placeholder, rule).strip()
 
 
 __all__ = [
     "FINISH_SUGGESTION_TOOL_NAME",
     "MAKE_STAGE_TOOL_IDS",
     "SUGGESTION_MAKE_PROMPT_NAME",
+    "make_instruction",
     "make_suggestion_artifacts",
 ]

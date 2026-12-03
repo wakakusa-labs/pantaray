@@ -56,7 +56,7 @@ CANCELED = ActionConversation(
 NONE = NoConversation()
 START = StartWritten("todo-1")
 CONTINUE = ContinueAiTodo("todo-1")
-SUGGESTED_TODO = make_todo(author="ai", origin=SuggestionOrigin("sug-1"))
+SUGGESTED_TODO = make_todo(author="ai", origin=SuggestionOrigin("sug-1", "work"))
 # Its work put back from run-2 to tomorrow, then to today.
 DEFERRED = make_todo(starts_on=TOMORROW, deferred_run_id="run-2")
 DEFERRED_TO_TODAY = replace(DEFERRED, starts_on=TODAY)

@@ -5,6 +5,7 @@ opened later."""
 from __future__ import annotations
 
 import sqlite3
+from datetime import date
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -85,6 +86,8 @@ async def _save_offer(
                 text="Draft the deck",
                 outcome=outcome,
                 note=None if outcome == "open" else "Charts are left",
+                due_on=date(2026, 12, 31),
+                completion="work",
             ),
             interaction_contract="action_offer",
             target_context=SuggestionTargetContext(

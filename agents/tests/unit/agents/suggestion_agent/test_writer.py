@@ -1,9 +1,11 @@
 """The writer call turns the decided content into the user-facing text and its TODO."""
 
 import json
+from datetime import date
 
 import pytest
 from tests.unit.agents.suggestion_agent.prompt_support import (
+    TODO_DUE,
     serve_lens_runs,
     writer_call,
 )
@@ -107,7 +109,11 @@ async def test_the_published_answer_comes_from_the_writer(
     assert response.has_suggestion is True
     assert response.answer == WRITTEN
     assert response.todo == SuggestionTodo(
-        text=TODO_LINE, outcome="continue", note="返信文を書く前です"
+        text=TODO_LINE,
+        outcome="continue",
+        note="返信文を書く前です",
+        due_on=TODO_DUE,
+        completion="work",
     )
     assert response.suggestion_summary == SUMMARY
     writer_step = _steps(mock_repository)[-1]
@@ -135,7 +141,11 @@ async def test_advice_that_asks_the_user_waits_on_their_answer(
 
     assert response.status == StatusType.SUCCESS
     assert response.todo == SuggestionTodo(
-        text=TODO_LINE, outcome="needs_user", note="返信日が金曜でよいか"
+        text=TODO_LINE,
+        outcome="needs_user",
+        note="返信日が金曜でよいか",
+        due_on=TODO_DUE,
+        completion="work",
     )
 
 
@@ -158,29 +168,45 @@ async def test_off_the_writer_writes_the_message_alone_and_no_todo(
     assert (response.answer, response.todo) == (WRITTEN, None)
 
 
+DUE = date(2026, 12, 4)
+
+
+def _todo(**fields: object) -> SuggestionTodo:
+    return SuggestionTodo.model_validate(
+        {"text": "t", "note": None, "due_on": DUE, "completion": "work", **fields}
+    )
+
+
 @pytest.mark.parametrize(
-    ("state", "note", "expected"),
+    ("contract", "state", "note", "expected"),
     [
         # An open TODO carries no report, so a note the model added is dropped.
-        ("open", "送りました", SuggestionTodo(text="t", outcome="open", note=None)),
+        ("action_offer", "open", "送りました", _todo(outcome="open")),
         (
+            "action_offer",
             "partial",
             " 下書きまで ",
-            SuggestionTodo(text="t", outcome="partial", note="下書きまで"),
+            _todo(outcome="partial", note="下書きまで"),
         ),
-        ("partial", None, ValueError),
-        ("continue", "  ", ValueError),
+        ("action_offer", "partial", None, ValueError),
+        ("action_offer", "continue", "  ", ValueError),
+        # Seeing the finding is the whole notice, so opening it completes the TODO.
+        ("message_only", "read", "n", _todo(outcome="open", completion="opening")),
+        ("message_only", "open", None, _todo(outcome="open")),
     ],
 )
-def test_an_offers_todo_state_needs_a_note_unless_open(
-    state: str, note: str | None, expected: object
+def test_a_todo_state_needs_a_note_unless_open_and_read_completes_by_opening(
+    contract: SuggestionInteractionContract,
+    state: str,
+    note: str | None,
+    expected: object,
 ) -> None:
     arguments = {"message": "m", "todo": "t", "todo_state": state, "todo_note": note}
     if expected is ValueError:
         with pytest.raises(ValueError, match="todo_note"):
-            parse_written_suggestion(arguments, "action_offer", with_todo=True)
+            parse_written_suggestion(arguments, contract, todo_due=DUE)
         return
-    written = parse_written_suggestion(arguments, "action_offer", with_todo=True)
+    written = parse_written_suggestion(arguments, contract, todo_due=DUE)
     assert written.todo == expected
 
 
@@ -189,6 +215,8 @@ def test_an_offers_todo_state_needs_a_note_unless_open(
     [
         # An offer's own question is the offer; it never waits on a reply.
         ("action_offer", "needs_user"),
+        # An offer waits on approval, so opening it cannot complete it.
+        ("action_offer", "read"),
         # A notice hands nothing over for Pantaray to carry on.
         ("message_only", "continue"),
         ("message_only", "partial"),
@@ -203,7 +231,7 @@ def test_a_todo_state_outside_the_contracts_choices_is_refused(
 ) -> None:
     arguments = {"message": "m", "todo": "t", "todo_state": state, "todo_note": "n"}
     with pytest.raises(ValueError, match="todo_state"):
-        parse_written_suggestion(arguments, contract, with_todo=True)
+        parse_written_suggestion(arguments, contract, todo_due=DUE)
 
 
 def test_advice_waiting_on_the_user_needs_a_note() -> None:
@@ -214,7 +242,7 @@ def test_advice_waiting_on_the_user_needs_a_note() -> None:
         "todo_note": " ",
     }
     with pytest.raises(ValueError, match="todo_note"):
-        parse_written_suggestion(arguments, "message_only", with_todo=True)
+        parse_written_suggestion(arguments, "message_only", todo_due=DUE)
 
 
 @pytest.mark.asyncio

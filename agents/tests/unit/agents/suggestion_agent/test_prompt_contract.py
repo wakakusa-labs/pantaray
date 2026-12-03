@@ -2,6 +2,7 @@
 
 import json
 import re
+from datetime import date
 from unittest.mock import patch
 
 import pytest
@@ -16,6 +17,10 @@ from pantaray_agents.agents.suggestion_agent.context_types import (
     SuggestionOpenTodo,
     SuggestionOpenTodos,
     SuggestionStableMemoryContext,
+)
+from pantaray_agents.agents.suggestion_agent.make import (
+    SUGGESTION_MAKE_PROMPT_NAME,
+    make_instruction,
 )
 from pantaray_agents.agents.suggestion_agent.output import parse_suggestion_output
 from pantaray_agents.agents.suggestion_agent.writer import (
@@ -204,6 +209,7 @@ def test_real_writer_prompt_renders_only_the_decided_content(label: str) -> None
             "key_point": "decided-point",
         },
         answer_language=label,
+        todo_due=date(2026, 12, 4),
     )
 
     assert f"natural {label}" in request.system
@@ -215,14 +221,14 @@ def test_real_writer_prompt_renders_only_the_decided_content(label: str) -> None
 @pytest.mark.parametrize("enabled", [True, False])
 @pytest.mark.parametrize("contract", ["action_offer", "message_only"])
 def test_the_writer_is_asked_for_a_todo_only_while_the_todo_list_is_on(
-    monkeypatch: pytest.MonkeyPatch, enabled: bool, contract: str
+    enabled: bool, contract: str
 ) -> None:
-    monkeypatch.setattr(todo_ux_feature, "TODO_UX_ENABLED", enabled)
-
+    # The make stage gives the TODO's due date only while the TODO list is on.
     request = build_writer_request(
         PromptLoader().load_config(SUGGESTION_WRITER_PROMPT_NAME),
         {"interaction_contract": contract, "key_point": "decided-point"},
         answer_language="Japanese",
+        todo_due=date(2026, 12, 4) if enabled else None,
     )
 
     fields = set(request.tool.parameters["properties"])
@@ -251,3 +257,15 @@ def test_prompt_examples_are_accepted_by_the_suggestion_parser(
         parsed = parse_suggestion_output(raw_text=example, parsed_output=None)
         assert parsed["has_suggestion"] == payload["has_suggestion"]
         assert parsed["interaction_contract"] == payload["interaction_contract"]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_the_make_stage_is_asked_for_a_due_date_only_while_the_todo_list_is_on(
+    enabled: bool,
+) -> None:
+    instruction = make_instruction(
+        PromptLoader().load_config(SUGGESTION_MAKE_PROMPT_NAME), with_todo=enabled
+    )
+
+    assert "{" not in instruction
+    assert ("`todo_due`" in instruction) is enabled

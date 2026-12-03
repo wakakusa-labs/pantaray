@@ -7,6 +7,7 @@ import threading
 import time
 from contextlib import closing
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -408,7 +409,13 @@ async def test_a_suggestion_left_to_continue_starts_only_when_the_user_approves_
         db,
         "s-go",
         "action_offer",
-        SuggestionTodo(text="Send the reply", outcome="continue", note="Not sent."),
+        SuggestionTodo(
+            text="Send the reply",
+            outcome="continue",
+            note="Not sent.",
+            due_on=date(2026, 12, 31),
+            completion="work",
+        ),
     )
     todo_id = suggestion_todo_id("s-go")
     revision = read_todo_revision(user_id=USER)
@@ -468,7 +475,13 @@ async def test_a_dismissed_suggestion_is_not_picked_up_and_stays_where_it_stoppe
         db,
         "s-go",
         "action_offer",
-        SuggestionTodo(text="Send the reply", outcome="continue", note="Not sent."),
+        SuggestionTodo(
+            text="Send the reply",
+            outcome="continue",
+            note="Not sent.",
+            due_on=date(2026, 12, 31),
+            completion="work",
+        ),
     )
     dismissed = await _dismiss(repository, "s-go")
     assert dismissed.error is None

@@ -1,6 +1,7 @@
 """Prompt configs for SuggestionAgent tests that replace the real prompt files."""
 
 from collections.abc import Callable
+from datetime import date, timedelta
 
 from pantaray_agents.agents.suggestion_agent.lenses import (
     LENS_WEIGHTS,
@@ -51,6 +52,8 @@ NO_SUGGESTION = {
     "suggestion_summary": None,
     "target_context": None,
 }
+# A due date the make stage may give whatever day the tests run.
+TODO_DUE = date.today() + timedelta(days=30)
 SELECT_FIRST = {
     "tool_id": "select_suggestion",
     "args": {"choice": 1, "reason": "test"},
@@ -92,6 +95,7 @@ def serve_lens_runs(
                 "interaction_contract": first["interaction_contract"],
                 "key_point": first["key_point"],
                 "artifacts": [],
+                "todo_due": TODO_DUE.isoformat(),
             },
         }
         if suggested

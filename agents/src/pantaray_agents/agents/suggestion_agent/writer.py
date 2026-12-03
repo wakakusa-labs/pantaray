@@ -10,10 +10,11 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from pantaray_agents import todo_ux_feature
 from pantaray_agents.agents.artifact_react import ReactLoopStep
 from pantaray_agents.schema.agent.action_message import (
     ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
@@ -22,6 +23,7 @@ from pantaray_agents.schema.agent.suggestion import (
     SuggestionDecidedContent,
     SuggestionInteractionContract,
     SuggestionTodo,
+    SuggestionTodoCompletion,
     SuggestionTodoOutcome,
 )
 from pantaray_agents.utils.prompt_loader import PromptConfig
@@ -35,11 +37,14 @@ SUGGESTION_WRITER_PROMPT_NAME = "suggestion/suggestion_writer"
 SUGGESTION_WRITER_STAGE = "suggestion_writer"
 WRITE_SUGGESTION_TOOL_NAME = "write_suggestion"
 _KIND_LABELS = {"action_offer": "offer", "message_only": "advice"}
+# The TODO states the writer chooses from: an outcome, or `read`, an open
+# TODO whose whole content is the message, done once the user opens it.
+type _TodoState = SuggestionTodoOutcome | Literal["read"]
 # Per contract: the TODO states the writer may choose, then the descriptions of
 # `todo_state` and `todo_note`. An offer's question is the offer itself, so only
-# a notice can wait on the user's answer.
+# a notice can wait on the user's answer, and only a notice can be all there is.
 _TODO_STATE_FIELDS: Mapping[
-    SuggestionInteractionContract, tuple[tuple[SuggestionTodoOutcome, ...], str, str]
+    SuggestionInteractionContract, tuple[tuple[_TodoState, ...], str, str]
 ] = {
     "action_offer": (
         ("open", "partial", "continue"),
@@ -51,10 +56,11 @@ _TODO_STATE_FIELDS: Mapping[
         "when open.",
     ),
     "message_only": (
-        ("open", "needs_user"),
+        ("open", "needs_user", "read"),
         "needs_user when the message asks the user for an answer the work is "
-        "waiting on; open when it leaves nothing to answer, including a "
-        "recommendation the user acts on themselves.",
+        "waiting on; open when the user acts on it themselves, such as a "
+        "recommendation to follow; read when seeing what Pantaray found is all "
+        "there is to it, so the TODO is done once the user opens the message.",
         "For needs_user, one short line naming the answer the work waits on; "
         "null when open.",
     ),
@@ -72,8 +78,8 @@ class WriterRequest:
     system: str
     prompt: str
     tool: LlmToolDefinition
-    # Whether the writer is asked for the TODO; only while the TODO list is on.
-    with_todo: bool
+    # The due date of the TODO the writer is asked for; None asks for none.
+    todo_due: date | None
 
 
 class _WrittenOutput(BaseModel):
@@ -81,7 +87,7 @@ class _WrittenOutput(BaseModel):
 
     message: str
     todo: str | None = None
-    todo_state: SuggestionTodoOutcome | None = None
+    todo_state: _TodoState | None = None
     todo_note: str | None = None
 
 
@@ -90,16 +96,18 @@ def build_writer_request(
     decided: SuggestionDecidedContent,
     *,
     answer_language: str,
+    todo_due: date | None,
 ) -> WriterRequest:
     """The writer's messages and tool, built from the decided content only.
 
-    While the TODO list is off, neither asks for a TODO, so the writer is
-    asked for the message alone, as before the TODO list.
+    `todo_due` is the make stage's, which gives none while the TODO list is
+    off; without it neither asks for a TODO, so the writer is asked for the
+    message alone, as before the TODO list.
     """
 
     if not config.system_instruction:
         raise ValueError("The Suggestion writer prompt has no system_instruction")
-    with_todo = todo_ux_feature.TODO_UX_ENABLED
+    with_todo = todo_due is not None
     prompt = config.prompt.format(
         answer_language=answer_language,
         kind=_KIND_LABELS[decided["interaction_contract"]],
@@ -117,7 +125,7 @@ def build_writer_request(
         system=system,
         prompt=prompt,
         tool=writer_tool(decided["interaction_contract"], with_todo=with_todo),
-        with_todo=with_todo,
+        todo_due=todo_due,
     )
 
 
@@ -178,29 +186,46 @@ def parse_written_suggestion(
     arguments: Mapping[str, object],
     contract: SuggestionInteractionContract,
     *,
-    with_todo: bool,
+    todo_due: date | None,
 ) -> WrittenSuggestion:
-    """The answer and the TODO; the TODO list's own rules check its line on save."""
+    """The answer and the TODO, due on `todo_due`, which the make stage chose;
+    None while the TODO list is off. The TODO list's own rules check its line
+    on save."""
 
     output = _WrittenOutput.model_validate(arguments)
     answer = check_written_answer(output.message)
-    if not with_todo:
+    if todo_due is None:
         return WrittenSuggestion(answer, None)
     if output.todo is None:
         raise ValueError("todo is required")
     state = output.todo_state
     if state is None or state not in _TODO_STATE_FIELDS[contract][0]:
         raise ValueError(f"todo_state {state} is not one for {contract}")
-    if state == "open":
+    if state in ("open", "read"):
+        completion: SuggestionTodoCompletion = "opening" if state == "read" else "work"
         # An open TODO carries no report, so a note the model added is not kept.
         return WrittenSuggestion(
-            answer, SuggestionTodo(text=output.todo, outcome="open", note=None)
+            answer,
+            SuggestionTodo(
+                text=output.todo,
+                outcome="open",
+                note=None,
+                due_on=todo_due,
+                completion=completion,
+            ),
         )
     note = (output.todo_note or "").strip()
     if not note:
         raise ValueError(f"todo_note is required when todo_state is {state}")
     return WrittenSuggestion(
-        answer, SuggestionTodo(text=output.todo, outcome=state, note=note)
+        answer,
+        SuggestionTodo(
+            text=output.todo,
+            outcome=state,
+            note=note,
+            due_on=todo_due,
+            completion="work",
+        ),
     )
 
 
@@ -210,6 +235,7 @@ async def write_suggestion_answer(
     step_number: int,
     decided: SuggestionDecidedContent,
     answer_language: str,
+    todo_due: date | None,
     config: PromptConfig,
     generate_tool_call: SuggestionToolCallGenerator,
     record_step: SuggestionStepRecorder,
@@ -220,7 +246,9 @@ async def write_suggestion_answer(
     model-error path and nothing is published without text.
     """
 
-    request = build_writer_request(config, decided, answer_language=answer_language)
+    request = build_writer_request(
+        config, decided, answer_language=answer_language, todo_due=todo_due
+    )
     prompt = request.prompt
     await record_step(
         ReactLoopStep(
@@ -240,7 +268,7 @@ async def write_suggestion_answer(
         )
         arguments = turn.call.arguments
         written = parse_written_suggestion(
-            arguments, decided["interaction_contract"], with_todo=request.with_todo
+            arguments, decided["interaction_contract"], todo_due=request.todo_due
         )
     except Exception as exc:
         # Recorded for the trace, then raised unchanged to the caller's error path.

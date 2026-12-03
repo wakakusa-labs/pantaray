@@ -180,19 +180,21 @@ def build_suggestion_todo(
 ) -> Todo | Rejected[core.CreateRejection]:
     """The AI-written TODO a Suggestion becomes, before its project is known.
 
-    It starts today, unchecked and without a due date, with the Suggestion's
-    report on it unless it is open.
+    It starts today, unchecked and due on the Suggestion's date, with the
+    Suggestion's report on it unless it is open.
     """
 
     created = core.create_todo(
         todo_id=suggestion_todo_id(suggestion_id),
         text=todo.text,
         author="ai",
-        origin=SuggestionOrigin(suggestion_id=suggestion_id),
+        origin=SuggestionOrigin(
+            suggestion_id=suggestion_id, completion=todo.completion
+        ),
         project_id=None,
         organization_id=None,
         starts_on=clock.today,
-        due=None,
+        due=TodoDue(date=todo.due_on.isoformat(), repeat="none"),
         now=clock.now,
     )
     if isinstance(created, Rejected):
@@ -254,18 +256,7 @@ def set_todo_check(
         )
         if isinstance(result, Rejected):
             return result
-        if result.todo != current:
-            _update(connection, user_id=user_id, todo=result.todo)
-        if result.next_todo is not None:
-            # The check above records the save that covers this instance too.
-            connection.execute(
-                _INSERT_SQL + " ON CONFLICT(todo_id) DO NOTHING",
-                {
-                    **todo_params(result.next_todo),
-                    "user_id": user_id,
-                    "client_todo_id": None,
-                },
-            )
+        _store_check(connection, user_id=user_id, current=current, result=result)
     return result
 
 
@@ -337,6 +328,25 @@ def set_todo_start(
         if isinstance(result, Todo) and result != current:
             _update(connection, user_id=user_id, todo=result)
     return result
+
+
+def open_suggestion_todo(*, user_id: str, suggestion_id: str, clock: TodoClock) -> None:
+    """The user opened the Suggestion; its TODO, if any, judged against its
+    conversation read in the same transaction (`core.open_suggestion`)."""
+
+    todo_id = suggestion_todo_id(suggestion_id)
+    verify_current_owner(user_id)
+    with todo_db_connection() as connection, immediate_transaction(connection):
+        current = read_todo_row(connection, user_id=user_id, todo_id=todo_id)
+        if current is None:
+            return
+        conversation = resolve_todo_conversations(
+            connection, user_id=user_id, todos=(current,)
+        )[todo_id]
+        result = core.open_suggestion(
+            current, conversation=conversation, now=clock.now, zone=clock.zone
+        )
+        _store_check(connection, user_id=user_id, current=current, result=result)
 
 
 def release_todo_attachments(*, user_id: str, todo_id: TodoId) -> None:
@@ -415,6 +425,25 @@ def _delete_conversation_hooks(
         "AND (origin_action_id = :action_id OR target_action_id = :action_id)",
         {"user_id": user_id, "action_id": conversation.action_id},
     )
+
+
+def _store_check(
+    connection: sqlite3.Connection, *, user_id: str, current: Todo, result: CheckSet
+) -> None:
+    """Store a check's result; a weekly TODO's next instance at most once."""
+
+    if result.todo != current:
+        _update(connection, user_id=user_id, todo=result.todo)
+    if result.next_todo is not None:
+        # The check above records the save that covers this instance too.
+        connection.execute(
+            _INSERT_SQL + " ON CONFLICT(todo_id) DO NOTHING",
+            {
+                **todo_params(result.next_todo),
+                "user_id": user_id,
+                "client_todo_id": None,
+            },
+        )
 
 
 def _update(connection: sqlite3.Connection, *, user_id: str, todo: Todo) -> None:

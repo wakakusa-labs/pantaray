@@ -10,6 +10,7 @@ import pytest
 from tests.unit.agents.suggestion_agent.prompt_support import (
     MAKE_CONFIG,
     NUDGE_CONFIG,
+    TODO_DUE,
     serve_lens_runs,
     writer_call,
 )
@@ -67,6 +68,7 @@ def _finish(point: str | None = MADE, artifacts: tuple[str, ...] = ("reply.md",)
             "interaction_contract": None if point is None else "message_only",
             "key_point": point or "",
             "artifacts": list(artifacts),
+            "todo_due": None if point is None else TODO_DUE.isoformat(),
         },
     )
 
@@ -200,6 +202,22 @@ async def test_without_files_the_decision_stands_or_is_dropped(
     decided = decision.extraction["decided"]
     assert (decided and decided["key_point"]) == kept
     assert decision.extraction["artifacts"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("due", [None, "2000-01-01"])
+async def test_a_due_date_missing_or_before_today_is_sent_back(
+    tmp_path: Path, due: str | None
+) -> None:
+    name, arguments = _finish(POINT, ())
+    model = _Model(
+        research=[], make=[(name, {**arguments, "todo_due": due}), _finish(POINT, ())]
+    )
+
+    decision = await _decide(model, tmp_path / "made", [])
+
+    assert len(model.requests[(CHOSEN, True)]) == 2
+    assert decision.extraction["todo_due"] == TODO_DUE
 
 
 @pytest.mark.asyncio

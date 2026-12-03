@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 
 from pantaray_agents.action_status import build_finalize_action_terminal_command
@@ -24,7 +26,13 @@ class TestMockSuggestionAgentRepository:
             answer="Test suggestion content",
             thinking="Test thinking process",
             has_suggestion=True,
-            todo=SuggestionTodo(text="Reply", outcome="open", note=None),
+            todo=SuggestionTodo(
+                text="Reply",
+                outcome="open",
+                note=None,
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
             status=StatusType.SUCCESS,
             error=None,
             created_at=datetime.now().isoformat(),
@@ -130,7 +138,13 @@ class TestMockSuggestionAgentRepository:
                 answer="Actionable suggestion",
                 thinking="thinking",
                 has_suggestion=True,
-                todo=SuggestionTodo(text="Reply", outcome="open", note=None),
+                todo=SuggestionTodo(
+                    text="Reply",
+                    outcome="open",
+                    note=None,
+                    due_on=date(2026, 12, 31),
+                    completion="work",
+                ),
                 interaction_contract="action_offer",
                 status=StatusType.SUCCESS,
                 error=None,

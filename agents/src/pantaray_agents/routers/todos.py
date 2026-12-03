@@ -12,7 +12,7 @@ import logging
 from collections.abc import Callable
 from typing import Annotated, Final, NoReturn
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from pantaray_agents.agents.core import PublicAgentHTTPError
 from pantaray_agents.auth_http import get_current_user_id_from_token
@@ -38,6 +38,7 @@ from pantaray_agents.local_runtime.todos.reads import (
 )
 from pantaray_agents.local_runtime.todos.writes import (
     create_todo_item,
+    open_suggestion_todo,
     set_todo_check,
     set_todo_start,
     update_todo,
@@ -422,6 +423,26 @@ def restore_todo(
     if isinstance(result, Rejected) and result.reason == "expired":
         _fail(result.reason)
     return _read_view(user_id, todo_id, clock)
+
+
+@router.post(
+    "/{user_id}/todos/suggestions/{suggestion_id}/opened",
+    status_code=status.HTTP_204_NO_CONTENT,
+    description=(
+        "The user opened the Suggestion's content. The first time, a TODO that "
+        "opening completes is checked off; 204 whether or not anything changed."
+    ),
+)
+def post_suggestion_opened(
+    user_id: str,
+    suggestion_id: str,
+    resolved_user_id: str = Depends(get_current_user_id_from_token),
+) -> Response:
+    _require_path_user(user_id, resolved_user_id)
+    open_suggestion_todo(
+        user_id=user_id, suggestion_id=suggestion_id, clock=read_todo_clock()
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/{user_id}/todos/deleted", response_model=tuple[DeletedTodoView, ...])

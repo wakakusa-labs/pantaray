@@ -332,31 +332,6 @@ class LocalSuggestionRepository(
         )
         return result
 
-    async def get_recent_activity_summary_1h(
-        self,
-        user_id: str,
-        limit: int = 1,
-    ) -> RepositoryResult[list[DBRow]]:
-        return await self.get_recent_activity_summary(
-            user_id,
-            summary_type="1h",
-            limit=limit,
-        )
-
-    async def get_recent_activity_summary(
-        self,
-        user_id: str,
-        *,
-        summary_type: str,
-        limit: int = 1,
-    ) -> RepositoryResult[list[DBRow]]:
-        result = await self._activity_repository.get_recent_activity_summary(
-            user_id=user_id,
-            summary_type=summary_type,
-            limit=limit,
-        )
-        return result
-
     async def mark_user_reaction(
         self,
         *,

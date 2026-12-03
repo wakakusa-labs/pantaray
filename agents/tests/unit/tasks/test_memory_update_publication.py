@@ -113,7 +113,6 @@ def _payload(
         "user_id": USER_ID,
         "enqueued_at": NOW,
         "short_insight_ids": ["insight-1"],
-        "summary_ids": [],
         "action_terminals": [],
     }
 

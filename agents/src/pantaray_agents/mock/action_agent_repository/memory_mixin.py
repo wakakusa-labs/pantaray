@@ -9,10 +9,6 @@ from pantaray_agents.agents.action_agent.services.memory_search.source_config im
     ROW_SEARCH_CONFIG,
     text_source_status_matches,
 )
-from pantaray_agents.local_runtime.memory_references import build_memory_key
-from pantaray_agents.local_runtime.memory_references.reference_ids import (
-    build_activity_reference_ids_for_targets,
-)
 from pantaray_agents.schema.repositories.repository import (
     DBRow,
     RepositoryErrorKind,
@@ -143,67 +139,6 @@ class MockActionAgentMemoryMixin:
                     )
                     results.append(result)
                 continue
-            if source == "activity_summary":
-                if "activity_summaries" not in self.data:
-                    continue
-                rows = [
-                    row
-                    for row in self.data["activity_summaries"]
-                    if row.get("user_id") == user_id
-                    and text_source_status_matches(
-                        source=source,
-                        status=row.get("status"),
-                    )
-                ]
-                for row in rows:
-                    summary = str(row.get("summary", "") or "")
-                    if normalized_keywords and not any(
-                        keyword in summary.casefold() for keyword in normalized_keywords
-                    ):
-                        continue
-                    snippet = mock_memory_search_snippet(text=summary, query=query)
-                    result: MemorySearchResultRow = {
-                        "source": "activity_summary",
-                        "record_id": str(row.get("summary_id") or ""),
-                        "created_at": row.get("created_at"),
-                        "updated_at": row.get("period_end"),
-                        "content": snippet,
-                        "memory_key": mock_memory_key_for_source(
-                            source="activity_summary",
-                            record_id=str(row.get("summary_id") or ""),
-                        ),
-                        "available_ref_ids": [
-                            *build_activity_reference_ids_for_targets(
-                                target_memory_keys=tuple(
-                                    build_memory_key(
-                                        source=(
-                                            "activity_log"
-                                            if str(row.get("summary_type") or "")
-                                            == "1h"
-                                            else "activity_summary"
-                                        ),
-                                        record_id=str(source_id),
-                                    )
-                                    for source_id in (row.get("source_ids") or [])
-                                    if str(source_id).strip()
-                                )
-                            )
-                        ],
-                        "summary_type": row.get("summary_type"),
-                        "period_start": row.get("period_start"),
-                        "period_end": row.get("period_end"),
-                    }
-                    result["score"] = mock_memory_search_text_score(
-                        text=summary,
-                        query=query,
-                    ) + mock_time_hint_score(
-                        value=row.get("period_end"),
-                        center=time_hint_center,
-                        radius_hours=normalized_radius_hours,
-                    )
-                    results.append(result)
-                continue
-
             collection = cfg["table"].removeprefix("agent_")
             if collection not in self.data:
                 continue

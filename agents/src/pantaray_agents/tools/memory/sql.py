@@ -36,7 +36,7 @@ MEMORY_SQL_MAX_SECONDS = 10.0
 MEMORY_SQL_MAX_VALUE_BYTES = 4 * 1024 * 1024
 # SQLite materializes a whole result row, so the worst row is this many columns
 # times MEMORY_SQL_MAX_VALUE_BYTES. The largest legitimate row, SELECT * over all
-# seven allowed tables joined, has 137 columns.
+# six allowed tables joined, has 125 columns.
 MEMORY_SQL_MAX_COLUMNS = 200
 # Bytes. The progress handler cannot interrupt a row's expressions between jumps,
 # so this caps how many heavy calls one statement can chain and keeps that overrun
@@ -47,7 +47,6 @@ _SQL_IDENTIFIER_PATTERN = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
 MEMORY_SQL_ALLOWED_TABLES = frozenset(
     {
         "activity_logs",
-        "activity_summaries",
         "agent_actions",
         "agent_facts",
         "agent_insights",
@@ -59,7 +58,6 @@ MEMORY_SQL_ALLOWED_TABLES = frozenset(
 _MEMORY_SQL_USER_SCOPED_TABLES = frozenset(
     {
         "activity_logs",
-        "activity_summaries",
         "agent_actions",
         "agent_facts",
         "agent_insights",

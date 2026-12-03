@@ -12,18 +12,14 @@ from pantaray_agents.schema.repositories.repository import JSONValue
 from pantaray_agents.utils.local_time import describe_utc_timestamp, local_period
 from pantaray_agents.utils.timestamps import parse_iso8601_utc
 
-from .context_density import is_activity_summary_row_present
 from .context_types import (
     ActivityDescriptionRow,
-    ActivitySummaryRow,
     SuggestionOpenTodo,
     SuggestionOpenTodos,
     SuggestionTodoState,
 )
 
 NO_ACTIVITY_DESCRIPTIONS_TEXT = "(no activity descriptions available)"
-NO_ACTIVITY_SUMMARY_1H_TEXT = "(no 1h summary available)"
-NO_ACTIVITY_SUMMARY_24H_TEXT = "(no 24h summary available)"
 NO_RECENT_ANSWERS_TEXT = "(no recent answers)"
 NO_OPEN_TODOS_TEXT = "(No open TODOs.)"
 _TODO_STATE_TEXT: Final[Mapping[SuggestionTodoState, str]] = {
@@ -80,20 +76,6 @@ def format_activity_descriptions(rows: list[ActivityDescriptionRow] | None) -> s
         period = local_period(row["period_start"], row["period_end"])
         lines.append(f"- [{period}] {desc}")
     return "\n".join(lines)
-
-
-def format_activity_summary(row: ActivitySummaryRow | None, missing_text: str) -> str:
-    """直近の Activity Summary を1件だけ整形する。
-
-    present 判定は Context Availability と同じ。材料のない「活動なし」の定型文は、
-    スロットと同じく「無い」ことだけを伝える。
-    """
-    if row is None or not is_activity_summary_row_present(row):
-        return missing_text
-
-    summary = str(row.get("summary") or "").strip()
-    period = local_period(row["period_start"], row["period_end"])
-    return f"[{period}] {summary}"
 
 
 def format_open_todos(todos: SuggestionOpenTodos, *, max_chars: int) -> str:

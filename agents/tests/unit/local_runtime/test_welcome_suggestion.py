@@ -35,11 +35,6 @@ class _ActivityRepositoryStub:
     async def get_recent_activity_logs(self, *, user_id: str, limit: int):
         return SimpleNamespace(data=[], error=None)
 
-    async def get_recent_activity_summary(
-        self, *, user_id: str, summary_type: str, limit: int
-    ):
-        return SimpleNamespace(data=[], error=None)
-
 
 def _iso(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")

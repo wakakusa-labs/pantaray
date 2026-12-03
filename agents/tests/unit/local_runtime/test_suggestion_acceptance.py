@@ -42,9 +42,6 @@ class _NoActivity:
     async def get_recent_activity_logs(self, **_kwargs: object) -> None:
         raise AssertionError("not used")
 
-    async def get_recent_activity_summary(self, **_kwargs: object) -> None:
-        raise AssertionError("not used")
-
 
 @pytest.fixture
 def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:

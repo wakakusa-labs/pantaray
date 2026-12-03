@@ -18,7 +18,7 @@ from pantaray_agents.conversation.loop import ConversationTurnsExhausted
 from pantaray_agents.local_runtime.action_conversation.history_deletion import (
     delete_history_item,
 )
-from pantaray_agents.local_runtime.hooks.events import ActivitySummaryRecorded
+from pantaray_agents.local_runtime.hooks.events import InsightRecorded
 from pantaray_agents.local_runtime.hooks.inbox import SqliteHookInbox, record_event
 from pantaray_agents.local_runtime.memory_catalog.agent_experience_content import (
     AgentExperienceContent,
@@ -197,22 +197,18 @@ def _bootstrap(tmp_path: Path) -> LocalMemoryFileEditorRuntime:
         with immediate_transaction(connection):
             connection.execute(
                 """
-                INSERT INTO activity_summaries(
-                    summary_id, user_id, summary_type, period_start, period_end,
-                    summary, status, prompt_name, prompt_version,
-                    created_at, updated_at
-                ) VALUES ('summary-1', ?, '24h', '2026-01-04T00:00:00Z', ?,
-                          'Shipped the unified memory run.', 'success',
-                          'activity_summary', '1.0', ?, ?)
+                INSERT INTO agent_insights(
+                    insight_id, user_id, status, short_term_insight_data, facts,
+                    prompt_name, prompt_version, created_at, updated_at
+                ) VALUES ('insight-1', ?, 'success', 'Shipped the unified memory run.',
+                          '', 'insight', '1.0', ?, ?)
                 """,
-                (USER_ID, TRIGGER_AT, TRIGGER_AT, TRIGGER_AT),
+                (USER_ID, TRIGGER_AT, TRIGGER_AT),
             )
             record_event(
                 connection,
                 user_id=USER_ID,
-                event=ActivitySummaryRecorded(
-                    summary_id="summary-1", summary_type="24h"
-                ),
+                event=InsightRecorded(insight_id="insight-1"),
                 occurred_at=TRIGGER_AT,
             )
     return runtime
@@ -250,7 +246,7 @@ async def test_a_due_trigger_runs_the_agent_and_publishes_every_touched_category
 ) -> None:
     runtime = _bootstrap(tmp_path)
     payload = _claimed_payload(runtime)
-    assert payload["summary_ids"] == ["summary-1"]
+    assert payload["short_insight_ids"] == ["insight-1"]
     experience_id = derived_experience_ids(payload["job_id"])[0]
     agent = _ScriptedMemoryAgent(
         (
@@ -420,7 +416,7 @@ async def test_due_items_alone_run_the_look_back_without_the_update(
     runtime = _bootstrap(tmp_path)
     _deliver_suggestion(runtime)
     payload = _claimed_payload(runtime)
-    payload["summary_ids"] = []
+    payload["short_insight_ids"] = []
     agent = _AgentThatMustNotRun(())
     agent.look_back_edits = (("insights/help.md", "# Help\n\n- Unknown yet.\n"),)
     agent.look_back_statuses = (
@@ -674,7 +670,7 @@ async def test_a_run_whose_every_action_was_deleted_completes_as_a_no_op(
 ) -> None:
     runtime = _bootstrap(tmp_path)
     payload = _claimed_payload(runtime)
-    payload["summary_ids"] = []
+    payload["short_insight_ids"] = []
     payload["action_terminals"] = [
         {
             "source_id": "action-deleted",

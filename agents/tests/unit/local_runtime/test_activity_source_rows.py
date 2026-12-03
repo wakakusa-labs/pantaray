@@ -135,61 +135,6 @@ def test_persist_activity_summary_result_writes_thinking(tmp_path: Path) -> None
     assert row == ("summary thought",)
 
 
-def _reserved_daily_summary(tmp_path: Path) -> tuple[Path, dict[str, object]]:
-    db_path = tmp_path / "runtime.db"
-    prepare_test_database(db_path, 1_000, load_default_migrations())
-    _insert_user(db_path)
-    _persist_successful_log(db_path)
-    reserve_activity_summary_processing(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        summary_id="summary-24h",
-        user_id="user-1",
-        summary_type="24h",
-        period_start="2026-03-26T00:00:00Z",
-        period_end="2026-03-27T00:00:00Z",
-        created_at="2026-03-27T01:00:10Z",
-    )
-    return db_path, {
-        "db_path": db_path,
-        "busy_timeout_ms": 1_000,
-        "summary_id": "summary-24h",
-        "user_id": "user-1",
-        "summary_type": "24h",
-        "period_start": "2026-03-26T00:00:00Z",
-        "period_end": "2026-03-27T00:00:00Z",
-        "summary": "summary",
-        "status": "success",
-        "error": None,
-        "prompt_text": "prompt",
-        "thinking": None,
-        "source_ids": ["log-1"],
-        "updated_at": "2026-03-27T01:00:20Z",
-    }
-
-
-def test_successful_daily_summary_records_one_event(
-    tmp_path: Path,
-) -> None:
-    # Catches a replayed terminal write recording the summary twice, which
-    # would hand it to two Memory runs.
-    db_path, result = _reserved_daily_summary(tmp_path)
-
-    persist_activity_summary_result(**result)
-    persist_activity_summary_result(**result)
-
-    with sqlite3.connect(db_path) as connection:
-        events = connection.execute(
-            "SELECT event_name, payload_json FROM hook_inbox"
-        ).fetchall()
-    assert events == [
-        (
-            "activity_summary.recorded",
-            '{"summary_id": "summary-24h", "summary_type": "24h"}',
-        )
-    ]
-
-
 def test_activity_summary_terminal_result_cannot_be_overwritten(tmp_path: Path) -> None:
     db_path = tmp_path / "runtime.db"
     prepare_test_database(db_path, 1_000, load_default_migrations())

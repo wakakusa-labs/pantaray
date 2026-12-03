@@ -52,7 +52,12 @@ def validate_suggestion_action_start(
             user_reaction,
             answer,
             suggestion_summary,
-            target_context_json
+            target_context_json,
+            -- A Suggestion added to a TODO is answered in that TODO's conversation.
+            EXISTS (
+                SELECT 1 FROM todo_suggestion_appends AS added
+                WHERE added.suggestion_id = agent_suggestions.suggestion_id
+            ) AS appended
         FROM agent_suggestions
         WHERE user_id = ? AND suggestion_id = ?
         """,
@@ -65,6 +70,7 @@ def validate_suggestion_action_start(
         or int(suggestion_row["has_suggestion"] or 0) != 1
         or str(suggestion_row["interaction_contract"] or "") != "action_offer"
         or suggestion_row["user_reaction"] is not None
+        or suggestion_row["appended"]
     ):
         raise ActionMessageConflictError(
             "Suggestion is not available for Action creation"

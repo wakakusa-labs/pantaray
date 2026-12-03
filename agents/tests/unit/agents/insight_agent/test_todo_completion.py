@@ -108,6 +108,7 @@ def _entry(todo_id: str, conversation: Any = None, **changes: Any) -> TodoEntry:
         todo=make_todo(todo_id=todo_id, **changes),
         conversation=conversation or NoConversation(),
         auto_completions=(),
+        appended=(),
     )
 
 
@@ -226,6 +227,7 @@ def test_the_users_message_is_evidence_and_an_undo_goes_to_the_judge() -> None:
         todo=make_todo(todo_id="todo-1"),
         conversation=replied,
         auto_completions=(undone,),
+        appended=(),
     )
 
     # The Action the user's message started does not hold that message's check back.

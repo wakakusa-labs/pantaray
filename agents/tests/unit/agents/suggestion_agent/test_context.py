@@ -331,13 +331,15 @@ def test_open_todos_render_one_line_each_after_the_omitted_count() -> None:
     todos = SuggestionOpenTodos(
         items=(
             SuggestionOpenTodo(
+                "t1",
                 "Send the quote",
                 "Website",
                 TodoDue(date="2026-11-06", repeat="weekly"),
                 "not_started",
             ),
-            SuggestionOpenTodo("Book the venue", None, None, "waiting"),
+            SuggestionOpenTodo("t2", "Book the venue", None, None, "waiting"),
             SuggestionOpenTodo(
+                "t3",
                 "Draft the report",
                 None,
                 TodoDue(date="2026-11-10", repeat="none"),
@@ -349,16 +351,19 @@ def test_open_todos_render_one_line_each_after_the_omitted_count() -> None:
 
     full = (
         "[2 older open TODOs not shown]\n"
-        "- Send the quote (project: Website; due 2026-11-06, weekly; not started)\n"
-        "- Book the venue (no project; waiting for the user)\n"
-        "- Draft the report (no project; due 2026-11-10; Pantaray is working on it)"
+        "- Send the quote (id t1; project: Website; due 2026-11-06, weekly; "
+        "not started)\n"
+        "- Book the venue (id t2; no project; waiting for the user)\n"
+        "- Draft the report (id t3; no project; due 2026-11-10; "
+        "Pantaray is working on it)"
     )
     assert format_open_todos(todos, max_chars=len(full)) == full
     # One character short drops the oldest TODO and counts it.
     assert format_open_todos(todos, max_chars=len(full) - 1) == (
         "[3 older open TODOs not shown]\n"
-        "- Book the venue (no project; waiting for the user)\n"
-        "- Draft the report (no project; due 2026-11-10; Pantaray is working on it)"
+        "- Book the venue (id t2; no project; waiting for the user)\n"
+        "- Draft the report (id t3; no project; due 2026-11-10; "
+        "Pantaray is working on it)"
     )
     assert format_open_todos(todos, max_chars=0) == "[5 older open TODOs not shown]"
     assert format_open_todos(SuggestionOpenTodos(), max_chars=0) == "(No open TODOs.)"
@@ -367,8 +372,12 @@ def test_open_todos_render_one_line_each_after_the_omitted_count() -> None:
 def test_every_open_todo_state_renders() -> None:
     # A state the TODO list adds must reach the judge, not fail its run.
     for state in get_args(SuggestionTodoState.__value__):
-        todos = SuggestionOpenTodos(items=(SuggestionOpenTodo("T", None, None, state),))
-        assert format_open_todos(todos, max_chars=1_000).startswith("- T (no project; ")
+        todos = SuggestionOpenTodos(
+            items=(SuggestionOpenTodo("t", "T", None, None, state),)
+        )
+        assert format_open_todos(todos, max_chars=1_000).startswith(
+            "- T (id t; no project; "
+        )
 
 
 def test_reply_and_result_previews_are_bounded() -> None:

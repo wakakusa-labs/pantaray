@@ -92,7 +92,10 @@ def _insert_suggestion_reply_message(
         WHERE user_id=? AND suggestion_id=? AND status='success' AND has_suggestion=1
           AND (interaction_contract='message_only'
                OR (interaction_contract='action_offer' AND user_reaction='rejected'))
-          AND LENGTH(TRIM(answer))>0""",
+          AND LENGTH(TRIM(answer))>0
+          -- A Suggestion added to a TODO is answered in that TODO's conversation.
+          AND NOT EXISTS (SELECT 1 FROM todo_suggestion_appends AS added
+                          WHERE added.suggestion_id=agent_suggestions.suggestion_id)""",
         (user_id, suggestion_id),
     ).fetchone()
     if source is None:

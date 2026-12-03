@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 from tests.unit.agents.suggestion_agent.prompt_support import (
     MAKE_CONFIG,
     NUDGE_CONFIG,
+    OPEN_TODO_ID,
     TODO_DUE,
     serve_lens_runs,
     writer_call,
@@ -17,6 +19,10 @@ from tests.unit.agents.suggestion_agent.prompt_support import (
 
 from pantaray_agents.agents.artifact_react import ReactLoopStep
 from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import ActionTurnReply
+from pantaray_agents.agents.suggestion_agent.context_types import (
+    SuggestionOpenTodo,
+    SuggestionOpenTodos,
+)
 from pantaray_agents.agents.suggestion_agent.lenses import (
     SUGGESTION_LENS_PROMPT_NAME,
     SUGGESTION_SELECTOR_PROMPT_NAME,
@@ -36,7 +42,10 @@ from pantaray_agents.local_runtime.tooling.suggestion_research.artifact_patch im
 from pantaray_agents.mock.suggestion_research import (
     build_mock_suggestion_research_tools,
 )
-from pantaray_agents.schema.agent.suggestion import SuggestionAgentRequest
+from pantaray_agents.schema.agent.suggestion import (
+    SuggestionAgentRequest,
+    SuggestionTodoAppend,
+)
 from pantaray_agents.utils.prompt_loader import PromptLoader
 from pantaray_llm.contracts.action_turn import LlmActionTurnResponse
 from pantaray_llm.contracts.conversation import LlmTurnToolResultItem
@@ -69,6 +78,8 @@ def _finish(point: str | None = MADE, artifacts: tuple[str, ...] = ("reply.md",)
             "key_point": point or "",
             "artifacts": list(artifacts),
             "todo_due": None if point is None else TODO_DUE.isoformat(),
+            "continues_todo": None,
+            "notify": None,
         },
     )
 
@@ -142,6 +153,7 @@ async def _decide(model: _Model, folder: Path, steps: list[ReactLoopStep]):
         send_turn=model.send,
         record_step=record,
         project_names=(),
+        open_todo_ids=frozenset({OPEN_TODO_ID}),
     )
 
 
@@ -221,6 +233,30 @@ async def test_a_due_date_missing_or_before_today_is_sent_back(
 
 
 @pytest.mark.asyncio
+async def test_a_suggestion_continuing_an_open_todo_is_added_to_it(
+    tmp_path: Path,
+) -> None:
+    # An id that is not an open TODO's is sent back rather than saved and lost.
+    name, arguments = _finish(POINT, ())
+    continuing = {**arguments, "todo_due": None, "notify": False}
+    model = _Model(
+        research=[],
+        make=[
+            (name, {**continuing, "continues_todo": "not-a-todo"}),
+            (name, {**continuing, "continues_todo": OPEN_TODO_ID}),
+        ],
+    )
+
+    decision = await _decide(model, tmp_path / "made", [])
+
+    assert len(model.requests[(CHOSEN, True)]) == 2
+    assert decision.extraction["todo_due"] is None
+    assert decision.extraction["todo_append"] == SuggestionTodoAppend(
+        todo_id=OPEN_TODO_ID, notify=False
+    )
+
+
+@pytest.mark.asyncio
 async def test_the_files_made_reach_the_agent_response(
     suggestion_agent, mock_llm_client, tmp_path: Path
 ) -> None:
@@ -243,3 +279,48 @@ async def test_the_files_made_reach_the_agent_response(
 
     assert response.interaction_contract == "message_only"
     assert response.artifacts == ["reply.md"]
+
+
+@pytest.mark.asyncio
+async def test_a_suggestion_added_to_an_open_todo_writes_no_todo_line(
+    suggestion_agent,
+    mock_llm_client,
+) -> None:
+    # Asking for a TODO line would make a second TODO for the same work.
+    suggestion_agent.stable_memory = replace(
+        suggestion_agent.stable_memory,
+        open_todos=SuggestionOpenTodos(
+            items=(
+                SuggestionOpenTodo(
+                    OPEN_TODO_ID, "Reply to the venue", None, None, "waiting"
+                ),
+            )
+        ),
+    )
+    serve_lens_runs(
+        mock_llm_client,
+        SUBMIT,
+        {"tool_id": "write_suggestion", "args": {"message": "The venue moved it."}},
+    )
+    name, arguments = _finish(POINT, ())
+    mock_llm_client.queued_responses[-2] = {
+        "tool_id": name,
+        "args": {
+            **arguments,
+            "todo_due": None,
+            "continues_todo": OPEN_TODO_ID,
+            "notify": True,
+        },
+    }
+
+    response = await suggestion_agent.process(
+        SuggestionAgentRequest(
+            suggestion_id="sug-added",
+            user_id="user-test",
+            short_term_insight="Replying to the venue.",
+            reconsideration_reason="The venue moved the date.",
+        )
+    )
+
+    assert response.answer == "The venue moved it."
+    assert response.todo == SuggestionTodoAppend(todo_id=OPEN_TODO_ID, notify=True)

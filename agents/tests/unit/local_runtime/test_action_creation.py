@@ -107,6 +107,10 @@ def _create_schema(db_path: Path) -> None:
                 updated_at TEXT NOT NULL,
                 UNIQUE(user_id, suggestion_id)
             );
+            CREATE TABLE todo_suggestion_appends (
+                suggestion_id TEXT PRIMARY KEY,
+                todo_id TEXT NOT NULL
+            );
             CREATE TABLE agent_actions (
                 action_id TEXT PRIMARY KEY,
                 user_id TEXT NOT NULL,
@@ -387,6 +391,8 @@ def test_reply_snapshots_assistant_before_user_and_replays_without_reading_sourc
         """UPDATE agent_suggestions
            SET interaction_contract='action_offer',user_reaction='accepted'""",
         "UPDATE agent_suggestions SET answer='   '",
+        # Added to a TODO: its reply goes to that TODO's conversation.
+        "INSERT INTO todo_suggestion_appends VALUES ('comment-1', 'todo-1')",
     ],
 )
 def test_reply_rejects_unavailable_source_atomically(
@@ -859,6 +865,45 @@ def test_an_insight_sourced_suggestion_still_requires_typed_user_approval(
                 "SELECT user_reaction FROM agent_suggestions"
             ).fetchone()[0]
             is None
+        )
+
+
+def test_an_offer_added_to_a_todo_is_not_accepted_into_a_second_conversation(
+    creation_db: Path,
+) -> None:
+    with sqlite3.connect(creation_db) as connection:
+        connection.execute(
+            """INSERT INTO agent_suggestions(suggestion_id, user_id, status,
+               has_suggestion, interaction_contract, answer, created_at, updated_at)
+               VALUES ('suggestion-added', 'user-1', 'success', 1, 'action_offer',
+                       'Shall I update it?', '2026-08-16T00:00:00Z',
+                       '2026-08-16T00:00:00Z')"""
+        )
+        connection.execute(
+            "INSERT INTO todo_suggestion_appends VALUES ('suggestion-added', 'todo-1')"
+        )
+    command = SubmitActionMessageCommand(
+        user_id="user-1",
+        target=NewActionTarget(suggestion_id="suggestion-added"),
+        message=ActionUserMessageInput(
+            message_id="message-added-1",
+            content="Shall I update it?",
+            suggestion_approval=SuggestionApprovalInput(
+                suggestion_id="suggestion-added",
+                approved_at="2026-08-16T01:02:03.000Z",
+                summary=None,
+                organization_name=None,
+                project_name=None,
+            ),
+        ),
+    )
+
+    with pytest.raises(ActionMessageConflictError, match="not available"):
+        submit_action_message(command)
+
+    with sqlite3.connect(creation_db) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM agent_actions").fetchone() == (
+            0,
         )
 
 

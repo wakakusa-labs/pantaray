@@ -355,10 +355,10 @@ def test_snapshot_lists_open_todos_of_the_week_with_project_due_and_state(
         now=TIMESTAMP,
     )
     weekly = TodoDue(date="2026-11-06", repeat="weekly")
-    _create_todo(
+    venue = _create_todo(
         "Book the venue", at="2026-10-28T03:00:00.000Z", starts_on="2026-10-28"
     )
-    _create_todo(
+    quote = _create_todo(
         "Send the quote",
         at="2026-11-02T01:00:00.000Z",
         project_id=project.project_id,
@@ -392,9 +392,15 @@ def test_snapshot_lists_open_todos_of_the_week_with_project_due_and_state(
     assert snapshot.stable_memory.open_todos == SuggestionOpenTodos(
         items=(
             # Carried from last week, still open.
-            SuggestionOpenTodo("Book the venue", None, None, "not_started"),
-            SuggestionOpenTodo("Send the quote", "Website", weekly, "not_started"),
-            SuggestionOpenTodo("Draft the report", None, None, "working"),
+            SuggestionOpenTodo(
+                venue.todo_id, "Book the venue", None, None, "not_started"
+            ),
+            SuggestionOpenTodo(
+                quote.todo_id, "Send the quote", "Website", weekly, "not_started"
+            ),
+            SuggestionOpenTodo(
+                running.todo_id, "Draft the report", None, None, "working"
+            ),
         ),
         omitted=0,
     )

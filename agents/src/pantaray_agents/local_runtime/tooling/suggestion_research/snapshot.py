@@ -134,6 +134,7 @@ def _open_todos(
             text = text[:OPEN_TODO_TEXT_MAX_CHARS].rstrip() + " [truncated]"
         open_todos.append(
             SuggestionOpenTodo(
+                todo_id=item.todo.todo_id,
                 text=text,
                 # A project created after the settings were read has no name yet.
                 project_name=(

@@ -23,6 +23,8 @@ from pantaray_agents.local_runtime.storage.migrations.specs import (
     load_default_migrations,
 )
 from pantaray_agents.local_runtime.todos.clock import read_todo_clock
+from pantaray_agents.local_runtime.todos.reads import read_todo
+from pantaray_agents.local_runtime.todos.suggestion_appends import TodoNotOpenError
 from pantaray_agents.local_runtime.todos.writes import (
     set_todo_check,
     suggestion_todo_id,
@@ -38,6 +40,7 @@ from pantaray_agents.schema.agent.suggestion import (
     SuggestionAgentResponse,
     SuggestionTargetContext,
     SuggestionTodo,
+    SuggestionTodoAppend,
     SuggestionTodoOutcome,
 )
 from pantaray_agents.schema.overlay_bootstrap import SuggestionTodoView
@@ -147,6 +150,7 @@ async def test_relayed_on_arrival_and_read_as_it_stands_when_opened_later(
             "state": "waiting",
             "project_id": PROJECT_ID,
             "organization_id": None,
+            "appended": None,
         }
     ]
 
@@ -171,4 +175,80 @@ async def test_relayed_on_arrival_and_read_as_it_stands_when_opened_later(
         state="done",
         project_id=PROJECT_ID,
         organization_id=None,
+        appended=None,
     )
+
+
+async def _save_added(
+    repository: LocalSuggestionRepository, suggestion_id: str
+) -> None:
+    await repository.create_processing_suggestion_row(
+        user_id=USER_ID, suggestion_id=suggestion_id, created_at=TIMESTAMP
+    )
+    await repository.save_suggestion(
+        SuggestionAgentResponse(
+            suggestion_id=suggestion_id,
+            user_id=USER_ID,
+            created_at=TIMESTAMP,
+            answer="The client moved the review to Friday.",
+            status=StatusType.SUCCESS,
+            has_suggestion=True,
+            todo=SuggestionTodoAppend(
+                todo_id=suggestion_todo_id(SUGGESTION_ID), notify=False
+            ),
+            interaction_contract="message_only",
+            target_context=SuggestionTargetContext(
+                organization_name=None, project_name="Decks"
+            ),
+        ),
+        prompt_name="suggestion",
+        prompt_version="test",
+    )
+
+
+async def test_a_suggestion_continuing_an_open_todo_joins_it_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository = await _save_offer(tmp_path, monkeypatch, "continue")
+    todo_id = suggestion_todo_id(SUGGESTION_ID)
+    before = read_todo(user_id=USER_ID, todo_id=todo_id)
+    assert before is not None
+
+    await _save_added(repository, "sug-2")
+
+    after = read_todo(user_id=USER_ID, todo_id=todo_id)
+    assert after is not None
+    # No TODO of its own, and nothing recorded on the TODO changes.
+    assert after.todo == before.todo
+    assert [added.suggestion_id for added in after.appended] == ["sug-2"]
+    with sqlite3.connect(tmp_path / "runtime.db") as connection:
+        assert connection.execute("SELECT COUNT(*) FROM todo_items").fetchone() == (1,)
+    # The popup names the TODO it joined and does not notify.
+    todo = read_suggestion_todo(user_id=USER_ID, suggestion_id="sug-2")
+    assert todo is not None
+    assert (todo.todo_id, todo.state, todo.appended) == (todo_id, None, "quiet")
+
+
+async def test_a_suggestion_continuing_a_todo_checked_during_its_run_is_not_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository = await _save_offer(tmp_path, monkeypatch, "continue")
+    register_logged_out_owner(USER_ID)
+    try:
+        set_todo_check(
+            user_id=USER_ID,
+            todo_id=suggestion_todo_id(SUGGESTION_ID),
+            by="user",
+            checked=True,
+            clock=read_todo_clock(),
+        )
+    finally:
+        reset_logged_out_owner()
+
+    with pytest.raises(TodoNotOpenError):
+        await _save_added(repository, "sug-2")
+
+    with sqlite3.connect(tmp_path / "runtime.db") as connection:
+        assert connection.execute(
+            "SELECT status FROM agent_suggestions WHERE suggestion_id = 'sug-2'"
+        ).fetchone() == ("processing",)

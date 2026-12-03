@@ -106,7 +106,7 @@ class ConversationHistoryCandidatePage:
 # dated list and its search leave it out; one row read by its key, as a link to
 # the conversation names it, still finds it. The pickup's first USER message
 # names the TODO it serves; a Suggestion's TODO owns the Action that accepted or
-# replied to it. ``todos`` narrows which TODOs count. An import's Action is its
+# replied to it, and a TODO owns the Suggestions added to it. ``todos`` narrows which TODOs count. An import's Action is its
 # import screen's, which only the TODO list opens: its first USER message names
 # the import, which only the import's start writes. ``imports`` leaves it out.
 def _not_todo_scopes(todos: str, *, imports: bool) -> tuple[str, str]:
@@ -131,7 +131,12 @@ def _not_todo_scopes(todos: str, *, imports: bool) -> tuple[str, str]:
     suggestion = f"""
     AND NOT EXISTS (SELECT 1 FROM todo_items AS todo
       WHERE todo.user_id=suggestion.user_id
-        AND todo.suggestion_id=suggestion.suggestion_id {todos})"""
+        AND todo.suggestion_id=suggestion.suggestion_id {todos})
+    AND NOT EXISTS (SELECT 1 FROM todo_suggestion_appends AS added
+      JOIN todo_items AS todo
+        ON todo.user_id=added.user_id AND todo.todo_id=added.todo_id
+      WHERE added.user_id=suggestion.user_id
+        AND added.suggestion_id=suggestion.suggestion_id {todos})"""
     return action, suggestion
 
 

@@ -311,7 +311,7 @@ async def _replay_one(
         "has_suggestion": response.has_suggestion,
         "interaction_contract": response.interaction_contract,
         "answer": response.answer,
-        "todo": None if response.todo is None else response.todo.model_dump(),
+        "todo": None if response.todo is None else response.todo.model_dump(mode="json"),
         "target_context": None if target is None else target.model_dump(),
         "todo_project": todo_project,
         "suggestion_summary": response.suggestion_summary,

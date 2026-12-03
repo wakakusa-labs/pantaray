@@ -233,6 +233,17 @@ class AutoCompletionView(_View):
     completed_at: str
 
 
+class AppendedSuggestionView(_View):
+    """A Suggestion added to the TODO's conversation as Pantaray's message."""
+
+    suggestion_id: str
+    text: str
+    # The files it made, relative to its artifact folder, read by its id like
+    # any Suggestion's.
+    artifacts: tuple[str, ...]
+    appended_at: str
+
+
 class TodoView(_View):
     todo_id: str
     project_id: str | None
@@ -248,6 +259,9 @@ class TodoView(_View):
     conversation: TodoConversationRef
     # While Pantaray's check of it on what it observed stands.
     auto_completion: AutoCompletionView | None
+    # The Suggestions that continue its work, oldest first; the latest is new
+    # to the user until they have seen it.
+    appended: tuple[AppendedSuggestionView, ...]
 
 
 class TodoCheckResult(_View):
@@ -308,6 +322,15 @@ def todo_view(entry: TodoEntry, *, today: LocalDate) -> TodoView:
                 quotes=completion.quotes,
                 completed_at=completion.created_at,
             )
+        ),
+        appended=tuple(
+            AppendedSuggestionView(
+                suggestion_id=added.suggestion_id,
+                text=added.answer,
+                artifacts=added.artifacts,
+                appended_at=added.appended_at,
+            )
+            for added in entry.appended
         ),
     )
 

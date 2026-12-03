@@ -25,6 +25,7 @@ const OPEN_TODO = {
   deletion_request: null,
   auto_completion: null,
   conversation: { kind: 'none' },
+  appended: [],
 };
 
 // One TODO per display state, conversation kind and origin the backend sends.

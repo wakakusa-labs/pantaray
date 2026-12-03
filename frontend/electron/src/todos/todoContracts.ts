@@ -250,6 +250,18 @@ const TodoViewSchema = z
       })
       .strict()
       .nullable(),
+    // The suggestions that continue its work, oldest first, added to its conversation as
+    // Pantaray's messages; their files are read by the suggestion's id like any suggestion's.
+    appended: z.array(
+      z
+        .object({
+          suggestion_id: z.string(),
+          text: z.string(),
+          artifacts: z.array(z.string()),
+          appended_at: z.string(),
+        })
+        .strict()
+    ),
   })
   .strict();
 

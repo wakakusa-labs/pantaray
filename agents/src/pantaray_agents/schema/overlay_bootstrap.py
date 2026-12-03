@@ -18,11 +18,17 @@ SuggestionInteractionContract = Literal["action_offer", "message_only"] | None
 LiveResumeKind = Literal["none", "suggestion", "action"]
 
 
+type SuggestionTodoState = Literal["waiting", "partial", "done", "handed_over"]
+type SuggestionTodoAppended = Literal["notified", "quiet"]
+
+
 class SuggestionTodoView(BaseModel):
-    """A shown Suggestion's TODO; ``state`` is null once an Action carries it.
+    """A shown Suggestion's TODO; ``state`` is null once an Action carries it,
+    and for a TODO the Suggestion was added to.
 
     ``handed_over`` is a TODO Pantaray has nothing left on, shown with no state.
-    ``todo_id`` is the TODO's id in the TODO list, which the popup deletes it by.
+    ``todo_id`` is the TODO's id in the TODO list, which the popup deletes it
+    by; a TODO the Suggestion was added to is not the Suggestion's to delete.
     ``project_id`` and ``organization_id`` are where the TODO sits, as the TODO
     list has them; the popup names the place from the workspace settings.
     """
@@ -31,9 +37,13 @@ class SuggestionTodoView(BaseModel):
 
     todo_id: str
     text: str
-    state: Literal["waiting", "partial", "done", "handed_over"] | None
+    state: SuggestionTodoState | None
     project_id: str | None
     organization_id: str | None
+    # Set when the Suggestion was added to this open TODO, whose work it
+    # continues, instead of becoming a TODO: `notified` when the popup shows
+    # it, `quiet` when only the TODO row's unread mark tells the user.
+    appended: SuggestionTodoAppended | None
 
 
 class OverlaySnapshotModel(BaseModel):

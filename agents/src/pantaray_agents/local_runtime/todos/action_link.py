@@ -52,7 +52,7 @@ JOIN todo_import_drafts AS draft
 WHERE action.user_id = :user_id AND action.action_id = :action_id
 """
 # The same links seen from a conversation being deleted, which already knows
-# every Suggestion it holds.
+# every Suggestion it holds, and a Suggestion added to a TODO's conversation.
 _OPEN_TODO_OF_CONVERSATION_SQL: Final = f"""
 SELECT EXISTS (SELECT 1 FROM todo_items
                WHERE user_id = :user_id AND deleted_at IS NULL
@@ -60,6 +60,12 @@ SELECT EXISTS (SELECT 1 FROM todo_items
     OR EXISTS (SELECT 1 FROM todo_items
                WHERE user_id = :user_id AND deleted_at IS NULL
                  AND suggestion_id IN (SELECT value FROM json_each(:suggestion_ids)))
+    OR EXISTS (SELECT 1 FROM todo_suggestion_appends AS added
+               JOIN todo_items AS todo
+                 ON todo.user_id = added.user_id AND todo.todo_id = added.todo_id
+               WHERE added.user_id = :user_id AND todo.deleted_at IS NULL
+                 AND added.suggestion_id IN
+                     (SELECT value FROM json_each(:suggestion_ids)))
 """
 
 

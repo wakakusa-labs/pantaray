@@ -20,6 +20,8 @@ type SuggestionTodoState = Literal[
 
 @dataclass(frozen=True, slots=True)
 class SuggestionOpenTodo:
+    # The id a Suggestion that continues this TODO's work names it by.
+    todo_id: str
     text: str
     project_name: str | None
     due: TodoDue | None

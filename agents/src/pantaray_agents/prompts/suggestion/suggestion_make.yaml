@@ -32,15 +32,22 @@ prompt: |
   - `key_point`: describe the artifact from what you actually made, in the
     same language and voice as before.
   - `artifacts`: the files to show, relative to the folder, or empty.
-  {todo_due_field}
+  {todo_fields}
   If making it shows the premise is wrong, call it with `has_suggestion=false`.
 
 # The TODO list's part of the prompt, which takes the place of
-# `{todo_due_field}` and is left out while the TODO list is off
+# `{todo_fields}` and is left out while the TODO list is off
 # (`pantaray_agents.todo_ux_feature`).
 role_rules:
-  todo_due_field: |
-    - `todo_due`: the due date, YYYY-MM-DD, of the TODO this suggestion
+  todo_fields: |
+    - `continues_todo`: the id of the open TODO whose work this continues,
+      when it does; it joins that TODO's conversation, and the TODO stays as
+      it is. Null for new work.
+    - `todo_due`: for new work, the due date, YYYY-MM-DD, of the TODO it
       becomes, which the user plans their days by: the date the records say
       the work is needed by when they give one, otherwise the last day acting
-      on it still pays off. Not before today.
+      on it still pays off. Not before today. Null with `continues_todo`.
+    - `notify`: with `continues_todo`, true only when it changes what the
+      user should do, by when, or whether to do it; false when it only adds
+      to what they know, and it then reaches them without a notification.
+      Null for new work.

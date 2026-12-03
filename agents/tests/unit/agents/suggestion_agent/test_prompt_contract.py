@@ -56,7 +56,11 @@ def test_real_prompt_renders_context_and_answer_language(
                 has_facts=True,
                 has_insights=True,
                 open_todos=SuggestionOpenTodos(
-                    (SuggestionOpenTodo("open-todo-evidence", None, None, "partial"),)
+                    (
+                        SuggestionOpenTodo(
+                            "t1", "open-todo-evidence", None, None, "partial"
+                        ),
+                    )
                 ),
             ),
         )
@@ -78,7 +82,7 @@ def test_real_prompt_renders_context_and_answer_language(
     for value in (
         *context.values(),
         "## Open TODOs\n",
-        "- open-todo-evidence (no project; partly done)\n",
+        "- open-todo-evidence (id t1; no project; partly done)\n",
     ):
         assert value in rendered
     assert f"the suggestion itself in {label}," in instruction
@@ -107,7 +111,11 @@ def test_the_judge_reads_the_open_todos_only_while_the_todo_list_is_on(
                 has_facts=True,
                 has_insights=True,
                 open_todos=SuggestionOpenTodos(
-                    (SuggestionOpenTodo("open-todo-evidence", None, None, "partial"),)
+                    (
+                        SuggestionOpenTodo(
+                            "t1", "open-todo-evidence", None, None, "partial"
+                        ),
+                    )
                 ),
             ),
         )
@@ -128,11 +136,16 @@ def test_the_judge_reads_the_open_todos_only_while_the_todo_list_is_on(
 
     section = (
         "## Open TODOs\n"
-        "The user's TODO list: every TODO still open, with each one's project, due\n"
-        "date and state.\n"
-        "- open-todo-evidence (no project; partly done)\n\n"
+        "The user's TODO list: every TODO still open, with each one's id, project,\n"
+        "due date and state.\n"
+        "- open-todo-evidence (id t1; no project; partly done)\n\n"
     )
-    rule = "- Do not propose work that an open TODO already covers.\n"
+    rule = (
+        PromptLoader()
+        .load_config("suggestion/suggestion")
+        .role_rules["open_todos_rule"]
+        + "\n"
+    )
     # Off, both read as they did before the TODO list, line for line.
     assert (
         "current-work-evidence\n\n"
@@ -152,7 +165,9 @@ def test_open_todos_take_only_the_room_the_other_sections_leave(
     mock_llm_client: MockLLMClient,
 ) -> None:
     todos = tuple(
-        SuggestionOpenTodo(f"todo-{index:02d} " + "t" * 490, None, None, "not_started")
+        SuggestionOpenTodo(
+            f"t{index}", f"todo-{index:02d} " + "t" * 490, None, None, "not_started"
+        )
         for index in range(50)
     )
     config = PromptLoader().load_config("suggestion/suggestion")

@@ -99,7 +99,8 @@ def format_open_todos(todos: SuggestionOpenTodos, *, max_chars: int) -> str:
 
 def _format_open_todo(todo: SuggestionOpenTodo) -> str:
     details = [
-        "no project" if todo.project_name is None else f"project: {todo.project_name}"
+        f"id {todo.todo_id}",
+        "no project" if todo.project_name is None else f"project: {todo.project_name}",
     ]
     if todo.due is not None:
         weekly = ", weekly" if todo.due.repeat == "weekly" else ""

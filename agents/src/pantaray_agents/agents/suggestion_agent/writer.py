@@ -70,7 +70,8 @@ _TODO_STATE_FIELDS: Mapping[
 @dataclass(frozen=True, slots=True)
 class WrittenSuggestion:
     answer: str
-    todo: SuggestionTodo | None  # None while the TODO list is off
+    # None while the TODO list is off and for a Suggestion added to an open TODO.
+    todo: SuggestionTodo | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,8 +102,8 @@ def build_writer_request(
     """The writer's messages and tool, built from the decided content only.
 
     `todo_due` is the make stage's, which gives none while the TODO list is
-    off; without it neither asks for a TODO, so the writer is asked for the
-    message alone, as before the TODO list.
+    off and for a Suggestion added to an open TODO; without it the writer is
+    asked for the message alone.
     """
 
     if not config.system_instruction:

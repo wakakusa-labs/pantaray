@@ -280,6 +280,7 @@ async def decide_with_lenses(
     send_turn: SuggestionTurnSender,
     record_step: SuggestionStepRecorder,
     project_names: tuple[str, ...],
+    open_todo_ids: frozenset[str],
 ) -> LensDecision:
     """Run one decision run per lens in parallel and select among their candidates.
 
@@ -363,6 +364,7 @@ async def decide_with_lenses(
         research_tools=research_tools,
         make_config=make_config,
         record_step=record_make,
+        open_todo_ids=open_todo_ids,
     )
     if made is None:
         return LensDecision(_declined(chosen.extraction), candidates, None)
@@ -379,6 +381,7 @@ def _declined(extraction: SuggestionExtraction) -> SuggestionExtraction:
         "has_suggestion": False,
         "interaction_contract": None,
         "todo_due": None,
+        "todo_append": None,
         "todo": None,
     }
 

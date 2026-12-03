@@ -72,6 +72,7 @@ function todo(todoId: string, projectId: string | null, text: string, extra: Par
     due: null,
     state: { kind: 'working', note: null },
     deletion_request: null,
+    auto_completion: null,
     conversation: { kind: 'none' },
     ...extra,
   } satisfies TodoView;
@@ -607,6 +608,7 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
                 due: request.due,
                 state: { kind: 'not_started', reason: 'starting' },
                 deletion_request: null,
+                auto_completion: null,
                 conversation: { kind: 'none' },
               };
               added.state = notStarted(added.starts_on);
@@ -787,6 +789,7 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
                     due: line.due === null ? null : { date: line.due, repeat: 'none' },
                     state: notStarted(null),
                     deletion_request: null,
+                    auto_completion: null,
                     conversation: { kind: 'none' },
                   });
                 }

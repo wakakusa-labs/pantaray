@@ -30,6 +30,10 @@ from pantaray_agents.local_runtime.storage.transactions import immediate_transac
 from pantaray_agents.local_runtime.storage.users import ensure_user_row
 from pantaray_agents.local_runtime.todos import core
 from pantaray_agents.local_runtime.todos.clock import TodoClock
+from pantaray_agents.local_runtime.todos.completion_records import (
+    insert_auto_completion,
+    mark_auto_completions_undone,
+)
 from pantaray_agents.local_runtime.todos.conversation import (
     resolve_todo_conversations,
 )
@@ -48,6 +52,7 @@ from pantaray_agents.local_runtime.todos.db import (
 from pantaray_agents.local_runtime.todos.model import (
     ActionConversation,
     AiReport,
+    AutoCompletion,
     LocalDate,
     SuggestionOrigin,
     Todo,
@@ -58,6 +63,7 @@ from pantaray_agents.local_runtime.todos.model import (
     TodoOrigin,
     WrittenOrigin,
 )
+from pantaray_agents.local_runtime.todos.reads import read_entries
 from pantaray_agents.local_runtime.todos.suggestion_dismissal import (
     dismiss_on_delete,
     withdraw_on_restore,
@@ -257,7 +263,62 @@ def set_todo_check(
         if isinstance(result, Rejected):
             return result
         _store_check(connection, user_id=user_id, current=current, result=result)
+        if current.check is not None and result.todo.check is None:
+            mark_auto_completions_undone(
+                connection, user_id=user_id, todo_id=todo_id, now=clock.now
+            )
     return result
+
+
+def complete_todo_by_ai(
+    *,
+    user_id: str,
+    todo_id: TodoId,
+    run_id: str,
+    reason: str,
+    quotes: tuple[str, ...],
+    judging_started_at: str,
+    started_action_id: str | None,
+    clock: TodoClock,
+) -> AutoCompletion | Rejected[core.AutoCompletionRejection] | None:
+    """Check the TODO off on Pantaray's judgement and store its comment.
+
+    One transaction judges the TODO, its conversation and its earlier
+    completions as they are now (`core.complete_by_ai`), checks it and stores
+    the completion; None when there is no such TODO.
+    """
+
+    verify_current_owner(user_id)
+    with todo_db_connection() as connection, immediate_transaction(connection):
+        current = read_todo_row(connection, user_id=user_id, todo_id=todo_id)
+        if current is None:
+            return None
+        (entry,) = read_entries(connection, user_id=user_id, todos=(current,))
+        result = core.complete_by_ai(
+            current,
+            entry.conversation,
+            completions=entry.auto_completions,
+            quotes=quotes,
+            judging_started_at=judging_started_at,
+            started_action_id=started_action_id,
+            now=clock.now,
+            zone=clock.zone,
+        )
+        if isinstance(result, Rejected):
+            return result
+        completion = AutoCompletion(
+            completion_id=str(uuid.uuid4()),
+            run_id=run_id,
+            reason=reason,
+            quotes=result.quotes,
+            created_at=clock.now,
+            undone_at=None,
+        )
+        _update(connection, user_id=user_id, todo=result.todo)
+        insert_auto_completion(
+            connection, user_id=user_id, todo_id=todo_id, completion=completion
+        )
+    return completion
 
 
 def update_todo[R: str](
@@ -363,6 +424,9 @@ def reopen_suggestion_todo_on_reply(
     result = core.reopen_on_reply(current)
     if result != current:
         _update(connection, user_id=user_id, todo=result)
+        mark_auto_completions_undone(
+            connection, user_id=user_id, todo_id=result.todo_id, now=now_utc_iso()
+        )
 
 
 def release_todo_attachments(*, user_id: str, todo_id: TodoId) -> None:

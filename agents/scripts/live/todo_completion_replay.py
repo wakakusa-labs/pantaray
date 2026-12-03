@@ -53,12 +53,9 @@ from pantaray_agents.local_runtime.runtime.connection_store import (
 )
 from pantaray_agents.local_runtime.runtime.identity import register_logged_out_owner
 from pantaray_agents.local_runtime.runtime.session_store import mark_configured
-from pantaray_agents.local_runtime.todos.conversation import (
-    resolve_todo_conversations,
-)
 from pantaray_agents.local_runtime.todos.db import TODO_SELECT, todo_from_row
 from pantaray_agents.local_runtime.todos.model import Todo
-from pantaray_agents.local_runtime.todos.reads import TodoEntry, TodoList
+from pantaray_agents.local_runtime.todos.reads import TodoList, read_entries
 from pantaray_agents.local_runtime.todos.week import local_date_at
 from pantaray_agents.utils.local_time import local_zone_name
 from pantaray_agents.utils.trace_context import TraceContextManager
@@ -132,14 +129,11 @@ def _todo_list(
         for todo in (_as_of(todo_from_row(row), at) for row in rows)
         if todo is not None
     ]
-    # Today's conversation: whether an Action was running then is not stored.
-    conversations = resolve_todo_conversations(connection, user_id=user_id, todos=todos)
+    # Today's conversation and completions: whether an Action was running
+    # then is not stored.
     return TodoList(
         today=local_date_at(at, zone),
-        items=tuple(
-            TodoEntry(todo=todo, conversation=conversations[todo.todo_id])
-            for todo in todos
-        ),
+        items=read_entries(connection, user_id=user_id, todos=todos),
     )
 
 

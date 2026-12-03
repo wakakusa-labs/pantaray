@@ -122,6 +122,21 @@ class Todo:
 
 
 @dataclass(frozen=True, slots=True)
+class AutoCompletion:
+    """Pantaray checked the TODO off because what it observed shows it done."""
+
+    completion_id: str
+    # The short Insight run, or the message, whose judgement it was.
+    run_id: str
+    # Shown to the user as Pantaray's comment, with the excerpts it rests on.
+    reason: str
+    quotes: tuple[str, ...]
+    created_at: str
+    # When the user took the check back, which says the work is not done.
+    undone_at: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class ActiveRun:
     run_id: str
     kind: Literal["running"] = "running"

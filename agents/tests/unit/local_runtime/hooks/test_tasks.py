@@ -671,7 +671,7 @@ def test_a_task_without_a_target_opens_one_todo_and_conversation_per_fire(
     for todo_id in todo_ids:
         entry = read_todo(user_id=USER, todo_id=todo_id)
         assert entry is not None
-        view = todo_view(entry.todo, entry.conversation, today="2026-11-21")
+        view = todo_view(entry, today="2026-11-21")
         assert view.model_dump()["origin"] == {
             "kind": "hook",
             "origin_action_id": origin,

@@ -52,6 +52,7 @@ function todo(
       ? { kind: 'done', by: 'user', at: '2026-11-03T00:00:00Z' }
       : { kind: 'not_started', reason: 'starting' },
     deletion_request: null,
+    auto_completion: null,
     conversation: { kind: 'none' },
   };
 }

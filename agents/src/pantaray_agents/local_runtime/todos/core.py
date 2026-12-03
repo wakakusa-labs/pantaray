@@ -5,7 +5,9 @@ Clocks and ids come from the caller; only the next recurrence's id is derived.
 
 from __future__ import annotations
 
+import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Final, Literal
@@ -14,7 +16,10 @@ from zoneinfo import ZoneInfo
 from pantaray_agents.local_runtime.todos.model import (
     ActionConversation,
     ActionRun,
+    ActiveRun,
     AiReport,
+    ApprovalPendingRun,
+    AutoCompletion,
     DeletionRequest,
     LocalDate,
     RecurrenceOrigin,
@@ -43,6 +48,7 @@ CHECKED_TODO_LISTED_FOR: Final = timedelta(days=7)
 _NAMESPACE_TODO_RECURRENCE: Final = uuid.uuid5(
     uuid.NAMESPACE_URL, "pantaray:todo_recurrence:v1"
 )
+_WHITESPACE: Final = re.compile(r"\s+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +66,9 @@ class CheckSet:
 
 type CreateRejection = Literal["invalid_text"]
 type CheckRejection = Literal["deleted", "ai_cannot_uncheck"]
+type AutoCompletionRejection = Literal[
+    "not_completable", "undone_since_judging", "no_new_quote"
+]
 type ReportRejection = Literal["deleted"]
 type DueRejection = Literal["deleted"]
 type StartRejection = Literal["deleted"]
@@ -119,6 +128,94 @@ def set_check(
     check = todo.check or TodoCheck(by=by, at=now)
     next_todo = _next_recurrence(todo, checked_at=check.at, now=now, zone=zone)
     return CheckSet(todo=replace(todo, check=check), next_todo=next_todo)
+
+
+@dataclass(frozen=True, slots=True)
+class AutoCompleted:
+    todo: Todo
+    # The excerpts it rests on that no earlier completion of this TODO used.
+    quotes: tuple[str, ...]
+
+
+def auto_completable(
+    todo: Todo, conversation: TodoConversation, *, started_action_id: str | None
+) -> bool:
+    """Whether Pantaray may check this TODO off on what it observed.
+
+    Not a weekly TODO, which recurs, so finishing one occurrence is not
+    finishing it; not one with a pending deletion request, which already asks
+    the user; and not one whose conversation runs or waits for approval, the
+    AI's own work in progress, which reports its own end. The exception is
+    `started_action_id`, the Action the user's message that asked for this
+    judgement just started.
+    """
+
+    if todo.check is not None or todo.deletion is not None:
+        return False
+    if todo.due is not None and todo.due.repeat == "weekly":
+        return False
+    if todo.deletion_request is not None and todo.deletion_request.state == "pending":
+        return False
+    return not (
+        isinstance(conversation, ActionConversation)
+        and isinstance(conversation.latest_run, ActiveRun | ApprovalPendingRun)
+        and conversation.action_id != started_action_id
+    )
+
+
+def complete_by_ai(
+    todo: Todo,
+    conversation: TodoConversation,
+    *,
+    completions: Sequence[AutoCompletion],
+    quotes: Sequence[str],
+    judging_started_at: str,
+    started_action_id: str | None,
+    now: str,
+    zone: ZoneInfo,
+) -> AutoCompleted | Rejected[AutoCompletionRejection]:
+    """Check the TODO off on a judgement that began at `judging_started_at`.
+
+    `completions` are the TODO's earlier ones. The user took back any of them
+    that is undone: a judgement that began before that is refused, and an
+    excerpt one of them rested on no longer counts, so the same evidence never
+    checks it off again.
+    """
+
+    if not auto_completable(todo, conversation, started_action_id=started_action_id):
+        return Rejected("not_completable")
+    if any(
+        completion.undone_at is not None and completion.undone_at >= judging_started_at
+        for completion in completions
+    ):
+        return Rejected("undone_since_judging")
+    used = {quote_identity(quote) for c in completions for quote in c.quotes}
+    kept = tuple(quote for quote in quotes if quote_identity(quote) not in used)
+    if not kept:
+        return Rejected("no_new_quote")
+    checked = set_check(todo, by="ai", checked=True, now=now, zone=zone)
+    # Neither deleted nor weekly, so it is checked and has no next instance.
+    assert isinstance(checked, CheckSet) and checked.next_todo is None
+    return AutoCompleted(todo=checked.todo, quotes=kept)
+
+
+def shown_auto_completion(
+    todo: Todo, completions: Sequence[AutoCompletion]
+) -> AutoCompletion | None:
+    """The completion whose comment the TODO shows: its latest, while it
+    stands. Every removal of the check marks it undone."""
+
+    latest = completions[-1] if completions else None
+    if todo.check is None or latest is None or latest.undone_at is not None:
+        return None
+    return latest
+
+
+def quote_identity(quote: str) -> str:
+    """An excerpt with whitespace ignored: a screen wraps what a person reads
+    as one line."""
+
+    return _WHITESPACE.sub("", quote)
 
 
 def _next_recurrence(

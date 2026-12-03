@@ -25,6 +25,7 @@ const todo = (conversation: TodoView['conversation']): TodoView => ({
   due: null,
   state: { kind: 'working', note: null },
   deletion_request: null,
+  auto_completion: null,
   conversation,
 });
 

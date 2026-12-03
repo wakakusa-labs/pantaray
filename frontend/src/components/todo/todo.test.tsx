@@ -33,6 +33,7 @@ const makeTodo = (overrides: Partial<TodoView> = {}): TodoView => ({
   due: null,
   state: { kind: 'not_started', reason: 'starting' },
   deletion_request: null,
+  auto_completion: null,
   conversation: { kind: 'none' },
   ...overrides,
 });

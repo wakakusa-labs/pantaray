@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
 from pantaray_agents.local_runtime.todos import core
 from pantaray_agents.local_runtime.todos.clock import TodoClock
+from pantaray_agents.local_runtime.todos.completion_records import (
+    read_auto_completions,
+)
 from pantaray_agents.local_runtime.todos.conversation import (
     resolve_todo_conversations,
 )
@@ -21,6 +26,7 @@ from pantaray_agents.local_runtime.todos.db import (
     todo_scope_sql,
 )
 from pantaray_agents.local_runtime.todos.model import (
+    AutoCompletion,
     LocalDate,
     Todo,
     TodoConversation,
@@ -40,6 +46,8 @@ _LIST_ORDER: Final[dict[TodoListSort, str]] = {
 class TodoEntry:
     todo: Todo
     conversation: TodoConversation
+    # Pantaray's checks of it on what it observed, oldest first.
+    auto_completions: tuple[AutoCompletion, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,10 +61,27 @@ def read_todo(*, user_id: str, todo_id: TodoId) -> TodoEntry | None:
         todo = read_todo_row(connection, user_id=user_id, todo_id=todo_id)
         if todo is None:
             return None
-        conversations = resolve_todo_conversations(
-            connection, user_id=user_id, todos=(todo,)
+        (entry,) = read_entries(connection, user_id=user_id, todos=(todo,))
+    return entry
+
+
+def read_entries(
+    connection: sqlite3.Connection, *, user_id: str, todos: Sequence[Todo]
+) -> tuple[TodoEntry, ...]:
+    """The TODOs with what goes with them, read in the caller's snapshot."""
+
+    conversations = resolve_todo_conversations(connection, user_id=user_id, todos=todos)
+    completions = read_auto_completions(
+        connection, user_id=user_id, todo_ids=[todo.todo_id for todo in todos]
+    )
+    return tuple(
+        TodoEntry(
+            todo=todo,
+            conversation=conversations[todo.todo_id],
+            auto_completions=completions[todo.todo_id],
         )
-    return TodoEntry(todo=todo, conversation=conversations[todo.todo_id])
+        for todo in todos
+    )
 
 
 def read_todo_list(
@@ -89,16 +114,8 @@ def read_todo_list(
     }
     with todo_db_connection() as connection:
         todos = [todo_from_row(row) for row in connection.execute(sql, params)]
-        conversations = resolve_todo_conversations(
-            connection, user_id=user_id, todos=todos
-        )
-    return TodoList(
-        today=clock.today,
-        items=tuple(
-            TodoEntry(todo=todo, conversation=conversations[todo.todo_id])
-            for todo in todos
-        ),
-    )
+        items = read_entries(connection, user_id=user_id, todos=todos)
+    return TodoList(today=clock.today, items=items)
 
 
 def read_deleted_todos(
@@ -133,12 +150,7 @@ def read_purge_due_todos(*, user_id: str, now: str) -> tuple[TodoEntry, ...]:
         due = [
             todo for todo in map(todo_from_row, rows) if core.purge_due(todo, now=now)
         ]
-        conversations = resolve_todo_conversations(
-            connection, user_id=user_id, todos=due
-        )
-    return tuple(
-        TodoEntry(todo=todo, conversation=conversations[todo.todo_id]) for todo in due
-    )
+        return read_entries(connection, user_id=user_id, todos=due)
 
 
 def read_pickup_candidates(*, user_id: str, today: LocalDate) -> tuple[TodoEntry, ...]:
@@ -159,13 +171,9 @@ def read_pickup_candidates(*, user_id: str, today: LocalDate) -> tuple[TodoEntry
             "ORDER BY todo.created_at, todo.todo_id",
             (user_id, today),
         ).fetchall()
-        todos = [todo_from_row(row) for row in rows]
-        conversations = resolve_todo_conversations(
-            connection, user_id=user_id, todos=todos
+        return read_entries(
+            connection, user_id=user_id, todos=[todo_from_row(row) for row in rows]
         )
-    return tuple(
-        TodoEntry(todo=todo, conversation=conversations[todo.todo_id]) for todo in todos
-    )
 
 
 def read_todo_revision(*, user_id: str) -> int:

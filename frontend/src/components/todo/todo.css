@@ -99,6 +99,12 @@
   border-color: var(--fog-text-2);
 }
 
+/* An open TODO past its due day: its check takes the late tone, as its due day does. */
+.todo-row--late .todo-check,
+.todo-row--late .todo-check:hover:not(:disabled) {
+  border-color: var(--todo-late);
+}
+
 /* The check mark in --app-background on the faint fill. */
 .todo-check:checked {
   border-color: var(--todo-faint);

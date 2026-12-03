@@ -615,7 +615,7 @@ it('lists every TODO newest first with its place, counts open TODOs in the sideb
     '完了: TODO T1',
     '完了: TODO T2',
   ]);
-  expect(screen.getByRole('button', { name: 'TODO T1 Xer 見積もり' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'TODO T1 Xer › 見積もり' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'TODO T3 採用' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'TODO T4' })).toBeVisible();
   expect(screen.getByRole('option', { name: '新しい順' })).toBeInTheDocument();
@@ -637,13 +637,13 @@ it('lists every TODO newest first with its place, counts open TODOs in the sideb
 it('marks the rows main reads as unread, a done one too, and drops the mark once it is read', async () => {
   unreadTodoIds = ['T1', 'T2'];
   renderPage(['/history']);
-  expect(await screen.findByRole('button', { name: 'TODO T1 未読 Xer 見積もり' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'TODO T2 未読 Xer 見積もり' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'TODO T1 未読 Xer › 見積もり' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'TODO T2 未読 Xer › 見積もり' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'TODO T3 採用' })).toBeVisible();
 
   unreadTodoIds = [];
   act(() => todosChanged());
-  expect(await screen.findByRole('button', { name: 'TODO T1 Xer 見積もり' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'TODO T1 Xer › 見積もり' })).toBeVisible();
   expect(screen.queryByRole('img', { name: '未読' })).not.toBeInTheDocument();
 });
 

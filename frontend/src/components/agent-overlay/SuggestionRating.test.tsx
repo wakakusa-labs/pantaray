@@ -118,6 +118,38 @@ describe('SuggestionRating', () => {
     expect(screen.getByText('自分の担当ではない')).toBeInTheDocument();
   });
 
+  it.each([
+    ['refused', async () => ({ kind: 'refused' as const, code: 'TODO_BUSY' as const })],
+    [
+      'failed',
+      async (): Promise<never> => {
+        throw new Error('backend unavailable');
+      },
+    ],
+  ])('keeps the saved reason and lets a %s delete be sent again', async (_, firstDelete) => {
+    deleteTodo.mockImplementationOnce(firstDelete as never);
+    await renderRating();
+    await press(bad());
+    fireEvent.change(field(), { target: { value: '自分の担当ではない' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'TODO を削除する' }));
+
+    await press(send());
+
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(screen.getByText('自分の担当ではない')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'TODO を削除する' })).toBeChecked();
+    await press(send());
+
+    expect(rated()).toEqual([
+      { kind: 'bad', reason: null },
+      { kind: 'bad', reason: '自分の担当ではない' },
+    ]);
+    expect(deleteTodo).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByText('自分の担当ではない')).toBeInTheDocument();
+  });
+
   it('has no box to delete with when the suggestion has no TODO left', async () => {
     await renderRating({ deletableTodoId: null });
 

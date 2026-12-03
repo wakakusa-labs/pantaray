@@ -118,6 +118,8 @@ export function SuggestionRating({ suggestionId }: { suggestionId: string }) {
   const [deleteTodo, setDeleteTodo] = useState(false);
   // Sent with no words, the box closes until the rating changes.
   const [sent, setSent] = useState(false);
+  // The reason may be saved while the TODO's delete was refused or failed: the box stays for it.
+  const [deleteFailed, setDeleteFailed] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const [focusField, setFocusField] = useState(false);
 
@@ -155,6 +157,7 @@ export function SuggestionRating({ suggestionId }: { suggestionId: string }) {
     setDraft('');
     setDeleteTodo(false);
     setSent(false);
+    setDeleteFailed(false);
     try {
       setView(await suggestions.rate({ suggestionId, rating: next }));
       setFocusField(next?.kind === 'bad');
@@ -172,29 +175,34 @@ export function SuggestionRating({ suggestionId }: { suggestionId: string }) {
     if (!canSend) return;
     setWriting(true);
     setFailure(null);
+    let deleting = false;
     try {
       let next = view;
       if (reason !== '') {
         const written: Rating = { kind: 'bad', reason };
         next = await suggestions.rate({ suggestionId, rating: written });
         setView(next);
+        setDraft('');
       }
       if (deleteTodo && next.deletableTodoId !== null) {
+        deleting = true;
         const todos = window.electron?.todos;
         if (!todos) throw new Error('TODO bridge is unavailable.');
         const result = await todos.delete({ todo_id: next.deletableTodoId });
         if (result.kind !== 'ok') {
           setFailure(todoRefusalMessage(result.code));
+          setDeleteFailed(true);
           return;
         }
         setView({ ...next, deletableTodoId: null });
       }
-      setDraft('');
       setDeleteTodo(false);
+      setDeleteFailed(false);
       setSent(true);
     } catch (error) {
       console.error('Failed to send the suggestion rating:', error);
       setFailure('todo.error.generic');
+      if (deleting) setDeleteFailed(true);
     } finally {
       setWriting(false);
     }
@@ -208,7 +216,7 @@ export function SuggestionRating({ suggestionId }: { suggestionId: string }) {
   };
 
   const box =
-    rating?.kind === 'bad' && rating.reason === null && !sent ? (
+    rating?.kind === 'bad' && ((rating.reason === null && !sent) || deleteFailed) ? (
       <ComposerForm
         onSubmit={(event) => {
           event.preventDefault();

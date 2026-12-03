@@ -60,6 +60,8 @@ type SuggestionTaskPaneProps = {
   onAddProject: () => void;
   /** The page's controls for the pane (expand, shrink, close), last in its header. */
   pageControls?: ReactNode;
+  /** What follows the suggestion, such as Pantaray's comment on its TODO. */
+  conversationEnd?: ReactNode;
 };
 
 /**
@@ -75,6 +77,7 @@ export function SuggestionTaskPane({
   onStarted,
   onAddProject,
   pageControls,
+  conversationEnd,
 }: SuggestionTaskPaneProps) {
   const { language, t } = useI18n();
   const copy = COPY[language];
@@ -237,6 +240,7 @@ export function SuggestionTaskPane({
               {failureText(failure)}
             </p>
           ) : null}
+          {conversationEnd}
         </div>
       </div>
       <div className="suggestion-task__dock">

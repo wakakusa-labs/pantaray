@@ -28,6 +28,8 @@ type TaskWorkspaceProps = {
   pageControls?: ReactNode;
   /** What the conversation opens with, above its messages. */
   conversationStart?: ReactNode;
+  /** What follows its messages, such as Pantaray's comment on the TODO. */
+  conversationEnd?: ReactNode;
 };
 
 /**
@@ -51,6 +53,7 @@ export function TaskWorkspace({
   onAddProject,
   pageControls,
   conversationStart,
+  conversationEnd,
 }: TaskWorkspaceProps) {
   const [preview, setPreview] = useState<WorkspacePreview | null>(
     initialPreview && { kind: 'file', ...initialPreview }
@@ -71,6 +74,7 @@ export function TaskWorkspace({
       onAddProject={onAddProject}
       pageControls={pageControls}
       conversationStart={conversationStart}
+      renderUnderConversation={() => conversationEnd}
       onWatchBrowser={watchBrowser}
       renderPreview={(view) =>
         preview?.kind === 'browser' ? (

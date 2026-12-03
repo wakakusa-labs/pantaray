@@ -559,9 +559,10 @@ export function TodoScreen({
               todo={selectedTodo}
               settings={settings}
               pending={mutations.pending.has(selectedTodo.todo_id)}
-              deletionFailure={failureFor(
-                (target) => target.kind === 'deletion' && target.todoId === selectedTodo.todo_id
+              conversationFailure={failureFor(
+                (target) => target.kind === 'conversation' && target.todoId === selectedTodo.todo_id
               )}
+              onUndoCompletion={() => void mutations.undoCompletion(selectedTodo.todo_id)}
               onAnswerDeletion={(requestId, answer) =>
                 void mutations.answerDeletion(selectedTodo.todo_id, requestId, answer)
               }

@@ -294,7 +294,8 @@ it('answers Pantaray’s deletion request under the conversation, and waits whil
         todo={makeTodo({ deletion_request: { request_id: 'r1', reason: '重複です' } })}
         settings={null}
         pending={pending}
-        deletionFailure={null}
+        conversationFailure={null}
+        onUndoCompletion={vi.fn()}
         onAnswerDeletion={onAnswerDeletion}
         onAddProject={vi.fn()}
         requestedFile={null}

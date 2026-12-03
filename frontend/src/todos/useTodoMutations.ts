@@ -12,13 +12,14 @@ import type { TodoPlace } from './groupTodosByProject';
 import type { TodosBridge } from './useTodoRead';
 
 /**
- * Where a failed write is told: next to its row, under the add row, or under the deletion
- * request in the TODO's conversation, which stays in view when a narrow window hides the list.
+ * Where a failed write is told: next to its row, under the add row, or in the TODO's conversation
+ * under what was answered there (Pantaray's deletion request or its comment), which stays in view
+ * when a narrow window hides the list.
  */
 export type TodoMutationTarget =
   | { kind: 'todo'; todoId: string }
   | { kind: 'add' }
-  | { kind: 'deletion'; todoId: string };
+  | { kind: 'conversation'; todoId: string };
 
 export type TodoMutationFailure = { target: TodoMutationTarget; message: string };
 
@@ -174,8 +175,14 @@ export function useTodoMutations({ reloadList, reloadDeleted }: TodoReloads) {
         todoId,
         (todos) => todos.answerDeletion({ todo_id: todoId, request_id: requestId, answer }),
         reloadList,
-        { kind: 'deletion', todoId }
+        { kind: 'conversation', todoId }
       ),
+    // The comment's button: the same uncheck as the row's, told in the conversation.
+    undoCompletion: (todoId: string) =>
+      writeRow(todoId, (todos) => todos.setCheck({ todo_id: todoId, checked: false }), reloadList, {
+        kind: 'conversation',
+        todoId,
+      }),
     restore: (todoId: string) =>
       writeRow(todoId, (todos) => todos.restore({ todo_id: todoId }), reloadBoth),
   };

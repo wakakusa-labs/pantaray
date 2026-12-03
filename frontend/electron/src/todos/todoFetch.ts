@@ -50,17 +50,24 @@ function refusalCode(error: unknown): TodoRefusalCode | null {
   return TODO_REFUSAL_CODES.find((code) => code === error.errorCode) ?? null;
 }
 
-function completions(items: readonly TodoView[]): ActionCompletion[] {
-  return items.flatMap(({ conversation }) =>
-    conversation.kind === 'action' && conversation.latest_completion_event_id !== null
+/**
+ * What a TODO row shows unread until the user has seen it: its Action's latest answer, keyed by the
+ * Action, and Pantaray's comment on the TODO, keyed by the TODO's own id in the same read state
+ * (the ids are distinct UUIDs) and by the completion, so a newer one is unread again.
+ */
+function completions(todo: TodoView): ActionCompletion[] {
+  const { conversation, auto_completion: comment } = todo;
+  return [
+    ...(conversation.kind === 'action' && conversation.latest_completion_event_id !== null
       ? [
           {
             actionId: conversation.action_id,
             completionEventId: conversation.latest_completion_event_id,
           },
         ]
-      : []
-  );
+      : []),
+    ...(comment ? [{ actionId: todo.todo_id, completionEventId: comment.completion_id }] : []),
+  ];
 }
 
 export function createTodoFetcher(params: {
@@ -125,16 +132,17 @@ export function createTodoFetcher(params: {
       const { readState } = params;
       if (readState.todoBaselinePending(subjectId)) {
         const every = parseTodoListPage(await read({ path, method: 'GET', query: EVERY_TODO }));
-        readState.recordTodoBaseline(subjectId, completions(every.items));
+        readState.recordTodoBaseline(subjectId, every.items.flatMap(completions));
       }
       const isCompletionUnread = readState.snapshotCompletionUnread();
       const page = parseTodoListPage(await read({ path, method: 'GET', query }));
       return {
         page,
-        unreadTodoIds: page.items.flatMap(({ todo_id, conversation }) =>
-          conversation.kind === 'action' &&
-          isCompletionUnread(conversation.action_id, conversation.latest_completion_event_id)
-            ? [todo_id]
+        unreadTodoIds: page.items.flatMap((todo) =>
+          completions(todo).some(({ actionId, completionEventId }) =>
+            isCompletionUnread(actionId, completionEventId)
+          )
+            ? [todo.todo_id]
             : []
         ),
       };

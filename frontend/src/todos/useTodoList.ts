@@ -6,7 +6,7 @@ import { useTodoRead, type TodosBridge } from './useTodoRead';
 
 export type TodoListRead = {
   page: TodoListPage | null;
-  /** The page's TODOs whose conversation has a final output the user has not seen. */
+  /** The page's TODOs with a final output or Pantaray's comment the user has not seen. */
   unreadTodoIds: ReadonlySet<string>;
   error: boolean;
   reload: () => Promise<void>;

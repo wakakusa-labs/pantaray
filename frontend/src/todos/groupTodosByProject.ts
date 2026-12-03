@@ -32,7 +32,7 @@ export type TodoProjectSlot = TodoPlace & {
 export type TodoProjectGroupView = TodoProjectSlot & {
   doneCount: number;
   totalCount: number;
-  /** In the list's order: open ones first, then done ones. */
+  /** In the list's order, done ones in their places. */
   items: TodoView[];
 };
 
@@ -136,13 +136,11 @@ export const todoProjectSlots = (
   scopeSlots(settings, scope).filter((slot) => inFilter(slot.projectId, filter));
 
 /**
- * The page's TODOs in the list's order: newest first by date added (the page gives open ones
- * oldest first), and in the page's order by due date. Checked ones follow in the page's order.
+ * The page's TODOs in the list's order: newest first by date added (the page gives them oldest
+ * first), and in the page's order by due date. A done one stays in its place.
  */
 function inListOrder(page: TodoListPage, sort: TodoListSort): TodoView[] {
-  if (sort === 'due') return [...page.items];
-  const done = (todo: TodoView) => todo.state.kind === 'done';
-  return [...page.items.filter((todo) => !done(todo)).reverse(), ...page.items.filter(done)];
+  return sort === 'due' ? [...page.items] : [...page.items].reverse();
 }
 
 /** A TODO with the name of its place, as one list of every place shows it. */

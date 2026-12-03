@@ -29,8 +29,7 @@ from pantaray_agents.local_runtime.todos.model import (
 
 type TodoListSort = Literal["added", "due"]
 
-# Open TODOs come first, in the order asked for; checked ones follow, the last
-# checked first. A NULL `checked_at` ties every open TODO on the second key.
+# A checked TODO keeps its place: checking one never moves its row.
 _LIST_ORDER: Final[dict[TodoListSort, str]] = {
     "added": "",
     "due": "todo.due_date IS NULL, todo.due_date, ",
@@ -68,9 +67,8 @@ def read_todo_list(
     sort: TodoListSort,
     clock: TodoClock,
 ) -> TodoList:
-    """Every open TODO not deleted and those checked in the last 7 days;
-    `sort` orders the open ones, by date added or by due date with no due
-    date last."""
+    """Every open TODO not deleted and those checked in the last 7 days, by
+    date added or by due date with no due date last, as `sort` asks."""
 
     scope_sql, scope_params = todo_scope_sql(scope)
     project_sql, project_params = todo_project_sql(project)
@@ -81,8 +79,7 @@ def read_todo_list(
         "WHERE todo.user_id = :user_id AND todo.deleted_at IS NULL "
         "AND (todo.checked_at IS NULL OR todo.checked_at >= :checked_since) "
         f"AND {scope_sql} AND {project_sql} "
-        "ORDER BY todo.checked_at IS NOT NULL, todo.checked_at DESC, "
-        f"{_LIST_ORDER[sort]}todo.created_at, todo.todo_id"
+        f"ORDER BY {_LIST_ORDER[sort]}todo.created_at, todo.todo_id"
     )
     params = {
         "user_id": user_id,

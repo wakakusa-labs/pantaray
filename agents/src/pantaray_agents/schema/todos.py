@@ -243,7 +243,7 @@ class TodoCheckResult(_View):
 
 class TodoListPage(_View):
     today: LocalDate  # the backend owns the clock
-    # Open TODOs first in the order asked for, then checked ones, last checked first.
+    # In the order asked for, checked ones in their places.
     items: tuple[TodoView, ...]
 
 

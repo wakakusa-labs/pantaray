@@ -79,12 +79,15 @@ def _listed(
     project: TodoProjectFilter = AnyProject(),
     clock: TodoClock = NOW,
 ) -> list[tuple[str, bool]]:
-    """Each listed TODO's text and whether it is checked."""
+    """Each listed TODO's text and whether it is checked, sorted: what is listed,
+    not the order, which many of these TODOs, created at one instant, leave to ids."""
 
     page = read_todo_list(
         user_id=USER, scope=scope, project=project, sort="added", clock=clock
     )
-    return [(entry.todo.text, entry.todo.check is not None) for entry in page.items]
+    return sorted(
+        (entry.todo.text, entry.todo.check is not None) for entry in page.items
+    )
 
 
 def test_a_replayed_create_returns_the_same_todo_and_other_content_conflicts(
@@ -286,7 +289,7 @@ def _list_texts(sort: TodoListSort) -> list[str]:
     return [entry.todo.text for entry in page.items]
 
 
-def test_the_list_shows_open_todos_in_the_asked_order_then_the_last_checked_first(
+def test_the_list_keeps_checked_todos_in_their_place_in_the_asked_order(
     db: Path,
 ) -> None:
     _create("c-1", text="No due", clock=_at(1))
@@ -306,20 +309,21 @@ def test_the_list_shows_open_todos_in_the_asked_order_then_the_last_checked_firs
         step=lambda todo: core.delete_by_user(todo, now=NOW.now),
     )
 
-    checked = ["Checked last", "Checked first"]
     assert _list_texts("added") == [
+        "Checked last",
         "No due",
         "Due late",
         "Due soon",
         "Starts later",
-        *checked,
+        "Checked first",
     ]
     assert _list_texts("due") == [
         "Due soon",
         "Due late",
+        "Checked last",
         "No due",
         "Starts later",
-        *checked,
+        "Checked first",
     ]
 
 
@@ -334,7 +338,7 @@ def test_a_checked_todo_leaves_the_list_7_days_after_it_was_checked(
     at_limit = replace(NOW, now="2026-11-11T03:00:00.000Z")
     past_limit = replace(NOW, now="2026-11-11T03:00:00.001Z")
 
-    assert _listed(clock=at_limit) == [("Open", False), ("Checked", True)]
+    assert _listed(clock=at_limit) == [("Checked", True), ("Open", False)]
     assert _listed(clock=past_limit) == [("Open", False)]
 
 

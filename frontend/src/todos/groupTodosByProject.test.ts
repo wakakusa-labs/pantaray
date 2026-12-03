@@ -112,7 +112,7 @@ it('shows the projects in no organization, then the TODOs in no project', () => 
   expect(ids(groups)).toEqual(['p-loose1', 'p-loose2', null]);
 });
 
-it('groups every place in view, empty ones too, counting done ones, open ones newest first by date added', () => {
+it('groups every place in view, empty ones too, counting done ones, newest first by date added', () => {
   const items = [
     todo('t0', 'p-alpha'),
     todo('t1', 'p-alpha', true),
@@ -143,8 +143,9 @@ it('groups every place in view, empty ones too, counting done ones, open ones ne
       sort
     ).find((g) => g.projectId === 'p-alpha');
   expect(alpha('added')).toMatchObject({ projectName: 'Alpha only', doneCount: 1, totalCount: 3 });
-  // The page gives open ones oldest first, then the done ones; by due date its order stays.
-  expect(alpha('added')?.items.map((item) => item.todo_id)).toEqual(['t3', 't0', 't1']);
+  // The page gives them oldest first, and the done one keeps its place; by due date the page's
+  // order stays.
+  expect(alpha('added')?.items.map((item) => item.todo_id)).toEqual(['t3', 't1', 't0']);
   expect(alpha('due')?.items.map((item) => item.todo_id)).toEqual(['t0', 't1', 't3']);
 });
 

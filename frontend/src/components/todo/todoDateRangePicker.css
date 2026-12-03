@@ -2,7 +2,7 @@
    is no room below. The TODO list's greys are set in todo.css. */
 .todo-date-picker {
   /* The days between the start and the due day, on the popover's ground. */
-  --todo-range: rgba(170, 186, 212, 0.16);
+  --todo-range: rgba(182, 188, 200, 0.16);
 
   position-area: block-end span-inline-start;
   position-try-fallbacks:

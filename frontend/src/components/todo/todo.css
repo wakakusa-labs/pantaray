@@ -8,9 +8,9 @@
 .todo-group,
 .todo-list,
 .todo-deleted {
-  --todo-faint: #687183;
+  --todo-faint: #777c85;
   --todo-late: #c4a782;
-  --todo-line-strong: rgba(214, 226, 248, 0.14);
+  --todo-line-strong: rgba(222, 226, 236, 0.14);
   --todo-state-size: 13.5px;
 }
 
@@ -103,7 +103,7 @@
 .todo-check:checked {
   border-color: var(--todo-faint);
   background-color: var(--todo-faint);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8.2l2.3 2.3 4.7-4.9' fill='none' stroke='%2313171e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8.2l2.3 2.3 4.7-4.9' fill='none' stroke='%2317181b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 .todo-row__body {
@@ -276,7 +276,7 @@
 .todo-row--done .todo-row__text {
   color: var(--fog-text-3);
   text-decoration: line-through;
-  text-decoration-color: rgba(130, 141, 161, 0.6);
+  text-decoration-color: rgba(149, 154, 163, 0.6);
 }
 
 .todo-row--done .todo-row__due {

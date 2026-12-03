@@ -50,7 +50,7 @@ const AttachmentRemoveButton = styled.button`
   border: 1px solid var(--border-color);
   border-radius: 50%;
   color: var(--text-primary);
-  background: rgba(20, 24, 30, 0.9);
+  background: rgba(23, 24, 28, 0.9);
   font: inherit;
   line-height: 1;
   cursor: pointer;

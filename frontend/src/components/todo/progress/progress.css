@@ -4,8 +4,8 @@
 
 .todo-progress,
 .todo-progress-day {
-  --todo-progress-line-strong: rgba(214, 226, 248, 0.14);
-  --todo-progress-faint: #687183;
+  --todo-progress-line-strong: rgba(222, 226, 236, 0.14);
+  --todo-progress-faint: #777c85;
   --todo-progress-late: #c4a782;
 }
 
@@ -169,7 +169,7 @@
   position: absolute;
   inset: 0 auto 0 0;
   border-radius: 3px;
-  background: #c3cad6;
+  background: #cdd0d6;
 }
 
 .todo-progress-track__tick {

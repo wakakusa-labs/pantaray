@@ -11,7 +11,7 @@ const ApprovalPanelCard = styled.div`
   padding: 14px;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(9, 12, 20, 0.6);
+  background: rgba(11, 12, 15, 0.6);
 `;
 
 const ApprovalPanelTitle = styled.div`

@@ -37,7 +37,7 @@
   border-right: 1px solid var(--fog-line);
   border-top-left-radius: var(--history-card-radius);
   border-bottom-left-radius: var(--history-card-radius);
-  background: rgba(170, 186, 212, 0.03);
+  background: rgba(182, 188, 200, 0.03);
 }
 
 /* Hidden by the toggle, the card holds the detail pane alone and keeps its rounded corners. */
@@ -62,7 +62,7 @@
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: #7d889c;
+  color: #8d929b;
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
@@ -515,7 +515,7 @@
 }
 
 .history-delete-dialog {
-  background: #20252d;
+  background: #24262a;
   border: 1px solid var(--border-color);
   border-radius: 12px;
   color: var(--text-primary);

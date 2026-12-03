@@ -71,9 +71,9 @@ export const TodoScopeQuerySchema = z
   .refine(scopeMatches, SCOPE_MISMATCH);
 
 /**
- * Every TODO not deleted: open ones first, by date added (`added`, no `sort`) or by due date with
- * no due date last (`due`); then checked ones, last checked first. `project_id` is given exactly
- * when `project` is `project`.
+ * Every TODO not deleted, by date added (`added`, no `sort`) or by due date with no due date last
+ * (`due`), checked ones in their places. `project_id` is given exactly when `project` is
+ * `project`.
  */
 export const TodoListQuerySchema = z
   .object({ ...scopeShape, ...projectShape, sort: z.enum(['added', 'due']).optional() })

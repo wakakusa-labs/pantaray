@@ -13,7 +13,7 @@ export type TodoListRead = {
 };
 
 /**
- * Every TODO of the scope and project, open ones first in `sort` order, read again when the TODOs
+ * Every TODO of the scope and project in `sort` order, read again when the TODOs
  * change and when an Action starts, waits or ends, since a row's state follows its conversation,
  * and when a final output is seen, which main tells as a history change, so its mark goes.
  * Writes are not anticipated here: a row waits for its write (`useTodoMutations`) and then for

@@ -314,7 +314,7 @@ declare global {
        * `create` and `delete`, which the panels use too.
        */
       todos?: {
-        /** Open TODOs first in the order asked for, then checked ones, last checked first. */
+        /** In the order asked for, checked ones in their places. */
         list: (query: TodoListQuery) => Promise<TodoListResult>;
         /** Resending the same `client_todo_id` returns the same TODO. */
         create: (request: TodoCreateRequest) => Promise<TodoWriteResult<TodoView>>;

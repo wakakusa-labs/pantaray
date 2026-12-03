@@ -580,22 +580,14 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
             deleteItem: async () => ({ ok: true }),
           },
           todos: {
-            // The backend's order: open TODOs as added or by due date (none last), then the
-            // checked ones, the last checked first.
+            // The backend's order: as added or by due date (none last), checked ones in place.
             list: async (query: TodoListQuery): Promise<TodoListResult> => {
-              const checkedAt = (item: TodoView) =>
-                item.state.kind === 'done' ? item.state.at : '';
               const dueKey = (item: TodoView) =>
                 query.sort === 'due' ? (item.due?.date ?? '9999-12-31') : '';
-              const open = items
-                .filter((item) => !checkedAt(item))
-                .sort((a, b) => dueKey(a).localeCompare(dueKey(b)));
-              const checked = items
-                .filter(checkedAt)
-                .sort((a, b) => checkedAt(b).localeCompare(checkedAt(a)));
+              const ordered = [...items].sort((a, b) => dueKey(a).localeCompare(dueKey(b)));
               const page = {
                 today: TODAY,
-                items: [...open, ...checked].filter((item) =>
+                items: ordered.filter((item) =>
                   inScope(item.project_id, query, item.organization_id)
                 ),
               };
@@ -901,18 +893,17 @@ test('the home lists every organization’s TODOs newest first with their places
   await expect(page.getByRole('navigation').getByRole('button', { name: '設定' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'ホーム' })).toHaveCount(0);
 
-  // One list, no group per place: the open TODOs newest first, then the done ones, the last
-  // checked first.
+  // One list, no group per place: newest first, done ones in their places.
   await expect(groups(page)).toHaveCount(0);
   const estimate = allList(page);
   await expect(estimate.locator('.todo-row__text')).toHaveText([
+    'ふるさと納税の上限を調べる',
     '粗大ごみの申し込み',
     'リリースノートの下書きを書く',
     '古いブランチを消す',
     '来週の面接の質問リストを作る',
-    '見積書を再提出する',
-    'ふるさと納税の上限を調べる',
     '名刺 40 枚を入れておく',
+    '見積書を再提出する',
   ]);
   // Each row names its organization and project, the ones it has.
   await expect(chipsOf(rowOf(estimate, '見積書を再提出する'))).toHaveText(['Xer › 見積もり']);
@@ -978,7 +969,9 @@ test('the home lists every organization’s TODOs newest first with their places
     estimate.getByRole('button', { name: '期限なし: その他に TODO を追加' })
   ).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(estimate.getByRole('checkbox', { name: '完了: 粗大ごみの申し込み' })).toBeFocused();
+  await expect(
+    estimate.getByRole('checkbox', { name: '完了: ふるさと納税の上限を調べる' })
+  ).toBeFocused();
 });
 
 test('a selected TODO opens its conversation beside the list, where a reply accepts the suggestion', async ({
@@ -1110,27 +1103,26 @@ test('the rail scopes the list to one organization, and a project shows its TODO
   await capture(page, info, 'list-project-conversation');
 });
 
-test('期限順 puts the open TODOs by due date before the done ones, and stays in the address', async ({
+test('期限順 puts the TODOs by due date, done ones in place, and stays in the address', async ({
   page,
 }, info) => {
   await openHome(page);
   const texts = (scope: Locator) => scope.locator('.todo-row__text');
-  await expect(texts(allList(page)).first()).toHaveText('粗大ごみの申し込み');
+  await expect(texts(allList(page)).first()).toHaveText('ふるさと納税の上限を調べる');
 
   const sort = page.getByRole('combobox', { name: '並び順' });
   await sort.focus();
   await sort.selectOption({ label: '期限順' });
   await expect(page).toHaveURL(/#\/history\?sort=due$/);
-  // Every organization's TODOs keep the backend's order: by due date, none last, then the done
-  // ones whatever the order.
+  // Every organization's TODOs keep the backend's order: by due date, none last.
   await expect(texts(allList(page))).toHaveText([
     'リリースノートの下書きを書く',
     '見積書を再提出する',
     '粗大ごみの申し込み',
+    '名刺 40 枚を入れておく',
     '来週の面接の質問リストを作る',
     '古いブランチを消す',
     'ふるさと納税の上限を調べる',
-    '名刺 40 枚を入れておく',
   ]);
   await expect(sort).toBeFocused();
   await capture(page, info, 'list-due');

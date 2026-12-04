@@ -1,14 +1,14 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { createServer, type ViteDevServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import type { TodoCreateRequest } from '../../electron/src/todos/todoContracts';
+import { startRendererServer } from './rendererServer';
 
 // The Option+Space panel from the production entry, with deterministic IPC inputs: no Electron,
 // no backend. Main's window follows the height the panel asks for (`data-overlay-height`).
 let vite: ViteDevServer;
 let baseUrl: string;
 test.beforeAll(async () => {
-  vite = await createServer({ server: { host: '127.0.0.1', port: 0 } });
-  await vite.listen();
+  vite = await startRendererServer();
   baseUrl = vite.resolvedUrls!.local[0];
 });
 test.afterAll(async () => vite?.close());

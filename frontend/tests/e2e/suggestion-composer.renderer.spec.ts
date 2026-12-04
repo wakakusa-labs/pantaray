@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { createServer, type ViteDevServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import type { OverlaySnapshotPayload } from '../../src/components/agent-overlay/model/overlayTypes';
 import type { AcceptActionRequest } from '../../electron/src/orchestration/eventContracts';
 import {
@@ -8,14 +8,15 @@ import {
 } from '../../electron/src/actions/actionContracts';
 import type { ActionLiveUpdate } from '../../electron/src/actions/actionLiveCore';
 import { waitForAnimationsToSettle } from './animations';
+import { startRendererServer } from './rendererServer';
+import { saveScreenshot } from './screenshots';
 import { installTaskDrafts } from './taskDrafts';
 
 // Render the production entry with deterministic IPC inputs; no backend, account, or live store.
 let vite: ViteDevServer;
 let baseUrl: string;
 test.beforeAll(async () => {
-  vite = await createServer({ server: { host: '127.0.0.1', port: 0 } });
-  await vite.listen();
+  vite = await startRendererServer();
   baseUrl = vite.resolvedUrls!.local[0];
 });
 test.afterAll(async () => {
@@ -146,7 +147,7 @@ async function capture(page: Page, info: TestInfo, name: string) {
   await expect
     .poll(async () => Number(await page.locator('html').getAttribute('data-overlay-height')))
     .toBeGreaterThanOrEqual(Math.ceil((await panel.boundingBox())!.height));
-  await panel.screenshot({ path: info.outputPath(`${name}.png`), omitBackground: true });
+  await saveScreenshot(panel, info, name, { omitBackground: true });
 }
 
 test('comment: the reply field is open under the TODO and sends a reply', async ({

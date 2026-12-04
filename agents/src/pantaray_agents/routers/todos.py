@@ -16,6 +16,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from pantaray_agents.agents.core import PublicAgentHTTPError
 from pantaray_agents.auth_http import get_current_user_id_from_token
+from pantaray_agents.local_runtime.runtime.action_message_models import (
+    MessageIdentityConflictError,
+)
 from pantaray_agents.local_runtime.todos import core
 from pantaray_agents.local_runtime.todos.clock import (
     TodoClock,
@@ -30,6 +33,7 @@ from pantaray_agents.local_runtime.todos.model import (
     Todo,
     TodoId,
 )
+from pantaray_agents.local_runtime.todos.pickup import start_with_reply
 from pantaray_agents.local_runtime.todos.reads import (
     TodoEntry,
     read_deleted_todos,
@@ -54,6 +58,7 @@ from pantaray_agents.schema.todos import (
     TodoDueRequest,
     TodoListPage,
     TodoListQuery,
+    TodoReplyRequest,
     TodoScopeQuery,
     TodoStartRequest,
     TodoView,
@@ -93,6 +98,11 @@ _REJECTIONS: Final[dict[str, tuple[int, str, ErrorType]]] = {
         ErrorType.VALIDATION_ERROR,
     ),
     "deleted": (status.HTTP_409_CONFLICT, "TODO_DELETED", ErrorType.CONFLICT_ERROR),
+    "has_conversation": (
+        status.HTTP_409_CONFLICT,
+        "TODO_HAS_CONVERSATION",
+        ErrorType.CONFLICT_ERROR,
+    ),
     "stale_request": (
         status.HTTP_409_CONFLICT,
         "TODO_REQUEST_STALE",
@@ -423,6 +433,34 @@ def restore_todo(
     if isinstance(result, Rejected) and result.reason == "expired":
         _fail(result.reason)
     return _read_view(user_id, todo_id, clock)
+
+
+@router.post(
+    "/{user_id}/todos/{todo_id}/reply",
+    response_model=TodoView,
+    description=(
+        "Start the conversation of a TODO nothing has started yet with the "
+        "user's reply to what Pantaray added to it. 409 TODO_HAS_CONVERSATION "
+        "when it has one, which takes the reply instead."
+    ),
+)
+def post_todo_reply(
+    user_id: str,
+    todo_id: TodoId,
+    request: TodoReplyRequest,
+    resolved_user_id: str = Depends(get_current_user_id_from_token),
+) -> TodoView:
+    _require_path_user(user_id, resolved_user_id)
+    try:
+        rejection = start_with_reply(
+            user_id=user_id, entry=_entry(user_id, todo_id), content=request.content
+        )
+    except MessageIdentityConflictError as exc:
+        # The pickup opened it meanwhile; the conversation takes the reply.
+        raise _busy() from exc
+    if rejection is not None:
+        _fail(rejection)
+    return _read_view(user_id, todo_id, read_todo_clock())
 
 
 @router.post(

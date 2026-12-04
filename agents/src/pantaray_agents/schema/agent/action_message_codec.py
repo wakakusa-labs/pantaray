@@ -9,6 +9,7 @@ from .action_message import (
     ActionProjectRef,
     ActionUserMessageInput,
     ActionWorkRef,
+    AddedSuggestionInput,
     FileAttachmentInput,
     SuggestionApprovalInput,
     TodoHandoffInput,
@@ -32,6 +33,14 @@ _SUGGESTION_FILES_PREAMBLE = (
     "not attach them. Each is copied to the path shown, relative to your "
     "workspace cwd, and that copy is the one to work on. Open one with the "
     "`read` tool at that path."
+)
+_ADDED_SUGGESTIONS_PREAMBLE = (
+    "Before this message, you sent the user these messages in this "
+    "conversation, oldest first:"
+)
+_ADDED_SUGGESTION_FILES_PREAMBLE = (
+    "Files you made with it, each copied to the path shown, relative to your "
+    "workspace cwd; open one with the `read` tool at that path:"
 )
 _BYTES_PER_KILOBYTE = 1024
 # What the chat wrote when it handed work over is Pantaray's, so the task is told
@@ -102,6 +111,8 @@ def render_action_user_request_text(message: ActionUserMessageInput) -> str:
         ]
         if handoff is not None and handoff.note is not None:
             sections.append(f"{_CHAT_NOTE_HEADING}\n{handoff.note}")
+    if message.added_suggestions:
+        sections.append(_render_added_suggestions(message.added_suggestions))
     approval = message.suggestion_approval
     if approval is not None:
         metadata_lines = _render_suggestion_metadata(approval)
@@ -126,6 +137,17 @@ def render_action_user_request_text(message: ActionUserMessageInput) -> str:
     if message.files:
         sections.append(_render_files(message.files))
     return "\n\n".join(sections)
+
+
+def _render_added_suggestions(added: tuple[AddedSuggestionInput, ...]) -> str:
+    blocks = [_ADDED_SUGGESTIONS_PREAMBLE]
+    for suggestion in added:
+        lines = [suggestion.text]
+        if suggestion.files:
+            lines.append(_ADDED_SUGGESTION_FILES_PREAMBLE)
+            lines.extend(f"- {path}" for path in suggestion.files)
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
 
 
 def _render_suggestion_metadata(approval: SuggestionApprovalInput) -> list[str]:

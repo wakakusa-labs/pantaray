@@ -139,6 +139,14 @@ export const TodoStartRequestSchema = z
 export const TodoRefRequestSchema = z.object({ todo_id: TodoIdSchema }).strict();
 
 /** The answer to the AI's pending deletion request. */
+/**
+ * `TodoReplyRequest` with the TODO named: the user's reply to what Pantaray added to a TODO nothing
+ * has started, which opens its conversation.
+ */
+export const TodoReplyRequestSchema = z
+  .object({ todo_id: TodoIdSchema, content: textSchema(TODO_TEXT_MAX_CODEPOINTS) })
+  .strict();
+
 export const TodoDeletionAnswerRequestSchema = z
   .object({
     todo_id: TodoIdSchema,
@@ -250,6 +258,20 @@ const TodoViewSchema = z
       })
       .strict()
       .nullable(),
+    // The suggestions that continue its work, oldest first, added to its conversation as
+    // Pantaray's messages; their files are read by the suggestion's id like any suggestion's.
+    appended: z.array(
+      z
+        .object({
+          suggestion_id: z.string(),
+          text: z.string(),
+          artifacts: z.array(z.string()),
+          appended_at: z.string(),
+          // The message of its conversation it came before; null until a message carried it.
+          handed_message_id: z.string().nullable(),
+        })
+        .strict()
+    ),
   })
   .strict();
 
@@ -395,6 +417,7 @@ export const TODO_REFUSAL_CODES = [
   'TODO_NOT_FOUND',
   'TODO_DELETED',
   'TODO_BUSY',
+  'TODO_HAS_CONVERSATION',
   'TODO_REQUEST_STALE',
   'TODO_RESTORE_EXPIRED',
   'TODO_CLIENT_ID_CONFLICT',
@@ -419,6 +442,8 @@ export type TodoDeletionAnswerRequest = z.infer<typeof TodoDeletionAnswerRequest
 export type TodoState = z.infer<typeof TodoStateSchema>;
 export type TodoConversationRef = z.infer<typeof TodoConversationRefSchema>;
 export type TodoAutoCompletion = NonNullable<TodoView['auto_completion']>;
+export type TodoAppendedSuggestion = TodoView['appended'][number];
+export type TodoReplyRequest = z.infer<typeof TodoReplyRequestSchema>;
 export type TodoView = z.infer<typeof TodoViewSchema>;
 export type TodoCheckResult = z.infer<typeof TodoCheckResultSchema>;
 export type TodoListPage = z.infer<typeof TodoListPageSchema>;

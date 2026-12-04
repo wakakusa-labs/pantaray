@@ -76,6 +76,8 @@ def _conversation_items(entry: TodoEntry) -> tuple[tuple[HistoryItemKind, str], 
     origin = entry.todo.origin
     if isinstance(origin, SuggestionOrigin):
         items.append(("suggestion", origin.suggestion_id))
+    # The Suggestions added to it are messages of the same conversation.
+    items.extend(("suggestion", added.suggestion_id) for added in entry.appended)
     return tuple(items)
 
 

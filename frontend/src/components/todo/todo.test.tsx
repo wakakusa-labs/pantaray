@@ -34,6 +34,7 @@ const makeTodo = (overrides: Partial<TodoView> = {}): TodoView => ({
   state: { kind: 'not_started', reason: 'starting' },
   deletion_request: null,
   auto_completion: null,
+  appended: [],
   conversation: { kind: 'none' },
   ...overrides,
 });
@@ -296,6 +297,7 @@ it('answers Pantaray’s deletion request under the conversation, and waits whil
         pending={pending}
         conversationFailure={null}
         onUndoCompletion={vi.fn()}
+        onReply={vi.fn(async () => true)}
         onAnswerDeletion={onAnswerDeletion}
         onAddProject={vi.fn()}
         requestedFile={null}

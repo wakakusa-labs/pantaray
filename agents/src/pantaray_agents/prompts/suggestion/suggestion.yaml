@@ -237,9 +237,14 @@ prompt: |
 # `{open_todos_section}`.
 role_rules:
   open_todos_rule: |
-    - Do not propose work that an open TODO already covers.
+    - An open TODO is work already on the user's list, with its own
+      conversation. What you found on the same work goes into that TODO:
+      suggest it only when it brings something the user does not have yet,
+      a new fact or work made from one. Same work means the same thing to get
+      done, judged from what the work is, not from shared names: the same
+      customer or deal with a different thing to do is new work.
   open_todos_section: |
     ## Open TODOs
-    The user's TODO list: every TODO still open, with each one's project, due
-    date and state.
+    The user's TODO list: every TODO still open, with each one's id, project,
+    due date and state.
     {open_todos_context}

@@ -20,6 +20,7 @@ import {
   TodoProgressQuerySchema,
   TodoProjectRefRequestSchema,
   TodoRefRequestSchema,
+  TodoReplyRequestSchema,
   TodoScopeQuerySchema,
   TodoStartRequestSchema,
 } from '../../todos/todoContracts';
@@ -48,6 +49,9 @@ export function registerTodoHandlers(ctx: MainContext, registrar: IpcRegistrar):
     ctx.todos.answerDeletion(
       parseInput(TodoDeletionAnswerRequestSchema, 'todos:answerDeletion', request)
     )
+  );
+  registrar.handle('todos:reply', async (_event, request) =>
+    ctx.todos.reply(parseInput(TodoReplyRequestSchema, 'todos:reply', request))
   );
   registrar.handle('todos:restore', async (_event, request) =>
     ctx.todos.restore(parseInput(TodoRefRequestSchema, 'todos:restore', request))

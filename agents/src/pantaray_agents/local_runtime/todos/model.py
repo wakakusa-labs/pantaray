@@ -137,6 +137,24 @@ class AutoCompletion:
 
 
 @dataclass(frozen=True, slots=True)
+class AppendedSuggestion:
+    """A shown Suggestion that continues the TODO's work, added to its
+    conversation instead of becoming a TODO of its own."""
+
+    suggestion_id: str
+    # Pantaray's message, and the files it made, relative to its artifact folder.
+    answer: str
+    artifacts: tuple[str, ...]
+    # Whether the popup showed it, for what it adds changes what the user
+    # should do, by when, or whether to do it.
+    notify: bool
+    appended_at: str
+    # The USER message of the TODO's conversation that carried it to the
+    # Action; None until one has.
+    handed_message_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class ActiveRun:
     run_id: str
     kind: Literal["running"] = "running"

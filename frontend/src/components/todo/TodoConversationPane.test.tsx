@@ -49,6 +49,7 @@ const scheduled = (overrides: Partial<TodoView> = {}): TodoView => ({
   state: { kind: 'working', note: null },
   deletion_request: null,
   auto_completion: null,
+  appended: [],
   conversation: { kind: 'action', action_id: 'action-fired', latest_completion_event_id: null },
   ...overrides,
 });
@@ -56,7 +57,9 @@ const scheduled = (overrides: Partial<TodoView> = {}): TodoView => ({
 function renderPane(
   todo: TodoView,
   list: HookList | Error,
-  onUndoCompletion: () => void = vi.fn()
+  onUndoCompletion: () => void = vi.fn(),
+  onReply: (content: string) => Promise<boolean> = vi.fn(async () => true),
+  bridges: object = {}
 ) {
   const hooks = {
     list: vi.fn(async () => {
@@ -64,7 +67,7 @@ function renderPane(
       return list;
     }),
   };
-  window.electron = { hooks } as unknown as Window['electron'];
+  window.electron = { hooks, ...bridges } as unknown as Window['electron'];
   const openWork = vi.fn();
   render(
     <UiLanguageProvider initialLanguage="ja">
@@ -75,6 +78,7 @@ function renderPane(
           pending={false}
           conversationFailure={null}
           onUndoCompletion={onUndoCompletion}
+          onReply={onReply}
           onAnswerDeletion={vi.fn()}
           onAddProject={vi.fn()}
           requestedFile={null}
@@ -202,6 +206,7 @@ it('marks the comment seen by its TODO and completion once its end is in view', 
         conversationFailure={null}
         onAnswerDeletion={vi.fn()}
         onUndoCompletion={vi.fn()}
+        onReply={vi.fn(async () => true)}
         onAddProject={vi.fn()}
         requestedFile={null}
         handedPreview={null}
@@ -222,4 +227,52 @@ it('marks the comment seen by its TODO and completion once its end is in view', 
     completionEventId: 'completion-1',
   });
   vi.unstubAllGlobals();
+});
+
+// Catches what Pantaray added to a TODO nothing has started staying out of sight, or a reply to it
+// going nowhere.
+it('a TODO nothing has started shows what Pantaray added and takes the reply', async () => {
+  const onReply = vi.fn(async () => true);
+  const unrated = { rating: null, deletableTodoId: null };
+  const rate = vi.fn(async () => ({
+    rating: { kind: 'bad', reason: null },
+    deletableTodoId: null,
+  }));
+  renderPane(
+    scheduled({
+      conversation: { kind: 'none' },
+      appended: [
+        {
+          suggestion_id: 's-added',
+          text: '先方がレビューを金曜に移しました。',
+          artifacts: [],
+          appended_at: '2026-11-28T01:00:00.000Z',
+          handed_message_id: null,
+        },
+      ],
+    }),
+    LIST,
+    vi.fn(),
+    onReply,
+    { suggestions: { readRating: vi.fn(async () => unrated), rate } }
+  );
+
+  const message = screen.getByRole('region', { name: 'Pantaray からのメッセージ' });
+  expect(message).toHaveTextContent('先方がレビューを金曜に移しました。');
+  // Rated like any suggestion, with no TODO of its own to delete.
+  expect(await within(message).findByRole('button', { name: '良い' })).toBeInTheDocument();
+  // The reply field keeps its draft while a reason box is open, hidden under it.
+  await userEvent.type(screen.getByPlaceholderText('返信を入力'), '金曜で進めて');
+  await userEvent.click(within(message).getByRole('button', { name: '良くない' }));
+  expect(rate).toHaveBeenCalledWith({
+    suggestionId: 's-added',
+    rating: { kind: 'bad', reason: null },
+  });
+  expect(within(message).queryByText('TODO を削除する')).toBeNull();
+  expect(screen.queryByPlaceholderText('返信を入力')).not.toBeVisible();
+  await userEvent.click(within(message).getByRole('button', { name: '閉じる' }));
+  expect(screen.getByPlaceholderText('返信を入力')).toBeVisible();
+  await userEvent.click(screen.getByPlaceholderText('返信を入力'));
+  await userEvent.keyboard('{Enter}');
+  expect(onReply).toHaveBeenCalledExactlyOnceWith('金曜で進めて');
 });

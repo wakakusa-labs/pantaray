@@ -78,6 +78,8 @@ def _kept(submission: dict[str, object]) -> dict[str, object]:
         "key_point": submission["key_point"],
         "artifacts": [],
         "todo_due": TODO_DUE.isoformat(),
+        "continues_todo": None,
+        "notify": None,
     }
 
 
@@ -154,6 +156,7 @@ async def _decide(send, steps: list[ReactLoopStep], research_tools=None):
         send_turn=send,
         record_step=record,
         project_names=(),
+        open_todo_ids=frozenset(),
     )
 
 

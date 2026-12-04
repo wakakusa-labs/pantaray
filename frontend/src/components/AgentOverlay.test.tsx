@@ -1440,7 +1440,7 @@ describe('AgentOverlay broader E2E', () => {
       Object.assign(payload.snapshot, {
         interactionContract: 'action_offer',
         // prettier-ignore
-        todo: { todo_id: 'todo-1', text: 'Draft the deck', state: 'waiting', project_id: null, organization_id: null },
+        todo: { todo_id: 'todo-1', text: 'Draft the deck', state: 'waiting', project_id: null, organization_id: null, appended: null },
       });
       return payload;
     };
@@ -1477,6 +1477,28 @@ describe('AgentOverlay broader E2E', () => {
       );
       expect(screen.queryByRole('button', { name: 'View details' })).toBeNull();
       expect(screen.getByRole('button', { name: 'Open in main window' })).toBeInTheDocument();
+    });
+
+    // Catches news added to a TODO hiding its text, deleting the TODO it joined, or opening
+    // a lone suggestion whose reply would be refused.
+    it('shows news added to a TODO with no delete, and opens that TODO', async () => {
+      Object.assign(window.electron!, { todos: { delete: deleteTodo } });
+      render(
+        <UiLanguageProvider initialLanguage="en">
+          <AgentOverlay />
+        </UiLanguageProvider>
+      );
+      const payload = raised();
+      Object.assign(payload.snapshot, {
+        todo: { ...payload.snapshot.todo, appended: 'notified' },
+      });
+      await act(async () => snapshotListener?.(payload));
+
+      expect(screen.getByRole('heading', { level: 1, name: 'Draft the deck' })).toBeInTheDocument();
+      expect(screen.getByText('Just a comment, nothing to approve')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+      expect(openTask).toHaveBeenCalledExactlyOnceWith({ kind: 'todo', id: 'todo-1' });
     });
 
     it('deletes the TODO and closes, or stays saying so when the delete fails', async () => {

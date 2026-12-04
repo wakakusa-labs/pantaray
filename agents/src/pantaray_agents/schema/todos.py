@@ -164,6 +164,14 @@ class TodoStartRequest(_Request):
     starts_on: dt.date | None  # null: no start, so the AI does not pick it up
 
 
+class TodoReplyRequest(_Request):
+    """The user's reply to what Pantaray added to a TODO nothing has started."""
+
+    content: Annotated[
+        str, Field(min_length=1, max_length=ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS)
+    ]
+
+
 class TodoDeletionAnswerRequest(_Request):
     answer: Literal["approve", "keep"]
 
@@ -233,6 +241,20 @@ class AutoCompletionView(_View):
     completed_at: str
 
 
+class AppendedSuggestionView(_View):
+    """A Suggestion added to the TODO's conversation as Pantaray's message."""
+
+    suggestion_id: str
+    text: str
+    # The files it made, relative to its artifact folder, read by its id like
+    # any Suggestion's.
+    artifacts: tuple[str, ...]
+    appended_at: str
+    # The USER message of the TODO's conversation it came before, which
+    # carried it to the Action; null until one has.
+    handed_message_id: str | None
+
+
 class TodoView(_View):
     todo_id: str
     project_id: str | None
@@ -248,6 +270,9 @@ class TodoView(_View):
     conversation: TodoConversationRef
     # While Pantaray's check of it on what it observed stands.
     auto_completion: AutoCompletionView | None
+    # The Suggestions that continue its work, oldest first; the latest is new
+    # to the user until they have seen it.
+    appended: tuple[AppendedSuggestionView, ...]
 
 
 class TodoCheckResult(_View):
@@ -308,6 +333,16 @@ def todo_view(entry: TodoEntry, *, today: LocalDate) -> TodoView:
                 quotes=completion.quotes,
                 completed_at=completion.created_at,
             )
+        ),
+        appended=tuple(
+            AppendedSuggestionView(
+                suggestion_id=added.suggestion_id,
+                text=added.answer,
+                artifacts=added.artifacts,
+                appended_at=added.appended_at,
+                handed_message_id=added.handed_message_id,
+            )
+            for added in entry.appended
         ),
     )
 

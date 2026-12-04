@@ -67,6 +67,13 @@ def test_retention_erases_the_todo_with_its_conversation_unless_a_run_is_active(
           ('todo-s', '{USER}', 'From a suggestion', 'ai', 'suggestion', 's-1',
            '2026-11-02', 'user', '{NOW.now}', '{NOW.now}')""",
     )
+    # A Suggestion added to that TODO is a message of its conversation.
+    seed_suggestion(db, "s-added")
+    execute(
+        db,
+        f"""INSERT INTO todo_suggestion_appends(suggestion_id, user_id, todo_id,
+          notify, created_at) VALUES ('s-added', '{USER}', 'todo-s', 0, '{NOW.now}')""",
+    )
 
     purge_expired_todos(user_id=USER, now="2026-12-04T02:59:59.999Z")
     assert count(db, "SELECT COUNT(*) FROM todo_items") == 3

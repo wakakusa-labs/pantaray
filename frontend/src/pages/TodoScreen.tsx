@@ -563,6 +563,7 @@ export function TodoScreen({
                 (target) => target.kind === 'conversation' && target.todoId === selectedTodo.todo_id
               )}
               onUndoCompletion={() => void mutations.undoCompletion(selectedTodo.todo_id)}
+              onReply={(content) => mutations.reply(selectedTodo.todo_id, content)}
               onAnswerDeletion={(requestId, answer) =>
                 void mutations.answerDeletion(selectedTodo.todo_id, requestId, answer)
               }

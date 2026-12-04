@@ -421,6 +421,50 @@ describe('ActionConversationView', () => {
     expect(screen.getByText('Work 4', { selector: TOOL_TEXT })).toBeVisible();
   });
 
+  // Catches a message added to the conversation landing after the reply it came before, or
+  // before a reply that was sent ahead of it.
+  it('places each interlude before the message that carried it, or last', () => {
+    const run = (runId: string, messageKey: string): ActionConversationRunItem => ({
+      kind: 'run',
+      runId,
+      status: 'success',
+      startedAt: '2026-08-30T00:00:00.000000Z',
+      completedAt: '2026-08-30T00:00:00.000000Z',
+      lines: [canonicalUser(messageKey, `text ${messageKey}`)],
+    });
+    const interlude = (key: string, beforeMessageId: string | null) => ({
+      beforeMessageId,
+      key,
+      node: <p>{key}</p>,
+    });
+    const { container } = render(
+      <UiLanguageProvider initialLanguage="en">
+        <ActionConversationView
+          view={viewWith(
+            [
+              run('run-1', 'first'),
+              run('run-2', 'second'),
+              canonicalUser('waiting', 'text waiting'),
+            ],
+            'success'
+          )}
+          toolOutputLoader={EMPTY_TOOL_OUTPUT_LOADER}
+          interludes={[
+            interlude('before second', 'message-second'),
+            interlude('not carried yet', null),
+          ]}
+        />
+      </UiLanguageProvider>
+    );
+
+    const order = [...container.querySelectorAll('.action-conversation__items > li')].map(
+      (item) => item.querySelector('p')?.textContent ?? item.textContent
+    );
+    expect(order.map((text) => text?.match(/before second|not carried yet|text \w+/)?.[0])).toEqual(
+      ['text first', 'before second', 'text second', 'text waiting', 'not carried yet']
+    );
+  });
+
   it("moves only inner Tool focus to Pantaray's work before terminal auto-collapse", async () => {
     const loader: ActionToolOutputLoader = {
       load: async () => ({

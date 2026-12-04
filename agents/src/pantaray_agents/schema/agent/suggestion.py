@@ -107,6 +107,19 @@ class SuggestionTodo(BaseModel):
         return self
 
 
+class SuggestionTodoAppend(BaseModel):
+    """A shown Suggestion that continues the work of an open TODO: it is added
+    to that TODO's conversation instead of becoming a TODO of its own."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    todo_id: str = Field(min_length=1)
+    # Whether the popup shows it: what it adds changes what the user should
+    # do, by when, or whether to do it. Otherwise only the TODO's unread mark
+    # tells the user.
+    notify: bool
+
+
 class SuggestionAgentRequest(AgentRequest):
     """提案エージェントのリクエスト。
 
@@ -170,11 +183,11 @@ class SuggestionAgentResponse(AgentResponse):
         default_factory=list,
         description="Files the Suggestion made, relative to its artifact folder",
     )
-    todo: SuggestionTodo | None = Field(
+    todo: SuggestionTodo | SuggestionTodoAppend | None = Field(
         default=None,
         description=(
-            "The TODO a shown Suggestion becomes; None when none is shown or "
-            "the TODO list is off"
+            "The TODO a shown Suggestion becomes, or the open TODO it is added "
+            "to; None when none is shown or the TODO list is off"
         ),
     )
     user_id: str = Field(description="提案対象のユーザーのID")
@@ -233,11 +246,13 @@ class SuggestionExtraction(TypedDict):
     has_suggestion: bool
     interaction_contract: SuggestionInteractionContract | None
     artifacts: list[str]
-    # The TODO's due date the make stage chose; None until then, when nothing
-    # is suggested and while the TODO list is off.
+    # The make stage's choice of where the Suggestion lands in the TODO list:
+    # the due date of a TODO of its own, or the open TODO it is added to. Both
+    # None until then, when nothing is suggested and while the TODO list is off.
     todo_due: date | None
+    todo_append: SuggestionTodoAppend | None
     # Written with the answer; None until then and when nothing is suggested.
-    todo: SuggestionTodo | None
+    todo: SuggestionTodo | SuggestionTodoAppend | None
 
 
 class SuggestionCandidate(BaseModel):

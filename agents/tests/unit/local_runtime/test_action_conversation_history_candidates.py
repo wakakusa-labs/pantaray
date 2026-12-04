@@ -509,6 +509,29 @@ def test_a_todos_conversation_leaves_the_dated_list_and_its_search(
         assert [candidate.stable_id for candidate in page.candidates] == [item[1]]
 
 
+def test_a_suggestion_added_to_a_todo_leaves_the_dated_list(
+    history_connection: sqlite3.Connection,
+) -> None:
+    # It is a message of the TODO's conversation, not a conversation of its own.
+    history_connection.execute(
+        """INSERT INTO agent_suggestions(suggestion_id,user_id,status,answer,
+           has_suggestion,interaction_contract,created_at,updated_at)
+           VALUES ('suggestion-added','user-1','success','Added needle',1,
+                   'message_only',?,?)""",
+        (_TODO_AT, _TODO_AT),
+    )
+    assert "suggestion-added" in _listed(history_connection)
+    _insert_todo(history_connection, "todo-written")
+    history_connection.execute(
+        """INSERT INTO todo_suggestion_appends(suggestion_id,user_id,todo_id,notify,
+           created_at) VALUES ('suggestion-added','user-1','todo-written',0,?)""",
+        (_TODO_AT,),
+    )
+
+    assert "suggestion-added" not in _listed(history_connection)
+    assert _listed(history_connection, "added needle") == set()
+
+
 def test_a_todos_conversation_is_a_dated_one_while_the_todo_list_is_off(
     history_connection: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -145,6 +145,7 @@ const todo = (done: boolean): TodoView => ({
     : { kind: 'not_started', reason: 'starting' },
   deletion_request: null,
   auto_completion: null,
+  appended: [],
   conversation: { kind: 'none' },
 });
 

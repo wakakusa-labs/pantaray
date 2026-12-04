@@ -157,7 +157,14 @@ const SuggestionHistoryPage = () => {
   const ownerKnown = !TODO_UX_ENABLED || !namesWork || listShowsSelection || todoList.error;
   const ownerTodoId =
     TODO_UX_ENABLED && namesWork && listShowsSelection
-      ? (todoList.page?.items.find((todo) => todoWork(todo) === namedSelection)?.todo_id ?? null)
+      ? (todoList.page?.items.find(
+          (todo) =>
+            todoWork(todo) === namedSelection ||
+            // A suggestion added to a TODO is a message of that TODO's conversation.
+            todo.appended.some(
+              ({ suggestion_id }) => `suggestion:${suggestion_id}` === namedSelection
+            )
+        )?.todo_id ?? null)
       : null;
   const selection = ownerTodoId === null ? namedSelection : null;
   const todoSelection: TodoSelection =

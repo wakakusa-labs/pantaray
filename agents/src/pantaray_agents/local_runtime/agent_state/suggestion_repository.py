@@ -26,6 +26,9 @@ from pantaray_agents.local_runtime.storage.transactions import (
 from pantaray_agents.local_runtime.todos.clock import read_todo_clock
 from pantaray_agents.local_runtime.todos.core import CreateRejection, Rejected
 from pantaray_agents.local_runtime.todos.model import Todo
+from pantaray_agents.local_runtime.todos.suggestion_appends import (
+    append_suggestion_to_todo,
+)
 from pantaray_agents.local_runtime.todos.writes import (
     build_suggestion_todo,
     insert_suggestion_todo,
@@ -40,6 +43,7 @@ from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.agent.suggestion import (
     SUGGESTION_ARTIFACTS_ADAPTER,
     SuggestionAgentResponse,
+    SuggestionTodoAppend,
 )
 from pantaray_agents.schema.repositories.repository import DBRow, RepositoryResult
 from pantaray_agents.suggestion_reactions import (
@@ -133,7 +137,12 @@ class LocalSuggestionRepository(
     ) -> RepositoryResult[DBRow]:
         """``on_committed`` runs once the row is committed, before it is read back.
 
-        A shown Suggestion is saved together with its TODO or not at all.
+        A shown Suggestion is saved together with its TODO, or added to the
+        open TODO whose work it continues, or not at all.
+
+        Raises:
+            TodoNotOpenError: the TODO it continues was checked or deleted
+                during its run.
         """
         error_payload = (
             suggestion.error.model_dump() if suggestion.error is not None else None
@@ -146,19 +155,26 @@ class LocalSuggestionRepository(
             )
         except ValidationError:
             return RepositoryResult(error="artifacts must be valid artifact paths")
-        # Every shown Suggestion is a TODO while the TODO list is on; off, the
-        # Suggestion is saved as it was before the TODO list.
+        # Every shown Suggestion is a TODO, or part of the open TODO it
+        # continues, while the TODO list is on; off, the Suggestion is saved as
+        # it was before the TODO list.
         todo: Todo | Rejected[CreateRejection] | None = None
+        append: SuggestionTodoAppend | None = None
         if todo_ux_feature.TODO_UX_ENABLED and suggestion.shown:
             if suggestion.todo is None:
                 return RepositoryResult(error="a shown Suggestion needs its TODO")
-            todo = build_suggestion_todo(
-                suggestion_id=str(suggestion.suggestion_id),
-                todo=suggestion.todo,
-                clock=read_todo_clock(),
-            )
-            if isinstance(todo, Rejected):
-                return RepositoryResult(error=f"the Suggestion's TODO is {todo.reason}")
+            if isinstance(suggestion.todo, SuggestionTodoAppend):
+                append = suggestion.todo
+            else:
+                todo = build_suggestion_todo(
+                    suggestion_id=str(suggestion.suggestion_id),
+                    todo=suggestion.todo,
+                    clock=read_todo_clock(),
+                )
+                if isinstance(todo, Rejected):
+                    return RepositoryResult(
+                        error=f"the Suggestion's TODO is {todo.reason}"
+                    )
         with self._connect() as connection:
             with immediate_transaction(connection):
                 updated = connection.execute(
@@ -216,6 +232,15 @@ class LocalSuggestionRepository(
                         content=suggestion.answer,
                     )
                 # A save replayed after the row finished writes neither again.
+                if updated.rowcount == 1 and append is not None:
+                    append_suggestion_to_todo(
+                        connection,
+                        user_id=str(suggestion.user_id),
+                        todo_id=append.todo_id,
+                        suggestion_id=str(suggestion.suggestion_id),
+                        notify=append.notify,
+                        now=now_utc_iso(),
+                    )
                 if updated.rowcount == 1 and todo is not None:
                     target = suggestion.target_context
                     insert_suggestion_todo(

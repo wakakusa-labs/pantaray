@@ -54,6 +54,8 @@ NO_SUGGESTION = {
 }
 # A due date the make stage may give whatever day the tests run.
 TODO_DUE = date.today() + timedelta(days=30)
+# The id of the open TODO a test's run may continue.
+OPEN_TODO_ID = "open-todo"
 SELECT_FIRST = {
     "tool_id": "select_suggestion",
     "args": {"choice": 1, "reason": "test"},
@@ -96,6 +98,8 @@ def serve_lens_runs(
                 "key_point": first["key_point"],
                 "artifacts": [],
                 "todo_due": TODO_DUE.isoformat(),
+                "continues_todo": None,
+                "notify": None,
             },
         }
         if suggested

@@ -338,17 +338,20 @@ class SuggestionRelayMixin(
                     ),
                 )
         elif has_suggestion and answer:
-            await self._emit_completion_chunk(
-                process_id,
-                suggestion_id,
-                answer,
-                kind="suggestion",
-            )
             todo = await asyncio.to_thread(
                 read_suggestion_todo,
                 user_id=str(self.user_id),
                 suggestion_id=suggestion_id,
             )
+            # The text is what opens the popup; a Suggestion added quietly to a
+            # TODO reaches the user through that TODO's unread mark instead.
+            if todo is None or todo.appended != "quiet":
+                await self._emit_completion_chunk(
+                    process_id,
+                    suggestion_id,
+                    answer,
+                    kind="suggestion",
+                )
 
         await self._complete_relayed_suggestion(
             process_id,

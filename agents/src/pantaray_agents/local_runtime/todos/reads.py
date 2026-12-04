@@ -26,11 +26,15 @@ from pantaray_agents.local_runtime.todos.db import (
     todo_scope_sql,
 )
 from pantaray_agents.local_runtime.todos.model import (
+    AppendedSuggestion,
     AutoCompletion,
     LocalDate,
     Todo,
     TodoConversation,
     TodoId,
+)
+from pantaray_agents.local_runtime.todos.suggestion_appends import (
+    read_appended_suggestions,
 )
 
 type TodoListSort = Literal["added", "due"]
@@ -48,6 +52,8 @@ class TodoEntry:
     conversation: TodoConversation
     # Pantaray's checks of it on what it observed, oldest first.
     auto_completions: tuple[AutoCompletion, ...]
+    # The Suggestions added to its conversation, oldest first.
+    appended: tuple[AppendedSuggestion, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,14 +77,15 @@ def read_entries(
     """The TODOs with what goes with them, read in the caller's snapshot."""
 
     conversations = resolve_todo_conversations(connection, user_id=user_id, todos=todos)
-    completions = read_auto_completions(
-        connection, user_id=user_id, todo_ids=[todo.todo_id for todo in todos]
-    )
+    todo_ids = [todo.todo_id for todo in todos]
+    completions = read_auto_completions(connection, user_id=user_id, todo_ids=todo_ids)
+    appended = read_appended_suggestions(connection, user_id=user_id, todo_ids=todo_ids)
     return tuple(
         TodoEntry(
             todo=todo,
             conversation=conversations[todo.todo_id],
             auto_completions=completions[todo.todo_id],
+            appended=appended[todo.todo_id],
         )
         for todo in todos
     )

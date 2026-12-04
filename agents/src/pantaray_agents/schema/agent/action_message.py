@@ -409,6 +409,17 @@ class TodoImportHandoffInput(BaseModel):
         return self
 
 
+class AddedSuggestionInput(BaseModel):
+    """A message Pantaray added to the TODO's conversation before this one, as
+    the Suggestion it continued the TODO's work with; set only by the submit
+    boundary, with the workspace paths it copied the Suggestion's files to."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    text: str
+    files: tuple[str, ...] = ()
+
+
 class ActionUserMessageInput(BaseModel):
     """Canonical durable USER envelope used by internal Action callers."""
 
@@ -428,6 +439,9 @@ class ActionUserMessageInput(BaseModel):
     # Workspace paths of the files a Suggestion made, copied there when this
     # message created the Action from it. Only the submit boundary sets them.
     suggestion_files: tuple[str, ...] = ()
+    # What Pantaray added to this conversation's TODO since its last message,
+    # oldest first. Only the submit boundary sets it.
+    added_suggestions: tuple[AddedSuggestionInput, ...] = ()
     chat_handoff: ChatHandoffInput | None = None
     # After the project lists: a task or suggestion never shares a project's span.
     work_refs: tuple[ActionWorkRef, ...] = ()

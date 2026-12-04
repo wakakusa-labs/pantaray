@@ -90,6 +90,10 @@ def _build_handler(
         "read_relayable_suggestion_processes",
         lambda **_kwargs: [LIVE_PROCESS],
     )
+    # The relayed Suggestion was shown without the TODO list.
+    monkeypatch.setattr(
+        suggestion_relay, "read_suggestion_todo", lambda **_kwargs: None
+    )
 
     websocket = MagicMock()
     websocket.client_state = client_state

@@ -398,6 +398,9 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             send_turn=self._send_research_turn,
             record_step=self._record_react_step,
             project_names=self.stable_memory.project_names,
+            open_todo_ids=frozenset(
+                todo.todo_id for todo in self.stable_memory.open_todos.items
+            ),
         )
         extracted = decision.extraction
         decided = extracted["decided"]
@@ -413,7 +416,10 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
                 record_step=self._record_react_step,
             )
             extracted["answer"] = written.answer
-            extracted["todo"] = written.todo
+            # A Suggestion added to an open TODO has no TODO line to write.
+            extracted["todo"] = (
+                extracted["todo_append"] if written.todo is None else written.todo
+            )
         self._last_prompt_text = prompt
         self._last_response_text = extracted["response_text"]
         return extracted

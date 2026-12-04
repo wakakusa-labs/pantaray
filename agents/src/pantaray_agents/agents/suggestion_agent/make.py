@@ -26,6 +26,7 @@ from pantaray_agents.schema.agent.suggestion import (
     SuggestionDecidedContent,
     SuggestionExtraction,
     SuggestionInteractionContract,
+    SuggestionTodoAppend,
 )
 from pantaray_agents.tools.contract import (
     BrokerPolicyError,
@@ -59,8 +60,9 @@ MAKE_STAGE_TOOL_IDS = (
     "render_html_page",
     "save_html_as_pdf",
 )
-# The make prompt's line on the TODO's due date, left out while the TODO list is off.
-TODO_DUE_FIELD = "todo_due_field"
+# The make prompt's lines on where the Suggestion lands in the TODO list, left
+# out while the TODO list is off.
+TODO_FIELDS = "todo_fields"
 _FINISH_REQUIRED = (
     "Respond with tool calls. When you are done, call "
     f"`{FINISH_SUGGESTION_TOOL_NAME}` alone with your decision."
@@ -76,22 +78,43 @@ class _MadeOutput(BaseModel):
     artifacts: SuggestionArtifacts
     # Offered only while the TODO list is on.
     todo_due: date | None = None
+    continues_todo: str | None = None
+    notify: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class _Made:
     decided: SuggestionDecidedContent | None  # None drops the Suggestion
     artifacts: list[str]
-    todo_due: date | None  # None while the TODO list is off
+    # Where it lands in the TODO list, one or the other; both None while the
+    # TODO list is off.
+    todo_due: date | None
+    todo_append: SuggestionTodoAppend | None
 
 
 def _finish_tool(*, with_todo: bool) -> LlmToolDefinition:
-    todo_due: dict[str, object] = (
+    todo_fields: dict[str, object] = (
         {
             "todo_due": {
                 "type": ["string", "null"],
-                "description": "The TODO's due date, YYYY-MM-DD; null when dropped.",
-            }
+                "description": (
+                    "The new TODO's due date, YYYY-MM-DD; null when it continues "
+                    "an open TODO or is dropped."
+                ),
+            },
+            "continues_todo": {
+                "type": ["string", "null"],
+                "description": (
+                    "The id of the open TODO whose work it continues; null for "
+                    "new work or when dropped."
+                ),
+            },
+            "notify": {
+                "type": ["boolean", "null"],
+                "description": (
+                    "With continues_todo, whether to notify the user; null otherwise."
+                ),
+            },
         }
         if with_todo
         else {}
@@ -110,10 +133,10 @@ def _finish_tool(*, with_todo: bool) -> LlmToolDefinition:
                 "interaction_contract",
                 "key_point",
                 "artifacts",
-                *todo_due,
+                *todo_fields,
             ],
             "properties": {
-                **todo_due,
+                **todo_fields,
                 "has_suggestion": {"type": "boolean"},
                 "interaction_contract": {
                     "type": ["string", "null"],
@@ -138,7 +161,11 @@ def _finish_tool(*, with_todo: bool) -> LlmToolDefinition:
 
 
 def _parse_made(
-    arguments: Mapping[str, object], folder: Path, *, today: date | None
+    arguments: Mapping[str, object],
+    folder: Path,
+    *,
+    today: date | None,
+    open_todo_ids: frozenset[str],
 ) -> _Made:
     """`today` is the user's date while the TODO list is on, and None while it is off."""
 
@@ -151,21 +178,20 @@ def _parse_made(
             or contract is not None
             or output.artifacts
             or output.todo_due is not None
+            or output.continues_todo is not None
+            or output.notify is not None
         ):
             raise ValueError(
-                "key_point must be empty, interaction_contract and todo_due null "
-                "and artifacts empty when has_suggestion=false"
+                "key_point must be empty, interaction_contract, todo_due, "
+                "continues_todo and notify null and artifacts empty when "
+                "has_suggestion=false"
             )
-        return _Made(None, [], None)
+        return _Made(None, [], None, None)
     if not key_point or contract is None:
         raise ValueError(
             "key_point and interaction_contract are required when has_suggestion=true"
         )
-    if today is not None:
-        if output.todo_due is None:
-            raise ValueError("todo_due is required when has_suggestion=true")
-        if output.todo_due < today:
-            raise ValueError(f"todo_due must be today ({today}) or later")
+    todo_append = None if today is None else _todo_append(output, today, open_todo_ids)
     for path in output.artifacts:
         try:
             os.close(
@@ -176,8 +202,36 @@ def _parse_made(
     return _Made(
         {"interaction_contract": contract, "key_point": key_point},
         output.artifacts,
-        output.todo_due if today is not None else None,
+        output.todo_due if today is not None and todo_append is None else None,
+        todo_append,
     )
+
+
+def _todo_append(
+    output: _MadeOutput, today: date, open_todo_ids: frozenset[str]
+) -> SuggestionTodoAppend | None:
+    """The open TODO a shown Suggestion is added to, or None for a TODO of its own."""
+
+    if output.continues_todo is None:
+        if output.todo_due is None:
+            raise ValueError(
+                "todo_due or continues_todo is required when has_suggestion=true"
+            )
+        if output.todo_due < today:
+            raise ValueError(f"todo_due must be today ({today}) or later")
+        if output.notify is not None:
+            raise ValueError("notify must be null without continues_todo")
+        return None
+    if output.todo_due is not None:
+        raise ValueError("todo_due must be null with continues_todo")
+    if output.continues_todo not in open_todo_ids:
+        raise ValueError(
+            f"continues_todo {output.continues_todo} is not an id from the Open "
+            "TODOs; give one of those ids, or null with todo_due for new work"
+        )
+    if output.notify is None:
+        raise ValueError("notify, true or false, is required with continues_todo")
+    return SuggestionTodoAppend(todo_id=output.continues_todo, notify=output.notify)
 
 
 async def make_suggestion_artifacts(
@@ -189,6 +243,7 @@ async def make_suggestion_artifacts(
     research_tools: SuggestionResearchTools,
     make_config: PromptConfig,
     record_step: SuggestionStepRecorder,
+    open_todo_ids: frozenset[str],
 ) -> SuggestionExtraction | None:
     """Continue the selected run to make its files; None when it drops the
     Suggestion.
@@ -218,6 +273,7 @@ async def make_suggestion_artifacts(
                 today=date.fromisoformat(read_todo_clock().today)
                 if with_todo
                 else None,
+                open_todo_ids=open_todo_ids,
             )
         except (ValidationError, ValueError) as exc:
             return Continue(
@@ -266,15 +322,15 @@ async def make_suggestion_artifacts(
         "interaction_contract": made.decided["interaction_contract"],
         "artifacts": made.artifacts,
         "todo_due": made.todo_due,
+        "todo_append": made.todo_append,
     }
 
 
 def make_instruction(config: PromptConfig, *, with_todo: bool) -> str:
-    """The make prompt, with its line on the TODO's due date only while the
-    TODO list is on."""
+    """The make prompt, with its lines on the TODO list only while it is on."""
 
-    placeholder = f"{{{TODO_DUE_FIELD}}}\n"
-    rule = config.require_role_rule(TODO_DUE_FIELD) if with_todo else ""
+    placeholder = f"{{{TODO_FIELDS}}}\n"
+    rule = config.require_role_rule(TODO_FIELDS) if with_todo else ""
     return config.prompt.replace(placeholder, rule).strip()
 
 

@@ -76,6 +76,8 @@ _PAGE_FIELDS = ("url", "title", "snapshot", "console", "popup", "blocked")
 type Runtime = tuple[Path, object, RecordingDesktopSession]
 
 _ELECTRON_BROKER = OneShotRequests[BrowserAnswer]()
+# Reached only by a call that stalls: a passing call ends in well under a second.
+_ELECTRON_CALL_DEADLINE_S = 60
 
 
 @pytest.fixture
@@ -180,31 +182,44 @@ async def _with_electron(
     """Run ``call``, answering the operation it announces as Electron main would.
 
     Returns the call's outcome and what Electron was sent. A call that ends
-    without announcing one fails the test with its own result instead of
-    leaving this waiting for an announcement that cannot come.
+    without announcing one fails the test, even when it raised the error the
+    test expects, and a call that stalls fails it at the deadline.
     """
 
     desktop = runtime[2]
     task = asyncio.ensure_future(call)
+    deadline = asyncio.timeout(_ELECTRON_CALL_DEADLINE_S)
     try:
-        while not desktop.requests:
-            if task.done():
-                pytest.fail(f"the call ended without asking Electron: {task.result()}")
-            await asyncio.sleep(0.005)
-        payload = desktop.requests.pop(0)
-        request_id = str(payload["operation_request_id"])
-        for kind, artifact in (("png", png), ("pdf", pdf)):
-            if artifact is not None:
-                path = read_local_runtime_artifact_root() / BROWSER_TEMP_DIRECTORY
-                path.mkdir(parents=True, exist_ok=True)
-                (path / f"{request_id}.{kind}").write_bytes(artifact)
-        status = _ELECTRON_BROKER.answer(
-            request_id=request_id, user_id=_USER_ID, outcome=answer
-        )
-        assert status == "accepted"
-        return await task, payload
+        async with deadline:
+            while not desktop.requests:
+                if task.done():
+                    error = task.exception()
+                    ended = repr(error) if error else repr(task.result())
+                    raise pytest.fail.Exception(
+                        f"the call ended without asking Electron: {ended}"
+                    ) from error
+                await asyncio.sleep(0.005)
+            payload = desktop.requests.pop(0)
+            request_id = str(payload["operation_request_id"])
+            for kind, artifact in (("png", png), ("pdf", pdf)):
+                if artifact is not None:
+                    path = read_local_runtime_artifact_root() / BROWSER_TEMP_DIRECTORY
+                    path.mkdir(parents=True, exist_ok=True)
+                    (path / f"{request_id}.{kind}").write_bytes(artifact)
+            status = _ELECTRON_BROKER.answer(
+                request_id=request_id, user_id=_USER_ID, outcome=answer
+            )
+            assert status == "accepted"
+            return await task, payload
+    except TimeoutError:
+        if not deadline.expired():
+            raise  # The call's own TimeoutError.
+        raise pytest.fail.Exception(
+            f"the call did not finish within {_ELECTRON_CALL_DEADLINE_S} s"
+        ) from None
     finally:
         task.cancel()
+        await asyncio.wait({task})
 
 
 def _network_off(runtime: Runtime) -> None:

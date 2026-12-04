@@ -9,7 +9,6 @@ without naming anything the page says.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 
@@ -39,9 +38,9 @@ from .test_browser_broker import (
     _NETWORK,
     Runtime,
     _call,
-    _electron,
     _network_off,
     _succeeded,
+    _with_electron,
     runtime,  # noqa: F401 - the shared fixture
 )
 from .test_pdf_page_render import write_pdf
@@ -58,9 +57,11 @@ def _pdf(tmp_path: Path, page_count: int) -> bytes:
 async def _printed_pages(
     env: Runtime, pages: list[int], pdf: bytes
 ) -> tuple[object, dict[str, object]]:
-    return await asyncio.gather(
+    return await _with_electron(
+        env,
         _call(env, {"action": "screenshot", "printed_pages": pages}),
-        _electron(env, _succeeded(pdf=pdf, marker=_MARKER), pdf=pdf),
+        _succeeded(pdf=pdf, marker=_MARKER),
+        pdf=pdf,
     )
 
 
@@ -157,13 +158,14 @@ async def test_a_failed_print_keeps_its_code_hint_and_network(
         }
     )
 
-    error, _ = await asyncio.gather(
-        _call(runtime, {"action": "screenshot", "printed_pages": [1]}),
-        _electron(runtime, failure),
-        return_exceptions=True,
-    )
+    with pytest.raises(FinalizedBrokerPolicyError) as caught:
+        await _with_electron(
+            runtime,
+            _call(runtime, {"action": "screenshot", "printed_pages": [1]}),
+            failure,
+        )
 
-    assert isinstance(error, FinalizedBrokerPolicyError)
+    error = caught.value
     assert error.code == "BROWSER_NO_PAGE"
     assert "No page is open." in str(error)
     assert error.fix_hint

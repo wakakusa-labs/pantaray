@@ -1,7 +1,16 @@
-import { useContext, useId, useRef, useState, type ReactNode } from 'react';
+import {
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 
 import { OpenWorkContext } from '@/components/action-conversation/sentMessageRefs';
 import { OverlayComposer } from '@/components/agent-overlay/OverlayComposer';
+import { useRatingBoxOpen } from '@/components/agent-overlay/useRatingBoxOpen';
 import { useSchedules } from '@/components/schedules/useSchedules';
 import { SuggestionTaskPane } from '@/components/task/SuggestionTaskPane';
 import { TaskTitle } from '@/components/task/TaskTitle';
@@ -154,13 +163,11 @@ function Conversation({
   handedPreview: { actionId: string; preview: TaskPreview } | null;
   pageControls: ReactNode;
 }) {
-  const { t } = useI18n();
   const added = todo.appended.map((entry, index) => ({
     beforeMessageId: entry.handed_message_id,
     key: entry.suggestion_id,
     node: <AddedSuggestion added={entry} latest={index === todo.appended.length - 1} />,
   }));
-  const titleId = useId();
   // An accepted suggestion's Action shows at once; the list names it once it is read again.
   const [started, setStarted] = useState<{ actionId: string; preview: TaskPreview | null } | null>(
     null
@@ -215,24 +222,84 @@ function Conversation({
       />
     );
   return (
+    <UnstartedConversation
+      todo={todo}
+      end={end}
+      place={place}
+      pending={pending}
+      onReply={onReply}
+      onAddProject={onAddProject}
+      pageControls={pageControls}
+    />
+  );
+}
+
+/**
+ * A TODO nothing has started: what Pantaray added to it, or a note, and the reply that opens its
+ * conversation. While an added suggestion's reason box is open, the reply field is hidden with its
+ * draft kept, as under a suggestion elsewhere.
+ */
+function UnstartedConversation({
+  todo,
+  end,
+  place,
+  pending,
+  onReply,
+  onAddProject,
+  pageControls,
+}: {
+  todo: TodoView;
+  end: ReactNode;
+  place: TodoPlaceName | null;
+  pending: boolean;
+  onReply: (content: string) => Promise<boolean>;
+  onAddProject: () => void;
+  pageControls: ReactNode;
+}) {
+  const { t } = useI18n();
+  const titleId = useId();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [, setBoxOpen] = useRatingBoxOpen(() => textareaRef.current);
+  const [openBoxes, setOpenBoxes] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => setBoxOpen(openBoxes.size > 0), [openBoxes, setBoxOpen]);
+  const boxChange = (suggestionId: string) => (open: boolean) =>
+    setOpenBoxes((current) => {
+      const next = new Set(current);
+      if (open) next.add(suggestionId);
+      else next.delete(suggestionId);
+      return next;
+    });
+  const { appended } = todo;
+  return (
     <section className="todo-conversation-none" aria-labelledby={titleId}>
       <header className="action-task__header">
         <TaskTitle id={titleId} title={todo.text} place={place} />
         <div className="action-task__header-actions">{pageControls}</div>
       </header>
-      {end || added.length > 0 ? (
+      {end || appended.length > 0 ? (
         <div className="todo-conversation-none__thread">
-          {added.map(({ key, node }) => (
-            <div key={key}>{node}</div>
+          {appended.map((entry, index) => (
+            <div key={entry.suggestion_id}>
+              <AddedSuggestion
+                added={entry}
+                latest={index === appended.length - 1}
+                onRatingBoxOpenChange={boxChange(entry.suggestion_id)}
+              />
+            </div>
           ))}
           {end}
         </div>
       ) : (
         <p className="todo-conversation-none__text">{t('todo.conversation.none')}</p>
       )}
-      {added.length > 0 ? (
-        <div className="suggestion-task__dock">
-          <ReplyComposer pending={pending} onReply={onReply} onAddProject={onAddProject} />
+      {appended.length > 0 ? (
+        <div className="suggestion-task__dock" hidden={openBoxes.size > 0}>
+          <ReplyComposer
+            pending={pending}
+            onReply={onReply}
+            onAddProject={onAddProject}
+            textareaRef={textareaRef}
+          />
         </div>
       ) : null}
     </section>
@@ -246,13 +313,14 @@ function ReplyComposer({
   pending,
   onReply,
   onAddProject,
+  textareaRef,
 }: {
   pending: boolean;
   onReply: (content: string) => Promise<boolean>;
   onAddProject: () => void;
+  textareaRef: RefObject<HTMLTextAreaElement>;
 }) {
   const { t } = useI18n();
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState('');
   const send = async () => {
     if (await onReply(draft)) setDraft('');

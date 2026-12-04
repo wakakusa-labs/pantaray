@@ -261,13 +261,18 @@ it('a TODO nothing has started shows what Pantaray added and takes the reply', a
   expect(message).toHaveTextContent('先方がレビューを金曜に移しました。');
   // Rated like any suggestion, with no TODO of its own to delete.
   expect(await within(message).findByRole('button', { name: '良い' })).toBeInTheDocument();
+  // The reply field keeps its draft while a reason box is open, hidden under it.
+  await userEvent.type(screen.getByPlaceholderText('返信を入力'), '金曜で進めて');
   await userEvent.click(within(message).getByRole('button', { name: '良くない' }));
   expect(rate).toHaveBeenCalledWith({
     suggestionId: 's-added',
     rating: { kind: 'bad', reason: null },
   });
   expect(within(message).queryByText('TODO を削除する')).toBeNull();
-  await userEvent.type(screen.getByPlaceholderText('返信を入力'), '金曜で進めて');
+  expect(screen.queryByPlaceholderText('返信を入力')).not.toBeVisible();
+  await userEvent.click(within(message).getByRole('button', { name: '閉じる' }));
+  expect(screen.getByPlaceholderText('返信を入力')).toBeVisible();
+  await userEvent.click(screen.getByPlaceholderText('返信を入力'));
   await userEvent.keyboard('{Enter}');
   expect(onReply).toHaveBeenCalledExactlyOnceWith('金曜で進めて');
 });

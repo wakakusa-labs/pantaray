@@ -16,9 +16,12 @@ import './autoCompletionComment.css';
 export function AddedSuggestion({
   added,
   latest,
+  onRatingBoxOpenChange,
 }: {
   added: TodoAppendedSuggestion;
   latest: boolean;
+  /** Hears whether its rating's reason box is open, for a reply field that hides meanwhile. */
+  onRatingBoxOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useI18n();
   const { endRef, failed } = useCompletionViewed(added.suggestion_id, added.suggestion_id, latest);
@@ -28,7 +31,10 @@ export function AddedSuggestion({
         Pantaray
       </p>
       <MarkdownBlock text={added.text} isStreamFinished />
-      <SuggestionRating suggestionId={added.suggestion_id} />
+      <SuggestionRating
+        suggestionId={added.suggestion_id}
+        onBoxOpenChange={onRatingBoxOpenChange}
+      />
       <SuggestionArtifactChips suggestionId={added.suggestion_id} artifacts={added.artifacts} />
       {failed ? (
         <p className="todo-completion__alert" role="alert">

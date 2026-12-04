@@ -29,7 +29,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' > "$RUNNER_TEMP/pr-files.txt"
-          if grep -Eq '^(frontend/|agents/src/|agents/packages/pantaray-llm/|agents/pyproject\.toml$|agents/uv\.lock$|agents/\.python-version$|agents/scripts/dev/isolated_env/|agents/tests/integration/local_runtime/|agents/\.env\.local\.backend\.example$|\.github/workflows/e2e-desktop\.yml$)' "$RUNNER_TEMP/pr-files.txt"; then
+          if grep -Eq '^(frontend/|agents/src/|agents/packages/pantaray-llm/|agents/pyproject\.toml$|agents/uv\.lock$|agents/\.python-version$|agents/scripts/dev/isolated_env/|agents/tests/integration/local_runtime/|agents/tests/conftest\.py$|agents/pytest\.ini$|agents/\.env\.local\.backend\.example$|\.github/workflows/e2e-desktop\.yml$)' "$RUNNER_TEMP/pr-files.txt"; then
             echo 'relevant=true' >> "$GITHUB_OUTPUT"
           else
             echo 'relevant=false' >> "$GITHUB_OUTPUT"
@@ -128,7 +128,7 @@ jobs:
       # 前に置いて先に落とす。toolchain が無い runner では各テストが自分で skip する。
       - name: Run pytest (command sandbox, macOS only)
         working-directory: agents
-        run: uv run pytest -q tests/integration/local_runtime
+        run: uv run pytest -q -n auto --dist loadfile tests/integration/local_runtime
 
       - name: Run Electron E2E
         working-directory: frontend

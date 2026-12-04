@@ -5,22 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from .support import (
-    apply_migrations,
-    load_default_migrations,
-)
+from pantaray_agents.local_runtime.storage.migrations import load_default_migrations
+
+from ..migrated_db import prepare_test_database
 
 
-def test_apply_migrations_rejects_socket_tool_runtime_resources(
+def test_tool_runtime_resources_reject_sockets(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "runtime.db"
-
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=load_default_migrations(),
-    )
+    prepare_test_database(db_path, 1_000, load_default_migrations())
 
     with sqlite3.connect(db_path) as connection:
         with pytest.raises(

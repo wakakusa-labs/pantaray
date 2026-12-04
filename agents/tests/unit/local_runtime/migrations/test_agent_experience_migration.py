@@ -5,27 +5,21 @@ from pathlib import Path
 
 import pytest
 
-from .support import (
-    _configure_connection,
-    _insert_user,
-    apply_migrations,
-    load_default_migrations,
-)
+from pantaray_agents.local_runtime.storage.migrations import load_default_migrations
+
+from ..migrated_db import prepare_test_database
+from .support import _configure_connection, _insert_user
 
 BUSY_TIMEOUT_MS = 1_000
 
 
-def test_agent_experience_migration_keeps_constraints_closed(tmp_path: Path) -> None:
+def test_memory_nodes_reject_an_unknown_source_type(tmp_path: Path) -> None:
     db_path = tmp_path / "runtime.db"
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=BUSY_TIMEOUT_MS,
-        migrations=load_default_migrations(),
-    )
+    prepare_test_database(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
     with sqlite3.connect(db_path) as connection:
         _configure_connection(connection, BUSY_TIMEOUT_MS)
         _insert_user(connection, "user-1")
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(sqlite3.IntegrityError, match="source_type IN"):
             connection.execute(
                 """
                 INSERT INTO memory_nodes(

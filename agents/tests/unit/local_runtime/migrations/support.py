@@ -7,33 +7,14 @@ from pantaray_agents.local_runtime.storage.migrations import (
     _configure_connection,
     apply_migrations,
 )
-from pantaray_agents.local_runtime.storage.migrations import (
-    load_default_migrations as _load_default_migrations,
-)
-
-_PRE_RESET_SCHEMA_VERSION = 88
 
 __all__ = [
-    "LATEST_LOCAL_RUNTIME_SCHEMA_VERSION",
     "_configure_connection",
     "_insert_user",
     "_migrations_before",
     "_migrations_through",
     "apply_migrations",
-    "load_default_migrations",
 ]
-
-
-def load_default_migrations() -> tuple[MigrationSpec, ...]:
-    return tuple(
-        migration
-        for migration in _load_default_migrations()
-        if migration.version <= _PRE_RESET_SCHEMA_VERSION
-    )
-
-
-_DEFAULT_MIGRATIONS = load_default_migrations()
-LATEST_LOCAL_RUNTIME_SCHEMA_VERSION = _DEFAULT_MIGRATIONS[-1].version
 
 
 def _migration_index_by_name(

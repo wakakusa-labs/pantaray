@@ -11,6 +11,7 @@ from pantaray_agents.local_runtime.runtime.action_invalidation_events import (
     ActionInvalidationTransactionError,
     append_action_invalidation_event,
 )
+from pantaray_agents.local_runtime.storage.migrations import load_default_migrations
 from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
@@ -24,11 +25,8 @@ from pantaray_agents.schema.action_conversation import (
     ActionMessageAdoptedEventData,
 )
 
-from .support import (
-    _insert_user,
-    apply_migrations,
-    load_default_migrations,
-)
+from ..migrated_db import prepare_test_database
+from .support import _insert_user
 
 BUSY_TIMEOUT_MS = 1_000
 TIMESTAMP = "2026-08-29T00:00:00Z"
@@ -84,11 +82,11 @@ def _insert_event(
     )
 
 
-def test_v87_fresh_schema_enforces_namespace_owner_and_sequence(
+def test_public_events_enforce_namespace_owner_and_sequence(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "runtime.db"
-    apply_migrations(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
+    prepare_test_database(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
     with sqlite3.connect(db_path) as connection:
         _configure(connection)
         _seed_owners(connection)
@@ -232,7 +230,7 @@ def test_action_invalidation_uses_action_namespace_and_identity_only_payload(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "runtime.db"
-    apply_migrations(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
+    prepare_test_database(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
     with sqlite3.connect(db_path) as connection:
         _configure(connection)
         _seed_owners(connection)
@@ -406,7 +404,7 @@ def test_action_invalidation_requires_transaction_and_canonical_step(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "runtime.db"
-    apply_migrations(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
+    prepare_test_database(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
     accepted = ActionMessageAcceptedEventData(
         action_id="missing-action",
         message_id="message-1",

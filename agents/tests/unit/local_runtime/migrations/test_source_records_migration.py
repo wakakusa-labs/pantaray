@@ -1,8 +1,4 @@
-"""The source records migration must only add to an installed store.
-
-These use the production migration list rather than `support.load_default_migrations`,
-which stops below the reset version and would never reach this migration.
-"""
+"""The source records migration must only add to an installed store."""
 
 from __future__ import annotations
 

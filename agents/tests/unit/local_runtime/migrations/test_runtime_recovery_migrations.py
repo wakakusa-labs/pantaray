@@ -7,15 +7,16 @@ import pytest
 
 from pantaray_agents.local_runtime.storage.migrations import (
     MigrationError,
+    load_default_migrations,
     record_runtime_recovery_run,
     repair_inflight_jobs_for_startup,
 )
 
+from ..migrated_db import prepare_test_database
 from .support import (
     _configure_connection,
     _insert_user,
     apply_migrations,
-    load_default_migrations,
 )
 
 
@@ -64,11 +65,7 @@ def test_apply_migrations_configures_required_sqlite_pragmas(tmp_path: Path) -> 
 
 def test_repair_inflight_jobs_for_startup_resets_status(tmp_path: Path) -> None:
     db_path = tmp_path / "runtime.db"
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=load_default_migrations(),
-    )
+    prepare_test_database(db_path, 1_000, load_default_migrations())
 
     with sqlite3.connect(db_path) as connection:
         with connection:
@@ -155,11 +152,7 @@ def test_repair_inflight_jobs_for_startup_closes_running_attempts(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "runtime.db"
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=load_default_migrations(),
-    )
+    prepare_test_database(db_path, 1_000, load_default_migrations())
 
     with sqlite3.connect(db_path) as connection:
         with connection:
@@ -244,11 +237,7 @@ def test_repair_inflight_jobs_for_startup_preserves_blocked_runtime(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "runtime.db"
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=load_default_migrations(),
-    )
+    prepare_test_database(db_path, 1_000, load_default_migrations())
 
     with sqlite3.connect(db_path) as connection:
         with connection:
@@ -342,11 +331,7 @@ def test_repair_inflight_jobs_for_startup_preserves_blocked_runtime(
 
 def test_record_runtime_recovery_run_inserts_checkpoint(tmp_path: Path) -> None:
     db_path = tmp_path / "runtime.db"
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=load_default_migrations(),
-    )
+    prepare_test_database(db_path, 1_000, load_default_migrations())
 
     recovery_run_id = record_runtime_recovery_run(
         db_path=db_path,
@@ -364,3 +349,42 @@ def test_record_runtime_recovery_run_inserts_checkpoint(tmp_path: Path) -> None:
     assert row[0] == recovery_run_id
     assert row[1] == "completed"
     assert "repaired_inflight_jobs=0" in row[2]
+
+
+def test_newer_schema_version_is_rejected_without_database_mutation(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "runtime.db"
+    migrations = load_default_migrations()
+    newer_version = migrations[-1].version + 1
+    apply_migrations(db_path=db_path, busy_timeout_ms=1_000, migrations=migrations)
+    with sqlite3.connect(db_path) as connection:
+        with connection:
+            connection.execute(
+                """
+                UPDATE schema_versions
+                SET current_version = ?, migration_name = ?
+                WHERE component = 'local_runtime'
+                """,
+                (newer_version, f"{newer_version:04d}_newer_build.sql"),
+            )
+        state_before = _schema_state(connection)
+
+    with pytest.raises(MigrationError, match="newer than migration plan tip"):
+        apply_migrations(db_path=db_path, busy_timeout_ms=1_000, migrations=migrations)
+
+    with sqlite3.connect(db_path) as connection:
+        assert _schema_state(connection) == state_before
+
+
+def _schema_state(connection: sqlite3.Connection) -> tuple[object, ...]:
+    return tuple(
+        connection.execute(
+            """
+            SELECT current_version, migration_name, checksum,
+                   (SELECT COUNT(*) FROM migration_journal)
+            FROM schema_versions
+            WHERE component = 'local_runtime'
+            """
+        ).fetchone()
+    )

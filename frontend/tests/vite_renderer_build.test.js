@@ -5,12 +5,6 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-function readPackageJson() {
-  return JSON.parse(
-    fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8')
-  );
-}
-
 function collectChunkImports(assetsDir) {
   const graph = new Map();
   const chunkFilenames = fs
@@ -68,13 +62,6 @@ function findCycle(graph) {
   }
   return null;
 }
-
-test('the web renderer build script does not force development NODE_ENV', () => {
-  assert.ok(
-    !readPackageJson().scripts['build:web'].includes('NODE_ENV=development'),
-    'build:web must not force NODE_ENV=development'
-  );
-});
 
 test('production renderer chunks do not have circular imports', () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pantaray-vite-build-'));

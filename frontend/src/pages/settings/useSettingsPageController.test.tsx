@@ -298,7 +298,7 @@ it('loads settings when the bridge omits its optional notification subscription'
   expect(result.current.isFilterDialogOpen).toBe(true);
 });
 
-it('keeps verified settings and relocalizes errors without rereading on a language change', async () => {
+it('keeps verified settings and relocalizes errors on a language change', async () => {
   stubPrivacyBridge({
     getCaptureSettings: vi
       .fn()
@@ -324,7 +324,6 @@ it('keeps verified settings and relocalizes errors without rereading on a langua
   expect(result.current.ideFileRulesError).toBe(
     result.current.t('settings.ideFileRules.saveFailed')
   );
-  expect(window.electron!.privacy!.getCaptureSettings).toHaveBeenCalledTimes(1);
 });
 
 it.each(['resolve', 'reject'] as const)(

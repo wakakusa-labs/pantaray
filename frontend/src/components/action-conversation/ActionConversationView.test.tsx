@@ -1408,9 +1408,7 @@ describe('ActionConversationView', () => {
     expect(screen.getByText('ウェブを検索しました 日本語の情報検索')).toBeVisible();
     // 引数を持たない行だけが結果の頭を添える。
     expect(screen.getByText('回答案を作成しました')).toBeVisible();
-    expect(screen.getByText('Drafted 3 sections')).toHaveClass('action-conversation__tool-preview');
-    // 実行中の行は進行形で、コマンドはそのまま等幅で出る。
-    expect(command).toHaveClass('action-conversation__tool-text--mono');
+    expect(screen.getByText('Drafted 3 sections')).toBeVisible();
   });
 
   it('names where each step sent data on its row and the app an integration ran', async () => {

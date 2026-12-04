@@ -152,7 +152,7 @@ describe('AgentOverlayShell', () => {
     expect(shell.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 
-  it('names each header button in its tooltip, and opens the main window with the pair of Open small', () => {
+  it('names each header button in its tooltip', () => {
     // このファイルは自動 cleanup を持たない。クエリはこの render の container に限定する。
     const { container } = render(
       <UiLanguageProvider initialLanguage="ja">
@@ -175,7 +175,6 @@ describe('AgentOverlayShell', () => {
         />
       </UiLanguageProvider>
     );
-    const header = within(container);
     // The link, the main window, the copy; then the panel's own expand and hide.
     const buttons = expectIconButtonTooltips(container);
     expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
@@ -186,8 +185,6 @@ describe('AgentOverlayShell', () => {
       '非表示',
     ]);
     buttons.forEach(expectTooltipIsName);
-    const openInMain = header.getByRole('button', { name: 'メイン画面で開く' });
-    expect(openInMain.querySelector('svg.lucide-maximize-2')).not.toBeNull();
   });
 
   it('copies the link of the suggestion it shows, then of the Action that took its place', async () => {

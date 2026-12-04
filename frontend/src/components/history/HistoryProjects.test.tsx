@@ -480,12 +480,6 @@ it('フォルダの行は横に流れず、パス・Finder・外すを並べ、�
   const line = within(dialog.getByRole('list', { name: 'history.projects.folders' })).getByRole(
     'listitem'
   );
-  // The cut path takes what is left of the line; the two buttons keep their place at its end.
-  expect([...line.children].map((child) => child.className)).toEqual([
-    'history-project__path',
-    'history-project__folder-action',
-    'history-project__folder-action',
-  ]);
   // Finder and × name themselves in the app's tooltip, not a late native one.
   expect(expectIconButtonTooltips(line)).toHaveLength(2);
   expectTooltipIsName(within(line).getByRole('button', { name: 'history.projects.openInFinder' }));

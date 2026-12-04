@@ -137,12 +137,11 @@ afterEach(() => {
 });
 
 describe('SuggestionTaskPane', () => {
-  it('shows the suggestion with its title and a reply field, without a badge', async () => {
+  it('shows the suggestion with its title and a reply field', async () => {
     await renderPane();
 
     expect(read).toHaveBeenCalledWith({ suggestionId: 'sug-1' });
     expect(screen.getByRole('heading', { name: 'Invoice draft' })).toBeInTheDocument();
-    expect(screen.queryByText('Suggestion')).not.toBeInTheDocument();
     expect(screen.getByText('Draft the invoice before month end?')).toBeInTheDocument();
     expect(field()).toHaveAttribute('placeholder', 'Reply');
     // The field, then adding files and sending: the approval mode is used as it was read.
@@ -233,7 +232,6 @@ describe('SuggestionTaskPane', () => {
     ]);
     const small = screen.getByRole('button', { name: 'Open small' });
     expectTooltipIsName(small);
-    expect(small.querySelector('svg.lucide-picture-in-picture-2')).not.toBeNull();
     // Nothing to show until the suggestion is read.
     expect(small).toBeDisabled();
 

@@ -654,7 +654,7 @@ describe('AgentOverlay broader E2E', () => {
       limit: 25,
     });
     expect(composer).toHaveValue('');
-    expect(composer).toHaveFocus();
+    await waitFor(() => expect(composer).toHaveFocus());
     expect(submitMessage).toHaveBeenCalledTimes(1);
 
     submitMessage.mockResolvedValueOnce({ kind: 'action_conflict' });
@@ -1008,8 +1008,9 @@ describe('AgentOverlay broader E2E', () => {
     await act(async () => conversationListener?.(createConversationUpdate('older-cursor')));
     fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Load older messages' }));
+    // Between pages the button reads "Loading older messages"; it goes once the history is whole.
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Load older messages' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /older messages/ })).toBeNull()
     );
     expect(scroll.scrollTop).toBe(0);
     expect(readConversationScrollPosition('act-1')).toEqual({

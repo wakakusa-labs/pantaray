@@ -268,7 +268,7 @@ it('keeps the chosen Codex model available for retry after apply fails', async (
   expect(picker).toBeDisabled();
   expect(await screen.findByText('settings.aiConnection.model.saveFailed')).toBeInTheDocument();
   expect(picker).toHaveValue('gpt-6-sol');
-  expect(picker).toHaveFocus();
+  await waitFor(() => expect(picker).toHaveFocus());
   fireEvent.click(screen.getByText('settings.aiConnection.model.retry'));
   expect(save).toHaveBeenLastCalledWith('gpt-6-sol');
   expect(await screen.findByText('settings.aiConnection.model.saved')).toBeInTheDocument();
@@ -478,7 +478,7 @@ for (const credential of ['api', 'search'] as const) {
     expect(document.body.textContent).not.toContain('private path');
     fireEvent.click(removeButton);
     expect(await screen.findByText('settings.aiConnection.key.removed')).toBeInTheDocument();
-    expect(screen.getByLabelText(label)).toHaveFocus();
+    await waitFor(() => expect(screen.getByLabelText(label)).toHaveFocus());
   });
 }
 
@@ -525,7 +525,7 @@ it('focuses Replace after a newly saved key hides the input', async () => {
   expect(screen.getByLabelText('settings.aiConnection.key.label')).toBeDisabled();
   finishSave();
   expect(await screen.findByText('settings.aiConnection.key.saveSuccess')).toBeInTheDocument();
-  expect(screen.getByText('settings.aiConnection.key.replace')).toHaveFocus();
+  await waitFor(() => expect(screen.getByText('settings.aiConnection.key.replace')).toHaveFocus());
   expect(screen.queryByDisplayValue('secret')).toBeNull();
 });
 
@@ -559,7 +559,7 @@ it('edits a model as a draft and preserves it when applying fails', async () => 
   expect(save).toHaveBeenCalledWith('new-model');
   expect(await screen.findByText('settings.aiConnection.model.saveFailed')).toBeInTheDocument();
   expect(input).toHaveValue(' new-model ');
-  expect(input).toHaveFocus();
+  await waitFor(() => expect(input).toHaveFocus());
 });
 
 it('keeps credential editing available when the runtime status is unavailable', () => {
@@ -698,7 +698,7 @@ for (const credential of ['api', 'search'] as const) {
     );
     expect(await screen.findByText('settings.aiConnection.key.saveFailed')).toBeInTheDocument();
     expect(input).toHaveValue('key-to-retry');
-    expect(input).toHaveFocus();
+    await waitFor(() => expect(input).toHaveFocus());
     fireEvent.click(
       screen.getByRole('button', { name: `${label}: settings.aiConnection.key.cancel` })
     );
@@ -706,7 +706,7 @@ for (const credential of ['api', 'search'] as const) {
       screen.getByRole('button', { name: `${label}: settings.aiConnection.key.remove` })
     );
     expect(await screen.findByText('settings.aiConnection.key.removeFailed')).toBeInTheDocument();
-    expect(screen.getByLabelText(label)).toHaveFocus();
+    await waitFor(() => expect(screen.getByLabelText(label)).toHaveFocus());
   });
 }
 

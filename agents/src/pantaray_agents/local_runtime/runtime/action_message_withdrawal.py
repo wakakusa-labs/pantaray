@@ -7,8 +7,6 @@ that whichever commits first wins and the other sees the result.
 
 The step row goes; a tombstone keeps its ``message_id``, so the submit boundary
 answers a retry of that same send as withdrawn and never registers it again.
-What Pantaray added to the conversation's TODO and the message carried goes
-with the next message instead.
 """
 
 from __future__ import annotations
@@ -24,9 +22,6 @@ from pantaray_agents.local_runtime.storage.migrations.connection import (
 from pantaray_agents.local_runtime.storage.transactions import (
     immediate_transaction,
     register_after_commit,
-)
-from pantaray_agents.local_runtime.todos.suggestion_appends import (
-    release_appended_suggestions,
 )
 from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
     resolve_action_storage_paths,
@@ -85,9 +80,6 @@ def withdraw_action_message(*, user_id: str, action_id: str, step_id: str) -> No
                 WHERE step_id = ? AND step_number IS NULL
                   AND adopted_process_id IS NULL""",
                 (step_id,),
-            )
-            release_appended_suggestions(
-                connection, user_id=user_id, message_id=str(message_id)
             )
             connection.execute(
                 """INSERT INTO action_withdrawn_messages(

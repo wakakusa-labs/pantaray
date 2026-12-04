@@ -346,7 +346,9 @@ def _copy_file(
                 target_parent = child
             # Written under a temporary name and linked into place, so the path
             # only ever holds a whole copy and an existing one is never replaced.
-            written = f".{name}.{uuid.uuid4().hex}.part" if keep_existing else name
+            # The temporary name leaves the file's own out, so a name near
+            # the file system's limit still fits.
+            written = f".{uuid.uuid4().hex}.part" if keep_existing else name
             copy_fd = os.open(
                 written,
                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,

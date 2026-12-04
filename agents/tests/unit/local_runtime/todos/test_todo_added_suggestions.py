@@ -70,7 +70,16 @@ def test_each_added_suggestion_reaches_the_next_message_once_with_its_files(
     )
     folder.mkdir(parents=True)
     (folder / "reply.md").write_text("New date: Friday\n")
-    _add(db, todo.todo_id, "s-moved", "The venue moved it to Friday.", '["reply.md"]')
+    # A name near the file system's 255-byte limit copies too.
+    long_name = "あ" * 80 + ".md"
+    (folder / long_name).write_text("Notes\n")
+    _add(
+        db,
+        todo.todo_id,
+        "s-moved",
+        "The venue moved it to Friday.",
+        f'["reply.md", "{long_name}"]',
+    )
     entry = read_todo(user_id=USER, todo_id=todo.todo_id)
     assert entry is not None
 
@@ -81,7 +90,7 @@ def test_each_added_suggestion_reaches_the_next_message_once_with_its_files(
     assert first["added_suggestions"] == [
         {
             "text": "The venue moved it to Friday.",
-            "files": ["suggestion/s-moved/reply.md"],
+            "files": ["suggestion/s-moved/reply.md", f"suggestion/s-moved/{long_name}"],
         }
     ]
     assert "The venue moved it to Friday." in first_text

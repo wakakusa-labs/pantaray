@@ -117,13 +117,20 @@ class HandedSuggestion:
 def hand_appended_suggestions(
     connection: sqlite3.Connection, *, user_id: str, todo_id: TodoId, message_id: str
 ) -> tuple[HandedSuggestion, ...]:
-    """The Suggestions added to the TODO that no earlier message of its
-    conversation carried, oldest first, now carried by the USER message
-    ``message_id`` in the caller's transaction."""
+    """The Suggestions added to the TODO that no message of its conversation
+    carries, oldest first, now carried by the USER message ``message_id`` in
+    the caller's transaction.
+
+    A message that is gone, withdrawn before a run took it in or deleted with
+    its conversation, carries nothing, so the next message takes what it held.
+    """
 
     connection.execute(
         "UPDATE todo_suggestion_appends SET handed_message_id = ? "
-        "WHERE user_id = ? AND todo_id = ? AND handed_message_id IS NULL",
+        "WHERE user_id = ? AND todo_id = ? AND (handed_message_id IS NULL "
+        "OR NOT EXISTS (SELECT 1 FROM agent_action_steps AS step "
+        "WHERE step.user_id = todo_suggestion_appends.user_id "
+        "AND step.user_message_id = todo_suggestion_appends.handed_message_id))",
         (message_id, user_id, todo_id),
     )
     rows = connection.execute(
@@ -144,19 +151,6 @@ def hand_appended_suggestions(
     )
 
 
-def release_appended_suggestions(
-    connection: sqlite3.Connection, *, user_id: str, message_id: str
-) -> None:
-    """The USER message ``message_id`` was withdrawn before a run took it in:
-    what it carried goes with the conversation's next message instead."""
-
-    connection.execute(
-        "UPDATE todo_suggestion_appends SET handed_message_id = NULL "
-        "WHERE user_id = ? AND handed_message_id = ?",
-        (user_id, message_id),
-    )
-
-
 __all__ = [
     "HandedSuggestion",
     "TodoNotOpenError",
@@ -164,5 +158,4 @@ __all__ = [
     "append_suggestion_to_todo",
     "read_appended_suggestions",
     "read_suggestion_append",
-    "release_appended_suggestions",
 ]

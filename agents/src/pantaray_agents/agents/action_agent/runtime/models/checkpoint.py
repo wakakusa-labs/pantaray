@@ -28,7 +28,7 @@ from .tool_call import ActionLifecyclePhaseModel, NextActionModel
 
 ActionStatusModel = Literal["processing", "success", "error", "canceled"]
 RunAuthorityModel = Literal["authoritative", "superseded"]
-HistoryLifecyclePhaseModel = Literal["init", "planning", "executing", "finalizing"]
+HistoryLifecyclePhaseModel = Literal["init", "executing", "finalizing"]
 
 
 def _require_non_blank(value: str) -> str:

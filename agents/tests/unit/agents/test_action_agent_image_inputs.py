@@ -134,7 +134,6 @@ async def test_execution_think_sends_user_images_as_local_image_file_inputs() ->
     runtime = _build_runtime(agent)
     state = _build_state()
     state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = False
     agent._cancellation_service.check_cancellation = AsyncMock(  # type: ignore[attr-defined]
         return_value=False
     )

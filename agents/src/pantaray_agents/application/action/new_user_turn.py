@@ -47,9 +47,6 @@ def reset_state_for_new_user_turn(
     ):
         mutable_state.pop(field_name, None)
     reset["goal_conversations"] = {}
-    # 新しい USER turn は legacy 行を parent-only へ正規化する。退役キーを残すと
-    # 退役 checkpoint と判定されて継続できなくなる。
-    cast(MutableMapping[str, object], reset["context"]).pop("use_goal_workers", None)
     return reset
 
 

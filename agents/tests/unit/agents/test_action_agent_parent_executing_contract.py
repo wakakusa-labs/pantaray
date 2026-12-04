@@ -85,7 +85,6 @@ def test_route_from_think_runs_canonical_action() -> None:
             decided_at="2026-08-09T00:00:00Z",
         ),
         "context": {
-            "use_goal_workers": False,
             "goals": [
                 {
                     "id": "G1",
@@ -195,7 +194,6 @@ async def test_execution_think_renders_the_supervisor_role_rules() -> None:
     )
     state = project_request_user_step(state, request)
     state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = False
 
     await execution_think_step(
         agent, state, runtime, sink=create_state_token_sink(state)
@@ -275,7 +273,6 @@ async def test_execution_think_accounts_repair_usage_and_stops_at_budget(
     )
     state = project_request_user_step(state, request)
     state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = False
 
     sink = create_state_token_sink(state)
     if token_budget is None:
@@ -358,7 +355,6 @@ async def test_execution_think_rejects_initialize_plan() -> None:
     )
     state = project_request_user_step(state, request)
     state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = False
 
     updated = await execution_think_step(
         agent, state, runtime, sink=create_state_token_sink(state)
@@ -430,7 +426,6 @@ async def test_action_step_rejects_tools_outside_the_parent_act_catalog(
     )
     state = project_request_user_step(state, request)
     state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = False
     state["next_action"] = build_next_action(
         tool=build_tool_call(tool_id="run_next_goal", args={}),
         decided_at=datetime.now(UTC).isoformat(),
@@ -502,7 +497,6 @@ async def test_execution_think_stops_with_error_after_five_invalid_outputs() -> 
     )
     state = project_request_user_step(state, request)
     state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = False
 
     updated = await execution_think_step(
         agent, state, runtime, sink=create_state_token_sink(state)

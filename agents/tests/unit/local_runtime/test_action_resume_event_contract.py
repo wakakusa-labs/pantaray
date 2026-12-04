@@ -505,7 +505,6 @@ async def test_a_message_resumes_the_paused_run_through_its_real_job_entry(
     )
     state["phase"] = "executing"
     paused_request = build_pending_approval_request(
-        owner="supervisor",
         tool_id="read",
         args={"path": "/tmp/input.txt"},
         approval_session_id="approval-1",

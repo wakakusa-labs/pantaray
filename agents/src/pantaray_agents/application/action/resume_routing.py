@@ -10,13 +10,9 @@ from pantaray_agents.agents.action_agent.runtime.models.tool_call import (
     ToolCallModel,
 )
 from pantaray_agents.agents.action_agent.runtime.state import ActionAgentState
-from pantaray_agents.agents.action_agent.runtime.state.context import (
-    get_context_view,
-)
 from pantaray_agents.agents.action_agent.support.status import ACTION_TERMINAL_STATUSES
 
 from .resume_errors import ResumeStateError
-from .retired_orchestration import has_retired_goal_worker_mode
 
 type ResumeRouteName = Literal[
     "init",
@@ -45,21 +41,10 @@ def graph_route_from_resume_state(state: ActionAgentState) -> ResumeRouteName:
     if state.get("status") in ACTION_TERMINAL_STATUSES or state.get("final_output"):
         return "finalize"
 
-    if has_retired_goal_worker_mode(get_context_view(state)):
-        raise ResumeStateError(
-            failure_code=ACTION_FAILURE_CODE_RESUME_NOT_ALLOWED,
-            message="Goal Worker checkpoints cannot resume in the parent-only graph.",
-        )
-
     if state.get("pending_approval_request") is not None:
         return "halt"
 
     normalized_phase = str(state.get("phase") or "").strip().lower()
-    if normalized_phase == "planning":
-        raise ResumeStateError(
-            failure_code=ACTION_FAILURE_CODE_RESUME_NOT_ALLOWED,
-            message="Planning checkpoints cannot resume in the parent-only graph.",
-        )
     tool = _next_action_tool(state)
     if isinstance(tool, ToolCallModel):
         if normalized_phase != "executing":

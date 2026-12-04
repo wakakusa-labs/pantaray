@@ -69,7 +69,7 @@ async def test_llm_usage_is_task_local_even_if_awaited_between_generate_and_cons
             prompt=f"prompt {tag}",
             sink=sink,
             system_instruction="x",
-            stage="planning",
+            stage="executing",
         )
         await asyncio.sleep(0)
         return sink.delta.prompt_tokens, sink.delta.completion_tokens

@@ -142,7 +142,7 @@ async def test_action_step_requires_step_budgets() -> None:
     state = {
         "status": "processing",
         "phase": "executing",
-        "context": {"use_goal_workers": False},
+        "context": {},
         "step": 1,
         # NOTE: tool_def 解決までは通す（budget check まで到達させる）
         "next_action": build_next_action(
@@ -191,7 +191,7 @@ async def test_action_step_rejects_missing_tool_counter() -> None:
     state = {
         "status": "processing",
         "phase": "executing",
-        "context": {"use_goal_workers": False},
+        "context": {},
         "step": 1,
         "max_tool_steps": 10,
         "next_action": build_next_action(
@@ -243,7 +243,7 @@ async def test_action_timeout_updates_updated_at() -> None:
     state = {
         "status": "processing",
         "phase": "executing",
-        "context": {"use_goal_workers": False},
+        "context": {},
         "step": 1,
         "max_tool_steps": 1,
         "tool_steps_taken": 1,

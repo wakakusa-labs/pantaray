@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import cast
 
 from pantaray_agents.action_status import (
-    ACTION_FAILURE_CODE_ORCHESTRATION_MODE_RETIRED,
     ACTION_FAILURE_CODE_RESUME_APPROVAL_STATE_INVALID,
     ACTION_FAILURE_CODE_RESUME_CHECKPOINT_INVALID,
     ACTION_FAILURE_CODE_RESUME_NOT_ALLOWED,
@@ -62,7 +61,6 @@ from .resume_routing import (
     graph_route_from_execution_think_state,
     graph_route_from_resume_state,
 )
-from .retired_orchestration import is_retired_orchestration_checkpoint
 
 _RUNTIME_CHECKPOINT_NOT_FOUND_ERROR = "No data found"
 _RUNTIME_CHECKPOINT_ROW_SHAPE_ERROR = "Runtime checkpoint row must be an object."
@@ -160,11 +158,6 @@ class ActionResumeService:
                         checkpoint_state,
                         intervening_user_steps,
                         user_id=str(request.user_id),
-                    )
-                elif is_retired_orchestration_checkpoint(checkpoint_state):
-                    raise ResumeStateError(
-                        failure_code=ACTION_FAILURE_CODE_ORCHESTRATION_MODE_RETIRED,
-                        message="The persisted Action orchestration mode is retired.",
                     )
                 raw_anchor = checkpoint_row.metadata.get("approval_anchor_step_id")
                 anchor_step_id = raw_anchor if isinstance(raw_anchor, str) else None

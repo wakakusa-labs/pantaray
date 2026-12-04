@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.shared import (
     ApprovalRequiredToolControl,
@@ -90,14 +90,12 @@ async def persist_approval_pause_checkpoint(
     agent: ActionAgent,
     state: ActionAgentState,
     *,
-    owner: Literal["supervisor", "goal_worker"],
     tool_id: str,
     args: dict[str, JSONValue],
     requested_at: str,
     tool_step: ApprovalPauseToolStep,
     build_agent_error: AgentErrorBuilder,
     logger: logging.Logger,
-    goal_id: str | None = None,
     thinking: str | None = None,
     thinking_summary: str | None = None,
 ) -> bool:
@@ -105,12 +103,10 @@ async def persist_approval_pause_checkpoint(
 
     _install_pending_approval_request(
         state,
-        owner=owner,
         tool_id=tool_id,
         args=args,
         approval=tool_step.approval,
         requested_at=requested_at,
-        goal_id=goal_id,
         thinking=thinking,
         thinking_summary=thinking_summary,
     )
@@ -179,17 +175,14 @@ async def record_approval_pause_tool_step(
 def _install_pending_approval_request(
     state: ActionAgentState,
     *,
-    owner: Literal["supervisor", "goal_worker"],
     tool_id: str,
     args: dict[str, JSONValue],
     approval: ApprovalRequiredToolControl,
     requested_at: str,
-    goal_id: str | None,
     thinking: str | None,
     thinking_summary: str | None,
 ) -> None:
     pending_request: PendingApprovalRequest = build_pending_approval_request(
-        owner=owner,
         tool_id=tool_id,
         args=args,
         approval_session_id=approval.approval_session_id,
@@ -197,7 +190,6 @@ def _install_pending_approval_request(
         requested_at=requested_at,
         intent_class=approval.intent_class,
         command_summary=approval.command_summary,
-        goal_id=goal_id,
         thinking=thinking,
         thinking_summary=thinking_summary,
     )

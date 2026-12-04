@@ -8,7 +8,6 @@ from __future__ import annotations
 from typing import Literal, NotRequired, Required, TypedDict
 
 from pantaray_agents.agents.action_agent.runtime.models.approval import (
-    ApprovalPendingOwnerModel,
     PendingApprovalRequestModel,
 )
 from pantaray_agents.agents.action_agent.runtime.models.conversation import (
@@ -39,12 +38,10 @@ from pantaray_agents.schema.read_access import (
 ActionStatus = Literal["processing", "success", "error", "canceled"]
 ActionPhase = Literal[
     "init",
-    "planning",
     "executing",
     "finalizing",
 ]
 RunAuthority = Literal["authoritative", "superseded"]
-ApprovalPendingOwner = ApprovalPendingOwnerModel
 
 
 class AgentErrorState(TypedDict, total=False):
@@ -65,7 +62,6 @@ PendingApprovalRequest = PendingApprovalRequestModel
 
 def build_pending_approval_request(
     *,
-    owner: ApprovalPendingOwner,
     tool_id: str,
     args: dict[str, JSONValue],
     approval_session_id: str,
@@ -73,18 +69,15 @@ def build_pending_approval_request(
     requested_at: str,
     intent_class: str,
     command_summary: dict[str, JSONValue],
-    goal_id: str | None = None,
     thinking: str | None = None,
     thinking_summary: str | None = None,
 ) -> PendingApprovalRequest:
     return PendingApprovalRequestModel(
-        owner=owner,
         approval_session_id=approval_session_id,
         tool_request_id=tool_request_id,
         requested_at=requested_at,
         intent_class=intent_class,
         command_summary=dict(command_summary),
-        goal_id=goal_id,
         tool_call=ToolCallModel(tool_id=tool_id, args=dict(args)),
         thinking=thinking,
         thinking_summary=thinking_summary,

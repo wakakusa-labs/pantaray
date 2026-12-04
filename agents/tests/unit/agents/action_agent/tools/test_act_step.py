@@ -20,7 +20,6 @@ from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.shared im
     ToolCompletionAuditPersistenceError,
 )
 from pantaray_agents.agents.action_agent.runtime.state import (
-    ActionPhase,
     build_next_action,
     build_tool_call,
 )
@@ -42,7 +41,6 @@ def _runtime_services(action_agent: ActionAgent):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("phase", ("planning", "executing"))
 @pytest.mark.parametrize(
     ("run_authority", "skip_persist"),
     (("superseded", False), ("authoritative", True)),
@@ -50,7 +48,6 @@ def _runtime_services(action_agent: ActionAgent):
 async def test_action_step_does_not_execute_without_write_authority(
     action_agent: ActionAgent,
     monkeypatch: pytest.MonkeyPatch,
-    phase: ActionPhase,
     run_authority: str,
     skip_persist: bool,
 ) -> None:
@@ -63,7 +60,7 @@ async def test_action_step_does_not_execute_without_write_authority(
         return_value=False
     )
     state = base_state(action_agent)
-    state["phase"] = phase
+    state["phase"] = "executing"
     state["run_authority"] = run_authority
     state["skip_persist"] = skip_persist
     state["next_action"] = build_next_action(

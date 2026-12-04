@@ -153,7 +153,7 @@ def _apply_tool_result_state(
 
 
 def _resolve_parent_step_id(state: ActionAgentState) -> str | None:
-    """Resolve the preceding planning or execution THINK as the tool parent."""
+    """Resolve the preceding execution THINK as the tool parent."""
 
     phase = common.require_active_action_phase(state)
     history = common.get_history_for_scope(

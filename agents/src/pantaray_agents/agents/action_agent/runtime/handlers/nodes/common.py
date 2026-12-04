@@ -209,7 +209,7 @@ def append_history_entry(
             f"(scope_handle={scope_handle!r}, step_id={step_id!r})"
         )
     phase = entry.get(_KEY_PHASE)
-    if phase not in {"init", "planning", "executing", "finalizing"}:
+    if phase not in {"init", "executing", "finalizing"}:
         raise ValueError(
             "HistoryEntry must have a lifecycle phase "
             f"(scope_handle={scope_handle!r}, step_id={step_id!r}, phase={phase!r})"
@@ -365,11 +365,10 @@ def require_active_action_phase(state: ActionAgentState) -> ActionPhase:
     """Return the lifecycle phase allowed to run Supervisor THINK/ACTION."""
 
     phase = state.get("phase")
-    if phase in {"planning", "executing"}:
+    if phase == "executing":
         return phase
     raise ValueError(
-        "Supervisor execution is available only while planning or executing; "
-        f"got phase={phase!r}."
+        f"Supervisor execution is available only while executing; got phase={phase!r}."
     )
 
 

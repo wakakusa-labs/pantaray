@@ -4,7 +4,6 @@ that keep the user's tab apart from the app's page."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 from pathlib import Path
@@ -30,10 +29,10 @@ from .test_browser_broker import (
     Runtime,
     _allow_writes,
     _call,
-    _electron,
     _network_off,
     _refused,
     _succeeded,
+    _with_electron,
 )
 from .test_outside_workspace_patch_approval import _approval_rows, _decide
 
@@ -66,8 +65,8 @@ async def _approved_open(runtime: Runtime, url: str, *, step: int) -> dict:
     with pytest.raises(BrokerApprovalRequiredError) as asked:
         await _call(runtime, _open(url), step=step)
     _decide(runtime[0], asked.value, f"action-1:step-{step}:1", "approved_once")
-    _, payload = await asyncio.gather(
-        _call(runtime, _open(url), step=step), _electron(runtime, _succeeded())
+    _, payload = await _with_electron(
+        runtime, _call(runtime, _open(url), step=step), _succeeded()
     )
     return payload
 
@@ -158,9 +157,8 @@ async def test_each_site_in_the_users_browser_is_approved_once_per_run(
         await _call(runtime, _open("https://Mail.example.com/inbox"))
     debugging_on.insert(0, "edge")
 
-    _, opened = await asyncio.gather(
-        _call(runtime, _open("https://Mail.example.com/inbox")),
-        _electron(runtime, _succeeded()),
+    _, opened = await _with_electron(
+        runtime, _call(runtime, _open("https://Mail.example.com/inbox")), _succeeded()
     )
     assert opened["operation"]["target"]["url"] == "https://Mail.example.com/inbox"  # type: ignore[index]
     assert opened["user_browser"] == {
@@ -169,9 +167,10 @@ async def test_each_site_in_the_users_browser_is_approved_once_per_run(
     }
     assert opened["action_id"] == "action-1"
     debugging_on.remove("edge")
-    _, again = await asyncio.gather(
+    _, again = await _with_electron(
+        runtime,
         _call(runtime, _open("https://mail.example.com/2", justification=None), step=2),
-        _electron(runtime, _succeeded()),
+        _succeeded(),
     )
     assert again["user_browser"]["browser"] == "edge"  # type: ignore[index]
     assert len(_approval_rows(db_path)) == 1
@@ -204,9 +203,10 @@ async def test_a_write_from_the_users_browser_is_approved_apart(
     _decide(db_path, asked.value, "action-1:step-2:1", "approved_once")
     await _call(runtime, {**_allow_writes(), "browser": "user"}, step=2)
 
-    _, payload = await asyncio.gather(
+    _, payload = await _with_electron(
+        runtime,
         _call(runtime, {"action": "snapshot", "browser": "user"}, step=3),
-        _electron(runtime, _succeeded()),
+        _succeeded(),
     )
     assert payload["policy"]["write_hosts"] == ["api.example.com"]  # type: ignore[index]
 
@@ -214,9 +214,10 @@ async def test_a_write_from_the_users_browser_is_approved_apart(
 async def _open_both_pages(runtime: Runtime) -> tuple[str, str]:
     """The session ids of the app's page and the user's tab, each opened."""
 
-    _, app = await asyncio.gather(
+    _, app = await _with_electron(
+        runtime,
         _call(runtime, {"action": "navigate", "url": "https://example.com/"}),
-        _electron(runtime, _succeeded()),
+        _succeeded(),
     )
     user = await _approved_open(runtime, "https://mail.example.com/", step=2)
     return str(app["session_id"]), str(user["session_id"])

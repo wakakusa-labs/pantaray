@@ -103,6 +103,32 @@ def test_the_python_check_follows_the_rule_table(home: Path) -> None:
         ), path
 
 
+# Catches: every folder exempted, which opens ~/.ssh/sockets and the Keychains
+# folders, or none, which withholds a virtualenv named .env.
+def test_only_the_env_name_rule_spares_a_real_folder(
+    tmp_path: Path, home: Path
+) -> None:
+    project = tmp_path / "p"
+    (project / ".env").mkdir(parents=True)
+    (tmp_path / "q").mkdir()
+    (tmp_path / "q" / ".env").write_text("TOKEN=x\n")
+    folders = [
+        home / ".ssh" / "sockets",
+        home / ".aws" / "sso",
+        home / "Library" / "Keychains" / "0A1B2C3D-4E5F-6A7B-8C9D-0E1F2A3B4C5D",
+        home / ".kube" / "cache",
+        project / "id_rsa_backup",
+        project / ".netrc",
+    ]
+    for folder in folders:
+        folder.mkdir(parents=True)
+
+    assert withheld_reason(project / ".env", credentials_readable=False) is None
+    assert withheld_reason(tmp_path / "q" / ".env", credentials_readable=False)
+    for folder in folders:
+        assert withheld_reason(folder, credentials_readable=False), folder
+
+
 def test_unicode_aliases_that_apfs_opens_as_the_same_file_are_withheld(
     home: Path,
 ) -> None:

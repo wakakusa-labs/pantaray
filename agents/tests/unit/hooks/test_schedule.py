@@ -52,6 +52,20 @@ def _calendar(unit: CalendarUnit, minutes: int) -> Every:
             _utc(2027, 2, 1, 0, 20),
             _utc(2027, 3, 1, 0, 20),
         ),
+        # November steps to December of the same year, not the next one.
+        (
+            _calendar("month", 20),
+            _utc(2026, 11, 15, 0, 0),
+            _utc(2026, 11, 1, 0, 20),
+            _utc(2026, 12, 1, 0, 20),
+        ),
+        # Mid-quarter: a floor that lands before April is not stepped up to it.
+        (
+            _calendar("quarter", 30),
+            _utc(2027, 5, 15, 0, 0),
+            _utc(2027, 4, 1, 0, 30),
+            _utc(2027, 7, 1, 0, 30),
+        ),
         (
             _calendar("quarter", 30),
             _utc(2026, 11, 21, 0, 0),

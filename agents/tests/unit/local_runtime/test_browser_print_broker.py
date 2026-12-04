@@ -8,7 +8,7 @@ refused or failed call leaves no file behind.
 
 from __future__ import annotations
 
-import asyncio
+from collections.abc import Coroutine
 from dataclasses import replace
 from pathlib import Path
 
@@ -16,6 +16,9 @@ import pytest
 
 from pantaray_agents.local_runtime.runtime.browser_contract import (
     BrowserOperationFailed,
+)
+from pantaray_agents.local_runtime.tooling.brokering import (
+    broker_browser,
 )
 from pantaray_agents.local_runtime.tooling.brokering import (
     broker_browser_print as print_module,
@@ -41,8 +44,8 @@ from .test_browser_broker import (
     _NETWORK,
     Runtime,
     _call,
-    _electron,
     _succeeded,
+    _with_electron,
     _workspace,
     runtime,  # noqa: F401 - the shared fixture
 )
@@ -58,8 +61,10 @@ async def _save(env: Runtime, pdf_path: str, *, preflight_only: bool = False) ->
     )
 
 
-async def _printed(env: Runtime) -> dict[str, object]:
-    return await _electron(env, _succeeded(pdf=_PDF), pdf=_PDF)
+async def _printed(
+    env: Runtime, save: Coroutine[object, object, object]
+) -> tuple[object, dict[str, object]]:
+    return await _with_electron(env, save, _succeeded(pdf=_PDF), pdf=_PDF)
 
 
 def _files(folder: Path) -> list[str]:
@@ -81,9 +86,7 @@ async def test_saves_in_the_workspace_without_asking(
         pdf.write_bytes(b"old")
         pdf.chmod(0o640)
 
-    outcome, payload = await asyncio.gather(
-        _save(runtime, "deck.pdf"), _printed(runtime)
-    )
+    outcome, payload = await _printed(runtime, _save(runtime, "deck.pdf"))
 
     assert payload["operation"] == {"action": "print"}
     assert outcome.status == "success"  # type: ignore[attr-defined]
@@ -134,7 +137,7 @@ async def test_outside_the_workspace_asks(
     assert not pdf.exists()
 
     _decide(runtime[0], asked.value, _REQUEST_ID, "approved_once")
-    outcome, _ = await asyncio.gather(_save(runtime, str(pdf)), _printed(runtime))
+    outcome, _ = await _printed(runtime, _save(runtime, str(pdf)))
 
     assert outcome.output["pdf_path"] == str(pdf)  # type: ignore[attr-defined]
     assert pdf.read_bytes() == _PDF
@@ -164,23 +167,23 @@ async def test_a_destination_moved_while_printing_is_not_written(
 ) -> None:
     moved = False
     resolve_plan = print_module.resolve_patch_mount_plan
+    save_printed_pdf = broker_browser.save_printed_pdf
 
     def moving_plan(**kwargs: object) -> print_module.PatchMountPlan:
         plan = resolve_plan(**kwargs)  # type: ignore[arg-type]
         return replace(plan, outside_workspace_folder=outside) if moved else plan
 
-    async def electron_then_move() -> None:
+    async def save_after_a_move(**kwargs: object) -> object:
         nonlocal moved
-        await _printed(runtime)
-        moved = True
+        moved = True  # The page is printed; its destination now leads elsewhere.
+        return await save_printed_pdf(**kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(print_module, "resolve_patch_mount_plan", moving_plan)
-    results = await asyncio.gather(
-        _save(runtime, "deck.pdf"), electron_then_move(), return_exceptions=True
-    )
+    monkeypatch.setattr(broker_browser, "save_printed_pdf", save_after_a_move)
+    with pytest.raises(BrokerPolicyError) as caught:
+        await _printed(runtime, _save(runtime, "deck.pdf"))
 
-    error = results[0]
-    assert isinstance(error, BrokerPolicyError)
+    error = caught.value
     assert error.code == "PATCH_PATH_RETARGETED"
     assert not (_workspace(runtime) / "deck.pdf").exists()
 
@@ -193,12 +196,10 @@ async def test_a_held_workspace_lock_writes_nothing(
         raise WorkspaceLockConflictError("workspace root is locked")
 
     monkeypatch.setattr(print_module, "acquire_workspace_root_lock", held)
-    results = await asyncio.gather(
-        _save(runtime, "deck.pdf"), _printed(runtime), return_exceptions=True
-    )
+    with pytest.raises(BrokerExecutionError) as caught:
+        await _printed(runtime, _save(runtime, "deck.pdf"))
 
-    error = results[0]
-    assert isinstance(error, BrokerExecutionError)
+    error = caught.value
     assert "PATCH_LOCK_CONFLICT" in str(error)
     assert not (_workspace(runtime) / "deck.pdf").exists()
 
@@ -215,14 +216,10 @@ async def test_a_failed_print_writes_nothing(
         }
     )
 
-    results = await asyncio.gather(
-        _save(runtime, "deck.pdf"),
-        _electron(runtime, failure),
-        return_exceptions=True,
-    )
+    with pytest.raises(BrokerPolicyError) as caught:
+        await _with_electron(runtime, _save(runtime, "deck.pdf"), failure)
 
-    error = results[0]
-    assert isinstance(error, BrokerPolicyError)
+    error = caught.value
     assert error.code == "BROWSER_ACTION_FAILED"
     assert error.fix_hint
     assert _files(_workspace(runtime)) == []

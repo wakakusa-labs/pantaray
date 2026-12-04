@@ -15,7 +15,6 @@ import asyncio
 import functools
 import gzip
 import threading
-import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -178,7 +177,9 @@ class _Site(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - the stdlib's hook name
         self.server.requests.append(self.path)  # type: ignore[attr-defined]
         if self.path == "/slow":
-            time.sleep(8)
+            # Hangs until the test ends, past any wall clock a test sets.
+            self.server.released.wait()  # type: ignore[attr-defined]
+            return
         if self.path == "/echo-cookie":
             cookie = self.headers.get("Cookie", "none")
             status, headers, body = 200, _TEXT, f"cookie: {cookie}".encode()
@@ -202,6 +203,7 @@ def site(
 ) -> Iterator[tuple[str, list[str]]]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Site)
     server.requests = []  # type: ignore[attr-defined]
+    server.released = threading.Event()  # type: ignore[attr-defined]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     wrapper = tmp_path / "test_page_worker.py"
@@ -214,6 +216,7 @@ def site(
     monkeypatch.setattr(local_fetch, "WORKER_SCRIPT", wrapper)
     mark_configured()
     yield f"http://site.test:{server.server_address[1]}", server.requests  # type: ignore[attr-defined]
+    server.released.set()  # type: ignore[attr-defined]
     server.shutdown()
     server.server_close()
 
@@ -269,21 +272,24 @@ async def test_a_page_that_hangs_expands_or_breaks_a_parser_fails_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     base, _requests = site
-    # Long enough for the well-formed page's worker to start on a loaded
-    # machine, short of the hanging site's 8 seconds.
-    monkeypatch.setattr(local_fetch, "PAGE_WALL_CLOCK_SECONDS", 4.0)
 
     read, failed = await _beside_article(
-        base, ["/slow", "/gzip-bomb", "/broken.pdf", "/far-port"]
+        base, ["/gzip-bomb", "/broken.pdf", "/far-port"]
     )
     more_read, _more_failed = await _beside_article(base, ["/gzip-twice", "/scripts"])
+    # Only the hanging page meets a shorter wall clock, so the parser cases keep
+    # the real one; this one still lets the well-formed page's worker start on a
+    # loaded machine, and stays short of the worker's own network timeout.
+    monkeypatch.setattr(local_fetch, "PAGE_WALL_CLOCK_SECONDS", 4.0)
+    hung_read, hung_failed = await _beside_article(base, ["/slow"])
 
     assert read == {}
-    assert failed["/slow"] == "The page could not be read."
     assert "larger than 5 MB" in failed["/gzip-bomb"]
     assert failed["/broken.pdf"] == "The page could not be read."
     assert "/far-port" in failed
     assert more_read == {"/gzip-twice": "plain", "/scripts": "a" * 250_000}
+    assert hung_read == {}
+    assert hung_failed == {"/slow": "The page could not be read."}
 
 
 @pytest.mark.asyncio

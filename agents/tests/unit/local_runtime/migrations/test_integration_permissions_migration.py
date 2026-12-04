@@ -1,8 +1,4 @@
-"""Widening approval_mode must keep every saved preference and its grants.
-
-These use the production migration list rather than `support.load_default_migrations`,
-which stops below the reset version and would never reach this migration.
-"""
+"""Widening approval_mode must keep every saved preference and its grants."""
 
 from __future__ import annotations
 

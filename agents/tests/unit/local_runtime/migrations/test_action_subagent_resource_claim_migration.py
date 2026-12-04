@@ -5,18 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from pantaray_agents.local_runtime.storage.migrations import (
-    apply_migrations,
-    load_default_migrations,
-)
+from pantaray_agents.local_runtime.storage.migrations import load_default_migrations
 from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
 
-from .support import _insert_user, _migrations_through
+from ..migrated_db import prepare_test_database
+from .support import _insert_user
 
 BUSY_TIMEOUT_MS = 1_000
-V93_MIGRATION_NAME = "0093_action_subagent_processes.sql"
 TIMESTAMP = "2026-09-01T00:00:00Z"
 RELEASED_AT = "2026-09-01T00:01:00Z"
 
@@ -129,16 +126,11 @@ def _insert_claim(
     )
 
 
-def test_v94_upgrades_existing_lineage_and_preserves_release_until_user_erasure(
+def test_a_claim_is_released_once_and_erased_with_its_user(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "runtime.db"
-    migrations = load_default_migrations()
-    apply_migrations(
-        db_path,
-        BUSY_TIMEOUT_MS,
-        _migrations_through(migrations, V93_MIGRATION_NAME),
-    )
+    prepare_test_database(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
     with sqlite3.connect(db_path) as connection:
         configure_connection(connection, BUSY_TIMEOUT_MS)
         with connection:
@@ -149,11 +141,6 @@ def test_v94_upgrades_existing_lineage_and_preserves_release_until_user_erasure(
                 parent_process_id="parent-1",
                 child_process_id="child-1",
             )
-
-    apply_migrations(db_path, BUSY_TIMEOUT_MS, migrations)
-
-    with sqlite3.connect(db_path) as connection:
-        configure_connection(connection, BUSY_TIMEOUT_MS)
         _insert_claim(connection, "claim-1", resource_kind="external_resource")
         indexes = {
             row[0]
@@ -202,9 +189,9 @@ def test_v94_upgrades_existing_lineage_and_preserves_release_until_user_erasure(
     assert violations == []
 
 
-def test_v94_rejects_invalid_lineage_and_more_than_64_claims(tmp_path: Path) -> None:
+def test_claims_reject_invalid_lineage_and_more_than_64_active(tmp_path: Path) -> None:
     db_path = tmp_path / "runtime.db"
-    apply_migrations(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
+    prepare_test_database(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
     with sqlite3.connect(db_path) as connection:
         configure_connection(connection, BUSY_TIMEOUT_MS)
         with connection:

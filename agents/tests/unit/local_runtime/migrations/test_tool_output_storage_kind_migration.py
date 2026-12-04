@@ -5,9 +5,8 @@ from pathlib import Path
 
 from pantaray_agents.local_runtime.storage.migrations import (
     apply_migrations,
+    load_default_migrations,
 )
-
-from .support import load_default_migrations
 
 RETIRED_FORMAL_ENVELOPE_MIGRATION_NAME = "0075_formal_tool_step_output_envelope.sql"
 RETIRED_CUTOVER_MIGRATION_NAME = "0075_formal_tool_step_cutover.sql"

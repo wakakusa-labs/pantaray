@@ -2,24 +2,20 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from typing import get_args
 
-from .support import (
-    _configure_connection,
-    _insert_user,
-    apply_migrations,
-    load_default_migrations,
-)
+from pantaray_agents.local_runtime.runtime.job_claim import PROCESS_RUNTIME_STATUS
+from pantaray_agents.local_runtime.storage.migrations import load_default_migrations
+
+from ..migrated_db import prepare_test_database
+from .support import _configure_connection, _insert_user
 
 
 def test_long_term_current_state_survives_source_insight_deletion(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "runtime.db"
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=load_default_migrations(),
-    )
+    prepare_test_database(db_path, 1_000, load_default_migrations())
 
     with sqlite3.connect(db_path) as connection:
         _configure_connection(connection, busy_timeout_ms=1_000)
@@ -128,15 +124,11 @@ def test_long_term_current_state_survives_source_insight_deletion(
     )
 
 
-def test_apply_migrations_allows_duplicate_action_step_resolution_keys(
+def test_a_retried_step_may_repeat_its_resolution_keys(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "runtime.db"
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=load_default_migrations(),
-    )
+    prepare_test_database(db_path, 1_000, load_default_migrations())
 
     with sqlite3.connect(db_path) as connection:
         _configure_connection(connection, busy_timeout_ms=1_000)
@@ -287,26 +279,21 @@ def test_apply_migrations_allows_duplicate_action_step_resolution_keys(
     assert int(count_row[0]) == 2
 
 
-def test_apply_migrations_genericizes_process_status_constraint(tmp_path: Path) -> None:
+def test_processes_accept_every_runtime_status(tmp_path: Path) -> None:
     db_path = tmp_path / "runtime.db"
-
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=load_default_migrations(),
-    )
+    prepare_test_database(db_path, 1_000, load_default_migrations())
 
     with sqlite3.connect(db_path) as connection:
-        ddl_row = connection.execute(
-            """
-            SELECT sql
-            FROM sqlite_master
-            WHERE type = 'table' AND name = 'processes'
-            """
-        ).fetchone()
-
-    assert ddl_row is not None
-    ddl = str(ddl_row[0])
-    assert "'success'" in ddl
-    assert "'error'" in ddl
-    assert "'abandoned'" in ddl
+        _configure_connection(connection, busy_timeout_ms=1_000)
+        _insert_user(connection, "user-1")
+        for status in get_args(PROCESS_RUNTIME_STATUS):
+            connection.execute(
+                """
+                INSERT INTO processes(
+                    process_id, user_id, kind, status, started_at, updated_at,
+                    heartbeat_at, next_event_seq
+                ) VALUES (?, 'user-1', 'insight', ?, '2026-03-24T00:00:00Z',
+                          '2026-03-24T00:00:00Z', '2026-03-24T00:00:00Z', 1)
+                """,
+                (f"process-{status}", status),
+            )

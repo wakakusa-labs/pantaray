@@ -7,14 +7,11 @@ import pytest
 
 from pantaray_agents.local_runtime.storage.migrations import (
     MigrationError,
+    load_default_migrations,
 )
 from pantaray_agents.local_runtime.storage.migrations import runner as migration_runner
 
-from .support import (
-    _migrations_through,
-    apply_migrations,
-    load_default_migrations,
-)
+from .support import _migrations_through, apply_migrations
 
 PREVIOUS_MIGRATION = "0063_optional_insight_update_provenance.sql"
 BUSY_TIMEOUT_MS = 1_000

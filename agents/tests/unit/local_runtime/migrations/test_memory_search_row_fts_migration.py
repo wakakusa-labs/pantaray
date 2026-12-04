@@ -7,12 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from .support import (
-    _configure_connection,
-    _insert_user,
-    apply_migrations,
-    load_default_migrations,
-)
+from pantaray_agents.local_runtime.storage.migrations import load_default_migrations
+
+from ..migrated_db import prepare_test_database
+from .support import _configure_connection, _insert_user
 
 USER_ID = "user-fts"
 
@@ -125,11 +123,7 @@ def test_memory_search_row_fts_triggers_keep_each_index_in_sync(
 
 def _bootstrap_db(tmp_path: Path) -> Path:
     db_path = tmp_path / "runtime.db"
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=load_default_migrations(),
-    )
+    prepare_test_database(db_path, 1_000, load_default_migrations())
     with sqlite3.connect(db_path) as connection:
         _configure_connection(connection, busy_timeout_ms=1_000)
         with connection:

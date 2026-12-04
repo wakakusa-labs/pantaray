@@ -1,8 +1,4 @@
-"""The local embedding profile migration must not orphan projected rows.
-
-These use the production migration list rather than `support.load_default_migrations`,
-which stops below the reset version and would never reach this migration.
-"""
+"""The local embedding profile migration must not orphan projected rows."""
 
 from __future__ import annotations
 

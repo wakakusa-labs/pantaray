@@ -1,8 +1,4 @@
-"""A registered folder no project holds must come out of the migration inside a project.
-
-These use the production migration list rather than `support.load_default_migrations`,
-which stops below the reset version and would never reach this migration.
-"""
+"""A registered folder no project holds must come out of the migration inside a project."""
 
 from __future__ import annotations
 

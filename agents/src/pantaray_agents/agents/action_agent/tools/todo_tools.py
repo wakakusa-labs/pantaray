@@ -53,8 +53,8 @@ def fill_todo_tool_rule(instruction: str) -> str:
 
 type TodoStatus = Literal["done", "partial", "needs_user"]
 
-# The note is one line under the TODO in the list; the reason is shown beside
-# the user's choice to delete or keep it.
+# The note is one line under the TODO in the list; the reason is the message
+# that asks the user whether to delete it.
 _NOTE_MAX_LENGTH = 200
 _REASON_MAX_LENGTH = 400
 _UNIT_MAX_LENGTH = 20
@@ -170,8 +170,9 @@ REQUEST_TODO_DELETION_TOOL = ToolDefinition.from_spec(
         description="Ask the user to delete this conversation's TODO.",
         guide=ToolGuideSpec(
             what=(
-                "Shows the user your request to delete the TODO this conversation "
-                "works on, with your reason. Only the user's approval deletes it."
+                "Asks the user, at the end of this conversation, whether to delete "
+                "the TODO it works on: your reason shows as your message, followed "
+                "by the question and Delete and Keep buttons. Only Delete deletes it."
             ),
             when=(
                 "Use when the TODO no longer needs doing without its work being "
@@ -179,9 +180,10 @@ REQUEST_TODO_DELETION_TOOL = ToolDefinition.from_spec(
                 "end it, or the plan behind it changed."
             ),
             pitfalls=(
-                "Write the reason for the user in one or two sentences in their "
-                "language. Once the user chose to keep the TODO, it cannot be "
-                "requested again."
+                "Write the reason as you would say it to the user, in one or two "
+                "sentences in their language: only why the TODO is no longer "
+                "needed, since the question whether to delete it follows. Once the "
+                "user chose to keep the TODO, it cannot be requested again."
             ),
         ),
         concurrency=ToolConcurrency("sequential"),
@@ -199,7 +201,7 @@ REQUEST_TODO_DELETION_TOOL = ToolDefinition.from_spec(
                         "maxLength": _REASON_MAX_LENGTH,
                     },
                     required=True,
-                    description="Why the TODO can go, shown to the user.",
+                    description="Why the TODO can go, said to the user.",
                 ),
             )
         ),

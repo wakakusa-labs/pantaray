@@ -155,6 +155,9 @@ export const TodoDeletionAnswerRequestSchema = z
   })
   .strict();
 
+/** Names an Action, to find the TODO whose conversation it is. */
+export const TodoActionRefRequestSchema = z.object({ action_id: TodoIdSchema }).strict();
+
 /**
  * Sets or edits the project's goal. Whether `deadline` precedes the day the goal was first set,
  * and whether the text is one non-blank line, is the backend's to decide.
@@ -439,6 +442,9 @@ export type TodoDueRequest = z.infer<typeof TodoDueRequestSchema>;
 export type TodoStartRequest = z.infer<typeof TodoStartRequestSchema>;
 export type TodoRefRequest = z.infer<typeof TodoRefRequestSchema>;
 export type TodoDeletionAnswerRequest = z.infer<typeof TodoDeletionAnswerRequestSchema>;
+export type TodoActionRefRequest = z.infer<typeof TodoActionRefRequestSchema>;
+/** Pantaray's pending request to delete a TODO, with the TODO it names. */
+export type TodoDeletionRequest = NonNullable<TodoView['deletion_request']> & { todo_id: string };
 export type TodoState = z.infer<typeof TodoStateSchema>;
 export type TodoConversationRef = z.infer<typeof TodoConversationRefSchema>;
 export type TodoAutoCompletion = NonNullable<TodoView['auto_completion']>;

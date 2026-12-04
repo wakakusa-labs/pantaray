@@ -1076,6 +1076,63 @@ describe('AgentOverlay broader E2E', () => {
     expect(screen.queryByRole('button', { name: 'Open Microsoft Edge' })).toBeNull();
   });
 
+  // Catches: the panel not asking at the end of its Action's conversation, asking about another
+  // Action's TODO, answering another request, or still asking once the main window answered.
+  it("asks whether to delete its Action's TODO at the end of the conversation, until answered", async () => {
+    let request: { todo_id: string; request_id: string; reason: string } | null = {
+      todo_id: 'todo-1',
+      request_id: 'req-1',
+      reason: 'You said Takahashi handles this now.',
+    };
+    let todosChanged: () => void = () => undefined;
+    const readDeletionRequest = vi.fn(async () => request);
+    const answerDeletion = vi.fn(async () => ({ kind: 'refused', code: 'TODO_BUSY' }));
+    Object.assign(window.electron!, {
+      todos: {
+        readDeletionRequest,
+        answerDeletion,
+        onChanged: (listener: () => void) => {
+          todosChanged = listener;
+          return () => undefined;
+        },
+      },
+    });
+    render(
+      <UiLanguageProvider initialLanguage="en">
+        <AgentOverlay />
+      </UiLanguageProvider>
+    );
+    await act(async () => snapshotListener?.(createPendingSnapshot()));
+    await act(async () => conversationListener?.(createConversationUpdate()));
+
+    const question = await screen.findByRole('region', { name: 'Question from Pantaray' });
+    expect(readDeletionRequest).toHaveBeenCalledWith({ action_id: 'act-1' });
+    expect(question).toHaveTextContent('You said Takahashi handles this now. Delete this TODO?');
+    expect(screen.getByText('canonical final output').compareDocumentPosition(question)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+    fireEvent.click(within(question).getByRole('button', { name: 'Delete' }));
+    expect(answerDeletion).toHaveBeenCalledExactlyOnceWith({
+      todo_id: 'todo-1',
+      request_id: 'req-1',
+      answer: 'approve',
+    });
+    expect(await within(question).findByRole('alert')).toHaveTextContent(
+      "can't be deleted while its conversation is going"
+    );
+
+    request = null;
+    vi.useFakeTimers();
+    try {
+      act(() => todosChanged());
+      await act(async () => vi.runAllTimers());
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(screen.queryByRole('region', { name: 'Question from Pantaray' })).toBeNull();
+  });
+
   it('renders approval panel and resumes naturally after approval', async () => {
     render(
       <UiLanguageProvider initialLanguage="en">

@@ -174,6 +174,49 @@ it('ends every kind of conversation with Pantaray’s comment, whose button mark
   }
 });
 
+// Catches the question shown outside one kind of conversation, as the old box under the composer
+// was, out of order with the comment, or a failed answer told away from it.
+it('ends every kind of conversation with Pantaray’s question whether to delete the TODO', () => {
+  // Each kind of conversation, and the region the pane draws it in.
+  const conversations = [
+    [{ kind: 'action', action_id: 'action-1', latest_completion_event_id: null }, 'conversation'],
+    [{ kind: 'suggestion', suggestion_id: 'suggestion-1' }, 'suggestion'],
+    [{ kind: 'none' }, '会議メモ'],
+  ] as const;
+  for (const [conversation, paneName] of conversations) {
+    cleanup();
+    window.electron = { hooks: { list: vi.fn(async () => LIST) } } as unknown as Window['electron'];
+    render(
+      <UiLanguageProvider initialLanguage="ja">
+        <TodoConversationPane
+          todo={scheduled({
+            ...COMPLETED,
+            conversation,
+            deletion_request: { request_id: 'r1', reason: '高橋さんの担当とのことです。' },
+          })}
+          settings={null}
+          pending={false}
+          conversationFailure={<p role="alert">うまくいきませんでした。</p>}
+          onAnswerDeletion={vi.fn()}
+          onUndoCompletion={vi.fn()}
+          onReply={vi.fn(async () => true)}
+          onAddProject={vi.fn()}
+          requestedFile={null}
+          handedPreview={null}
+          pageControls={null}
+        />
+      </UiLanguageProvider>
+    );
+    const question = screen.getByRole('region', { name: 'Pantaray からの確認' });
+    expect(question).toHaveTextContent('高橋さんの担当とのことです。 この TODO は削除しますか？');
+    const comment = screen.getByRole('region', { name: 'Pantaray のコメント' });
+    expect(comment.compareDocumentPosition(question)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByRole('region', { name: paneName })).toContainElement(question);
+    expect(within(question).getByRole('alert')).toHaveTextContent('うまくいきませんでした。');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  }
+});
+
 // Catches the comment read under another key than the one the row's unread mark is read by.
 it('marks the comment seen by its TODO and completion once its end is in view', async () => {
   let intersect: IntersectionObserverCallback = () => undefined;

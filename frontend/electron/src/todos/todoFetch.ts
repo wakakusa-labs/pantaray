@@ -14,8 +14,10 @@ import {
   type ProgressRecordView,
   type TodoCheckRequest,
   type TodoCheckResult,
+  type TodoActionRefRequest,
   type TodoCreateRequest,
   type TodoDeletionAnswerRequest,
+  type TodoDeletionRequest,
   type TodoReplyRequest,
   type TodoDueRequest,
   type TodoGoalRequest,
@@ -89,6 +91,7 @@ export function createTodoFetcher(params: {
   setStart: (request: TodoStartRequest) => Promise<TodoWriteResult<TodoView>>;
   delete: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
   answerDeletion: (request: TodoDeletionAnswerRequest) => Promise<TodoWriteResult<TodoView>>;
+  deletionRequestOf: (request: TodoActionRefRequest) => Promise<TodoDeletionRequest | null>;
   reply: (request: TodoReplyRequest) => Promise<TodoWriteResult<TodoView>>;
   restore: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
   listDeleted: (query: TodoScopeQuery) => Promise<DeletedTodoView[]>;
@@ -180,6 +183,17 @@ export function createTodoFetcher(params: {
         },
         parseTodoView
       ),
+    // The pending request of the TODO whose conversation the Action is, as the TODO list names it.
+    // Design limit: reads every TODO; add a backend lookup by Action if this read passes 100 ms.
+    deletionRequestOf: async ({ action_id }) => {
+      const { items } = parseTodoListPage(
+        await read({ path: todosPath(), method: 'GET', query: EVERY_TODO })
+      );
+      const todo = items.find(
+        ({ conversation }) => conversation.kind === 'action' && conversation.action_id === action_id
+      );
+      return todo?.deletion_request ? { ...todo.deletion_request, todo_id: todo.todo_id } : null;
+    },
     restore: ({ todo_id }) =>
       write({ path: `${todoPath(todo_id)}/restore`, method: 'POST' }, parseTodoView),
     listDeleted: async (query) =>

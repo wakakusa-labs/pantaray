@@ -25,6 +25,8 @@ import { useActionApprovalDecisionController } from './agent-overlay/useActionAp
 import { actionStopTarget, useActionStop } from './agent-overlay/useActionStop';
 import { useCompletionViewed } from './agent-overlay/useCompletionViewed';
 import { useStandaloneComposerFocus } from './agent-overlay/useStandaloneComposerFocus';
+import { useComposerFocusRestore } from './agent-overlay/useComposerFocusRestore';
+import { ActionDeletionRequest } from './todo/DeletionRequestMessage';
 import {
   ComposerStopButton,
   ComposerSubmissionRow,
@@ -381,33 +383,13 @@ const ConversationOverlay = ({
     conversationActionId !== null && canonicalPage === null && composer.submission === null;
   // An Action's window is shown once its conversation is laid out, not as a bare header first.
   useEffect(() => setContentReady(!awaitsBoundConversation));
-  useEffect(() => {
-    if (composer.submission?.state === 'submitting' && document.activeElement === document.body) {
-      restoreComposerFocusRef.current = true;
-    }
-    if (!restoreComposerFocusRef.current) return;
-    if (document.activeElement !== document.body) {
-      if (submissionControlRef.current?.contains(document.activeElement)) return;
-      restoreComposerFocusRef.current = false;
-      return;
-    }
-    const target =
-      composer.failureKind === 'action_conflict'
-        ? standaloneComposerRef.current
-        : composer.submission
-          ? submissionControlRef.current
-          : standaloneComposerRef.current;
-    if (!target) return;
-    target.focus();
-    restoreComposerFocusRef.current = false;
-  }, [
+  useComposerFocusRestore({
+    composer,
     canCompose,
-    composer.failureKind,
-    composer.refreshState,
-    composer.submission,
-    restoreComposerFocusRef,
-    ctrl.answerAreaRef,
-  ]);
+    restoreRef: restoreComposerFocusRef,
+    composerRef: standaloneComposerRef,
+    submissionControlRef,
+  });
   const conversationContent =
     toolOutputLoader &&
     !operationalError &&
@@ -433,6 +415,9 @@ const ConversationOverlay = ({
             lifecycle={lifecycle}
             toolOutputLoader={toolOutputLoader}
           />
+        ) : null}
+        {currentView?.action ? (
+          <ActionDeletionRequest actionId={currentView.action.action_id} />
         ) : null}
         {completionEventId ? (
           // Keep the 1px marker inside the result, including scrollIntoView's pixel rounding.

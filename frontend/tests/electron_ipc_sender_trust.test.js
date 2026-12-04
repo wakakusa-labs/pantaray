@@ -160,7 +160,8 @@ test('Only the Overlay asks main to open the workspace settings page', () => {
 });
 
 // Design 8: the chat belongs to the main window; the Overlay keeps its own Action path. The
-// Option+Space panel adds a TODO, but the list stays the main window's.
+// Option+Space panel adds a TODO, but the list stays the main window's; an Action's panel reads and
+// answers only its TODO's deletion request.
 test('Only the main window uses the chat and the TODO list; a panel adds or deletes a TODO', () => {
   const { mainEvent, security } = createSecurityHarness();
   const overlayEvent = createSender('http://127.0.0.1:3001/notification.html', 2);
@@ -176,7 +177,6 @@ test('Only the main window uses the chat and the TODO list; a panel adds or dele
     'todos:setCheck',
     'todos:setDue',
     'todos:setStart',
-    'todos:answerDeletion',
     'todos:reply',
     'todos:restore',
     'todos:listDeleted',
@@ -204,6 +204,14 @@ test('Only the main window uses the chat and the TODO list; a panel adds or dele
   // A suggestion's panel deletes the TODO the suggestion became.
   assert.equal(security.authorize('todos:delete', mainEvent), 'main');
   assert.equal(security.authorize('todos:delete', overlayEvent), 'overlay');
+  assert.equal(security.authorize('todos:answerDeletion', mainEvent), 'main');
+  assert.equal(security.authorize('todos:answerDeletion', overlayEvent), 'overlay');
+  assert.equal(security.authorize('todos:readDeletionRequest', overlayEvent), 'overlay');
+  assert.throws(
+    () => security.authorize('todos:readDeletionRequest', mainEvent),
+    (error) =>
+      error instanceof IpcSenderRejectedError && error.code === 'channel_not_allowed_for_window'
+  );
 });
 
 test('Only the main window asks macOS for recording permissions or opens their panes', () => {

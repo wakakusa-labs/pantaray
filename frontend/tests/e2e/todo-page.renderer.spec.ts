@@ -1024,13 +1024,14 @@ test('a selected TODO opens its conversation beside the list, where a reply acce
   await expect(notes.getByText('10 月分の変更点を下書きにまとめました。')).toBeVisible();
   await capture(page, info, 'action-from-suggestion');
 
-  // Pantaray's request to delete waits under the conversation for the user's 消す or 残す.
+  // Pantaray asks in the conversation whether to delete the TODO, and waits for 削除 or 残す.
   await page.getByRole('button', { name: /^古いブランチを消す/ }).click();
-  const request = page.getByRole('group', {
-    name: 'Pantaray がこの TODO を消したいと言っています',
-  });
+  const request = page
+    .getByRole('region', { name: '古いブランチを消す' })
+    .getByRole('region', { name: 'Pantaray からの確認' });
   await expect(request).toContainText('どれも main に取り込み済みで');
-  await expect(request.getByRole('button', { name: '消す' })).toBeVisible();
+  await expect(request).toContainText('この TODO は削除しますか？');
+  await expect(request.getByRole('button', { name: '削除' })).toBeVisible();
   await expect(request.getByRole('button', { name: '残す' })).toBeVisible();
 
   await page.getByRole('button', { name: '会話を閉じる' }).click();
@@ -1299,14 +1300,12 @@ test('a narrow window tells a failed answer to Pantaray’s deletion request in 
   await page.setViewportSize({ width: 960, height: 820 });
   await openHome(page);
   await page.getByRole('button', { name: /^古いブランチを消す/ }).click();
-  const request = page.getByRole('group', {
-    name: 'Pantaray がこの TODO を消したいと言っています',
-  });
-  await request.getByRole('button', { name: '消す' }).click();
+  const request = page.getByRole('region', { name: 'Pantaray からの確認' });
+  await request.getByRole('button', { name: '削除' }).click();
   // The list is hidden at this width; the failure is told under the request, and only there.
   const alerts = page.getByRole('alert');
   await expect(alerts).toHaveCount(1);
-  await expect(alerts).toBeVisible();
+  await expect(request.getByRole('alert')).toBeVisible();
   await expect(alerts).toHaveText(
     'この TODO の会話が進んでいるあいだは消せません。終わってから、または止めてから消してください。'
   );

@@ -37,7 +37,7 @@ export const validReceiveChannels = [
   // Main window only: an item appended to the user's chat, and whether a turn is answering
   'chat:itemAppended',
   'chat:turnState',
-  // Main window only: the user's TODOs changed; the screen reads them again
+  // The user's TODOs changed; the main window's screen, and an Overlay's deletion request, read again
   'todos:changed',
   // Main window only: select this work in History (a task a panel started)
   'history:showItem',
@@ -156,6 +156,7 @@ export const validInvokeChannels = [
   'todos:setStart',
   'todos:delete',
   'todos:answerDeletion',
+  'todos:readDeletionRequest',
   'todos:reply',
   'todos:restore',
   'todos:listDeleted',

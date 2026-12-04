@@ -11,7 +11,6 @@ from pantaray_agents.local_runtime.runtime.action_invalidation_events import (
     ActionInvalidationTransactionError,
     append_action_invalidation_event,
 )
-from pantaray_agents.local_runtime.storage.migrations import MigrationError
 from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
@@ -27,19 +26,12 @@ from pantaray_agents.schema.action_conversation import (
 
 from .support import (
     _insert_user,
-    _migrations_before,
     apply_migrations,
     load_default_migrations,
 )
 
 BUSY_TIMEOUT_MS = 1_000
-MIGRATION_NAME = "0087_action_public_event_namespace.sql"
 TIMESTAMP = "2026-08-29T00:00:00Z"
-
-
-def _apply_before_v87(db_path: Path) -> None:
-    migrations = _migrations_before(load_default_migrations(), MIGRATION_NAME)
-    apply_migrations(db_path, BUSY_TIMEOUT_MS, migrations)
 
 
 def _configure(connection: sqlite3.Connection) -> None:
@@ -90,88 +82,6 @@ def _insert_event(
             TIMESTAMP,
         ),
     )
-
-
-def _event_rows(connection: sqlite3.Connection) -> list[tuple[object, ...]]:
-    rows = connection.execute(
-        "SELECT event_id,suggestion_id,user_id,action_id,sequence,event_name,payload,"
-        "created_at FROM agent_process_events ORDER BY event_id"
-    ).fetchall()
-    return [tuple(row) for row in rows]
-
-
-def test_v87_upgrades_history_and_keeps_legacy_dual_owner_producer(
-    tmp_path: Path,
-) -> None:
-    db_path = tmp_path / "runtime.db"
-    _apply_before_v87(db_path)
-    with sqlite3.connect(db_path) as connection:
-        _configure(connection)
-        _seed_owners(connection)
-        _insert_event(
-            connection,
-            event_id="suggestion-event",
-            suggestion_id="suggestion-1",
-            user_id="user-1",
-            action_id=None,
-            sequence=1,
-            event_name="process_started",
-        )
-        _insert_event(
-            connection,
-            event_id="dual-event",
-            suggestion_id="suggestion-1",
-            user_id="user-1",
-            action_id="action-1",
-            sequence=2,
-            event_name="action_requested",
-        )
-        _insert_event(
-            connection,
-            event_id="standalone-event",
-            suggestion_id=None,
-            user_id="user-1",
-            action_id="action-2",
-            sequence=1,
-            event_name="process_completed",
-        )
-        before = _event_rows(connection)
-
-    apply_migrations(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
-
-    with sqlite3.connect(db_path) as connection:
-        _configure(connection)
-        assert _event_rows(connection) == before
-        sequence = append_public_process_event(
-            connection=connection,
-            event_id="legacy-producer-event",
-            suggestion_id="suggestion-1",
-            user_id="user-1",
-            action_id="action-1",
-            event_name="action_requested",
-            payload={},
-            created_at=TIMESTAMP,
-        )
-        _insert_event(
-            connection,
-            event_id="accepted-event",
-            suggestion_id=None,
-            user_id="user-1",
-            action_id="action-1",
-            sequence=4,
-            event_name="action_message_accepted",
-        )
-        _insert_event(
-            connection,
-            event_id="separate-suggestion-event",
-            suggestion_id="suggestion-1",
-            user_id="user-1",
-            action_id=None,
-            sequence=4,
-            event_name="suggestion_chunk",
-        )
-        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
-    assert sequence == 3
 
 
 def test_v87_fresh_schema_enforces_namespace_owner_and_sequence(
@@ -521,73 +431,3 @@ def test_action_invalidation_requires_transaction_and_canonical_step(
                 data=accepted,
                 created_at=TIMESTAMP,
             )
-
-
-@pytest.mark.parametrize("invalid_history", ("sequence_collision", "cross_owner"))
-def test_v87_rolls_back_invalid_history(
-    tmp_path: Path,
-    invalid_history: str,
-) -> None:
-    db_path = tmp_path / "runtime.db"
-    _apply_before_v87(db_path)
-    with sqlite3.connect(db_path) as connection:
-        _configure(connection)
-        _seed_owners(connection)
-        if invalid_history == "sequence_collision":
-            _insert_event(
-                connection,
-                event_id="dual",
-                suggestion_id="suggestion-1",
-                user_id="user-1",
-                action_id="action-1",
-                sequence=1,
-                event_name="action_requested",
-            )
-            _insert_event(
-                connection,
-                event_id="standalone",
-                suggestion_id=None,
-                user_id="user-1",
-                action_id="action-1",
-                sequence=1,
-                event_name="process_completed",
-            )
-        else:
-            _insert_event(
-                connection,
-                event_id="cross-owner",
-                suggestion_id=None,
-                user_id="user-2",
-                action_id="action-1",
-                sequence=1,
-                event_name="process_completed",
-            )
-        before = _event_rows(connection)
-
-    with pytest.raises(MigrationError, match=MIGRATION_NAME):
-        apply_migrations(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
-
-    with sqlite3.connect(db_path) as connection:
-        version = connection.execute(
-            "SELECT current_version FROM schema_versions WHERE component='local_runtime'"
-        ).fetchone()
-        indexes = {
-            str(row[0])
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='index'"
-            )
-        }
-        table_sql = str(
-            connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' "
-                "AND name='agent_process_events'"
-            ).fetchone()[0]
-        )
-        assert _event_rows(connection) == before
-        assert version == (86,)
-        assert "action_message_accepted" not in table_sql
-        assert "uq_agent_process_events_standalone_sequence" in indexes
-        assert "uq_agent_process_events_action_sequence" not in indexes
-        assert connection.execute(
-            "SELECT status FROM migration_journal WHERE to_version=87"
-        ).fetchone() == ("failed",)

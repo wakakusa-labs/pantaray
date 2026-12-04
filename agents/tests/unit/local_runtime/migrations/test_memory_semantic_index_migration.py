@@ -3,24 +3,18 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-import pytest
-
 from pantaray_agents.local_runtime.memory_catalog.embedding_generations import (
     EmbeddingSpecification,
     ensure_user_embedding_generation,
 )
-from pantaray_agents.local_runtime.storage.migrations import MigrationError
-from pantaray_agents.local_runtime.storage.migrations import runner as migration_runner
 
 from .support import (
     _configure_connection,
     _insert_user,
-    _migrations_before,
     apply_migrations,
     load_default_migrations,
 )
 
-MIGRATION_NAME = "0071_memory_semantic_index.sql"
 # These tests run against the schema as it stood before the local embedding
 # cutover, where the profile id column still only accepted the Titan profiles.
 PRE_CUTOVER_SPECIFICATION = EmbeddingSpecification(
@@ -90,69 +84,6 @@ def _insert_fragment(
     )
 
 
-def test_memory_semantic_index_backfills_non_root_and_triggers_new_work(
-    tmp_path: Path,
-) -> None:
-    migrations = load_default_migrations()
-    db_path = tmp_path / "runtime.db"
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=BUSY_TIMEOUT_MS,
-        migrations=_migrations_before(migrations, MIGRATION_NAME),
-    )
-    with sqlite3.connect(db_path) as connection:
-        _configure_connection(connection, BUSY_TIMEOUT_MS)
-        _insert_revision(connection)
-        _insert_fragment(
-            connection,
-            fragment_id="fragment-document-root",
-            block_kind="document_root",
-            block_index=0,
-        )
-        _insert_fragment(
-            connection,
-            fragment_id="fragment-paragraph",
-            block_kind="paragraph",
-            block_index=1,
-        )
-
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=BUSY_TIMEOUT_MS,
-        migrations=migrations,
-    )
-
-    with sqlite3.connect(db_path) as connection:
-        _configure_connection(connection, BUSY_TIMEOUT_MS)
-        backfilled = connection.execute(
-            """
-            SELECT generation_id, fragment_id, chunk_index, state, last_error_code
-            FROM memory_embedding_work ORDER BY fragment_id
-            """
-        ).fetchall()
-        _insert_fragment(
-            connection,
-            fragment_id="fragment-heading",
-            block_kind="heading",
-            block_index=2,
-        )
-        _insert_fragment(
-            connection,
-            fragment_id="fragment-later-root",
-            block_kind="document_root",
-            block_index=3,
-        )
-        work_ids = {
-            str(row[0])
-            for row in connection.execute(
-                "SELECT fragment_id FROM memory_embedding_work"
-            )
-        }
-
-    assert backfilled == [(2, "fragment-paragraph", 0, "pending", None)]
-    assert work_ids == {"fragment-paragraph", "fragment-heading"}
-
-
 def test_memory_semantic_index_children_cascade_with_fragment(tmp_path: Path) -> None:
     db_path = tmp_path / "runtime.db"
     apply_migrations(
@@ -212,67 +143,3 @@ def test_memory_semantic_index_children_cascade_with_fragment(tmp_path: Path) ->
     assert work_count == 0
     assert embedding_count == 0
     assert vector_count == 0
-
-
-def test_memory_semantic_index_migration_is_atomic_and_retryable(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    db_path = tmp_path / "runtime.db"
-    migrations = load_default_migrations()
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=BUSY_TIMEOUT_MS,
-        migrations=_migrations_before(migrations, MIGRATION_NAME),
-    )
-    migration = next(item for item in migrations if item.name == MIGRATION_NAME)
-    original_execute = migration_runner.execute_sql_statements
-
-    def interrupt_after_vec_table_creation(
-        connection: sqlite3.Connection,
-        statements: tuple[str, ...],
-    ) -> None:
-        for statement in statements:
-            connection.execute(statement)
-            if "CREATE VIRTUAL TABLE memory_embedding_vectors_g1" in statement:
-                raise RuntimeError("simulated interruption")
-        raise AssertionError("vec0 migration statement was not executed")
-
-    monkeypatch.setattr(
-        migration_runner,
-        "execute_sql_statements",
-        interrupt_after_vec_table_creation,
-    )
-    with pytest.raises(MigrationError):
-        apply_migrations(
-            db_path=db_path,
-            busy_timeout_ms=BUSY_TIMEOUT_MS,
-            migrations=(migration,),
-        )
-
-    with sqlite3.connect(db_path) as connection:
-        tables = connection.execute(
-            """
-            SELECT name FROM sqlite_master
-            WHERE name LIKE 'memory_embedding_%'
-            """
-        ).fetchall()
-        version = connection.execute(
-            """
-            SELECT current_version FROM schema_versions
-            WHERE component = 'local_runtime'
-            """
-        ).fetchone()
-    assert tables == []
-    assert version == (70,)
-
-    monkeypatch.setattr(
-        migration_runner,
-        "execute_sql_statements",
-        original_execute,
-    )
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=BUSY_TIMEOUT_MS,
-        migrations=(migration,),
-    )

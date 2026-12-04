@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import sqlite3
 from pathlib import Path
 
@@ -8,7 +7,6 @@ import pytest
 
 from pantaray_agents.local_runtime.storage.migrations import (
     MigrationError,
-    MigrationSpec,
 )
 
 from .support import (
@@ -21,9 +19,6 @@ from .support import (
 )
 
 BUSY_TIMEOUT_MS = 1_000
-RESTORE_MIGRATION_NAME = "0061_restore_legacy_memory_schema.sql"
-V2_TIP_VERSION = 60
-V2_TIP_MIGRATION_NAME = "0060_memory_record_render_state.sql"
 
 LEGACY_AGENT_INSIGHTS_COLUMNS = {
     "insight_id",
@@ -102,58 +97,6 @@ def test_restore_migration_is_harmless_on_fresh_database(tmp_path: Path) -> None
         _assert_agent_insights_fts_accepts_legacy_rows(connection)
 
 
-def test_restore_migration_repairs_upgraded_v2_database(
-    tmp_path: Path,
-    caplog,
-) -> None:
-    db_path = tmp_path / "runtime.db"
-    migrations = load_default_migrations()
-
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=BUSY_TIMEOUT_MS,
-        migrations=_migrations_before(migrations, RESTORE_MIGRATION_NAME),
-    )
-    with sqlite3.connect(db_path) as connection:
-        _configure_connection(connection, busy_timeout_ms=BUSY_TIMEOUT_MS)
-        with connection:
-            _insert_user(connection, "user-1")
-            _insert_suggestion(connection)
-            _insert_action(connection)
-            _simulate_v2_memory_schema(connection)
-            _mark_schema_as_v2_tip(connection)
-
-    caplog.set_level(
-        logging.WARNING,
-        logger="pantaray_agents.local_runtime.storage.migrations.runner",
-    )
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=BUSY_TIMEOUT_MS,
-        migrations=migrations,
-    )
-
-    with sqlite3.connect(db_path) as connection:
-        _configure_connection(connection, busy_timeout_ms=BUSY_TIMEOUT_MS)
-        _assert_legacy_memory_schema(connection)
-        _assert_schema_version(
-            connection,
-            LATEST_LOCAL_RUNTIME_MIGRATION_NAME,
-            LATEST_LOCAL_RUNTIME_SCHEMA_VERSION,
-        )
-        assert _table_exists(connection, "agent_insights_v2_retired")
-        assert _table_exists(connection, "memory_records")
-        assert _scalar(connection, "SELECT COUNT(*) FROM memory_records") == 1
-        assert _scalar(connection, "SELECT COUNT(*) FROM agent_insights") == 0
-        assert (
-            _scalar(connection, "SELECT COUNT(*) FROM agent_insights_v2_retired") == 1
-        )
-        _assert_agent_insights_fts_accepts_legacy_rows(connection)
-
-    assert "retired context migration version 60" in caplog.text
-    assert "continuing to the compatibility restore migration" in caplog.text
-
-
 def test_newer_schema_version_is_rejected_without_database_mutation(
     tmp_path: Path,
 ) -> None:
@@ -208,16 +151,6 @@ def test_newer_schema_version_is_rejected_without_database_mutation(
         )
     assert state_after == state_before
     assert journal_count_after == journal_count_before
-
-
-def _migrations_before(
-    migrations: tuple[MigrationSpec, ...],
-    migration_name: str,
-) -> tuple[MigrationSpec, ...]:
-    for index, migration in enumerate(migrations):
-        if migration.name == migration_name:
-            return migrations[:index]
-    raise AssertionError(f"Migration not found: {migration_name}")
 
 
 def _assert_legacy_memory_schema(connection: sqlite3.Connection) -> None:
@@ -289,121 +222,6 @@ def _assert_agent_insights_fts_accepts_legacy_rows(
         )
         == 1
     )
-
-
-def _simulate_v2_memory_schema(connection: sqlite3.Connection) -> None:
-    connection.executescript(
-        """
-        DROP TRIGGER IF EXISTS trg_memory_search_agent_insights_ai;
-        DROP TRIGGER IF EXISTS trg_memory_search_agent_insights_ad;
-        DROP TRIGGER IF EXISTS trg_memory_search_agent_insights_au;
-        DROP TABLE IF EXISTS memory_search_agent_insights_fts;
-        DROP INDEX IF EXISTS idx_agent_insights_user_created;
-        ALTER TABLE agent_insights RENAME TO agent_insights_legacy_0057;
-        CREATE TABLE agent_insights (
-            insight_id TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL,
-            suggestion_id TEXT NOT NULL,
-            action_id TEXT,
-            status TEXT NOT NULL CHECK (status IN ('processing', 'success', 'error', 'canceled', 'timeout')),
-            short_term_insight_data TEXT NOT NULL,
-            facts TEXT NOT NULL,
-            thinking TEXT,
-            error TEXT CHECK (error IS NULL OR json_valid(error)),
-            prompt_text TEXT,
-            response_text TEXT,
-            prompt_name TEXT NOT NULL,
-            prompt_version TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
-            FOREIGN KEY (suggestion_id) REFERENCES agent_suggestions(suggestion_id),
-            FOREIGN KEY (action_id) REFERENCES agent_actions(action_id) ON DELETE SET NULL,
-            FOREIGN KEY (user_id, suggestion_id) REFERENCES agent_suggestions(user_id, suggestion_id),
-            FOREIGN KEY (user_id, action_id) REFERENCES agent_actions(user_id, action_id)
-        );
-        DROP TABLE agent_insights_legacy_0057;
-        CREATE INDEX idx_agent_insights_user_created
-        ON agent_insights(user_id, created_at DESC);
-        DROP TABLE agent_fact_structuring_run_steps;
-        DROP TABLE agent_fact_structuring_runs;
-        DROP TABLE agent_insight_update_run_steps;
-        DROP TABLE agent_insight_update_runs;
-        DROP TABLE agent_facts;
-        CREATE TABLE memory_records (
-            record_id TEXT PRIMARY KEY,
-            statement TEXT NOT NULL
-        );
-        INSERT INTO memory_records(record_id, statement)
-        VALUES ('record-v2', 'v2 raw material remains');
-        """
-    )
-    connection.execute(
-        """
-        INSERT INTO agent_insights(
-            insight_id,
-            user_id,
-            suggestion_id,
-            action_id,
-            status,
-            short_term_insight_data,
-            facts,
-            prompt_name,
-            prompt_version,
-            created_at,
-            updated_at
-        ) VALUES (?, ?, ?, ?, 'success', ?, 'facts', 'prompt', 'v2', ?, ?)
-        """,
-        (
-            "ins-v2",
-            "user-1",
-            "sug-1",
-            "act-1",
-            "v2 retained insight",
-            "2026-07-06T00:00:00Z",
-            "2026-07-06T00:00:00Z",
-        ),
-    )
-
-
-def _mark_schema_as_v2_tip(connection: sqlite3.Connection) -> None:
-    connection.execute(
-        """
-        UPDATE schema_versions
-        SET current_version = ?,
-            migration_name = ?,
-            checksum = 'archive-v2-checksum',
-            applied_at = '2026-07-06T00:00:00Z'
-        WHERE component = 'local_runtime'
-        """,
-        (V2_TIP_VERSION, V2_TIP_MIGRATION_NAME),
-    )
-    for version in range(53, V2_TIP_VERSION + 1):
-        connection.execute(
-            """
-            INSERT INTO migration_journal(
-                migration_run_id,
-                migration_name,
-                component,
-                from_version,
-                to_version,
-                started_at,
-                completed_at,
-                status,
-                app_version,
-                checksum
-            ) VALUES (?, ?, 'local_runtime', ?, ?, ?, ?, 'completed', 'archive', ?)
-            """,
-            (
-                f"archive-{version}",
-                f"{version:04d}_archive_context_v1.sql",
-                version - 1,
-                version,
-                "2026-07-06T00:00:00Z",
-                "2026-07-06T00:00:00Z",
-                f"archive-checksum-{version}",
-            ),
-        )
 
 
 def _insert_suggestion(

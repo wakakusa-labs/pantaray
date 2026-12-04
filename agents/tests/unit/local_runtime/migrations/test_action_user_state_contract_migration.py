@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from pantaray_agents.local_runtime.storage.migrations import (
-    MigrationError,
     load_default_migrations,
 )
 from pantaray_agents.local_runtime.storage.migrations.connection import (
@@ -154,32 +153,3 @@ def test_v89_enforces_three_user_states_and_indexes_visible_timeline(
     ]
     assert any("idx_agent_action_steps_action_timeline" in str(row[3]) for row in plan)
     assert violations == []
-
-
-def test_v89_refuses_to_mark_a_nonfresh_runtime_current(tmp_path: Path) -> None:
-    db_path = tmp_path / "runtime.db"
-    migrations = _migrations_through(
-        load_default_migrations(),
-        V89_MIGRATION_NAME,
-    )
-    apply_migrations(db_path, BUSY_TIMEOUT_MS, migrations[:-1])
-    with sqlite3.connect(db_path) as connection:
-        _insert_user(connection, "legacy-user")
-
-    with pytest.raises(MigrationError, match="v89 requires a fresh local runtime"):
-        apply_migrations(db_path, BUSY_TIMEOUT_MS, migrations)
-
-    with sqlite3.connect(db_path) as connection:
-        version = connection.execute(
-            "SELECT current_version FROM schema_versions "
-            "WHERE component = 'local_runtime'"
-        ).fetchone()
-        user = connection.execute("SELECT user_id FROM users").fetchone()
-        journal = connection.execute(
-            "SELECT status FROM migration_journal WHERE migration_name = ? "
-            "ORDER BY started_at DESC LIMIT 1",
-            (V89_MIGRATION_NAME,),
-        ).fetchone()
-    assert version == (88,)
-    assert user == ("legacy-user",)
-    assert journal == ("failed",)

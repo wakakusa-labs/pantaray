@@ -4,35 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Protocol, TypedDict, cast
+from typing import Protocol, cast
 
 from pantaray_agents.action_status import ActionRuntimeStatus
 from pantaray_agents.schema.agent.action import ActionHeaderRecord, ActionStepRecord
 
 from ..schema.agent.base import StatusType
-from ..schema.repositories.repository import DBRow, DBRows, JSONValue
+from ..schema.repositories.repository import DBRow, DBRows
 
-type CoverageRowValue = JSONValue | datetime | StatusType
-type CoverageRow = dict[str, CoverageRowValue]
 type MockDBRow = DBRow
 type MockDBRows = DBRows
-type SourceOptionsPayload = dict[str, JSONValue]
-
-
-class MemorySearchResultRow(TypedDict, total=False):
-    source: str
-    record_id: JSONValue
-    created_at: JSONValue
-    updated_at: JSONValue
-    content: str
-    memory_key: str
-    available_ref_ids: list[str]
-    storage_path: str
-    block_id: str
-    heading_path: str
-    period_start: JSONValue
-    period_end: JSONValue
-    score: JSONValue
 
 
 class ActionResponseLike(Protocol):

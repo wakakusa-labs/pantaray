@@ -7,9 +7,6 @@ from importlib import import_module
 _EXPORTS = {
     "bootstrap_local_artifact_store": (".artifacts", "bootstrap_local_artifact_store"),
     "write_managed_file_artifact": (".artifacts", "write_managed_file_artifact"),
-    "MemoryKeyParts": (".memory_references", "MemoryKeyParts"),
-    "build_memory_key": (".memory_references", "build_memory_key"),
-    "split_memory_key": (".memory_references", "split_memory_key"),
     "RecoveryAuditEvent": (".recovery_audit", "RecoveryAuditEvent"),
     "RecoveryAuditScope": (".recovery_audit", "RecoveryAuditScope"),
     "RecoveryAuditSeverity": (".recovery_audit", "RecoveryAuditSeverity"),

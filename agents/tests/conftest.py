@@ -121,6 +121,60 @@ os.environ.pop("AWS_REGION", None)
 os.environ["NODE_ENV"] = "test"
 os.environ["USE_MOCKS"] = "true"
 
+# Applying every migration to a new database costs about a second of CPU, and
+# the suite asks for hundreds of new databases. The package's apply_migrations
+# re-exports go to the test helper that copies a migrated database, except in
+# tests whose subject is migrating or bootstrapping. runner.apply_migrations
+# itself stays the real runner. The re-exports are replaced before the rest of
+# the suite imports them by name.
+from tests.unit.local_runtime.migrated_db import (  # noqa: E402
+    prepare_test_database,
+)
+
+from pantaray_agents.local_runtime import storage as _storage_package  # noqa: E402
+from pantaray_agents.local_runtime.storage import (  # noqa: E402
+    migrations as _migrations_package,
+)
+from pantaray_agents.local_runtime.storage.migrations import (  # noqa: E402
+    runner as _migration_runner,
+)
+
+_TESTS_ROOT = Path(__file__).resolve().parent
+_REAL_MIGRATION_TEST_PATHS = tuple(
+    _TESTS_ROOT / path
+    for path in (
+        "unit/local_runtime/migrations",
+        "unit/local_runtime/test_bootstrap.py",
+    )
+)
+_current_test_migrates_for_real = False
+
+
+def _apply_migrations_in_tests(
+    db_path: Path,
+    busy_timeout_ms: int,
+    migrations: tuple[_migrations_package.MigrationSpec, ...],
+) -> None:
+    if _current_test_migrates_for_real:
+        _migration_runner.apply_migrations(db_path, busy_timeout_ms, migrations)
+    else:
+        prepare_test_database(db_path, busy_timeout_ms, migrations)
+
+
+_migrations_package.apply_migrations = _apply_migrations_in_tests
+_storage_package.apply_migrations = _apply_migrations_in_tests
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_protocol(item: pytest.Item) -> None:
+    # Set per item, so module-scoped fixtures follow the test that set them up.
+    global _current_test_migrates_for_real
+    path = item.path.resolve()
+    _current_test_migrates_for_real = any(
+        path.is_relative_to(real) for real in _REAL_MIGRATION_TEST_PATHS
+    )
+
+
 from pantaray_agents.local_runtime.runtime import (  # noqa: E402
     browser_relay,
 )

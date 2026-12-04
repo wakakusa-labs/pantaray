@@ -511,9 +511,10 @@ it('moves the selection off a deleted task in place of its history entry', async
   withoutTodoList();
   renderPage(['/history?item=chat', '/history?item=action:A1']);
   await userEvent.click(await screen.findByRole('button', { name: '削除 見積書を直す' }));
-  await userEvent.click(screen.getByRole('button', { name: '削除' }));
+  // The question opens once the task's schedules are counted, and the delete answers later.
+  await userEvent.click(await screen.findByRole('button', { name: '削除' }));
   expect(deleteItem).toHaveBeenCalledWith({ kind: 'conversation', id: 'A1' });
-  expect(location()).toHaveTextContent('/history?item=suggestion:S1');
+  await waitFor(() => expect(location()).toHaveTextContent('/history?item=suggestion:S1'));
 
   await userEvent.click(screen.getByRole('button', { name: 'back' }));
   expect(location()).toHaveTextContent('/history?item=chat');

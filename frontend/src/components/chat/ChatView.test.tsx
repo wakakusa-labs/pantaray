@@ -565,26 +565,22 @@ it('the Chat row keeps the chat at the newest message when an older page lands a
 });
 
 it('stops loading older pages on its own after a failure until the reader asks again', async () => {
-  // The older-page button is always in view here, as on a chat shorter than the window.
-  const observed: (() => void)[] = [];
+  // The older-page button is always in view here, as on a chat shorter than the window, so
+  // every observer the chat sets up reports it at once.
+  const watching = new Set<object>();
   vi.stubGlobal(
     'IntersectionObserver',
     class {
-      private connected = true;
       constructor(private readonly callback: IntersectionObserverCallback) {}
       observe() {
-        const fire = () => {
-          if (!this.connected) return;
-          this.callback(
-            [{ isIntersecting: true } as IntersectionObserverEntry],
-            this as unknown as IntersectionObserver
-          );
-        };
-        observed.push(fire);
-        fire();
+        watching.add(this);
+        this.callback(
+          [{ isIntersecting: true } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver
+        );
       }
       disconnect() {
-        this.connected = false;
+        watching.delete(this);
       }
     }
   );
@@ -594,7 +590,8 @@ it('stops loading older pages on its own after a failure until the reader asks a
   try {
     renderPage();
     expect(await screen.findByRole('alert')).toHaveTextContent('チャットを読み込めませんでした。');
-    await act(async () => observed.forEach((fire) => fire()));
+    // The failure stops watching the button, so nothing loads until the reader asks.
+    await waitFor(() => expect(watching.size).toBe(0));
     expect(listItems).toHaveBeenCalledTimes(2);
 
     listItems.mockResolvedValueOnce({ items: [userMessage(4, '以前')], next_cursor: null });

@@ -125,7 +125,8 @@ describe('RecordingStep', () => {
   it('asks for each permission from its own row and keeps start disabled until all are granted', async () => {
     const bridge = stubBridge();
     const start = await renderStep();
-    await row(SCREEN_RECORDING).findByRole('button');
+    // The start shows at once; the permission rows once main has read the permissions.
+    await screen.findByText(SCREEN_RECORDING);
     expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       expect.stringContaining(ACCESSIBILITY),
       expect.stringContaining(INPUT_MONITORING),
@@ -266,6 +267,7 @@ describe('RecordingStep', () => {
       return 'started';
     });
     const start = await renderStep();
+    await screen.findByText(MICROPHONE);
     const allowMicrophone = await row(MICROPHONE).findByRole('button', { name: /^許可する/ });
     expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
       expect.stringContaining(ACCESSIBILITY),

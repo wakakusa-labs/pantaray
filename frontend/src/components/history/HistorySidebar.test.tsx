@@ -978,7 +978,7 @@ it('削除すると行を一覧から外し、次の行へフォーカスを移�
   expect(deleteItem).toHaveBeenCalledWith({ kind: 'conversation', id: 'A1' });
   expect(mocks.removeItem).toHaveBeenCalledWith('conversation:A1');
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(screen.getByRole('button', { name: /^Suggestion/ })).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Suggestion/ })).toHaveFocus());
   // The row was not the one shown, so the selection stays.
   expect(mocks.select).not.toHaveBeenCalled();
 

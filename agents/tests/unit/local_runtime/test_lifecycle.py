@@ -14,7 +14,9 @@ import pytest
 from pantaray_agents.local_runtime.app_runtime_verification import (
     LOCAL_APP_RUNTIME_MANIFEST_PATH_ENV,
 )
-from pantaray_agents.local_runtime.memory_catalog.errors import MemoryCutoverError
+from pantaray_agents.local_runtime.memory_catalog.errors import (
+    MemoryCatalogIntegrityError,
+)
 from pantaray_agents.local_runtime.runtime.bootstrap import (
     LLM_PROXY_URL_ENV,
     LOCAL_ARTIFACT_ROOT_ENV,
@@ -38,18 +40,7 @@ from pantaray_agents.local_runtime.runtime.runtime_env import (
     HELPER_INSTANCE_ID_ENV,
     MAIN_PROCESS_PID_ENV,
 )
-from pantaray_agents.local_runtime.runtime.runtime_lock_coordinator import (
-    RuntimeProcessLockLease,
-)
-from pantaray_agents.local_runtime.runtime.worker_daemon import (
-    start_local_action_worker_daemon,
-)
-from pantaray_agents.local_runtime.storage.migrations import (
-    MigrationError,
-    load_default_migrations,
-)
-
-from .migrated_db import prepare_test_database
+from pantaray_agents.local_runtime.storage.migrations import MigrationError
 
 
 def _set_minimum_local_runtime_env(
@@ -125,75 +116,7 @@ def test_start_local_runtime_holds_single_process_lock_across_bootstrap_and_daem
     shutil.rmtree(runtime_dir, ignore_errors=True)
 
 
-def test_production_startup_completes_catalog_cutover_before_worker_start(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    runtime_dir = Path(tempfile.mkdtemp(prefix="prcf-", dir="/tmp"))
-    db_path = runtime_dir / "runtime.db"
-    _set_minimum_local_runtime_env(monkeypatch=monkeypatch, db_path=db_path)
-    prepare_test_database(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=load_default_migrations(),
-    )
-    with sqlite3.connect(db_path) as connection:
-        connection.execute(
-            """
-            INSERT INTO users(user_id, ui_language, created_at, updated_at)
-            VALUES ('user-1', 'ja', '2026-07-23T00:00:00Z',
-                    '2026-07-23T00:00:00Z')
-            """
-        )
-        connection.execute(
-            """
-            INSERT INTO activity_logs(
-                log_id, user_id, period_start, period_end, description, status,
-                prompt_name, prompt_version, created_at, updated_at
-            ) VALUES (
-                'log-1', 'user-1', '2026-07-23T00:00:00Z',
-                '2026-07-23T00:04:00Z', 'Observed activity.', 'success',
-                'activity_description', '1.0', '2026-07-23T00:04:00Z',
-                '2026-07-23T00:04:00Z'
-            )
-            """
-        )
-
-    def _start_worker_after_cutover(
-        *, runtime_process_lock: RuntimeProcessLockLease
-    ) -> None:
-        with sqlite3.connect(db_path) as connection:
-            state = connection.execute(
-                "SELECT state FROM memory_catalog_cutovers"
-            ).fetchone()
-        assert state == ("completed",)
-        start_local_action_worker_daemon(runtime_process_lock=runtime_process_lock)
-
-    monkeypatch.setattr(
-        "pantaray_agents.local_runtime.runtime.lifecycle.start_local_action_worker_daemon",
-        _start_worker_after_cutover,
-    )
-    start_local_runtime_if_enabled()
-    try:
-        with sqlite3.connect(db_path) as connection:
-            cutover = connection.execute(
-                "SELECT state FROM memory_catalog_cutovers"
-            ).fetchone()
-            node = connection.execute(
-                """
-                SELECT lifecycle, integrity
-                FROM memory_nodes
-                WHERE source_type = 'activity_log'
-                  AND source_record_id = 'log-1'
-                """
-            ).fetchone()
-        assert cutover == ("completed",)
-        assert node == ("active", "healthy")
-    finally:
-        stop_local_runtime_if_enabled()
-        shutil.rmtree(runtime_dir, ignore_errors=True)
-
-
-def test_production_startup_does_not_start_services_when_cutover_fails(
+def test_production_startup_does_not_start_services_when_initialization_fails(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -202,8 +125,8 @@ def test_production_startup_does_not_start_services_when_cutover_fails(
     worker_started = False
     socket_started = False
 
-    def _fail_cutover(**_: object) -> None:
-        raise MemoryCutoverError("cutover failed")
+    def _fail_erasure_resume(**_: object) -> int:
+        raise MemoryCatalogIntegrityError("user erasure identity is invalid")
 
     def _start_worker(**_: object) -> None:
         nonlocal worker_started
@@ -214,8 +137,8 @@ def test_production_startup_does_not_start_services_when_cutover_fails(
         socket_started = True
 
     monkeypatch.setattr(
-        "pantaray_agents.local_runtime.runtime.initialization.run_memory_catalog_cutover",
-        _fail_cutover,
+        "pantaray_agents.local_runtime.runtime.initialization.resume_pending_user_erasures",
+        _fail_erasure_resume,
     )
     monkeypatch.setattr(
         "pantaray_agents.local_runtime.runtime.lifecycle.start_local_action_worker_daemon",
@@ -226,7 +149,9 @@ def test_production_startup_does_not_start_services_when_cutover_fails(
         _start_socket,
     )
 
-    with pytest.raises(MemoryCutoverError, match="cutover failed"):
+    with pytest.raises(
+        MemoryCatalogIntegrityError, match="user erasure identity is invalid"
+    ):
         start_local_runtime_if_enabled()
 
     assert worker_started is False

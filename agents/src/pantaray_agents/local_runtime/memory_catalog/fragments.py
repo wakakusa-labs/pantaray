@@ -12,7 +12,6 @@ from .models import MemoryBlockKind, MemoryDocument, MemoryFragment
 
 MEMORY_FRAGMENT_SCHEMA_VERSION = 1
 INLINE_MEMORY_PATH = "body.md"
-RECORD_ROOT_PATH = "@record"
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 _LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.+?)\s*$")
@@ -203,25 +202,8 @@ def build_fragments(
     user_id: str,
     revision_id: str,
     documents: tuple[MemoryDocument, ...],
-    include_record_root: bool = False,
 ) -> tuple[MemoryFragment, ...]:
     fragments: list[MemoryFragment] = []
-    if include_record_root:
-        record_text = "\n\n".join(
-            f"<!-- {item.source_path} -->\n{normalize_markdown(item.content)}"
-            for item in sorted(documents, key=lambda item: item.source_path)
-        )
-        fragments.append(
-            _fragment(
-                user_id=user_id,
-                revision_id=revision_id,
-                source_path=RECORD_ROOT_PATH,
-                kind="record_root",
-                index=0,
-                heading_path=None,
-                content=record_text,
-            )
-        )
     for document in sorted(documents, key=lambda item: item.source_path):
         for block in parse_document(document.source_path, document.content):
             fragments.append(

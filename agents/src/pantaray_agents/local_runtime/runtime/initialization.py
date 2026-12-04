@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from ..memory_catalog.cutover import run_memory_catalog_cutover
 from ..memory_catalog.erasure import resume_pending_user_erasures
 from .bootstrap import (
     LocalRuntimeBootstrapConfig,
@@ -63,11 +62,6 @@ def initialize_local_runtime() -> InitializedLocalRuntime:
         )
         lock_lease = lock_attachment.lease
         resumed_user_erasure_count = resume_pending_user_erasures(
-            db_path=config.db_path,
-            busy_timeout_ms=config.busy_timeout_ms,
-            artifact_root=config.artifact_root,
-        )
-        run_memory_catalog_cutover(
             db_path=config.db_path,
             busy_timeout_ms=config.busy_timeout_ms,
             artifact_root=config.artifact_root,

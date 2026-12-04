@@ -40,7 +40,3 @@ class MemoryReferenceInputError(MemoryLinkValidationError):
 
 class MemoryReferenceNotFoundError(MemoryCatalogError):
     """A visible ref does not have an intact immutable target."""
-
-
-class MemoryCutoverError(MemoryCatalogError):
-    """The offline catalog cutover did not complete safely."""

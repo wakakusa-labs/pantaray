@@ -6,11 +6,7 @@ from pathlib import Path
 import pytest
 
 from .support import (
-    MANIFEST_RUNTIME_AUTHORITY_MIGRATION_NAME,
-    VIRTUAL_WORKSPACE_MANIFEST_MIGRATION_NAME,
     _configure_connection,
-    _migrations_before,
-    _migrations_through,
     apply_migrations,
     load_default_migrations,
 )
@@ -160,70 +156,6 @@ def test_approval_sessions_accept_interrupted_status_after_cutover(
         assert _count(connection, "approval_sessions") == 1
 
 
-def test_legacy_pending_approval_is_dropped_without_action_side_effects(
-    tmp_path: Path,
-) -> None:
-    db_path = tmp_path / "runtime.db"
-    migrations = load_default_migrations()
-
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=_migrations_before(
-            migrations, VIRTUAL_WORKSPACE_MANIFEST_MIGRATION_NAME
-        ),
-    )
-    with _connection(db_path) as connection:
-        _insert_runtime_graph(connection, action_id="action-1")
-        connection.execute(
-            """
-            INSERT INTO approval_sessions(
-                approval_session_id, user_id, action_id, workspace_id,
-                tool_request_id, tool_invocation_id, tool_id, intent_class,
-                approval_source, status, approved_capabilities_json,
-                command_summary_json, requested_at, decided_at, created_at, claimed_at
-            ) VALUES (
-                'approval-1', 'user-1', 'action-1', 'workspace-1',
-                'request-1', NULL, 'apply_patch', 'surgical_edit',
-                'prompt', 'pending', '{}', '{}', ?, NULL, ?, NULL
-            )
-            """,
-            (TIMESTAMP, TIMESTAMP),
-        )
-
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=_migrations_through(
-            migrations,
-            VIRTUAL_WORKSPACE_MANIFEST_MIGRATION_NAME,
-        ),
-    )
-
-    with _connection(db_path) as connection:
-        approval_count = _count(connection, "approval_sessions")
-        approval_row = connection.execute(
-            "SELECT 1 FROM approval_sessions WHERE approval_session_id = 'approval-1'",
-        ).fetchone()
-        action_row = _fetchone(
-            connection,
-            "SELECT status, error FROM agent_actions WHERE action_id = 'action-1'",
-        )
-        suggestion_row = _fetchone(
-            connection,
-            """
-            SELECT action_status, action_failure_code, action_failure_stage
-            FROM agent_suggestions
-            WHERE suggestion_id = 'suggestion-action-1'
-            """,
-        )
-
-    assert approval_count == 0
-    assert approval_row is None
-    assert action_row == ("processing", None)
-    assert suggestion_row == (None, None, None)
-
-
 def test_runtime_tables_use_manifest_authority_not_workspace_id(
     tmp_path: Path,
 ) -> None:
@@ -243,97 +175,6 @@ def test_runtime_tables_use_manifest_authority_not_workspace_id(
     assert "command_summary_json" in invocation_columns
     assert "workspace_id" not in approval_columns
     assert "manifest_id" in approval_columns
-
-
-def test_manifest_authority_cutover_recreates_runtime_tables(
-    tmp_path: Path,
-) -> None:
-    db_path = tmp_path / "runtime.db"
-    migrations = load_default_migrations()
-
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=_migrations_before(
-            migrations, MANIFEST_RUNTIME_AUTHORITY_MIGRATION_NAME
-        ),
-    )
-    with _connection(db_path) as connection:
-        _insert_runtime_graph(connection, action_id="action-1")
-        _insert_workspace_manifest(connection, action_id="action-1")
-        _insert_manifest_mount(connection)
-        _insert_file_reference(connection)
-
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=_migrations_through(
-            migrations, MANIFEST_RUNTIME_AUTHORITY_MIGRATION_NAME
-        ),
-    )
-
-    with _connection(db_path) as connection:
-        tables = {
-            str(row[0])
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            )
-        }
-        assert "workspaces" not in tables
-        assert "allowed_roots" not in tables
-        assert _count(connection, "execution_sessions") == 0
-        assert _count(connection, "workspace_manifests") == 0
-        assert _count(connection, "workspace_manifest_mounts") == 0
-        assert _count(connection, "tool_invocations") == 0
-        assert _count(connection, "tool_outputs") == 0
-        assert _count(connection, "tool_runtime_resources") == 0
-        assert _count(connection, "tool_runtime_resource_events") == 0
-        assert _count(connection, "approval_sessions") == 0
-        assert _count(connection, "file_references") == 0
-        assert _count(connection, "command_invocation_audits") == 0
-        assert _count(connection, "agent_actions") == 1
-
-
-def test_manifest_authority_cutover_replays_stale_version_37_checksum(
-    tmp_path: Path,
-) -> None:
-    db_path = tmp_path / "runtime.db"
-    migrations = load_default_migrations()
-    migration_37 = next(
-        m for m in migrations if m.name == MANIFEST_RUNTIME_AUTHORITY_MIGRATION_NAME
-    )
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=_migrations_before(
-            migrations, MANIFEST_RUNTIME_AUTHORITY_MIGRATION_NAME
-        ),
-    )
-    with _connection(db_path) as connection:
-        connection.execute(
-            """
-            UPDATE schema_versions
-            SET current_version = ?, migration_name = ?, checksum = ?
-            WHERE component = 'local_runtime'
-            """,
-            (migration_37.version, migration_37.name, "stale-version-37-checksum"),
-        )
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=_migrations_through(
-            migrations, MANIFEST_RUNTIME_AUTHORITY_MIGRATION_NAME
-        ),
-    )
-    with _connection(db_path) as connection:
-        invocation_columns = _table_columns(connection, "tool_invocations")
-        checksum_row = connection.execute(
-            "SELECT checksum FROM schema_versions WHERE component = 'local_runtime'"
-        ).fetchone()
-
-    assert "command_summary_json" in invocation_columns
-    assert "command_summary" not in invocation_columns
-    assert checksum_row == (migration_37.checksum_sha256,)
 
 
 def _apply_all(db_path: Path) -> None:

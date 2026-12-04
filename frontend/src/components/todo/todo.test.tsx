@@ -286,7 +286,7 @@ it('moves the focus over the days with the arrow keys, into the next month past 
   expect(picker.getByRole('group', { name: '2026年12月' })).toBeInTheDocument();
 });
 
-it('answers Pantaray’s deletion request under the conversation, and waits while pending', async () => {
+it('answers Pantaray’s deletion request in the conversation, and waits while pending', async () => {
   const onAnswerDeletion = vi.fn();
   const pane = (pending: boolean) =>
     ja(
@@ -305,17 +305,15 @@ it('answers Pantaray’s deletion request under the conversation, and waits whil
       />
     );
   const { rerender } = render(pane(false));
-  const prompt = screen.getByRole('group', {
-    name: 'Pantaray がこの TODO を消したいと言っています',
-  });
-  expect(prompt).toHaveTextContent('重複です');
+  const prompt = screen.getByRole('region', { name: 'Pantaray からの確認' });
+  expect(prompt).toHaveTextContent('重複です この TODO は削除しますか？');
   await userEvent.click(within(prompt).getByRole('button', { name: '残す' }));
   expect(onAnswerDeletion).toHaveBeenLastCalledWith('r1', 'keep');
-  await userEvent.click(within(prompt).getByRole('button', { name: '消す' }));
+  await userEvent.click(within(prompt).getByRole('button', { name: '削除' }));
   expect(onAnswerDeletion).toHaveBeenLastCalledWith('r1', 'approve');
 
   rerender(pane(true));
-  for (const name of ['消す', '残す']) {
+  for (const name of ['削除', '残す']) {
     expect(screen.getByRole('button', { name })).toBeDisabled();
   }
 });

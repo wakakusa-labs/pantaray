@@ -77,7 +77,12 @@ test.beforeEach(async ({ page }) => {
               : new Promise(() => {}),
           rate: async ({ rating }: { rating: unknown }) => ({ rating, deletableTodoId: 'todo-1' }),
         },
-        todos: { delete: async () => ({ kind: 'ok', result: {} }) },
+        // An Action's panel asks for its TODO's deletion request; none here.
+        todos: {
+          delete: async () => ({ kind: 'ok', result: {} }),
+          readDeletionRequest: async () => null,
+          onChanged: () => noop,
+        },
         orchestration: {
           onEvent: () => noop,
           onStatus: () => noop,

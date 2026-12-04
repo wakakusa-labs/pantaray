@@ -14,8 +14,10 @@ import {
   type ProgressRecordView,
   type TodoCheckRequest,
   type TodoCheckResult,
+  type TodoActionRefRequest,
   type TodoCreateRequest,
   type TodoDeletionAnswerRequest,
+  type TodoDeletionRequest,
   type TodoReplyRequest,
   type TodoDueRequest,
   type TodoGoalRequest,
@@ -30,6 +32,7 @@ import {
   type TodoStartRequest,
   type TodoView,
   type TodoWriteResult,
+  parseActionTodoDeletionRequest,
   parseDeletedTodos,
   parseGoalView,
   parseProgressRecordView,
@@ -89,6 +92,7 @@ export function createTodoFetcher(params: {
   setStart: (request: TodoStartRequest) => Promise<TodoWriteResult<TodoView>>;
   delete: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
   answerDeletion: (request: TodoDeletionAnswerRequest) => Promise<TodoWriteResult<TodoView>>;
+  deletionRequestOf: (request: TodoActionRefRequest) => Promise<TodoDeletionRequest | null>;
   reply: (request: TodoReplyRequest) => Promise<TodoWriteResult<TodoView>>;
   restore: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
   listDeleted: (query: TodoScopeQuery) => Promise<DeletedTodoView[]>;
@@ -179,6 +183,15 @@ export function createTodoFetcher(params: {
           body: { answer },
         },
         parseTodoView
+      ),
+    // Found by the backend from the Action, as the Action's own request names its TODO, so a TODO
+    // the list no longer shows (checked over 7 days ago) is found too.
+    deletionRequestOf: async ({ action_id }) =>
+      parseActionTodoDeletionRequest(
+        await read({
+          path: `${todosPath()}/actions/${encodeURIComponent(action_id)}/deletion-request`,
+          method: 'GET',
+        })
       ),
     restore: ({ todo_id }) =>
       write({ path: `${todoPath(todo_id)}/restore`, method: 'POST' }, parseTodoView),

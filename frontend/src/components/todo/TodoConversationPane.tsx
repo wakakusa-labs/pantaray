@@ -23,15 +23,16 @@ import { todoPlaceName, type TodoPlaceName } from '@/todos/groupTodosByProject';
 import type { TodoView } from '../../../electron/src/todos/todoContracts';
 import { AddedSuggestion } from './AddedSuggestion';
 import { AutoCompletionComment } from './AutoCompletionComment';
+import { DeletionRequestMessage } from './DeletionRequestMessage';
 
 /**
  * A TODO's conversation beside the list, or in its place: its Action, its suggestion while no Action answers it
  * yet, or a short note while it has neither. The suggestions added to it because they continue its
  * work are Pantaray's messages in it, among the Action's turns by when they came, after its
  * suggestion, or alone with a composer whose reply opens the conversation. Pantaray's comment on a
- * TODO it marked done ends the conversation, whichever it is. Under it, Pantaray's pending request to delete the
- * TODO, which only the user's 「消す」 carries out. The conversation itself is the task panes' to
- * hold; the page's controls (expand or shrink, close) sit at the end of whichever header it has.
+ * TODO it marked done, then its pending question whether to delete the TODO, end the conversation,
+ * whichever it is. The conversation itself is the task panes' to hold; the page's controls (expand
+ * or shrink, close) sit at the end of whichever header it has.
  */
 export function TodoConversationPane({
   todo,
@@ -67,19 +68,32 @@ export function TodoConversationPane({
 }) {
   const request = todo.deletion_request;
   const completion = todo.auto_completion;
+  // A failed answer is told under what was answered, the request when there is one.
   return (
     <>
       <Conversation
         todo={todo}
         end={
-          completion ? (
-            <AutoCompletionComment
-              todoId={todo.todo_id}
-              completion={completion}
-              pending={pending}
-              failure={request ? null : conversationFailure}
-              onUndo={onUndoCompletion}
-            />
+          completion || request ? (
+            <>
+              {completion ? (
+                <AutoCompletionComment
+                  todoId={todo.todo_id}
+                  completion={completion}
+                  pending={pending}
+                  failure={request ? null : conversationFailure}
+                  onUndo={onUndoCompletion}
+                />
+              ) : null}
+              {request ? (
+                <DeletionRequestMessage
+                  reason={request.reason}
+                  pending={pending}
+                  failure={conversationFailure}
+                  onAnswer={(answer) => onAnswerDeletion(request.request_id, answer)}
+                />
+              ) : null}
+            </>
           ) : null
         }
         place={settings && todoPlaceName(settings, todo)}
@@ -90,54 +104,8 @@ export function TodoConversationPane({
         handedPreview={handedPreview}
         pageControls={pageControls}
       />
-      {request ? (
-        <DeletionRequest
-          reason={request.reason}
-          pending={pending}
-          onAnswer={(answer) => onAnswerDeletion(request.request_id, answer)}
-        />
-      ) : null}
-      {request || !completion ? conversationFailure : null}
+      {completion || request ? null : conversationFailure}
     </>
-  );
-}
-
-function DeletionRequest({
-  reason,
-  pending,
-  onAnswer,
-}: {
-  reason: string;
-  pending: boolean;
-  onAnswer: (answer: 'approve' | 'keep') => void;
-}) {
-  const { t } = useI18n();
-  const titleId = useId();
-  return (
-    <div className="todo-deletion" role="group" aria-labelledby={titleId}>
-      <p className="todo-deletion__text">
-        <span id={titleId} className="todo-deletion__title">
-          {t('todo.deletionRequest.title')}
-        </span>
-        {reason}
-      </p>
-      <button
-        type="button"
-        className="history-filter-button todo-deletion__approve"
-        disabled={pending}
-        onClick={() => onAnswer('approve')}
-      >
-        {t('todo.deletionRequest.approve')}
-      </button>
-      <button
-        type="button"
-        className="history-filter-button"
-        disabled={pending}
-        onClick={() => onAnswer('keep')}
-      >
-        {t('todo.deletionRequest.keep')}
-      </button>
-    </div>
   );
 }
 

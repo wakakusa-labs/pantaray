@@ -95,6 +95,10 @@ const ALLOWED_LOCAL_BACKEND_ROUTES: ReadonlyArray<{
   },
   { path: /^\/v1\/agents\/users\/[^/]+\/todos\/[^/]+\/restore$/, methods: new Set(['POST']) },
   {
+    path: /^\/v1\/agents\/users\/[^/]+\/todos\/actions\/[^/]+\/deletion-request$/,
+    methods: new Set(['GET']),
+  },
+  {
     path: /^\/v1\/agents\/users\/[^/]+\/todos\/[^/]+\/deletion-requests\/[^/]+\/answer$/,
     methods: new Set(['POST']),
   },

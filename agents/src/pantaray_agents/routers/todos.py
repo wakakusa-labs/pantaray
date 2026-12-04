@@ -20,6 +20,7 @@ from pantaray_agents.local_runtime.runtime.action_message_models import (
     MessageIdentityConflictError,
 )
 from pantaray_agents.local_runtime.todos import core
+from pantaray_agents.local_runtime.todos.action_link import read_todo_for_action
 from pantaray_agents.local_runtime.todos.clock import (
     TodoClock,
     read_todo_clock,
@@ -50,6 +51,7 @@ from pantaray_agents.local_runtime.todos.writes import (
 from pantaray_agents.routers.action_cancel_service import execute_action_cancel
 from pantaray_agents.schema.agent.base import ErrorType
 from pantaray_agents.schema.todos import (
+    ActionTodoDeletionRequestView,
     DeletedTodoView,
     TodoCheckRequest,
     TodoCheckResult,
@@ -481,6 +483,33 @@ def post_suggestion_opened(
         user_id=user_id, suggestion_id=suggestion_id, clock=read_todo_clock()
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/{user_id}/todos/actions/{action_id}/deletion-request",
+    response_model=ActionTodoDeletionRequestView | None,
+    description=(
+        "The pending deletion request of the TODO this Action serves, the one "
+        "its `request_todo_deletion` writes, whether or not the list shows that "
+        "TODO; null when there is none."
+    ),
+)
+def get_action_todo_deletion_request(
+    user_id: str,
+    action_id: str,
+    resolved_user_id: str = Depends(get_current_user_id_from_token),
+) -> ActionTodoDeletionRequestView | None:
+    _require_path_user(user_id, resolved_user_id)
+    todo_id = read_todo_for_action(user_id=user_id, action_id=action_id)
+    entry = None if todo_id is None else read_todo(user_id=user_id, todo_id=todo_id)
+    request = None if entry is None else entry.todo.deletion_request
+    if entry is None or request is None or request.state != "pending":
+        return None
+    return ActionTodoDeletionRequestView(
+        todo_id=entry.todo.todo_id,
+        request_id=request.request_id,
+        reason=request.reason,
+    )
 
 
 @router.get("/{user_id}/todos/deleted", response_model=tuple[DeletedTodoView, ...])

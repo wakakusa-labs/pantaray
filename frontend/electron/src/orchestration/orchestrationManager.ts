@@ -419,9 +419,12 @@ export function createOrchestrationManager(params: {
       sendToMainWindow('chat:turnState', chatTurnState);
       return;
     }
-    // The TODO list is the main window's alone too.
+    // The TODO list is the main window's; an Overlay reads only the deletion request of the TODO
+    // whose conversation it shows.
     if (isTodoChangedEvent(message)) {
-      sendToMainWindow('todos:changed', parseTodoChanged(message.data));
+      const change = parseTodoChanged(message.data);
+      sendToMainWindow('todos:changed', change);
+      notificationWindow.sendToAllOverlays('todos:changed', change);
       return;
     }
     rendererBridge.forwardEventToRenderers(message);

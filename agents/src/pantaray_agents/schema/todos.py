@@ -231,6 +231,12 @@ class PendingDeletionRequestView(_View):
     reason: str
 
 
+class ActionTodoDeletionRequestView(PendingDeletionRequestView):
+    """The pending request of the TODO an Action serves, with that TODO."""
+
+    todo_id: str
+
+
 class AutoCompletionView(_View):
     """Pantaray's comment on a TODO it checked off: why, and the excerpts of
     what it observed that show it."""

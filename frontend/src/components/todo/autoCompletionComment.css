@@ -1,4 +1,5 @@
-/* Pantaray's comment on a TODO it marked done: its next reply in the thread, not a card. */
+/* Pantaray's messages in a TODO's conversation (its comment on a TODO it marked done, a suggestion
+   added to it, its request to delete it): replies in the thread, not cards. */
 .todo-completion {
   display: grid;
   justify-items: start;
@@ -38,7 +39,14 @@
 }
 
 .todo-completion__actions {
+  display: flex;
+  gap: 8px;
   margin-top: 4px;
+}
+
+/* Over the shared button's own text color. */
+.todo-completion__actions > .todo-completion__delete {
+  color: var(--danger-color);
 }
 
 .todo-completion__alert {

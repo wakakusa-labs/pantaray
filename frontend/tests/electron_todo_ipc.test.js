@@ -197,6 +197,39 @@ test('every route reaches its backend path with the token, and each response var
   );
 });
 
+// Catches the request read from anywhere but the backend's lookup by Action (the list leaves out
+// TODOs checked over a week ago), or an off-contract answer taken as a request.
+test("an Action's deletion request is read from the backend by the Action", async () => {
+  const request = { request_id: 'req-1', reason: 'You said Takahashi handles this now.' };
+  const responses = [
+    jsonResponse(200, { ...request, todo_id: 'todo-b' }),
+    jsonResponse(200, null),
+    jsonResponse(200, { ...request, todo_id: 'todo-b', extra: 1 }),
+  ];
+  await withTodoBackend(
+    (count) => responses[count - 1],
+    async (todos, requests) => {
+      assert.deepEqual(await todos.deletionRequestOf({ action_id: 'a 2' }), {
+        ...request,
+        todo_id: 'todo-b',
+      });
+      assert.equal(await todos.deletionRequestOf({ action_id: 'a-1' }), null);
+      await assert.rejects(
+        todos.deletionRequestOf({ action_id: 'a-1' }),
+        /TODO deletion request response is invalid/
+      );
+      assert.deepEqual(
+        requests.map(({ url, options }) => [options.method, url.replace(BASE, '')]),
+        [
+          ['GET', '/actions/a%202/deletion-request'],
+          ['GET', '/actions/a-1/deletion-request'],
+          ['GET', '/actions/a-1/deletion-request'],
+        ]
+      );
+    }
+  );
+});
+
 /** A TODO whose conversation's latest run ended with `completion` (null: still going). */
 const inAction = (todoId, actionId, completion) => ({
   ...OPEN_TODO,
@@ -625,6 +658,7 @@ function todoHandlers() {
         setStart: record('setStart'),
         delete: record('delete'),
         answerDeletion: record('answerDeletion'),
+        deletionRequestOf: record('deletionRequestOf'),
         reply: record('reply'),
         restore: record('restore'),
         listDeleted: record('listDeleted'),
@@ -664,6 +698,7 @@ test('TODO IPC validates the renderer payload before anything reaches the backen
     'todos:setStart': { todo_id: 't-1', starts_on: null },
     'todos:delete': { todo_id: 't-1' },
     'todos:answerDeletion': { todo_id: 't-1', request_id: 'r-1', answer: 'approve' },
+    'todos:readDeletionRequest': { action_id: 'a-1' },
     'todos:reply': { todo_id: 't-1', content: 'Use the new price' },
     'todos:restore': { todo_id: 't-1' },
     'todos:listDeleted': { scope: 'no_organization' },
@@ -716,6 +751,7 @@ test('TODO IPC validates the renderer payload before anything reaches the backen
     'todos:setStart': [{ todo_id: 't-1' }, { todo_id: 't-1', starts_on: '11/09/2026' }],
     'todos:delete': [{}, { todo_id: '' }],
     'todos:answerDeletion': [{ todo_id: 't-1', request_id: 'r-1', answer: 'delete' }],
+    'todos:readDeletionRequest': [{ action_id: '' }, { action_id: 'a-1', todo_id: 't-1' }],
     'todos:reply': [{ todo_id: 't-1', content: '' }, { todo_id: 't-1' }],
     'todos:restore': [{ todo_id: 't-1', extra: 1 }],
     'todos:listDeleted': [{ scope: 'organization' }, { scope: 'all', project: 'any' }],

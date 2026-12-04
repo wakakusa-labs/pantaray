@@ -457,6 +457,46 @@ def _started(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> tuple[str, 
     return todo_id, entry.conversation.action_id
 
 
+# Catches the request of a TODO the list no longer shows (checked over 7 days ago)
+# missing from its Action's conversation, or one shown for another Action.
+def test_an_actions_todo_deletion_request_is_read_by_the_action_even_off_the_list(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    todo_id, action_id = _started(client, monkeypatch)
+    request_url = f"{TODOS}/actions/{action_id}/deletion-request"
+    assert client.get(request_url).json() is None
+
+    checked = set_todo_check(
+        user_id=USER,
+        todo_id=todo_id,
+        by="user",
+        checked=True,
+        clock=replace(NOW, now="2026-10-20T03:00:00.000Z"),
+    )
+    assert isinstance(checked, core.CheckSet)
+    update_todo(
+        user_id=USER,
+        todo_id=todo_id,
+        step=lambda todo: core.request_deletion(
+            todo, request_id="r-1", reason="Takahashi handles it now.", now=NOW.now
+        ),
+    )
+
+    assert _list(client)["items"] == []
+    response = client.get(request_url)
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "request_id": "r-1",
+        "reason": "Takahashi handles it now.",
+        "todo_id": todo_id,
+    }
+    assert client.get(f"{TODOS}/actions/other/deletion-request").json() is None
+    client.post(
+        f"{TODOS}/{todo_id}/deletion-requests/r-1/answer", json={"answer": "keep"}
+    )
+    assert client.get(request_url).json() is None
+
+
 def _action_status(db: Path, action_id: str) -> str:
     with closing(sqlite3.connect(db)) as connection:
         (status,) = connection.execute(

@@ -59,10 +59,12 @@ const MAIN_AND_OVERLAY_CHANNELS = new Set<IpcChannel>([
   'history:readItem',
   // Written by main, so a window without focus still copies.
   'clipboard:writeText',
-  // The Option+Space panel hands work over as a TODO, and a suggestion's panel deletes the TODO
-  // the suggestion became; the list's reads and every other TODO write stay main-only.
+  // The Option+Space panel hands work over as a TODO, a suggestion's panel deletes the TODO the
+  // suggestion became, and an Action's panel answers its TODO's deletion request; the list's reads
+  // and every other TODO write stay main-only.
   'todos:create',
   'todos:delete',
+  'todos:answerDeletion',
   // Wherever a suggestion's text shows, the user rates it.
   'suggestion:readRating',
   'suggestion:rate',
@@ -82,6 +84,8 @@ const OVERLAY_ONLY_CHANNELS = new Set<IpcChannel>([
   'overlay:dragEnd',
   'overlay:openWorkspaceSettings',
   'overlay:openTask',
+  // The deletion request of the TODO whose conversation the panel shows; the list has its own.
+  'todos:readDeletionRequest',
 ]);
 
 export class IpcSenderRejectedError extends Error {

@@ -1337,22 +1337,22 @@ test('OrchestrationManager: a chat item reaches only the main window, parsed', (
   assert.deepEqual(harness.overlayWindowMessages, []);
 });
 
-test('OrchestrationManager: a TODO change reaches only the main window, parsed', () => {
+test('OrchestrationManager: a TODO change reaches the main window and the Overlays, parsed', () => {
   const harness = createManagerHarness({ resolveOverlayId: () => 'sug-1' });
   harness.manager.ensureConnected();
   const hooks = harness.getWsHooks();
 
   hooks.forwardEventToRenderers({ event: 'todo_changed', data: { revision: 4 }, event_id: 'e' });
 
-  assert.deepEqual(harness.mainWindowMessages, [
-    { channel: 'todos:changed', payload: { revision: 4 } },
-  ]);
+  const change = [{ channel: 'todos:changed', payload: { revision: 4 } }];
+  assert.deepEqual(harness.mainWindowMessages, change);
+  assert.deepEqual(harness.overlayWindowMessages, change);
   assert.throws(
     () => hooks.forwardEventToRenderers({ event: 'todo_changed', data: { revision: '5' } }),
     /TODO change response is invalid/
   );
   assert.equal(harness.mainWindowMessages.length, 1);
-  assert.deepEqual(harness.overlayWindowMessages, []);
+  assert.equal(harness.overlayWindowMessages.length, 1);
 });
 
 test('main keeps the chat turn state for a main window that loads again mid-turn', () => {

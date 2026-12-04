@@ -80,7 +80,9 @@ import type {
   TodoCheckRequest,
   TodoCheckResult,
   TodoCreateRequest,
+  TodoActionRefRequest,
   TodoDeletionAnswerRequest,
+  TodoDeletionRequest,
   TodoReplyRequest,
   TodoDueRequest,
   TodoGoalRequest,
@@ -316,7 +318,8 @@ declare global {
       };
       /**
        * The TODO list and its progress; main accepts these from the main window only, but for
-       * `create` and `delete`, which the panels use too.
+       * `create`, `delete` and `answerDeletion`, which the panels use too, and
+       * `readDeletionRequest`, which only a panel uses.
        */
       todos?: {
         /** In the order asked for, checked ones in their places. */
@@ -328,6 +331,8 @@ declare global {
         setStart: (request: TodoStartRequest) => Promise<TodoWriteResult<TodoView>>;
         delete: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
         answerDeletion: (request: TodoDeletionAnswerRequest) => Promise<TodoWriteResult<TodoView>>;
+        /** The pending deletion request of the TODO whose conversation the Action is; else null. */
+        readDeletionRequest: (request: TodoActionRefRequest) => Promise<TodoDeletionRequest | null>;
         /** Opens the conversation of a TODO nothing has started with the user's reply. */
         reply: (request: TodoReplyRequest) => Promise<TodoWriteResult<TodoView>>;
         restore: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;

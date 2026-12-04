@@ -155,6 +155,9 @@ export const TodoDeletionAnswerRequestSchema = z
   })
   .strict();
 
+/** Names an Action, to find the TODO whose conversation it is. */
+export const TodoActionRefRequestSchema = z.object({ action_id: TodoIdSchema }).strict();
+
 /**
  * Sets or edits the project's goal. Whether `deadline` precedes the day the goal was first set,
  * and whether the text is one non-blank line, is the backend's to decide.
@@ -232,6 +235,15 @@ const TodoOriginSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('hook'), origin_action_id: z.string() }).strict(),
 ]);
 
+const PendingDeletionRequestSchema = z
+  .object({ request_id: z.string(), reason: z.string() })
+  .strict();
+
+/** The pending request of the TODO an Action serves, with that TODO; null when it has none. */
+const ActionTodoDeletionRequestSchema = PendingDeletionRequestSchema.extend({
+  todo_id: z.string(),
+}).nullable();
+
 const TodoViewSchema = z
   .object({
     todo_id: z.string(),
@@ -246,7 +258,7 @@ const TodoViewSchema = z
     due: TodoDueSchema.nullable(),
     state: TodoStateSchema,
     // Only while the request is pending.
-    deletion_request: z.object({ request_id: z.string(), reason: z.string() }).strict().nullable(),
+    deletion_request: PendingDeletionRequestSchema.nullable(),
     conversation: TodoConversationRefSchema,
     // Pantaray's comment while its check of the TODO on what it observed stands.
     auto_completion: z
@@ -439,6 +451,9 @@ export type TodoDueRequest = z.infer<typeof TodoDueRequestSchema>;
 export type TodoStartRequest = z.infer<typeof TodoStartRequestSchema>;
 export type TodoRefRequest = z.infer<typeof TodoRefRequestSchema>;
 export type TodoDeletionAnswerRequest = z.infer<typeof TodoDeletionAnswerRequestSchema>;
+export type TodoActionRefRequest = z.infer<typeof TodoActionRefRequestSchema>;
+/** Pantaray's pending request to delete a TODO, with the TODO it names. */
+export type TodoDeletionRequest = NonNullable<z.infer<typeof ActionTodoDeletionRequestSchema>>;
 export type TodoState = z.infer<typeof TodoStateSchema>;
 export type TodoConversationRef = z.infer<typeof TodoConversationRefSchema>;
 export type TodoAutoCompletion = NonNullable<TodoView['auto_completion']>;
@@ -480,6 +495,8 @@ function parseWith<T>(schema: z.ZodType<T>, contract: string, payload: unknown):
 
 export const parseTodoView = (payload: unknown): TodoView =>
   parseWith(TodoViewSchema, 'TODO', payload);
+export const parseActionTodoDeletionRequest = (payload: unknown): TodoDeletionRequest | null =>
+  parseWith(ActionTodoDeletionRequestSchema, 'TODO deletion request', payload);
 export const parseTodoCheckResult = (payload: unknown): TodoCheckResult =>
   parseWith(TodoCheckResultSchema, 'TODO check', payload);
 export const parseTodoListPage = (payload: unknown): TodoListPage =>

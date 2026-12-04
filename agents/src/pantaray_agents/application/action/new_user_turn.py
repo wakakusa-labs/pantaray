@@ -46,7 +46,6 @@ def reset_state_for_new_user_turn(
         "cancel_check_last_failure_at",
     ):
         mutable_state.pop(field_name, None)
-    reset["goal_conversations"] = {}
     return reset
 
 

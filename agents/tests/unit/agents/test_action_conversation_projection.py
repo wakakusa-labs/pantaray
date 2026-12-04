@@ -1294,7 +1294,6 @@ def _prepare(
         head="HEAD\n",
         system_instruction="SYS",
         tools=(),
-        scope_handles=("S",),
         sends_conversation=sends_conversation,
         world_state=world_state,
     ).prepare(

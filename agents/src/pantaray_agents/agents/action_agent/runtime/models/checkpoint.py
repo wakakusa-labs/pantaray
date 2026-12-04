@@ -21,7 +21,6 @@ from pantaray_agents.schema.agent.action import (
 from pantaray_agents.schema.agent.base import AgentError, JSONValue
 
 from .approval import PendingApprovalRequestModel
-from .conversation import GoalConversationStateModel
 from .execution_context import ExecutionContextModel
 from .failure import ResumeFailureException
 from .tool_call import ActionLifecyclePhaseModel, NextActionModel
@@ -231,7 +230,9 @@ class RuntimeCheckpointModel(BaseModel):
     chunks_sent: int
     context: dict[str, JSONValue]
     history_by_scope: dict[str, list[HistoryEntryModel]]
-    goal_conversations: dict[str, GoalConversationStateModel]
+    # Released builds require this key. The Goal Worker conversations it held
+    # are retired, so it is only ever an empty map.
+    goal_conversations: dict[str, JSONValue] = Field(max_length=0)
     next_action: NextActionModel | None = None
     final_output: str | None = None
     supervisor_pending_final_answer: str | None = None

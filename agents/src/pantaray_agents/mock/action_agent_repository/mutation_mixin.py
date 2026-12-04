@@ -60,6 +60,12 @@ class MockActionAgentMutationMixin:
     ) -> None:
         self._next_save_action_error = error_message
 
+    async def save_suggestion(
+        self: MockActionAgentRepository,
+        data: DBRow,
+    ) -> None:
+        await self.save_data("suggestions", data)
+
     async def upsert_action_header(
         self: MockActionAgentRepository,
         *,

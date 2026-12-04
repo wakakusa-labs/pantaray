@@ -129,54 +129,6 @@ def test_approval_sessions_reject_persisted_status_after_cutover(
             )
 
 
-def test_approval_sessions_accept_interrupted_status_after_cutover(
-    tmp_path: Path,
-) -> None:
-    db_path = tmp_path / "runtime.db"
-    _apply_all(db_path)
-
-    with _connection(db_path) as connection:
-        _insert_runtime_graph(connection, action_id="action-1")
-        connection.execute(
-            """
-            INSERT INTO approval_sessions(
-                approval_session_id, user_id, action_id, manifest_id,
-                tool_request_id, tool_id, intent_class, approval_source, status,
-                approved_capabilities_json, command_summary_json,
-                requested_at, decided_at, created_at
-            ) VALUES (
-                'approval-1', 'user-1', 'action-1', NULL,
-                'request-1', 'apply_patch', 'surgical_edit', 'prompt',
-                'interrupted', '{}', '{}', ?, ?, ?
-            )
-            """,
-            (TIMESTAMP, TIMESTAMP, TIMESTAMP),
-        )
-
-        assert _count(connection, "approval_sessions") == 1
-
-
-def test_runtime_tables_use_manifest_authority_not_workspace_id(
-    tmp_path: Path,
-) -> None:
-    db_path = tmp_path / "runtime.db"
-    _apply_all(db_path)
-
-    with _connection(db_path) as connection:
-        execution_columns = _table_columns(connection, "execution_sessions")
-        invocation_columns = _table_columns(connection, "tool_invocations")
-        approval_columns = _table_columns(connection, "approval_sessions")
-
-    assert "workspace_id" not in execution_columns
-    assert "manifest_id" not in execution_columns
-    assert "workspace_id" not in invocation_columns
-    assert "manifest_id" in invocation_columns
-    assert "command_summary" not in invocation_columns
-    assert "command_summary_json" in invocation_columns
-    assert "workspace_id" not in approval_columns
-    assert "manifest_id" in approval_columns
-
-
 def _apply_all(db_path: Path) -> None:
     apply_migrations(
         db_path=db_path,

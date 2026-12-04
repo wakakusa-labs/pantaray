@@ -15,7 +15,6 @@ _PRE_RESET_SCHEMA_VERSION = 88
 
 __all__ = [
     "LATEST_LOCAL_RUNTIME_SCHEMA_VERSION",
-    "LATEST_LOCAL_RUNTIME_MIGRATION_NAME",
     "_configure_connection",
     "_insert_user",
     "_migrations_before",
@@ -35,7 +34,6 @@ def load_default_migrations() -> tuple[MigrationSpec, ...]:
 
 _DEFAULT_MIGRATIONS = load_default_migrations()
 LATEST_LOCAL_RUNTIME_SCHEMA_VERSION = _DEFAULT_MIGRATIONS[-1].version
-LATEST_LOCAL_RUNTIME_MIGRATION_NAME = _DEFAULT_MIGRATIONS[-1].name
 
 
 def _migration_index_by_name(

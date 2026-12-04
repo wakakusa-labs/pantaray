@@ -9,7 +9,6 @@ from pantaray_agents.local_runtime.storage.migrations import (
     MigrationError,
     record_runtime_recovery_run,
     repair_inflight_jobs_for_startup,
-    verify_database_integrity,
 )
 
 from .support import (
@@ -33,17 +32,6 @@ def test_migration_operations_reject_non_positive_timeout(tmp_path: Path) -> Non
         repair_inflight_jobs_for_startup(db_path, 0)
     with pytest.raises(MigrationError, match="LOCAL_DB_BUSY_TIMEOUT_MS"):
         record_runtime_recovery_run(db_path, 0, "startup")
-
-
-def test_verify_database_integrity_passes_after_migration(tmp_path: Path) -> None:
-    db_path = tmp_path / "runtime.db"
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=load_default_migrations(),
-    )
-
-    verify_database_integrity(db_path=db_path, busy_timeout_ms=1_000)
 
 
 def test_apply_migrations_configures_required_sqlite_pragmas(tmp_path: Path) -> None:

@@ -176,7 +176,11 @@ def _is_tool_results_read(
         (invocation_id, user_id),
     ).fetchone()
     if row is None:
-        return False
+        # Every Action manifest carries this root, so a miss is corrupt state.
+        # Answering "not a tool result" would record the read into memory.
+        raise MemoryCatalogIntegrityError(
+            "action file read invocation has no tool-results root"
+        )
     root = Path(str(row["canonical_real_path"]))
     read_path = Path(path).resolve()
     for candidate in (read_path, *read_path.parents):

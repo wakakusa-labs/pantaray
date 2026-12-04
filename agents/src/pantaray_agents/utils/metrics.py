@@ -8,7 +8,6 @@ from fastapi import FastAPI, Response
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     Counter,
-    Gauge,
     Histogram,
     generate_latest,
 )
@@ -53,26 +52,10 @@ WS_DEPENDENCY_CIRCUIT_OPEN = Counter(
     ["dependency"],
 )
 
-ACTION_JOBS_ENQUEUED = Counter(
-    "action_jobs_enqueued_total",
-    "Number of ActionAgent jobs enqueued",
-)
 ACTION_JOBS_COMPLETED = Counter(
     "action_jobs_completed_total",
     "Number of ActionAgent jobs completed grouped by status",
     ["status"],
-)
-ACTION_JOBS_ACTIVE = Gauge(
-    "action_jobs_active",
-    "Active ActionAgent jobs currently running",
-)
-ACTION_START_LEASE_CONTENTION = Counter(
-    "action_start_lease_contention_total",
-    "Number of Action start lease contention events",
-)
-ACTION_PROCESS_STARTED_REPLAY = Counter(
-    "action_process_started_replay_total",
-    "Number of Action process_started replay events emitted",
 )
 ACTION_REPLAY_LIVE_ATTACH_FAILED = Counter(
     "action_replay_live_attach_failed_total",
@@ -100,18 +83,6 @@ SUGGESTION_EVENTS_ACKED = Counter(
     ["event"],
 )
 
-# ActionAgent 向けメトリクス
-ACTION_AGENT_MESSAGES = Counter(
-    "action_agent_messages_total",
-    "Number of validated Supervisor and Goal Worker message transition attempts",
-    ["direction"],
-)
-ACTION_AGENT_GOAL_COMPLETION_REVIEWS = Counter(
-    "action_agent_goal_completion_reviews_total",
-    "Number of validated Goal completion review attempts grouped by decision",
-    ["decision"],
-)
-
 # ツール実行メトリクス
 TOOL_EXECUTIONS = Counter(
     "tool_executions_total",
@@ -130,47 +101,15 @@ TOOL_TOKENS_USED = Counter(
     ["tool_id", "token_type"],
 )
 
-# LLM 呼び出しメトリクス
-LLM_CALLS = Counter(
-    "llm_calls_total",
-    "Number of LLM API calls grouped by purpose and status",
-    ["purpose", "status"],
-)
-LLM_CALL_DURATION = Histogram(
-    "llm_call_duration_seconds",
-    "Duration of LLM API calls in seconds grouped by purpose",
-    ["purpose"],
-    buckets=(0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, float("inf")),
-)
-LLM_TOKENS = Counter(
-    "llm_tokens_total",
-    "Total tokens used by LLM calls grouped by purpose and token_type",
-    ["purpose", "token_type"],
-)
-
-
-def record_action_job_enqueued() -> None:
-    ACTION_JOBS_ENQUEUED.inc()
-    ACTION_JOBS_ACTIVE.inc()
-
 
 def record_action_job_completed(
     status: Literal["success", "error", "timeout", "canceled", "abandoned"],
 ) -> None:
     ACTION_JOBS_COMPLETED.labels(status=status).inc()
-    ACTION_JOBS_ACTIVE.dec()
 
 
 def record_action_event_sent(event: str) -> None:
     ACTION_EVENTS_SENT.labels(event=event).inc()
-
-
-def record_action_start_lease_contention() -> None:
-    ACTION_START_LEASE_CONTENTION.inc()
-
-
-def record_action_process_started_replay() -> None:
-    ACTION_PROCESS_STARTED_REPLAY.inc()
 
 
 def record_action_replay_live_attach_failed(
@@ -241,16 +180,6 @@ def record_ws_dependency_circuit_open(*, dependency: str) -> None:
     WS_DEPENDENCY_CIRCUIT_OPEN.labels(dependency=dependency).inc()
 
 
-def record_action_agent_message(
-    direction: Literal["supervisor_to_worker", "worker_to_supervisor"],
-) -> None:
-    ACTION_AGENT_MESSAGES.labels(direction=direction).inc()
-
-
-def record_goal_completion_review(decision: Literal["accept", "revise"]) -> None:
-    ACTION_AGENT_GOAL_COMPLETION_REVIEWS.labels(decision=decision).inc()
-
-
 def record_tool_execution(
     tool_id: str,
     status: Literal["success", "error"],
@@ -277,32 +206,6 @@ def record_tool_execution(
         )
 
 
-def record_llm_call(
-    purpose: str,
-    status: Literal["success", "error"],
-    duration_seconds: float,
-    prompt_tokens: int = 0,
-    completion_tokens: int = 0,
-) -> None:
-    """LLM 呼び出しのメトリクスを記録する。
-
-    Args:
-        purpose: 呼び出しの目的（例: executing, planning）
-        status: 実行ステータス（success/error）
-        duration_seconds: 実行時間（秒）
-        prompt_tokens: 使用したプロンプトトークン数
-        completion_tokens: 使用した完了トークン数
-    """
-    LLM_CALLS.labels(purpose=purpose, status=status).inc()
-    LLM_CALL_DURATION.labels(purpose=purpose).observe(duration_seconds)
-    if prompt_tokens > 0:
-        LLM_TOKENS.labels(purpose=purpose, token_type="prompt").inc(prompt_tokens)
-    if completion_tokens > 0:
-        LLM_TOKENS.labels(purpose=purpose, token_type="completion").inc(
-            completion_tokens
-        )
-
-
 def install_metrics_endpoint(app: FastAPI) -> None:
     """Expose /metrics endpoint compatible with Prometheus."""
 
@@ -313,7 +216,6 @@ def install_metrics_endpoint(app: FastAPI) -> None:
 
 __all__ = [
     "install_metrics_endpoint",
-    "record_action_job_enqueued",
     "record_action_job_completed",
     "record_action_event_sent",
     "record_action_event_acked",
@@ -326,8 +228,5 @@ __all__ = [
     "record_ws_resume_too_many_missing_chunks",
     "record_ws_dependency_fail",
     "record_ws_dependency_circuit_open",
-    "record_action_agent_message",
-    "record_goal_completion_review",
     "record_tool_execution",
-    "record_llm_call",
 ]

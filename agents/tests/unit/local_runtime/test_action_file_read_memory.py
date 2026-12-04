@@ -19,6 +19,9 @@ from pantaray_agents.local_runtime.memory_catalog.embedding_generations import (
     ensure_user_embedding_generation,
     load_active_embedding_generation,
 )
+from pantaray_agents.local_runtime.memory_catalog.errors import (
+    MemoryCatalogIntegrityError,
+)
 from pantaray_agents.local_runtime.memory_catalog.semantic_index import (
     store_embedding_success,
 )
@@ -460,6 +463,26 @@ def test_a_case_variant_of_a_stored_result_path_never_becomes_memory(
         pytest.skip("the test filesystem is case-sensitive")
 
     assert _registered_read(db_path=db_path, context=context, path=variant) == 0
+
+
+def test_a_read_without_a_tool_results_root_fails_instead_of_becoming_memory(
+    tmp_path: Path,
+) -> None:
+    db_path, context = _runtime_with_action(tmp_path)
+    with sqlite3.connect(db_path) as connection, connection:
+        connection.execute(
+            "DELETE FROM workspace_manifest_roots WHERE root_id = ?",
+            (f"root:{ACTION_ID}:tool-results",),
+        )
+
+    with pytest.raises(MemoryCatalogIntegrityError):
+        _registered_read(db_path=db_path, context=context, path=tmp_path / "notes.txt")
+
+    with sqlite3.connect(db_path) as connection:
+        memory_count = connection.execute(
+            "SELECT COUNT(*) FROM memory_nodes WHERE source_type = 'action_file_read'"
+        ).fetchone()[0]
+    assert memory_count == 0
 
 
 def _store_integration_result(

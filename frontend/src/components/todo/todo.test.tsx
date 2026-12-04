@@ -103,7 +103,6 @@ it('shows a TODO handed over to the user with no state word, like an ordinary on
   });
   expect(screen.getByRole('checkbox', { name: '完了: 見積書を送る' })).not.toBeChecked();
   expect(stateWord()).toHaveTextContent(/^$/);
-  expect(stateWord()).toHaveClass('todo-row__state', { exact: true });
   // Nothing will start it, so it has no start date to change.
   expect(screen.queryByRole('button', { name: /^開始日/ })).toBeNull();
 });

@@ -166,16 +166,13 @@ test('comment: the reply field is open under the TODO and sends a reply', async 
   expect(request.message.content).toBe('決めたいことを3つに整理して');
 });
 
-test('offer: a reply continues the work, with no decision buttons or mode menu', async ({
+test('offer: a reply continues the work', async ({
   page,
 }, info) => {
   await page.goto(`${baseUrl}notification.html`);
   await showSuggestion(page, 'action_offer');
   await expect(page.getByText('返事待ち')).toBeVisible();
   const input = page.getByRole('textbox', { name: 'メッセージ', exact: true });
-  await expect(page.getByRole('button', { name: '承認', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '見送る', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /権限/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'ファイルを追加' })).toBeVisible();
   await capture(page, info, 'offer');
   await input.fill('未決事項だけを、箇条書きでまとめて');

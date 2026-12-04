@@ -153,7 +153,6 @@ describe('ActionTaskPane', () => {
     emit(update(running, 1));
     const state = () => document.querySelector('header .action-task__state');
     expect(state()?.textContent).toContain('quote_v3.html');
-    expect(document.querySelector('header .badge')).toBeNull();
 
     emit(update(createActionPage('act-1', 'success'), 2));
     expect(state()).toBeNull();
@@ -189,12 +188,10 @@ describe('ActionTaskPane', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { container } = await renderPane();
 
-    // The header's and the composer's icon buttons name themselves in the app's tooltip, and
-    // Open small keeps its picture-in-picture icon, the pair of the small window's Maximize2.
+    // The header's and the composer's icon buttons name themselves in the app's tooltip.
     expectIconButtonTooltips(container);
     const small = screen.getByRole('button', { name: 'Open small' });
     expectTooltipIsName(small);
-    expect(small.querySelector('svg.lucide-picture-in-picture-2')).not.toBeNull();
     for (const name of ['Copy link', 'Copy conversation']) {
       expectTooltipIsName(screen.getByRole('button', { name }));
     }

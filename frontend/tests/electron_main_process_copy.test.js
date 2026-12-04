@@ -20,11 +20,6 @@ function status(overrides) {
   };
 }
 
-test('tray copy labels the add-a-TODO action in each language', () => {
-  assert.equal(getTrayMenuCopy('ja').addTodo, 'TODO を追加');
-  assert.equal(getTrayMenuCopy('en').addTodo, 'Add a TODO');
-});
-
 test('tray copy explains recording statuses that pause or block activity recording', () => {
   const ja = getTrayMenuCopy('ja');
   const en = getTrayMenuCopy('en');

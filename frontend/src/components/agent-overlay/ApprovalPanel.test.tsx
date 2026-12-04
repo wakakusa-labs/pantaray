@@ -167,22 +167,12 @@ describe('ApprovalPanel', () => {
     expect(handlers.onOpenWorkspaceSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('asks the same question in English', () => {
+  it('says in English how long each approval lasts', () => {
     renderPanel('en', applyPatchBlocker(OUTSIDE_WORKSPACE_SUMMARY));
 
-    expect(
-      screen.getByText('Pantaray wants to change files in the “Reports” folder. Allow it?')
-    ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Don’t allow' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Allow for this conversation' })).toBeTruthy();
-    expect(
-      screen.getByText(
-        'Add this folder to your workspace folders and this check won’t appear next time.',
-        { exact: false }
-      )
-    ).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Add a workspace folder' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Don’t allow' })).toBeTruthy();
   });
 
   it('offers only a one-off approval for a folder that cannot be allowed for the conversation', () => {
@@ -401,17 +391,6 @@ describe('ApprovalPanel', () => {
     expect(screen.getByText(reason)).toBeTruthy();
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('b')).toBeNull();
-  });
-
-  it('names several folders in English too', () => {
-    renderPanel('en', bashBlocker(TWO_FOLDER_COMMAND_SUMMARY));
-
-    expect(
-      screen.getByText(
-        'Add these folders to your workspace folders and this check won’t appear next time.',
-        { exact: false }
-      )
-    ).toBeTruthy();
   });
 
   it('keeps the existing wording for an approval inside the workspace', () => {

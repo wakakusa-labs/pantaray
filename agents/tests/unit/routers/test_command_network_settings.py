@@ -15,7 +15,6 @@ from pantaray_agents.local_runtime.storage.migrations import (
 from pantaray_agents.local_runtime.storage.sqlite_vector import (
     load_sqlite_vector_extension,
 )
-from pantaray_agents.local_runtime.storage.users import ensure_user_row
 from pantaray_agents.local_runtime.tooling.repository.command_network_settings import (
     load_command_network_enabled,
 )
@@ -133,29 +132,3 @@ def test_setting_is_removed_with_its_user(settings_db: Path) -> None:
         assert connection.execute(
             "SELECT count(*) FROM command_network_preferences"
         ).fetchone() == (0,)
-
-
-def test_migration_preserves_existing_user_and_rejects_non_boolean_storage(
-    tmp_path: Path,
-) -> None:
-    db_path = tmp_path / "upgrade.db"
-    migrations = load_default_migrations()
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=tuple(item for item in migrations if item.version < 110),
-    )
-    with sqlite3.connect(db_path) as connection:
-        ensure_user_row(connection, user_id="existing-user")
-        connection.execute("UPDATE users SET ui_language = 'en'")
-    apply_migrations(db_path=db_path, busy_timeout_ms=1_000, migrations=migrations)
-    assert load_command_network_enabled(
-        db_path=db_path, busy_timeout_ms=1_000, user_id="existing-user"
-    )
-    with sqlite3.connect(db_path) as connection:
-        assert connection.execute("SELECT ui_language FROM users").fetchone() == ("en",)
-        with pytest.raises(sqlite3.IntegrityError):
-            connection.execute(
-                "INSERT INTO command_network_preferences VALUES (?, ?, ?)",
-                ("existing-user", "not-a-boolean", "2026-09-11T00:00:00Z"),
-            )

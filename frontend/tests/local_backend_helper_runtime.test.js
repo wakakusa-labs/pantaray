@@ -90,7 +90,7 @@ test('helper runtime verifies migrations and sqlite-vec after installation', () 
   );
   assert.match(
     VERIFY_MIGRATIONS_INLINE_SCRIPT,
-    /0001_core_runtime\.sql/
+    /0111_baseline\.sql/
   );
   assert.match(VERIFY_MIGRATIONS_INLINE_SCRIPT, /import sqlite_vec/);
   assert.match(VERIFY_MIGRATIONS_INLINE_SCRIPT, /import pypdfium2/);

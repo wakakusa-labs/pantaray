@@ -64,6 +64,9 @@ from pantaray_agents.local_runtime.todos.model import (
     WrittenOrigin,
 )
 from pantaray_agents.local_runtime.todos.reads import read_entries
+from pantaray_agents.local_runtime.todos.suggestion_appends import (
+    read_suggestion_append,
+)
 from pantaray_agents.local_runtime.todos.suggestion_dismissal import (
     dismiss_on_delete,
     withdraw_on_restore,
@@ -179,6 +182,17 @@ def insert_todo(
 
 def suggestion_todo_id(suggestion_id: str) -> TodoId:
     return str(uuid.uuid5(_NAMESPACE_SUGGESTION_TODO, suggestion_id))
+
+
+def read_suggestion_owner_todo_id(*, user_id: str, suggestion_id: str) -> TodoId:
+    """The TODO a Suggestion's work belongs to: the open TODO it was added to,
+    or else its own, whose id names no TODO when it has none."""
+
+    with todo_db_connection() as connection:
+        found = read_suggestion_append(
+            connection, user_id=user_id, suggestion_id=suggestion_id
+        )
+    return suggestion_todo_id(suggestion_id) if found is None else found[0]
 
 
 def build_suggestion_todo(

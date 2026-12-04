@@ -187,3 +187,30 @@ async def test_a_reply_judges_its_suggestions_todo_on_the_users_words(
         # A replayed send was judged when it was first sent.
         assert models.requests == []
         assert _checked(todo_id) == (False, None)
+
+
+async def test_good_on_a_suggestion_added_to_a_todo_judges_that_todo(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The added suggestion has no TODO of its own to judge.
+    todo_id = _todo("c-added", "見積書を送る")
+    seed_suggestion(db, "s-added", "message_only")
+    execute(
+        db,
+        f"""INSERT INTO todo_suggestion_appends(suggestion_id, user_id, todo_id,
+          notify, created_at) VALUES ('s-added', '{USER}', '{todo_id}', 0, '{T}')""",
+    )
+    models = _Models({})
+
+    async def agent() -> InsightAgent:
+        return _agent(models)
+
+    monkeypatch.setattr(dependencies_memory, "get_insight_agent", agent)
+
+    todo_completion_check.request_todo_check_on_good(
+        user_id=USER, suggestion_id="s-added"
+    )
+    for task in list(todo_completion_check._CHECKS):
+        await task
+
+    assert [todo["text"] for todo in models.requests[0]["todos"]] == ["見積書を送る"]

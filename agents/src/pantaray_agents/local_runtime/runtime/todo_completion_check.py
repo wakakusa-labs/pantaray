@@ -36,9 +36,12 @@ from pantaray_agents.local_runtime.todos.db import (
     AnyProject,
     todo_db_connection,
 )
-from pantaray_agents.local_runtime.todos.model import AutoCompletion, TodoId
+from pantaray_agents.local_runtime.todos.model import AutoCompletion
 from pantaray_agents.local_runtime.todos.reads import read_todo, read_todo_list
-from pantaray_agents.local_runtime.todos.writes import complete_todo_by_ai
+from pantaray_agents.local_runtime.todos.writes import (
+    complete_todo_by_ai,
+    read_suggestion_owner_todo_id,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -78,12 +81,13 @@ async def complete_todo_on_request(
     *,
     runner: ToolLlmRunner,
     user_id: str,
-    todo_id: TodoId,
+    suggestion_id: str,
     run_id: str,
     user_message: str | None,
     started_action_id: str | None,
 ) -> None:
-    """One judgement of `todo_id`, asked for by the user's `run_id`.
+    """One judgement of the TODO the suggestion's work belongs to, asked for by
+    the user's `run_id`.
 
     The evidence is the latest saved short Insight and `user_message`, the
     user's own words on the TODO when the request is a message. A message on
@@ -96,7 +100,7 @@ async def complete_todo_on_request(
     judging_started_at = now_utc_iso()
     try:
         todos, evidence = await asyncio.to_thread(
-            _one_todo, user_id, todo_id, user_message, started_action_id
+            _one_todo, user_id, suggestion_id, user_message, started_action_id
         )
         await _judge(
             runner,
@@ -176,11 +180,16 @@ def _open_todos(user_id: str) -> tuple[JudgedTodo, ...]:
 
 def _one_todo(
     user_id: str,
-    todo_id: TodoId,
+    suggestion_id: str,
     user_message: str | None,
     started_action_id: str | None,
 ) -> tuple[tuple[JudgedTodo, ...], CompletionEvidence]:
-    entry = read_todo(user_id=user_id, todo_id=todo_id)
+    entry = read_todo(
+        user_id=user_id,
+        todo_id=read_suggestion_owner_todo_id(
+            user_id=user_id, suggestion_id=suggestion_id
+        ),
+    )
     with todo_db_connection() as connection:
         project_names, proposals = read_judge_context(connection, user_id=user_id)
         evidence = _latest_insight_evidence(

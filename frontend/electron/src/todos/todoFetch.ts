@@ -32,6 +32,7 @@ import {
   type TodoStartRequest,
   type TodoView,
   type TodoWriteResult,
+  parseActionTodoDeletionRequest,
   parseDeletedTodos,
   parseGoalView,
   parseProgressRecordView,
@@ -183,17 +184,15 @@ export function createTodoFetcher(params: {
         },
         parseTodoView
       ),
-    // The pending request of the TODO whose conversation the Action is, as the TODO list names it.
-    // Design limit: reads every TODO; add a backend lookup by Action if this read passes 100 ms.
-    deletionRequestOf: async ({ action_id }) => {
-      const { items } = parseTodoListPage(
-        await read({ path: todosPath(), method: 'GET', query: EVERY_TODO })
-      );
-      const todo = items.find(
-        ({ conversation }) => conversation.kind === 'action' && conversation.action_id === action_id
-      );
-      return todo?.deletion_request ? { ...todo.deletion_request, todo_id: todo.todo_id } : null;
-    },
+    // Found by the backend from the Action, as the Action's own request names its TODO, so a TODO
+    // the list no longer shows (checked over 7 days ago) is found too.
+    deletionRequestOf: async ({ action_id }) =>
+      parseActionTodoDeletionRequest(
+        await read({
+          path: `${todosPath()}/actions/${encodeURIComponent(action_id)}/deletion-request`,
+          method: 'GET',
+        })
+      ),
     restore: ({ todo_id }) =>
       write({ path: `${todoPath(todo_id)}/restore`, method: 'POST' }, parseTodoView),
     listDeleted: async (query) =>

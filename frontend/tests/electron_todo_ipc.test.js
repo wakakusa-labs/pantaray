@@ -197,38 +197,35 @@ test('every route reaches its backend path with the token, and each response var
   );
 });
 
-// Catches the request of another TODO, or of a TODO only part of the list holds, shown at the end
-// of an Action's conversation in an Overlay.
-test("an Action's deletion request is the one of the TODO whose conversation it is", async () => {
+// Catches the request read from anywhere but the backend's lookup by Action (the list leaves out
+// TODOs checked over a week ago), or an off-contract answer taken as a request.
+test("an Action's deletion request is read from the backend by the Action", async () => {
   const request = { request_id: 'req-1', reason: 'You said Takahashi handles this now.' };
-  const action = (actionId) => ({
-    kind: 'action',
-    action_id: actionId,
-    latest_completion_event_id: null,
-  });
-  const page = {
-    today: '2026-11-04',
-    items: [
-      { ...OPEN_TODO, todo_id: 'todo-a', conversation: action('a-1') },
-      { ...OPEN_TODO, todo_id: 'todo-b', conversation: action('a-2'), deletion_request: request },
-      {
-        ...OPEN_TODO,
-        todo_id: 'todo-c',
-        conversation: { kind: 'suggestion', suggestion_id: 'a-1' },
-        deletion_request: request,
-      },
-    ],
-  };
+  const responses = [
+    jsonResponse(200, { ...request, todo_id: 'todo-b' }),
+    jsonResponse(200, null),
+    jsonResponse(200, { ...request, todo_id: 'todo-b', extra: 1 }),
+  ];
   await withTodoBackend(
-    () => jsonResponse(200, page),
+    (count) => responses[count - 1],
     async (todos, requests) => {
-      assert.deepEqual(await todos.deletionRequestOf({ action_id: 'a-2' }), {
+      assert.deepEqual(await todos.deletionRequestOf({ action_id: 'a 2' }), {
         ...request,
         todo_id: 'todo-b',
       });
       assert.equal(await todos.deletionRequestOf({ action_id: 'a-1' }), null);
-      assert.equal(await todos.deletionRequestOf({ action_id: 'a-3' }), null);
-      for (const { url } of requests) assert.equal(url, `${BASE}?scope=all&project=any`);
+      await assert.rejects(
+        todos.deletionRequestOf({ action_id: 'a-1' }),
+        /TODO deletion request response is invalid/
+      );
+      assert.deepEqual(
+        requests.map(({ url, options }) => [options.method, url.replace(BASE, '')]),
+        [
+          ['GET', '/actions/a%202/deletion-request'],
+          ['GET', '/actions/a-1/deletion-request'],
+          ['GET', '/actions/a-1/deletion-request'],
+        ]
+      );
     }
   );
 });

@@ -92,9 +92,8 @@ CI で回らないテストは壊れても気づけません。新しいスイ�
 
 確認していること:
 
-- init ノードが planning phase を経由せず `phase=executing` の ReAct loop を直接開始すること
-- checkpoint が `planning / executing / finalizing` だけを受理し、旧 node 名を phase として受理しないこと
-- `planning` は退役済み orchestration の legacy checkpoint 互換としてのみ残り、その checkpoint の resume は typed に拒否されること
+- init ノードが `phase=executing` の ReAct loop を直接開始すること
+- checkpoint が `init / executing / finalizing` だけを受理し、旧 node 名を phase として受理しないこと
 - ステップ予算、トークン予算、キャンセルが fail-closed で処理されること
 
 ### 4.2 Action Agent 内部ツール

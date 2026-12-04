@@ -53,7 +53,7 @@ def test_normalize_approval_resume_state_raises_only_for_validation_errors() -> 
 
 def test_restore_approved_tool_request_raises_only_for_validation_errors() -> None:
     state = _base_state()
-    state["pending_approval_request"] = {"owner": "goal_worker"}
+    state["pending_approval_request"] = {"tool_request_id": "request-1"}
 
     with pytest.raises(ResumeStateError) as exc_info:
         restore_pending_tool_request_for_approval_resume(state, now_provider=_now)

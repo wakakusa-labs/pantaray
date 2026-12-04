@@ -37,7 +37,7 @@ class _FakeRuntime:
     async def init(self, state: ActionAgentState) -> ActionAgentState:
         self.seen.append(state)
         self.call_events.append(f"{self.label}:init")
-        state["phase"] = "planning"
+        state["phase"] = "init"
         return state
 
     async def think(self, state: ActionAgentState) -> ActionAgentState:
@@ -66,7 +66,7 @@ class _FakeRuntime:
 
     def route_from_think(self, state: ActionAgentState) -> str:
         self.call_events.append(f"{self.label}:route_think={state['phase']}")
-        if state["phase"] == "planning":
+        if state["phase"] == "init":
             return "action"
         if state["llm_steps_taken"] < self.finalize_after_thinks:
             return "think"
@@ -100,8 +100,8 @@ async def test_parallel_runs_keep_their_own_runtime() -> None:
         assert runtime.call_events == [
             f"{label}:route_resume",
             f"{label}:init",
-            f"{label}:think=planning:cap={cap}",
-            f"{label}:route_think=planning",
+            f"{label}:think=init:cap={cap}",
+            f"{label}:route_think=init",
             f"{label}:action",
             f"{label}:route_action",
             f"{label}:think=executing:cap={cap}",
@@ -126,7 +126,7 @@ async def test_a_node_return_overwrites_only_the_state_keys_it_carries() -> None
     runtime = _FakeRuntime("A", {"max_parallel_memory_queries": 1})
 
     async def init(state: ActionAgentState) -> ActionAgentState:
-        state["phase"] = "planning"
+        state["phase"] = "init"
         state.pop("final_output")
         state["not_a_state_key"] = 1  # type: ignore[typeddict-unknown-key]
         state["errors"].append("seen by later nodes without a write")  # type: ignore[arg-type]
@@ -171,7 +171,7 @@ async def test_a_node_runs_in_its_own_task_and_context() -> None:
 
     async def init(state: ActionAgentState) -> ActionAgentState:
         _MARK.set("init")
-        state["phase"] = "planning"
+        state["phase"] = "init"
         return state
 
     async def finalize(state: ActionAgentState) -> ActionAgentState:

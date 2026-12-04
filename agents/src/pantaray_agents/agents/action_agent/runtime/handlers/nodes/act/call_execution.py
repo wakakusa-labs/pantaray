@@ -364,10 +364,6 @@ async def execute_tool_call(
 
     if approval_required:
         assert approval_control is not None
-        if state.get("phase") == "planning":
-            raise RuntimeError(
-                "Planning tool allowlist must not require interactive approval."
-            )
         context = _ensure_context(state)
         context["tool_validation_error_streak"] = 0
         # preflight が承認要と判定した時点で、この呼び出しの本体はまだ実行されていない。
@@ -377,7 +373,6 @@ async def execute_tool_call(
         await persist_approval_pause_checkpoint(
             agent,
             state,
-            owner="supervisor",
             tool_id=tool_def.tool_id,
             args=args_payload,
             requested_at=completed_at,

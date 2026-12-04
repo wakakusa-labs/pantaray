@@ -150,7 +150,7 @@ async def test_initialize_context_enters_react_without_planning_phase(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """新規 Action は mandatory planning を経ず executing の ReAct から始まる。"""
+    """新規 Action は executing の ReAct から始まる。"""
 
     repo = MockActionAgentRepository()
     agent = _build_agent(repo)
@@ -164,8 +164,6 @@ async def test_initialize_context_enters_react_without_planning_phase(
     updated = await initialize_context(agent, state, _runtime(agent))  # type: ignore[arg-type]
 
     assert updated["phase"] == "executing"
-    # executing THINK が必須とする実行モードは init で確定している。
-    assert "use_goal_workers" not in updated["context"]
 
 
 @pytest.mark.asyncio

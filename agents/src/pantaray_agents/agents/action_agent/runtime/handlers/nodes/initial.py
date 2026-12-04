@@ -142,8 +142,6 @@ async def initialize_context(
             user_id=str(request.user_id), action_id=request.action_id
         )
 
-    # 親ランタイムは単一 ReAct のみ。mandatory planning phase を経由せず executing に
-    # 直行する。
     state["context"] = context
     state["phase"] = "executing"
     if is_continuation:

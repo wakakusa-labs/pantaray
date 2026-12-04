@@ -67,7 +67,6 @@ def _build_execution_state() -> dict[str, object]:
         build_action_request(user_id="user", suggestion_id="sug", action_id="act"),
     )
     state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = False
     return state
 
 

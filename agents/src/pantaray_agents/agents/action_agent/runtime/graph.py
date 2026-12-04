@@ -294,7 +294,7 @@ class ActionGraphRuntime:
             "current_approval_blockers"
         ):
             return "halt"
-        if state.get("phase") in {"planning", "executing"}:
+        if state.get("phase") == "executing":
             return "think"
         raise RuntimeError(
             f"Unexpected Action lifecycle after continuation: {state.get('phase')!r}."

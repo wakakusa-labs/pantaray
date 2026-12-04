@@ -12,7 +12,6 @@ from pantaray_agents.schema.agent.base import JSONValue
 
 ActionLifecyclePhaseModel = Literal[
     "init",
-    "planning",
     "executing",
     "finalizing",
 ]

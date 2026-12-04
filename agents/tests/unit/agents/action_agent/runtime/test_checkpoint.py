@@ -248,7 +248,7 @@ def test_runtime_checkpoint_roundtrip_preserves_user_request_history() -> None:
         max_tool_steps=20,
         token_budget=None,
     )
-    state["phase"] = "planning"
+    state["phase"] = "executing"
     state["step"] = 2
     state["context"]["local_step_counters"] = {"S": 1}
     state["history_by_scope"]["S"] = [
@@ -432,7 +432,7 @@ def test_runtime_checkpoint_roundtrip_preserves_supervisor_pending_draft() -> No
     assert restored["supervisor_pending_final_answer"] == "draft answer"
 
 
-@pytest.mark.parametrize("phase", ("planning", "executing", "finalizing"))
+@pytest.mark.parametrize("phase", ("init", "executing", "finalizing"))
 def test_runtime_checkpoint_roundtrip_preserves_lifecycle_phase(
     phase: ActionPhase,
 ) -> None:
@@ -727,7 +727,7 @@ async def test_record_llm_step_rejects_non_positive_step_number() -> None:
         max_tool_steps=20,
         token_budget=None,
     )
-    state["phase"] = "planning"
+    state["phase"] = "executing"
     agent = SimpleNamespace(repository=repository)
 
     with pytest.raises(
@@ -741,7 +741,7 @@ async def test_record_llm_step_rejects_non_positive_step_number() -> None:
             step_id="step-invalid",
             step_number=0,
             step_name="supervisor_think",
-            phase="planning",
+            phase="executing",
             summary="Initial thinking completed",
             llm_prompt_text="prompt",
             llm_response_text="response",

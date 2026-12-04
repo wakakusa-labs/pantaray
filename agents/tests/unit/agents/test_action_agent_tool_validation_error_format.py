@@ -108,7 +108,6 @@ async def test_action_step_keeps_recoverable_validation_error_internal(
         allowed_tool_ids=("web_search",),
     )
     state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = False
     state["next_action"] = build_next_action(
         tool=build_tool_call(
             tool_id="web_search",
@@ -164,7 +163,6 @@ async def test_action_step_malformed_args_does_not_emit_empty_allowed_operations
         ),
         allowed_tool_ids=("memory_search",),
     )
-    state["context"]["use_goal_workers"] = False
     state["phase"] = "executing"
     state["next_action"] = {
         "tool": {"tool_id": "memory_search", "args": "invalid-args-type"},

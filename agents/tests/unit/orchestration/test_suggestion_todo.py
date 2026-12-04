@@ -180,7 +180,7 @@ async def test_relayed_on_arrival_and_read_as_it_stands_when_opened_later(
 
 
 async def _save_added(
-    repository: LocalSuggestionRepository, suggestion_id: str
+    repository: LocalSuggestionRepository, suggestion_id: str, *, notify: bool = False
 ) -> None:
     await repository.create_processing_suggestion_row(
         user_id=USER_ID, suggestion_id=suggestion_id, created_at=TIMESTAMP
@@ -194,7 +194,7 @@ async def _save_added(
             status=StatusType.SUCCESS,
             has_suggestion=True,
             todo=SuggestionTodoAppend(
-                todo_id=suggestion_todo_id(SUGGESTION_ID), notify=False
+                todo_id=suggestion_todo_id(SUGGESTION_ID), notify=notify
             ),
             interaction_contract="message_only",
             target_context=SuggestionTargetContext(
@@ -227,6 +227,32 @@ async def test_a_suggestion_continuing_an_open_todo_joins_it_as_it_was(
     todo = read_suggestion_todo(user_id=USER_ID, suggestion_id="sug-2")
     assert todo is not None
     assert (todo.todo_id, todo.state, todo.appended) == (todo_id, None, "quiet")
+
+
+@pytest.mark.parametrize("notify", [True, False])
+async def test_only_a_suggestion_added_with_notify_sends_the_text_that_opens_the_popup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, notify: bool
+) -> None:
+    repository = await _save_offer(tmp_path, monkeypatch, "continue")
+    await _save_added(repository, "sug-2", notify=notify)
+    monkeypatch.setattr(deps, "is_mock_mode", lambda: False)
+    websocket = MagicMock(client_state=WebSocketState.CONNECTED, send_json=AsyncMock())
+    handler = WSOrchestrationHandler(
+        websocket=websocket,
+        session_store=InMemorySessionStore(max_age_seconds=3600),
+        session_id="sess-1",
+        user_id=USER_ID,
+    )
+    handler._get_suggestion_repository = AsyncMock(return_value=repository)  # type: ignore[method-assign]
+    handler._get_action_state_repository = AsyncMock(return_value=repository)  # type: ignore[method-assign]
+
+    await handler._relay_suggestion_result(
+        LiveSuggestionProcess(process_id="process-2", suggestion_id="sug-2")
+    )
+
+    events = [call.args[0]["event"] for call in websocket.send_json.call_args_list]
+    assert ("suggestion_chunk" in events) is notify
+    assert "process_completed" in events
 
 
 async def test_a_suggestion_continuing_a_todo_checked_during_its_run_is_not_shown(

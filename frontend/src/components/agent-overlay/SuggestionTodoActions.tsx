@@ -30,14 +30,17 @@ const Failure = styled.p`
 /**
  * Under the TODO of a suggestion Pantaray raised: its details open in the main window, and a
  * TODO the user does not need is deleted with no question, since the list's deleted TODOs bring
- * it back for 30 days. The panel closes once the TODO is deleted, and says so when it is not.
+ * it back for 30 days. The panel closes once the TODO is deleted, and says so when it is not. A
+ * TODO the suggestion was added to was not its own, so it offers no delete.
  */
 export function SuggestionTodoActions({
   todoId,
+  deletable,
   onViewDetails,
   onDeleted,
 }: {
   todoId: string;
+  deletable: boolean;
   onViewDetails: () => void;
   onDeleted: () => void;
 }) {
@@ -69,14 +72,16 @@ export function SuggestionTodoActions({
         <ActionButton type="button" $variant="primary" onClick={onViewDetails}>
           {t('overlay.viewDetails')}
         </ActionButton>
-        <ActionButton
-          type="button"
-          $variant="secondary"
-          aria-disabled={deleting}
-          onClick={() => void deleteTodo()}
-        >
-          {t('todo.delete')}
-        </ActionButton>
+        {deletable ? (
+          <ActionButton
+            type="button"
+            $variant="secondary"
+            aria-disabled={deleting}
+            onClick={() => void deleteTodo()}
+          >
+            {t('todo.delete')}
+          </ActionButton>
+        ) : null}
       </Row>
       {failure ? <Failure role="alert">{t(failure)}</Failure> : null}
     </>

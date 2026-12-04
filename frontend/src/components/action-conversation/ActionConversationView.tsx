@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import type {
   ActionConversationRunItem,
@@ -535,14 +535,61 @@ export function RunItem({
   );
 }
 
+/**
+ * A message from outside the Action, shown before the user's message that carried it to the
+ * Action (`beforeMessageId`), or after everything while no message has.
+ */
+export type ConversationInterlude = Readonly<{
+  beforeMessageId: string | null;
+  key: string;
+  node: ReactNode;
+}>;
+
+type ConversationItem = ActionConversationViewModel['items'][number];
+
+/** The ids of the user's messages an item holds. */
+function messageIds(item: ConversationItem | ActionConversationRunLine): string[] {
+  if (item.kind === 'run') return item.lines.flatMap(messageIds);
+  if (item.kind !== 'user') return [];
+  if (item.source === 'optimistic') return [item.submission.request.message.message_id];
+  return item.entry.message_id === null ? [] : [item.entry.message_id];
+}
+
+/**
+ * The items with each interlude before the item holding the message that carried it; one whose
+ * message is on an older page than the ones read goes first, and one no message carried yet last.
+ */
+function placeInterludes(
+  items: readonly ConversationItem[],
+  interludes: readonly ConversationInterlude[]
+): (ConversationItem | ConversationInterlude)[] {
+  const ids = items.map(messageIds);
+  const at = (interlude: ConversationInterlude) =>
+    interlude.beforeMessageId === null
+      ? items.length
+      : Math.max(
+          ids.findIndex((held) => held.includes(interlude.beforeMessageId as string)),
+          0
+        );
+  return [
+    ...items.flatMap((item, index) => [
+      ...interludes.filter((interlude) => at(interlude) === index),
+      item,
+    ]),
+    ...interludes.filter((interlude) => at(interlude) === items.length),
+  ];
+}
+
 export function ActionConversationView({
   view,
   lifecycle = null,
   toolOutputLoader,
+  interludes = [],
 }: {
   view: ActionConversationViewModel;
   lifecycle?: ActionLiveSnapshot['lifecycle'];
   toolOutputLoader: ActionToolOutputLoader;
+  interludes?: readonly ConversationInterlude[];
 }) {
   const { language } = useI18n();
   const copy = COPY[language];
@@ -574,9 +621,19 @@ export function ActionConversationView({
         {announcedRunStatus}
       </span>
       <ol className="action-conversation__items">
-        {items.map((item) => (
-          <li key={item.kind === 'run' ? `run:${item.runId}` : item.key}>
-            {item.kind === 'run' ? (
+        {placeInterludes(items, interludes).map((item) => (
+          <li
+            key={
+              'node' in item
+                ? `interlude:${item.key}`
+                : item.kind === 'run'
+                  ? `run:${item.runId}`
+                  : item.key
+            }
+          >
+            {'node' in item ? (
+              item.node
+            ) : item.kind === 'run' ? (
               <RunItem
                 run={item}
                 actionId={actionId}

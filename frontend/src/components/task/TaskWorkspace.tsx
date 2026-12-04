@@ -3,6 +3,8 @@ import { useState, type ReactNode } from 'react';
 import { OpenFileLinkContext } from '@/components/agent-overlay/openFileLinkContext';
 import type { TodoPlaceName } from '@/todos/groupTodosByProject';
 
+import type { ConversationInterlude } from '@/components/action-conversation/ActionConversationView';
+
 import { ActionTaskPane } from './ActionTaskPane';
 import { BrowserViewPane } from './BrowserViewPane';
 import { FileChips } from './FileChips';
@@ -30,6 +32,8 @@ type TaskWorkspaceProps = {
   conversationStart?: ReactNode;
   /** What follows its messages, such as Pantaray's comment on the TODO. */
   conversationEnd?: ReactNode;
+  /** Messages from outside the Action shown among its turns, such as what Pantaray added. */
+  interludes?: readonly ConversationInterlude[];
 };
 
 /**
@@ -54,6 +58,7 @@ export function TaskWorkspace({
   pageControls,
   conversationStart,
   conversationEnd,
+  interludes,
 }: TaskWorkspaceProps) {
   const [preview, setPreview] = useState<WorkspacePreview | null>(
     initialPreview && { kind: 'file', ...initialPreview }
@@ -74,6 +79,7 @@ export function TaskWorkspace({
       onAddProject={onAddProject}
       pageControls={pageControls}
       conversationStart={conversationStart}
+      interludes={interludes}
       renderUnderConversation={() => conversationEnd}
       onWatchBrowser={watchBrowser}
       renderPreview={(view) =>

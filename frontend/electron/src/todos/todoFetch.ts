@@ -16,6 +16,7 @@ import {
   type TodoCheckResult,
   type TodoCreateRequest,
   type TodoDeletionAnswerRequest,
+  type TodoReplyRequest,
   type TodoDueRequest,
   type TodoGoalRequest,
   type TodoListQuery,
@@ -52,12 +53,15 @@ function refusalCode(error: unknown): TodoRefusalCode | null {
 
 /**
  * What a TODO row shows unread until the user has seen it: its Action's latest answer, keyed by the
- * Action, and Pantaray's comment on the TODO, keyed by the TODO's own id in the same read state
- * (the ids are distinct UUIDs) and by the completion, so a newer one is unread again.
+ * Action, Pantaray's comment on the TODO, keyed by the TODO's own id in the same read state (the
+ * ids are distinct UUIDs) and by the completion, so a newer one is unread again, and the latest
+ * suggestion added to it, keyed by that suggestion.
  */
 function completions(todo: TodoView): ActionCompletion[] {
-  const { conversation, auto_completion: comment } = todo;
+  const { conversation, auto_completion: comment, appended } = todo;
+  const added = appended[appended.length - 1];
   return [
+    ...(added ? [{ actionId: added.suggestion_id, completionEventId: added.suggestion_id }] : []),
     ...(conversation.kind === 'action' && conversation.latest_completion_event_id !== null
       ? [
           {
@@ -85,6 +89,7 @@ export function createTodoFetcher(params: {
   setStart: (request: TodoStartRequest) => Promise<TodoWriteResult<TodoView>>;
   delete: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
   answerDeletion: (request: TodoDeletionAnswerRequest) => Promise<TodoWriteResult<TodoView>>;
+  reply: (request: TodoReplyRequest) => Promise<TodoWriteResult<TodoView>>;
   restore: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
   listDeleted: (query: TodoScopeQuery) => Promise<DeletedTodoView[]>;
   progress: (query: TodoProgressQuery) => Promise<TodoProgressPage>;
@@ -161,6 +166,11 @@ export function createTodoFetcher(params: {
         parseTodoView
       ),
     delete: ({ todo_id }) => write({ path: todoPath(todo_id), method: 'DELETE' }, parseTodoView),
+    reply: ({ todo_id, content }) =>
+      write(
+        { path: `${todoPath(todo_id)}/reply`, method: 'POST', body: { content } },
+        parseTodoView
+      ),
     answerDeletion: ({ todo_id, request_id, answer }) =>
       write(
         {

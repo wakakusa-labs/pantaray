@@ -156,6 +156,7 @@ export const validInvokeChannels = [
   'todos:setStart',
   'todos:delete',
   'todos:answerDeletion',
+  'todos:reply',
   'todos:restore',
   'todos:listDeleted',
   'todos:progress',

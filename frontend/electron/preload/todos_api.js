@@ -11,6 +11,7 @@ function createTodosApi({ ipcRenderer }) {
       setStart: (request) => ipcRenderer.invoke('todos:setStart', request),
       delete: (request) => ipcRenderer.invoke('todos:delete', request),
       answerDeletion: (request) => ipcRenderer.invoke('todos:answerDeletion', request),
+      reply: (request) => ipcRenderer.invoke('todos:reply', request),
       restore: (request) => ipcRenderer.invoke('todos:restore', request),
       listDeleted: (query) => ipcRenderer.invoke('todos:listDeleted', query),
       progress: (query) => ipcRenderer.invoke('todos:progress', query),

@@ -52,6 +52,12 @@ export type SuggestionTodoView = {
   state: 'waiting' | 'partial' | 'done' | 'handed_over' | null;
   project_id: string | null;
   organization_id: string | null;
+  /**
+   * Set when the suggestion was added to this open TODO, whose work it continues, instead of
+   * becoming a TODO: `notified` when it opens the popup, `quiet` when only the TODO row's unread
+   * mark tells. Such a TODO is not the suggestion's to delete, and it is answered in the TODO.
+   */
+  appended: 'notified' | 'quiet' | null;
 };
 export type ActionTerminalStatus = 'success' | 'error' | 'canceled' | 'timeout';
 export type ActionDisplayStatus = 'idle' | 'processing' | ActionTerminalStatus;

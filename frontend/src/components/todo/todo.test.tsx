@@ -297,6 +297,7 @@ it('answers Pantaray’s deletion request under the conversation, and waits whil
         pending={pending}
         conversationFailure={null}
         onUndoCompletion={vi.fn()}
+        onReply={vi.fn(async () => true)}
         onAnswerDeletion={onAnswerDeletion}
         onAddProject={vi.fn()}
         requestedFile={null}

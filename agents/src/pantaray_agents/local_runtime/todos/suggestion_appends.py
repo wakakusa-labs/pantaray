@@ -1,7 +1,8 @@
 """Suggestions added to a TODO whose work they continue (`todo_suggestion_appends`).
 
 Such a Suggestion is a message in the TODO's conversation, not a TODO of its
-own: adding it never changes the TODO's row. Read and written in the caller's
+own: adding it never changes the TODO's row, and the next USER message of
+the TODO's conversation carries it to the TODO's Action. Read and written in the caller's
 transaction.
 """
 
@@ -10,6 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from pantaray_agents.local_runtime.hooks.events import TodoSaved
 from pantaray_agents.local_runtime.hooks.inbox import record_event
@@ -66,7 +68,8 @@ def read_appended_suggestions(
     }
     rows = connection.execute(
         "SELECT added.todo_id, added.suggestion_id, suggestion.answer, "
-        "suggestion.artifacts_json, added.notify, added.created_at "
+        "suggestion.artifacts_json, added.notify, added.created_at, "
+        "added.handed_message_id "
         "FROM todo_suggestion_appends AS added JOIN agent_suggestions AS suggestion "
         "ON suggestion.suggestion_id = added.suggestion_id "
         "WHERE added.user_id = ? AND added.todo_id IN "
@@ -82,6 +85,7 @@ def read_appended_suggestions(
                 artifacts=tuple(SUGGESTION_ARTIFACTS_ADAPTER.validate_json(row[3])),
                 notify=bool(row[4]),
                 appended_at=str(row[5]),
+                handed_message_id=None if row[6] is None else str(row[6]),
             )
         )
     return {todo_id: tuple(found) for todo_id, found in appended.items()}
@@ -101,8 +105,56 @@ def read_suggestion_append(
     return None if row is None else (str(row[0]), bool(row[1]))
 
 
+@dataclass(frozen=True, slots=True)
+class HandedSuggestion:
+    """A Suggestion added to the TODO, as the turn that takes it in reads it."""
+
+    suggestion_id: str
+    answer: str
+    artifacts: tuple[str, ...]
+
+
+def hand_appended_suggestions(
+    connection: sqlite3.Connection, *, user_id: str, todo_id: TodoId, message_id: str
+) -> tuple[HandedSuggestion, ...]:
+    """The Suggestions added to the TODO that no message of its conversation
+    carries, oldest first, now carried by the USER message ``message_id`` in
+    the caller's transaction.
+
+    A message that is gone, withdrawn before a run took it in or deleted with
+    its conversation, carries nothing, so the next message takes what it held.
+    """
+
+    connection.execute(
+        "UPDATE todo_suggestion_appends SET handed_message_id = ? "
+        "WHERE user_id = ? AND todo_id = ? AND (handed_message_id IS NULL "
+        "OR NOT EXISTS (SELECT 1 FROM agent_action_steps AS step "
+        "WHERE step.user_id = todo_suggestion_appends.user_id "
+        "AND step.user_message_id = todo_suggestion_appends.handed_message_id))",
+        (message_id, user_id, todo_id),
+    )
+    rows = connection.execute(
+        "SELECT added.suggestion_id, suggestion.answer, suggestion.artifacts_json "
+        "FROM todo_suggestion_appends AS added JOIN agent_suggestions AS suggestion "
+        "ON suggestion.suggestion_id = added.suggestion_id "
+        "WHERE added.user_id = ? AND added.handed_message_id = ? "
+        "ORDER BY added.created_at, added.suggestion_id",
+        (user_id, message_id),
+    ).fetchall()
+    return tuple(
+        HandedSuggestion(
+            suggestion_id=str(row[0]),
+            answer=str(row[1]),
+            artifacts=tuple(SUGGESTION_ARTIFACTS_ADAPTER.validate_json(row[2])),
+        )
+        for row in rows
+    )
+
+
 __all__ = [
+    "HandedSuggestion",
     "TodoNotOpenError",
+    "hand_appended_suggestions",
     "append_suggestion_to_todo",
     "read_appended_suggestions",
     "read_suggestion_append",

@@ -189,8 +189,12 @@ def _validate_idempotent_replay(
         )
     stored = parse_action_user_message(existing.user_message_json)
     sent = parse_action_user_message(user_message_json)
-    # The Suggestion files are the ones this boundary copied, not what was sent.
-    if stored.model_copy(update={"suggestion_files": ()}) != sent:
+    # The Suggestion files and the added Suggestions are what this boundary
+    # set, not what was sent.
+    if (
+        stored.model_copy(update={"suggestion_files": (), "added_suggestions": ()})
+        != sent
+    ):
         raise MessageIdentityConflictError(
             "message_id already belongs to different USER message content"
         )

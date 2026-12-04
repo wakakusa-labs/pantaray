@@ -177,6 +177,12 @@ export function useTodoMutations({ reloadList, reloadDeleted }: TodoReloads) {
         reloadList,
         { kind: 'conversation', todoId }
       ),
+    // A reply to what Pantaray added to a TODO nothing has started opens its conversation.
+    reply: (todoId: string, content: string) =>
+      writeRow(todoId, (todos) => todos.reply({ todo_id: todoId, content }), reloadList, {
+        kind: 'conversation',
+        todoId,
+      }),
     // The comment's button: the same uncheck as the row's, told in the conversation.
     undoCompletion: (todoId: string) =>
       writeRow(todoId, (todos) => todos.setCheck({ todo_id: todoId, checked: false }), reloadList, {

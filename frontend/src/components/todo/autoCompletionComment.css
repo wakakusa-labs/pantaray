@@ -52,8 +52,12 @@
   height: 1px;
 }
 
-/* A TODO with no conversation shows the comment where the conversation would be. */
+/* A TODO with no conversation shows the comment, and what Pantaray added, where the
+   conversation would be; it scrolls, so the reply under it stays in view. */
 .todo-conversation-none__thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   max-width: 720px;
   padding: 24px 28px;
 }

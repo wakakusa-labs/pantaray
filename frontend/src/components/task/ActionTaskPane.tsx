@@ -2,7 +2,10 @@ import { useId, useRef, useState, type ReactNode } from 'react';
 import { Check, CircleAlert, Clipboard, PictureInPicture2 } from 'lucide-react';
 
 import type { ActionConversationView as ActionConversationViewModel } from '../../../electron/src/actions/actionConversationModel';
-import { ActionConversationView } from '@/components/action-conversation/ActionConversationView';
+import {
+  ActionConversationView,
+  type ConversationInterlude,
+} from '@/components/action-conversation/ActionConversationView';
 import { UserBrowserWaitLine } from '@/components/action-conversation/UserBrowserWaitLine';
 import { WatchBrowserContext } from '@/components/action-conversation/watchBrowserContext';
 import { ApprovalPanel } from '@/components/agent-overlay/ApprovalPanel';
@@ -56,6 +59,8 @@ type ActionTaskPaneProps = {
   pageControls?: ReactNode;
   /** What the conversation opens with, above its messages, such as what started it. */
   conversationStart?: ReactNode;
+  /** Messages from outside the Action shown among its turns, such as what Pantaray added. */
+  interludes?: readonly ConversationInterlude[];
 };
 
 /**
@@ -73,6 +78,7 @@ export function ActionTaskPane({
   renderUnderConversation,
   pageControls,
   conversationStart,
+  interludes,
 }: ActionTaskPaneProps) {
   const { t, language } = useI18n();
   const titleId = useId();
@@ -264,6 +270,7 @@ export function ActionTaskPane({
                   view={view}
                   lifecycle={lifecycle}
                   toolOutputLoader={task.toolOutputLoader}
+                  interludes={interludes}
                 />
               </WatchBrowserContext.Provider>
             ) : null}

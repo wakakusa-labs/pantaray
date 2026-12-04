@@ -543,8 +543,8 @@ def test_concurrent_todo_pickups_start_one_action(creation_db: Path) -> None:
             None,
             "continuation carries the fixed request text",
         ),
-        ("user", None, None, "Only a TODO pickup"),
-        ("resume", None, None, "Only a TODO pickup"),
+        # The user's reply to an AI-written TODO opens with it too.
+        ("resume", None, None, "Only a TODO pickup or reply"),
     ],
 )
 def test_todo_pickup_shape_is_enforced_by_the_command(

@@ -49,6 +49,7 @@ const scheduled = (overrides: Partial<TodoView> = {}): TodoView => ({
   state: { kind: 'working', note: null },
   deletion_request: null,
   auto_completion: null,
+  appended: [],
   conversation: { kind: 'action', action_id: 'action-fired', latest_completion_event_id: null },
   ...overrides,
 });

@@ -245,7 +245,7 @@ uv run pytest -q -n auto --dist loadfile \
 command sandbox（macOS のみ。E2E (desktop) の macOS ジョブと同じ実行）:
 
 ```bash
-uv run pytest -q tests/integration/local_runtime
+uv run pytest -q -n auto --dist loadfile tests/integration/local_runtime
 ```
 
 Action Agent 本体だけ確認:

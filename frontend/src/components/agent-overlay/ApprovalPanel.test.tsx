@@ -167,6 +167,14 @@ describe('ApprovalPanel', () => {
     expect(handlers.onOpenWorkspaceSettings).toHaveBeenCalledTimes(1);
   });
 
+  it('says in English how long each approval lasts', () => {
+    renderPanel('en', applyPatchBlocker(OUTSIDE_WORKSPACE_SUMMARY));
+
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Allow for this conversation' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Don’t allow' })).toBeTruthy();
+  });
+
   it('offers only a one-off approval for a folder that cannot be allowed for the conversation', () => {
     renderPanel(
       'ja',

@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import cast
 
 from pantaray_agents.action_status import (
-    ACTION_STATUS_ERROR,
     ACTION_STATUS_IDLE,
     ACTION_STATUS_PROCESSING,
     ACTION_TERMINAL_STATUSES,
@@ -185,28 +184,6 @@ def fold_suggestion_state_from_events(
                 _normalize_optional_string(data_obj.get("command_id")) or command_id
             )
             approval_blockers = []
-            continue
-        if event_name == "action_start_retry_required":
-            user_reaction = "accepted"
-            accepted_at = (
-                _normalize_optional_string(data_obj.get("accepted_at")) or accepted_at
-            )
-            command_id = (
-                _normalize_optional_string(data_obj.get("command_id")) or command_id
-            )
-            process_id = (
-                _normalize_optional_string(data_obj.get("process_id")) or process_id
-            )
-            action_status = ACTION_STATUS_ERROR
-            action_failure_code = _normalize_optional_string(
-                data_obj.get("failure_code")
-            )
-            action_failure_stage = _normalize_optional_string(
-                data_obj.get("failure_stage")
-            )
-            action_failure_message_public = _normalize_optional_string(
-                data_obj.get("failure_message_public")
-            )
             continue
         if event_name == "process_started":
             if _is_action_process_started_payload(data_obj):

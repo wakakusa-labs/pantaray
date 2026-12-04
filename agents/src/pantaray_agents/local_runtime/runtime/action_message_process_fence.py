@@ -22,7 +22,7 @@ class ActionLogicalRunLineage:
 @dataclass(frozen=True, slots=True)
 class _ActionProcessEnvelope:
     job_id: str
-    continuation: ActionContinuationRef | None
+    continuation: ActionContinuationRef
 
 
 def resolve_action_process_lineage_in_connection(
@@ -93,8 +93,6 @@ def _resolve_action_process_lineage(
             job_id=envelope.job_id,
         )
     continuation = envelope.continuation
-    if continuation is None:
-        raise MigrationError("Action process job payload is missing")
     if continuation["kind"] != "user_step":
         raise MigrationError("Action process has no USER-origin logical run root")
     return ActionLogicalRunLineage(
@@ -147,10 +145,8 @@ def _load_action_process_envelope(
     ):
         raise MigrationError("Action process job envelope is inconsistent")
     payload_json = row["payload_json"]
-    if payload_json is None:
-        return _ActionProcessEnvelope(job_id=job_id, continuation=None)
     if not isinstance(payload_json, str):
-        raise MigrationError("Action process job payload must be TEXT")
+        raise MigrationError("Action process job payload is missing or not TEXT")
     payload = parse_action_job_payload_json(payload_json)
     if (
         payload["job_id"] != job_id

@@ -1,5 +1,6 @@
 import { SuggestionArtifactChips } from '@/components/agent-overlay/SuggestionArtifactChips';
 import { MarkdownBlock } from '@/components/agent-overlay/MarkdownRenderer';
+import { SuggestionRating } from '@/components/agent-overlay/SuggestionRating';
 import { useCompletionViewed } from '@/components/agent-overlay/useCompletionViewed';
 import { useI18n } from '@/context/useI18n';
 
@@ -8,7 +9,8 @@ import './autoCompletionComment.css';
 
 /**
  * A suggestion that continues the TODO's work, in the TODO's conversation as Pantaray's own
- * message, with the files it made. The latest one keeps the TODO row unread until its end has
+ * message, rated like any suggestion, with the files it made. The rating offers no delete: the
+ * TODO is not this suggestion's own. The latest one keeps the TODO row unread until its end has
  * been in view, keyed by the suggestion (`todoFetch`).
  */
 export function AddedSuggestion({
@@ -26,6 +28,7 @@ export function AddedSuggestion({
         Pantaray
       </p>
       <MarkdownBlock text={added.text} isStreamFinished />
+      <SuggestionRating suggestionId={added.suggestion_id} />
       <SuggestionArtifactChips suggestionId={added.suggestion_id} artifacts={added.artifacts} />
       {failed ? (
         <p className="todo-completion__alert" role="alert">

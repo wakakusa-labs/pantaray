@@ -58,7 +58,8 @@ function renderPane(
   todo: TodoView,
   list: HookList | Error,
   onUndoCompletion: () => void = vi.fn(),
-  onReply: (content: string) => Promise<boolean> = vi.fn(async () => true)
+  onReply: (content: string) => Promise<boolean> = vi.fn(async () => true),
+  bridges: object = {}
 ) {
   const hooks = {
     list: vi.fn(async () => {
@@ -66,7 +67,7 @@ function renderPane(
       return list;
     }),
   };
-  window.electron = { hooks } as unknown as Window['electron'];
+  window.electron = { hooks, ...bridges } as unknown as Window['electron'];
   const openWork = vi.fn();
   render(
     <UiLanguageProvider initialLanguage="ja">
@@ -232,6 +233,11 @@ it('marks the comment seen by its TODO and completion once its end is in view', 
 // going nowhere.
 it('a TODO nothing has started shows what Pantaray added and takes the reply', async () => {
   const onReply = vi.fn(async () => true);
+  const unrated = { rating: null, deletableTodoId: null };
+  const rate = vi.fn(async () => ({
+    rating: { kind: 'bad', reason: null },
+    deletableTodoId: null,
+  }));
   renderPane(
     scheduled({
       conversation: { kind: 'none' },
@@ -247,12 +253,21 @@ it('a TODO nothing has started shows what Pantaray added and takes the reply', a
     }),
     LIST,
     vi.fn(),
-    onReply
+    onReply,
+    { suggestions: { readRating: vi.fn(async () => unrated), rate } }
   );
 
   const message = screen.getByRole('region', { name: 'Pantaray からのメッセージ' });
   expect(message).toHaveTextContent('先方がレビューを金曜に移しました。');
-  await userEvent.type(screen.getByRole('textbox'), '金曜で進めて');
+  // Rated like any suggestion, with no TODO of its own to delete.
+  expect(await within(message).findByRole('button', { name: '良い' })).toBeInTheDocument();
+  await userEvent.click(within(message).getByRole('button', { name: '良くない' }));
+  expect(rate).toHaveBeenCalledWith({
+    suggestionId: 's-added',
+    rating: { kind: 'bad', reason: null },
+  });
+  expect(within(message).queryByText('TODO を削除する')).toBeNull();
+  await userEvent.type(screen.getByPlaceholderText('返信を入力'), '金曜で進めて');
   await userEvent.keyboard('{Enter}');
   expect(onReply).toHaveBeenCalledExactlyOnceWith('金曜で進めて');
 });

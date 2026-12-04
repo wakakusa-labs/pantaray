@@ -1,0 +1,38 @@
+import { SuggestionArtifactChips } from '@/components/agent-overlay/SuggestionArtifactChips';
+import { MarkdownBlock } from '@/components/agent-overlay/MarkdownRenderer';
+import { useCompletionViewed } from '@/components/agent-overlay/useCompletionViewed';
+import { useI18n } from '@/context/useI18n';
+
+import type { TodoAppendedSuggestion } from '../../../electron/src/todos/todoContracts';
+import './autoCompletionComment.css';
+
+/**
+ * A suggestion that continues the TODO's work, in the TODO's conversation as Pantaray's own
+ * message, with the files it made. The latest one keeps the TODO row unread until its end has
+ * been in view, keyed by the suggestion (`todoFetch`).
+ */
+export function AddedSuggestion({
+  added,
+  latest,
+}: {
+  added: TodoAppendedSuggestion;
+  latest: boolean;
+}) {
+  const { t } = useI18n();
+  const { endRef, failed } = useCompletionViewed(added.suggestion_id, added.suggestion_id, latest);
+  return (
+    <section className="todo-completion" aria-label={t('todo.added.label')}>
+      <p className="todo-completion__speaker" aria-hidden="true">
+        Pantaray
+      </p>
+      <MarkdownBlock text={added.text} isStreamFinished />
+      <SuggestionArtifactChips suggestionId={added.suggestion_id} artifacts={added.artifacts} />
+      {failed ? (
+        <p className="todo-completion__alert" role="alert">
+          {t('history.failedToMarkCompletionViewed')}
+        </p>
+      ) : null}
+      <div ref={endRef} aria-hidden="true" className="todo-completion__end" />
+    </section>
+  );
+}

@@ -57,7 +57,8 @@ const scheduled = (overrides: Partial<TodoView> = {}): TodoView => ({
 function renderPane(
   todo: TodoView,
   list: HookList | Error,
-  onUndoCompletion: () => void = vi.fn()
+  onUndoCompletion: () => void = vi.fn(),
+  onReply: (content: string) => Promise<boolean> = vi.fn(async () => true)
 ) {
   const hooks = {
     list: vi.fn(async () => {
@@ -76,6 +77,7 @@ function renderPane(
           pending={false}
           conversationFailure={null}
           onUndoCompletion={onUndoCompletion}
+          onReply={onReply}
           onAnswerDeletion={vi.fn()}
           onAddProject={vi.fn()}
           requestedFile={null}
@@ -203,6 +205,7 @@ it('marks the comment seen by its TODO and completion once its end is in view', 
         conversationFailure={null}
         onAnswerDeletion={vi.fn()}
         onUndoCompletion={vi.fn()}
+        onReply={vi.fn(async () => true)}
         onAddProject={vi.fn()}
         requestedFile={null}
         handedPreview={null}
@@ -223,4 +226,33 @@ it('marks the comment seen by its TODO and completion once its end is in view', 
     completionEventId: 'completion-1',
   });
   vi.unstubAllGlobals();
+});
+
+// Catches what Pantaray added to a TODO nothing has started staying out of sight, or a reply to it
+// going nowhere.
+it('a TODO nothing has started shows what Pantaray added and takes the reply', async () => {
+  const onReply = vi.fn(async () => true);
+  renderPane(
+    scheduled({
+      conversation: { kind: 'none' },
+      appended: [
+        {
+          suggestion_id: 's-added',
+          text: '先方がレビューを金曜に移しました。',
+          artifacts: [],
+          appended_at: '2026-11-28T01:00:00.000Z',
+          handed_message_id: null,
+        },
+      ],
+    }),
+    LIST,
+    vi.fn(),
+    onReply
+  );
+
+  const message = screen.getByRole('region', { name: 'Pantaray からのメッセージ' });
+  expect(message).toHaveTextContent('先方がレビューを金曜に移しました。');
+  await userEvent.type(screen.getByRole('textbox'), '金曜で進めて');
+  await userEvent.keyboard('{Enter}');
+  expect(onReply).toHaveBeenCalledExactlyOnceWith('金曜で進めて');
 });

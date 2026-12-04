@@ -198,6 +198,8 @@ const ConversationOverlay = ({
   const todoPlace = useTodoPlaceName(state.todo);
   // A raised suggestion shows only its TODO, to open or delete, until an Action takes it over (a
   // delete would then take the Action too); one the main window opens keeps its text and reply.
+  // One added to a TODO shows its text too, and opens that TODO, which is not its to delete.
+  const added = state.todo?.appended != null;
   const todoCard =
     entryMode === 'overlay' &&
     !state.openedFromMainWindow &&
@@ -211,7 +213,7 @@ const ConversationOverlay = ({
   const suggestionDisplay = {
     suggestionText:
       approvedSuggestion?.content ??
-      (todoCard !== null || (repliesToSuggestion && currentView?.action)
+      ((todoCard !== null && !added) || (repliesToSuggestion && currentView?.action)
         ? ''
         : state.suggestionText),
     isSuggestionStreamFinished: approvedSuggestion !== null || state.isSuggestionStreamFinished,
@@ -546,7 +548,14 @@ const ConversationOverlay = ({
           <SuggestionTodoActions
             key={todoCard.todoId}
             todoId={todoCard.todoId}
-            onViewDetails={() => ctrl.openTask({ kind: 'suggestion', id: todoCard.suggestionId })}
+            deletable={!added}
+            onViewDetails={() =>
+              ctrl.openTask(
+                added
+                  ? { kind: 'todo', id: todoCard.todoId }
+                  : { kind: 'suggestion', id: todoCard.suggestionId }
+              )
+            }
             onDeleted={ctrl.onClose}
           />
         ) : repliesToOffer && ctrl.acceptFailed ? (

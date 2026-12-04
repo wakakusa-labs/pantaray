@@ -10,13 +10,14 @@ const OPEN_FAILED = { ja: 'ファイルを開けませんでした。', en: "Cou
 type SuggestionArtifactChipsProps = {
   suggestionId: string;
   artifacts: readonly string[];
-  onOpenInMainWindow: (work: OverlayOpenTaskRequest) => void;
+  /** A chip opens the file's preview there; without it, a chip opens the file in its app. */
+  onOpenInMainWindow?: (work: OverlayOpenTaskRequest) => void;
 };
 
 /**
  * The files a suggestion made, under its notice in a panel. A chip opens the file's preview in
  * the main window, which takes the suggestion over; the button beside it opens the file in its
- * app and leaves the panel as it is.
+ * app and leaves the panel as it is. Already in the main window, a chip opens the file in its app.
  */
 export function SuggestionArtifactChips({
   suggestionId,
@@ -40,14 +41,22 @@ export function SuggestionArtifactChips({
   };
   return (
     <>
-      <FileChips
-        owner="suggestion"
-        files={artifacts.map(taskFileAt)}
-        onOpen={(file) =>
-          onOpenInMainWindow({ kind: 'suggestion', id: suggestionId, file: file.path })
-        }
-        onOpenInApp={(file) => void openInApp(file)}
-      />
+      {onOpenInMainWindow ? (
+        <FileChips
+          owner="suggestion"
+          files={artifacts.map(taskFileAt)}
+          onOpen={(file) =>
+            onOpenInMainWindow({ kind: 'suggestion', id: suggestionId, file: file.path })
+          }
+          onOpenInApp={(file) => void openInApp(file)}
+        />
+      ) : (
+        <FileChips
+          owner="suggestion"
+          files={artifacts.map(taskFileAt)}
+          onOpen={(file) => void openInApp(file)}
+        />
+      )}
       {openFailed ? <p role="alert">{OPEN_FAILED[language]}</p> : null}
     </>
   );

@@ -81,6 +81,7 @@ import type {
   TodoCheckResult,
   TodoCreateRequest,
   TodoDeletionAnswerRequest,
+  TodoReplyRequest,
   TodoDueRequest,
   TodoGoalRequest,
   TodoListQuery,
@@ -327,6 +328,8 @@ declare global {
         setStart: (request: TodoStartRequest) => Promise<TodoWriteResult<TodoView>>;
         delete: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
         answerDeletion: (request: TodoDeletionAnswerRequest) => Promise<TodoWriteResult<TodoView>>;
+        /** Opens the conversation of a TODO nothing has started with the user's reply. */
+        reply: (request: TodoReplyRequest) => Promise<TodoWriteResult<TodoView>>;
         restore: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
         listDeleted: (query: TodoScopeQuery) => Promise<DeletedTodoView[]>;
         progress: (query: TodoProgressQuery) => Promise<TodoProgressPage>;

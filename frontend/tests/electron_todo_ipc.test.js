@@ -257,6 +257,47 @@ test('a TODO is unread from each final output until it is seen; the first read s
   }
 });
 
+// Catches a suggestion added to a TODO never marking its row, or staying unread once it is seen.
+test('a TODO is unread from the latest suggestion added to it until that one is seen', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pantaray-todo-added-'));
+  const readState = createActionReadState({ userDataDir: root });
+  readState.setSubject('user-1');
+  const added = (...ids) => ({
+    ...OPEN_TODO,
+    appended: ids.map((id) => ({
+      suggestion_id: id,
+      text: 'The client moved the review.',
+      artifacts: [],
+      appended_at: '2026-11-04T01:00:00.000Z',
+      handed_message_id: null,
+    })),
+  });
+  let todo = OPEN_TODO;
+  const unread = async (todos) =>
+    (await todos.list({ scope: 'all', project: 'any' })).unreadTodoIds;
+  try {
+    await withTodoBackend(
+      () => jsonResponse(200, { today: '2026-11-04', items: [todo] }),
+      async (todos) => {
+        assert.deepEqual(await unread(todos), []);
+        todo = added('s-1');
+        assert.deepEqual(await unread(todos), ['todo-1']);
+        readState.markCompletionViewed({
+          subjectId: 'user-1',
+          actionId: 's-1',
+          completionEventId: 's-1',
+        });
+        assert.deepEqual(await unread(todos), []);
+        todo = added('s-1', 's-2');
+        assert.deepEqual(await unread(todos), ['todo-1']);
+      },
+      { readState, userId: 'user-1' }
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // Catches Pantaray's comment on a TODO never marking its row, or staying unread once it is seen.
 test('a TODO is unread from Pantaray’s comment on it until that comment is seen', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pantaray-todo-comment-'));
@@ -274,7 +315,8 @@ test('a TODO is unread from Pantaray’s comment on it until that comment is see
     },
   });
   let todo = OPEN_TODO;
-  const unread = async (todos) => (await todos.list({ scope: 'all', project: 'any' })).unreadTodoIds;
+  const unread = async (todos) =>
+    (await todos.list({ scope: 'all', project: 'any' })).unreadTodoIds;
   try {
     await withTodoBackend(
       () => jsonResponse(200, { today: '2026-11-04', items: [todo] }),
@@ -583,6 +625,7 @@ function todoHandlers() {
         setStart: record('setStart'),
         delete: record('delete'),
         answerDeletion: record('answerDeletion'),
+        reply: record('reply'),
         restore: record('restore'),
         listDeleted: record('listDeleted'),
         progress: record('progress'),
@@ -621,6 +664,7 @@ test('TODO IPC validates the renderer payload before anything reaches the backen
     'todos:setStart': { todo_id: 't-1', starts_on: null },
     'todos:delete': { todo_id: 't-1' },
     'todos:answerDeletion': { todo_id: 't-1', request_id: 'r-1', answer: 'approve' },
+    'todos:reply': { todo_id: 't-1', content: 'Use the new price' },
     'todos:restore': { todo_id: 't-1' },
     'todos:listDeleted': { scope: 'no_organization' },
     'todos:progress': {
@@ -672,6 +716,7 @@ test('TODO IPC validates the renderer payload before anything reaches the backen
     'todos:setStart': [{ todo_id: 't-1' }, { todo_id: 't-1', starts_on: '11/09/2026' }],
     'todos:delete': [{}, { todo_id: '' }],
     'todos:answerDeletion': [{ todo_id: 't-1', request_id: 'r-1', answer: 'delete' }],
+    'todos:reply': [{ todo_id: 't-1', content: '' }, { todo_id: 't-1' }],
     'todos:restore': [{ todo_id: 't-1', extra: 1 }],
     'todos:listDeleted': [{ scope: 'organization' }, { scope: 'all', project: 'any' }],
     'todos:progress': [

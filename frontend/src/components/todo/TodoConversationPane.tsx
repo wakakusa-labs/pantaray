@@ -1,6 +1,7 @@
-import { useContext, useId, useState, type ReactNode } from 'react';
+import { useContext, useId, useRef, useState, type ReactNode } from 'react';
 
 import { OpenWorkContext } from '@/components/action-conversation/sentMessageRefs';
+import { OverlayComposer } from '@/components/agent-overlay/OverlayComposer';
 import { useSchedules } from '@/components/schedules/useSchedules';
 import { SuggestionTaskPane } from '@/components/task/SuggestionTaskPane';
 import { TaskTitle } from '@/components/task/TaskTitle';
@@ -11,12 +12,15 @@ import type { WorkspaceSettings } from '@/pages/settings/components/workspaceSet
 import { todoPlaceName, type TodoPlaceName } from '@/todos/groupTodosByProject';
 
 import type { TodoView } from '../../../electron/src/todos/todoContracts';
+import { AddedSuggestion } from './AddedSuggestion';
 import { AutoCompletionComment } from './AutoCompletionComment';
 
 /**
  * A TODO's conversation beside the list, or in its place: its Action, its suggestion while no Action answers it
- * yet, or a short note while it has neither. Pantaray's comment on a TODO it marked done ends the
- * conversation, whichever it is. Under it, Pantaray's pending request to delete the
+ * yet, or a short note while it has neither. The suggestions added to it because they continue its
+ * work are Pantaray's messages in it, among the Action's turns by when they came, after its
+ * suggestion, or alone with a composer whose reply opens the conversation. Pantaray's comment on a
+ * TODO it marked done ends the conversation, whichever it is. Under it, Pantaray's pending request to delete the
  * TODO, which only the user's 「消す」 carries out. The conversation itself is the task panes' to
  * hold; the page's controls (expand or shrink, close) sit at the end of whichever header it has.
  */
@@ -27,6 +31,7 @@ export function TodoConversationPane({
   conversationFailure,
   onAnswerDeletion,
   onUndoCompletion,
+  onReply,
   onAddProject,
   requestedFile,
   handedPreview,
@@ -42,6 +47,8 @@ export function TodoConversationPane({
   onAnswerDeletion: (requestId: string, answer: 'approve' | 'keep') => void;
   /** Marks the TODO not done, from Pantaray's comment. */
   onUndoCompletion: () => void;
+  /** Opens the conversation of a TODO nothing has started with the reply; whether it did. */
+  onReply: (content: string) => Promise<boolean>;
   onAddProject: () => void;
   /** One of its suggestion's files to preview, asked for by an Overlay chip. */
   requestedFile: string | null;
@@ -67,6 +74,8 @@ export function TodoConversationPane({
           ) : null
         }
         place={settings && todoPlaceName(settings, todo)}
+        pending={pending}
+        onReply={onReply}
         onAddProject={onAddProject}
         requestedFile={requestedFile}
         handedPreview={handedPreview}
@@ -79,7 +88,7 @@ export function TodoConversationPane({
           onAnswer={(answer) => onAnswerDeletion(request.request_id, answer)}
         />
       ) : null}
-      {request ? conversationFailure : null}
+      {request || !completion ? conversationFailure : null}
     </>
   );
 }
@@ -127,6 +136,8 @@ function Conversation({
   todo,
   end,
   place,
+  pending,
+  onReply,
   onAddProject,
   requestedFile,
   handedPreview,
@@ -136,12 +147,19 @@ function Conversation({
   /** What ends the conversation: Pantaray's comment, when it has one. */
   end: ReactNode;
   place: TodoPlaceName | null;
+  pending: boolean;
+  onReply: (content: string) => Promise<boolean>;
   onAddProject: () => void;
   requestedFile: string | null;
   handedPreview: { actionId: string; preview: TaskPreview } | null;
   pageControls: ReactNode;
 }) {
   const { t } = useI18n();
+  const added = todo.appended.map((entry, index) => ({
+    beforeMessageId: entry.handed_message_id,
+    key: entry.suggestion_id,
+    node: <AddedSuggestion added={entry} latest={index === todo.appended.length - 1} />,
+  }));
   const titleId = useId();
   // An accepted suggestion's Action shows at once; the list names it once it is read again.
   const [started, setStarted] = useState<{ actionId: string; preview: TaskPreview | null } | null>(
@@ -171,6 +189,7 @@ function Conversation({
             <HookStartLine askedIn={todo.origin.origin_action_id} />
           ) : null
         }
+        interludes={added}
         conversationEnd={end}
       />
     );
@@ -185,7 +204,14 @@ function Conversation({
         onStarted={(id, preview) => setStarted({ actionId: id, preview })}
         onAddProject={onAddProject}
         pageControls={pageControls}
-        conversationEnd={end}
+        conversationEnd={
+          <>
+            {added.map(({ key, node }) => (
+              <div key={key}>{node}</div>
+            ))}
+            {end}
+          </>
+        }
       />
     );
   return (
@@ -194,12 +220,67 @@ function Conversation({
         <TaskTitle id={titleId} title={todo.text} place={place} />
         <div className="action-task__header-actions">{pageControls}</div>
       </header>
-      {end ? (
-        <div className="todo-conversation-none__thread">{end}</div>
+      {end || added.length > 0 ? (
+        <div className="todo-conversation-none__thread">
+          {added.map(({ key, node }) => (
+            <div key={key}>{node}</div>
+          ))}
+          {end}
+        </div>
       ) : (
         <p className="todo-conversation-none__text">{t('todo.conversation.none')}</p>
       )}
+      {added.length > 0 ? (
+        <div className="suggestion-task__dock">
+          <ReplyComposer pending={pending} onReply={onReply} onAddProject={onAddProject} />
+        </div>
+      ) : null}
     </section>
+  );
+}
+
+const noop = () => undefined;
+
+/** The reply to what Pantaray added to a TODO nothing has started; it opens the conversation. */
+function ReplyComposer({
+  pending,
+  onReply,
+  onAddProject,
+}: {
+  pending: boolean;
+  onReply: (content: string) => Promise<boolean>;
+  onAddProject: () => void;
+}) {
+  const { t } = useI18n();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [draft, setDraft] = useState('');
+  const send = async () => {
+    if (await onReply(draft)) setDraft('');
+  };
+  return (
+    <OverlayComposer
+      placeholder={t('overlay.composer.replyPlaceholder')}
+      draft={draft}
+      mentions={[]}
+      submissionControls={null}
+      retryAcceptance={false}
+      attachments={[]}
+      attachmentFailure={null}
+      validationFailed={false}
+      canAttach={false}
+      action="send"
+      canSend={!pending && draft.trim() !== ''}
+      resumeFailed={false}
+      canResume={false}
+      textareaRef={textareaRef}
+      onAddProject={onAddProject}
+      onDraftChange={(value) => setDraft(value)}
+      onAttachFiles={noop}
+      onRemoveAttachment={noop}
+      onSubmit={() => void send()}
+      onStop={noop}
+      onResume={noop}
+    />
   );
 }
 

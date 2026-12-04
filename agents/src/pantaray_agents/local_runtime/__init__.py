@@ -26,28 +26,8 @@ _EXPORTS = {
         "list_runtime_recovery_audit_events",
     ),
     "is_local_runtime_enabled": (".runtime.bootstrap", "is_local_runtime_enabled"),
-    "rebuild_memory_artifact_blocks_fts": (
-        ".storage.artifact_block_fts",
-        "rebuild_memory_artifact_blocks_fts",
-    ),
-    "search_memory_artifact_blocks": (
-        ".storage.artifact_block_fts",
-        "search_memory_artifact_blocks",
-    ),
     "get_import_run": (".storage.import_runs", "get_import_run"),
     "list_import_run_sources": (".storage.import_runs", "list_import_run_sources"),
-    "enqueue_fts_rebuild_job": (
-        ".storage.projection_rebuild",
-        "enqueue_fts_rebuild_job",
-    ),
-    "rebuild_memory_artifact_fts_projection": (
-        ".storage.projection_rebuild",
-        "rebuild_memory_artifact_fts_projection",
-    ),
-    "run_next_pending_fts_rebuild_job": (
-        ".storage.projection_rebuild",
-        "run_next_pending_fts_rebuild_job",
-    ),
     "append_local_process_event": (
         ".runtime.process_events",
         "append_local_process_event",

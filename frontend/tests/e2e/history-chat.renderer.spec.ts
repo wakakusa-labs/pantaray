@@ -1,8 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
-import { createServer, type Plugin, type ViteDevServer } from 'vite';
+import type { Plugin, ViteDevServer } from 'vite';
 import type { ChatItem, ChatItemPage } from '../../electron/src/chat/chatContracts';
 import type { ConversationHistoryListItem } from '../../electron/src/history/historyContracts';
 import { waitForAnimationsToSettle } from './animations';
+import { startRendererServer } from './rendererServer';
+import { saveScreenshot, screenshotsRequested } from './screenshots';
 import { installTaskDrafts } from './taskDrafts';
 
 // The main window's History page from the production entry, with deterministic IPC inputs.
@@ -16,11 +18,7 @@ const withoutTodoList: Plugin = {
     id.endsWith('/src/todos/todoUxFeature.ts') ? 'export const TODO_UX_ENABLED = false;' : null,
 };
 test.beforeAll(async () => {
-  vite = await createServer({
-    server: { host: '127.0.0.1', port: 0 },
-    plugins: [withoutTodoList],
-  });
-  await vite.listen();
+  vite = await startRendererServer([withoutTodoList]);
   baseUrl = vite.resolvedUrls!.local[0];
 });
 test.afterAll(async () => vite.close());
@@ -292,10 +290,12 @@ test('the chat pane: bubbles, cards with latest-only status, no event bubbles', 
   // The newest message is in view without scrolling.
   await expect(chat.getByText('納期を直しますね。')).toBeInViewport();
 
-  for (const scheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await waitForAnimationsToSettle(page);
-    await page.screenshot({ path: info.outputPath(`chat-${scheme}.png`) });
+  if (screenshotsRequested) {
+    for (const scheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await waitForAnimationsToSettle(page);
+      await saveScreenshot(page, info, `chat-${scheme}`);
+    }
   }
 
   // A card selects its work: the detail pane shows it, and its row is the current one.
@@ -344,7 +344,7 @@ test('the sidebar holds search, the chat row, and the tasks by day under their N
   ).toHaveCSS('opacity', '0.35');
   expect((await sidebar.boundingBox())!.width).toBeCloseTo(300, -1);
   await waitForAnimationsToSettle(page);
-  await page.screenshot({ path: info.outputPath('sidebar.png') });
+  await saveScreenshot(page, info, 'sidebar');
 });
 
 test('composer: quote a message, attach a document, send with Enter', async ({ page }, info) => {
@@ -353,7 +353,7 @@ test('composer: quote a message, attach a document, send with Enter', async ({ p
   const input = page.getByRole('textbox', { name: 'メッセージ' });
   await expect(input).toBeVisible();
   await waitForAnimationsToSettle(page);
-  await page.screenshot({ path: info.outputPath('chat-composer-empty.png') });
+  await saveScreenshot(page, info, 'chat-composer-empty');
 
   // The quote button appears on hover and is reachable by keyboard.
   const reply = chat.getByRole('article', { name: 'Pantaray' }).last();
@@ -362,7 +362,7 @@ test('composer: quote a message, attach a document, send with Enter', async ({ p
   await expect(input).toBeFocused();
   await expect(page.getByRole('button', { name: '引用をやめる' })).toBeVisible();
   await waitForAnimationsToSettle(page);
-  await page.screenshot({ path: info.outputPath('chat-composer-quote.png') });
+  await saveScreenshot(page, info, 'chat-composer-quote');
 
   await page
     .getByRole('form', { name: 'Pantaray へのメッセージ' })
@@ -375,7 +375,7 @@ test('composer: quote a message, attach a document, send with Enter', async ({ p
   await expect(page.getByRole('button', { name: '見積書.pdf を削除' })).toBeVisible();
   await input.fill('納期は 2 週間うしろで。単価はそのまま');
   await waitForAnimationsToSettle(page);
-  await page.screenshot({ path: info.outputPath('chat-composer-attachment.png') });
+  await saveScreenshot(page, info, 'chat-composer-attachment');
 
   await input.press('Enter');
   const sent = chat.getByRole('article', { name: 'あなた' }).last();
@@ -386,7 +386,7 @@ test('composer: quote a message, attach a document, send with Enter', async ({ p
   await expect(input).toHaveValue('');
   await expect(page.getByRole('button', { name: '引用をやめる' })).toHaveCount(0);
   await waitForAnimationsToSettle(page);
-  await page.screenshot({ path: info.outputPath('chat-after-send.png') });
+  await saveScreenshot(page, info, 'chat-after-send');
 });
 
 test('a running turn shows the typing bubble; a failed turn offers to try again', async ({
@@ -422,7 +422,7 @@ test('a running turn shows the typing bubble; a failed turn offers to try again'
   expect(icon!.width).toBeGreaterThanOrEqual(24);
   expect(icon!.height).toBeGreaterThanOrEqual(24);
   await waitForAnimationsToSettle(page);
-  await page.screenshot({ path: info.outputPath('chat-turn-failure.png') });
+  await saveScreenshot(page, info, 'chat-turn-failure');
   // Reached from the composer by keyboard, it shows the focus ring.
   // Backwards from the message field: the attach button, the bubble's quote button, then this.
   await page.getByRole('textbox', { name: 'メッセージ' }).focus();
@@ -431,7 +431,7 @@ test('a running turn shows the typing bubble; a failed turn offers to try again'
   await page.keyboard.press('Shift+Tab');
   await expect(retry).toBeFocused();
   await waitForAnimationsToSettle(page);
-  await page.screenshot({ path: info.outputPath('chat-turn-failure-focus.png') });
+  await saveScreenshot(page, info, 'chat-turn-failure-focus');
 
   await page.keyboard.press('Enter');
   await expect
@@ -447,7 +447,7 @@ test('a running turn shows the typing bubble; a failed turn offers to try again'
   await expect(retry).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await waitForAnimationsToSettle(page);
-  await page.screenshot({ path: info.outputPath('chat-typing.png') });
+  await saveScreenshot(page, info, 'chat-typing');
 });
 
 /** Drags the mouse across the element's text, first character to last, as a reader selects it. */
@@ -566,9 +566,8 @@ test('unread Pantaray messages mark the rail and the chat row until the chat is 
   await expect(history).toHaveAccessibleDescription('未読 2 件');
   await expect(chatRow).toHaveText('チャット2');
   await waitForAnimationsToSettle(page);
-  await page.screenshot({ path: info.outputPath('unread-rail-and-row.png') });
-  await page.screenshot({
-    path: info.outputPath('unread-rail-and-row-detail.png'),
+  await saveScreenshot(page, info, 'unread-rail-and-row');
+  await saveScreenshot(page, info, 'unread-rail-and-row-detail', {
     clip: { x: 0, y: 0, width: 620, height: 200 },
   });
 
@@ -625,7 +624,7 @@ test('a suggestion the user has not answered has a chip and opens in the detail 
     sidebar.getByRole('button', { name: /^見積書のたたき台を作る/ }).getByRole('img')
   ).toHaveCount(0);
   await waitForAnimationsToSettle(page);
-  await page.screenshot({ path: info.outputPath('tasks-suggestion.png') });
+  await saveScreenshot(page, info, 'tasks-suggestion');
   await row.click();
   await expect(page).toHaveURL(/#\/history\?item=suggestion:suggestion-1$/);
   await expect(row).toHaveAttribute('aria-current', 'true');

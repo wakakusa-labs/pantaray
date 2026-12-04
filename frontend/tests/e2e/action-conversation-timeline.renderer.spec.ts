@@ -1,5 +1,5 @@
 import { test, expect, type Page, type TestInfo } from '@playwright/test';
-import { createServer, type ViteDevServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import {
   parseActionConversationPage,
   type ActionConversationPage,
@@ -8,14 +8,15 @@ import type { ActionLiveUpdate } from '../../electron/src/actions/actionLiveCore
 import type { OverlaySnapshotPayload } from '../../src/components/agent-overlay/model/overlayTypes';
 import type { AcceptActionRequest } from '../../electron/src/orchestration/eventContracts';
 import { waitForAnimationsToSettle } from './animations';
+import { startRendererServer } from './rendererServer';
+import { saveScreenshot } from './screenshots';
 import { installTaskDrafts } from './taskDrafts';
 
 // Production renderer with deterministic IPC pages, isolated from live accounts and storage.
 let vite: ViteDevServer;
 let baseUrl: string;
 test.beforeAll(async () => {
-  vite = await createServer({ server: { host: '127.0.0.1', port: 0 } });
-  await vite.listen();
+  vite = await startRendererServer();
   baseUrl = vite.resolvedUrls!.local[0];
 });
 test.afterAll(async () => vite.close());
@@ -110,7 +111,7 @@ async function publish(page: Page, version: number, conversationPage: ActionConv
 
 async function capture(page: Page, info: TestInfo, name: string) {
   await waitForAnimationsToSettle(page);
-  await page.locator('[data-overlay-panel]').screenshot({ path: info.outputPath(`${name}.png`) });
+  await saveScreenshot(page.locator('[data-overlay-panel]'), info, name);
 }
 
 async function installBridge(page: Page, language: 'ja' | 'en') {

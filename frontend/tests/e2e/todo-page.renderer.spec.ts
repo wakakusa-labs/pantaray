@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { createServer, type ViteDevServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import type { OverlaySnapshot } from '../../src/components/agent-overlay/model/overlayTypes';
 import type {
   DeletedTodoView,
@@ -30,6 +30,8 @@ import type {
 import type { ActionLiveUpdate } from '../../electron/src/actions/actionLiveCore';
 import type { AcceptActionRequest } from '../../electron/src/orchestration/eventContracts';
 import { waitForAnimationsToSettle } from './animations';
+import { startRendererServer } from './rendererServer';
+import { saveScreenshot, screenshotsRequested } from './screenshots';
 import { installTaskDrafts } from './taskDrafts';
 
 // The main window's home page (the TODO list) from the production entry, with deterministic IPC
@@ -37,8 +39,7 @@ import { installTaskDrafts } from './taskDrafts';
 let vite: ViteDevServer;
 let baseUrl: string;
 test.beforeAll(async () => {
-  vite = await createServer({ server: { host: '127.0.0.1', port: 0 } });
-  await vite.listen();
+  vite = await startRendererServer();
   baseUrl = vite.resolvedUrls!.local[0];
 });
 test.afterAll(async () => vite.close());
@@ -857,10 +858,11 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
 }
 
 async function capture(page: Page, info: TestInfo, name: string) {
+  if (!screenshotsRequested) return waitForAnimationsToSettle(page);
   for (const scheme of ['dark', 'light'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await waitForAnimationsToSettle(page);
-    await page.screenshot({ path: info.outputPath(`${name}-${scheme}.png`) });
+    await saveScreenshot(page, info, `${name}-${scheme}`);
   }
 }
 

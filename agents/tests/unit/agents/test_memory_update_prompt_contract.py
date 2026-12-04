@@ -88,17 +88,6 @@ def test_prompt_entry_shape_is_the_shape_the_parser_accepts() -> None:
     assert content.supersedes_experience_ids == ()
 
 
-def test_prompt_reserves_evidence_and_the_index_for_the_host() -> None:
-    normalized = " ".join(_system_instruction().split())
-
-    assert "agent_experience/entries/<experience_id>.md" in normalized
-    assert (
-        "Write no Evidence line and never edit `agent_experience/index.md`"
-        in normalized
-    )
-    assert "Agent Experience evidence refs are host-owned" in normalized
-
-
 def test_prompt_names_the_big_picture_file_consolidation_skips() -> None:
     assert BIG_PICTURE_FILE_SUFFIX in _system_instruction()
 

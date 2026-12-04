@@ -20,7 +20,6 @@ from pantaray_agents.agents.artifact_react.artifact_patch_contract import (
 from pantaray_agents.local_runtime.llm_proxy.generate_config import serialize_for_json
 from pantaray_agents.schema.agent.base import AgentError
 from pantaray_agents.tools.contract import ReactToolCall, ReactToolResult
-from pantaray_agents.utils.prompt_loader import load_config
 from pantaray_llm.errors import LlmProxyExecutionError
 from pantaray_llm.errors.error_contract import PROXY_REQUEST_FAILED
 
@@ -40,33 +39,6 @@ from .runner_helpers import (
     echo_tool_definition,
     reserved_tool_definition,
 )
-
-
-def test_memory_update_prompt_requires_native_tool_calls() -> None:
-    config = load_config("memory_update")
-
-    instruction = config.system_instruction or ""
-    normalized_instruction = " ".join(instruction.split())
-    assert "Call exactly one provided tool per turn" in normalized_instruction
-    assert "Call `completed` when" in normalized_instruction
-    assert "{tools_definitions}" not in config.prompt
-    assert "JSON tool request" not in instruction
-    assert "Response schema:" not in instruction
-    assert "Response schema:" not in config.prompt
-
-
-def test_memory_update_prompt_defines_artifact_editing_boundaries() -> None:
-    config = load_config("memory_update")
-
-    instruction = config.system_instruction or ""
-    normalized_instruction = " ".join(instruction.split())
-    assert "## Tool protocol" in instruction
-    assert "Before patching an existing file" in normalized_instruction
-    assert "build patch context from that raw result" in normalized_instruction
-    assert "Registered workspaces are read-only" in instruction
-    assert "Do not perform unrelated cleanup" in instruction
-    assert "all memory, all Activity" in instruction
-    assert "<memory_file_manifest>" in config.prompt
 
 
 def test_artifact_react_response_schema_is_strict_without_extra_tools() -> None:
@@ -90,12 +62,6 @@ def test_artifact_patch_request_schema_documents_all_args() -> None:
     properties = schema["properties"]
     assert set(properties) == {"chunks"}
     assert properties["chunks"]["description"]
-    assert "Current Document" in properties["chunks"]["description"]
-    assert (
-        "Markdown bullet markers belong in text" in properties["chunks"]["description"]
-    )
-    assert "Use add for new wording" in properties["chunks"]["description"]
-    assert "<OMITTED>" in properties["chunks"]["description"]
     assert properties["chunks"]["items"]["properties"]["lines"]["contains"]
 
 

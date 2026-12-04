@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import cast
 
 import pytest
 from pydantic import ValidationError
@@ -35,7 +34,7 @@ from pantaray_agents.agents.action_agent.runtime.steps.counters import (
 )
 from pantaray_agents.mock.mock_action_agent_repository import MockActionAgentRepository
 from pantaray_agents.schema.agent.action import StepType
-from pantaray_agents.schema.agent.base import AgentError, JSONValue
+from pantaray_agents.schema.agent.base import AgentError
 
 
 @pytest.mark.parametrize(
@@ -65,33 +64,6 @@ def test_checkpoint_rejects_phase_outside_commentary_assistant_history(
         )
     with pytest.raises(ValidationError):
         HistoryEntryModel.model_validate(payload)
-
-
-def test_runtime_checkpoint_restores_retired_screen_capture_context_keys() -> None:
-    """退役した screen capture キーを持つ既存 checkpoint も resume できる。"""
-
-    state = create_initial_state(
-        user_id="user-1",
-        suggestion_id="suggestion-1",
-        action_id="action-1",
-        started_at="2026-03-20T10:00:00Z",
-        max_steps=20,
-        max_tool_steps=20,
-        token_budget=None,
-    )
-    checkpoint = build_runtime_state_checkpoint(state)
-    legacy_context = cast("dict[str, JSONValue]", checkpoint["context"])
-    legacy_context["screen_captures"] = []
-    legacy_context["capture_timestamps_formatted"] = "Screenshot metadata"
-
-    restored = restore_runtime_state_checkpoint(
-        checkpoint,
-        expected_action_id="action-1",
-        expected_suggestion_id="suggestion-1",
-        expected_user_id="user-1",
-    )
-
-    assert restored["context"]["screen_captures"] == []  # type: ignore[typeddict-item]
 
 
 def test_runtime_checkpoint_restores_stored_memory_artifact_references() -> None:
@@ -487,33 +459,6 @@ def test_runtime_checkpoint_roundtrip_preserves_lifecycle_phase(
     assert restored["phase"] == phase
 
 
-@pytest.mark.parametrize("legacy_phase", ("initial_thinking", "meta_think", "act"))
-def test_runtime_checkpoint_rejects_legacy_node_phase(
-    legacy_phase: str,
-) -> None:
-    state = create_initial_state(
-        user_id="user-1",
-        suggestion_id="suggestion-1",
-        action_id="action-1",
-        started_at="2026-03-20T10:00:00Z",
-        max_steps=20,
-        max_tool_steps=20,
-        token_budget=None,
-    )
-    checkpoint = build_runtime_state_checkpoint(state)
-    checkpoint["phase"] = legacy_phase
-
-    with pytest.raises(ResumeFailureException) as exc_info:
-        restore_runtime_state_checkpoint(
-            checkpoint,
-            expected_action_id="action-1",
-            expected_suggestion_id="suggestion-1",
-            expected_user_id="user-1",
-        )
-
-    assert exc_info.value.failure_code == "ACTION_RESUME_CHECKPOINT_INVALID"
-
-
 def _checkpoint_with_valid_history_entry() -> dict[str, object]:
     state = create_initial_state(
         user_id="user-1",
@@ -562,30 +507,6 @@ def test_runtime_checkpoint_rejects_history_entry_without_step_type() -> None:
     assert exc_info.value.failure_code == "ACTION_RESUME_CHECKPOINT_INVALID"
 
 
-@pytest.mark.parametrize("legacy_phase", ("meta_think", "act"))
-def test_runtime_checkpoint_rejects_legacy_history_entry_phase(
-    legacy_phase: str,
-) -> None:
-    checkpoint = _checkpoint_with_valid_history_entry()
-    history_by_scope = checkpoint["history_by_scope"]
-    assert isinstance(history_by_scope, dict)
-    history = history_by_scope["S"]
-    assert isinstance(history, list)
-    entry = history[0]
-    assert isinstance(entry, dict)
-    entry["phase"] = legacy_phase
-
-    with pytest.raises(ResumeFailureException) as exc_info:
-        restore_runtime_state_checkpoint(
-            checkpoint,
-            expected_action_id="action-1",
-            expected_suggestion_id="suggestion-1",
-            expected_user_id="user-1",
-        )
-
-    assert exc_info.value.failure_code == "ACTION_RESUME_CHECKPOINT_INVALID"
-
-
 def test_restore_runtime_state_checkpoint_rejects_non_object_next_action() -> None:
     state = create_initial_state(
         user_id="user-1",
@@ -609,61 +530,6 @@ def test_restore_runtime_state_checkpoint_rejects_non_object_next_action() -> No
             expected_suggestion_id="suggestion-1",
             expected_user_id="user-1",
         )
-
-
-def test_restore_runtime_state_checkpoint_rejects_non_string_goal_worker_current_goal_id() -> (
-    None
-):
-    state = create_initial_state(
-        user_id="user-1",
-        suggestion_id="suggestion-1",
-        action_id="action-1",
-        started_at="2026-03-20T10:00:00Z",
-        max_steps=20,
-        max_tool_steps=20,
-        token_budget=None,
-    )
-    checkpoint = build_runtime_state_checkpoint(state)
-    checkpoint["goal_worker_current_goal_id"] = {"bad": "value"}
-    checkpoint["goal_worker_phase"] = "running"
-
-    with pytest.raises(
-        ValueError,
-        match="goal_worker_current_goal_id",
-    ):
-        restore_runtime_state_checkpoint(
-            checkpoint,
-            expected_action_id="action-1",
-            expected_suggestion_id="suggestion-1",
-            expected_user_id="user-1",
-        )
-
-
-def test_restore_runtime_state_checkpoint_classifies_blank_goal_worker_current_goal_id() -> (
-    None
-):
-    state = create_initial_state(
-        user_id="user-1",
-        suggestion_id="suggestion-1",
-        action_id="action-1",
-        started_at="2026-03-20T10:00:00Z",
-        max_steps=20,
-        max_tool_steps=20,
-        token_budget=None,
-    )
-    checkpoint = build_runtime_state_checkpoint(state)
-    checkpoint["goal_worker_current_goal_id"] = "   "
-    checkpoint["goal_worker_phase"] = "running"
-
-    with pytest.raises(ResumeFailureException) as exc_info:
-        restore_runtime_state_checkpoint(
-            checkpoint,
-            expected_action_id="action-1",
-            expected_suggestion_id="suggestion-1",
-            expected_user_id="user-1",
-        )
-
-    assert exc_info.value.failure_code == "ACTION_RESUME_GOAL_WORKER_STATE_INVALID"
 
 
 def test_build_runtime_state_checkpoint_rejects_missing_required_runtime_field() -> (

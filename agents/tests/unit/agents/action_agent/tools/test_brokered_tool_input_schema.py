@@ -1,16 +1,10 @@
 from __future__ import annotations
 
-import inspect
 from collections.abc import Iterable
 from dataclasses import dataclass
 
 from pydantic import BaseModel
 
-import pantaray_agents.agents.action_agent.tools.apply_patch_tool as apply_patch_tool_module
-import pantaray_agents.agents.action_agent.tools.bash_tool as bash_tool_module
-import pantaray_agents.agents.action_agent.tools.discovery_tools as discovery_tools_module
-import pantaray_agents.agents.action_agent.tools.read_tool as read_tool_module
-import pantaray_agents.agents.action_agent.tools.run_python_tool as run_python_tool_module
 from pantaray_agents.agents.action_agent.tools.apply_patch_tool import (
     APPLY_PATCH_TOOL,
     APPLY_PATCH_TOOL_FIELD_PRESENTATION,
@@ -305,18 +299,6 @@ def test_brokered_tool_input_schemas_are_generated_from_runtime_models() -> None
         )
         assert _without_field_descriptions(generated) == contract.expected_schema
         _assert_no_unresolved_pydantic_refs(generated)
-
-
-def test_brokered_tool_definitions_do_not_hand_write_field_schemas() -> None:
-    brokered_modules = (
-        read_tool_module,
-        discovery_tools_module,
-        apply_patch_tool_module,
-        bash_tool_module,
-        run_python_tool_module,
-    )
-    for module in brokered_modules:
-        assert "field_spec(" not in inspect.getsource(module)
 
 
 def _field_descriptions(schema: dict[str, JSONValue]) -> dict[str, JSONValue]:

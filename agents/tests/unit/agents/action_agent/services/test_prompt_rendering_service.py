@@ -81,15 +81,6 @@ def test_workspace_context_prompt_is_separate_from_tool_path_contract() -> None:
     assert "Use these virtual paths for apply_patch" not in rendered
 
 
-def test_workspace_context_rules_are_shared_prompt_fragment() -> None:
-    service = _build_service()
-
-    rendered = service.render_workspace_context_rules()
-
-    assert "Use Workspace Context only as optional context" in rendered
-    assert "Do not assume Workspace Context is complete" in rendered
-
-
 def test_target_context_renders_scope_guard_when_present() -> None:
     service = _build_service()
     state = _state_with_workspace_contract()

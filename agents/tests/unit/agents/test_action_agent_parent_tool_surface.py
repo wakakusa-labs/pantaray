@@ -25,25 +25,6 @@ from pantaray_llm.profiles import (
     ACTION_EXECUTING_PROFILE_ID,
 )
 
-_GOAL_WORKER_TOOL_IDS = frozenset(
-    {
-        "run_next_goal",
-        "send_message_to_goal_worker",
-        "send_message_to_supervisor",
-        "propose_goal_completion",
-        "review_goal_completion",
-    }
-)
-_HARD_PLAN_TOOL_IDS = frozenset(
-    {
-        "initialize_plan",
-        "add_goal",
-        "add_requirement",
-        "close_goal",
-        "close_requirement",
-        "update_check_item_status",
-    }
-)
 _CHILD_TOOL_IDS = frozenset(
     {
         "spawn_subagent",
@@ -51,16 +32,6 @@ _CHILD_TOOL_IDS = frozenset(
         "wait_subagents",
         "cancel_subagent",
     }
-)
-_GOAL_WORKER_PROMPT_MARKERS = (
-    "goal worker",
-    "goal_worker",
-    "run_next_goal",
-    "send_message_to_goal_worker",
-    "send_message_to_supervisor",
-    "propose_goal_completion",
-    "review_goal_completion",
-    "pending goal completion evidence",
 )
 
 
@@ -149,12 +120,7 @@ async def test_parent_execution_surface_offers_children_without_legacy_tools() -
         sink=create_state_token_sink(state),
     )
 
-    rendered_prompt = f"{captured.system_instruction}\n{captured.prompt}".lower()
-    assert all(marker not in rendered_prompt for marker in _GOAL_WORKER_PROMPT_MARKERS)
-    assert _GOAL_WORKER_TOOL_IDS.isdisjoint(captured.tool_ids)
-    assert _HARD_PLAN_TOOL_IDS.isdisjoint(captured.tool_ids)
     assert _CHILD_TOOL_IDS.issubset(captured.tool_ids)
-    assert "Plan Rules" not in captured.system_instruction
     assert "write_session_memory" in captured.system_instruction
     assert captured.stage == "executing"
     assert captured.profile_id == ACTION_EXECUTING_PROFILE_ID

@@ -20,11 +20,7 @@ class SqlScriptContractError(ValueError):
     """Raised when a migration script violates runner-owned transaction rules."""
 
 
-def prepare_sql_script(
-    sql: str,
-    *,
-    strip_transaction_control: bool = False,
-) -> PreparedSqlScript:
+def prepare_sql_script(sql: str) -> PreparedSqlScript:
     """Split a SQLite script without allowing it to own the transaction."""
 
     statements = _split_sql_statements(sql)
@@ -43,14 +39,10 @@ def prepare_sql_script(
             "BEGIN IMMEDIATE",
             "BEGIN EXCLUSIVE",
         }:
-            if strip_transaction_control:
-                continue
             raise SqlScriptContractError(
                 "Migration scripts must not start their own transaction."
             )
         if normalized in {"COMMIT", "END", "ROLLBACK"}:
-            if strip_transaction_control:
-                continue
             raise SqlScriptContractError(
                 "Migration scripts must not finish their own transaction."
             )

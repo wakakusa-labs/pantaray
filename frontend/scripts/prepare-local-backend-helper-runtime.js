@@ -88,7 +88,7 @@ for cloud_only_module in ('pantaray_cloud', 'supabase', 'boto3'):
 
 migrations = load_default_migrations()
 assert migrations, 'local runtime migrations must not be empty'
-assert migrations[0].name == '0001_core_runtime.sql'
+assert migrations[0].name == '0111_baseline.sql'
 
 with sqlite3.connect(':memory:') as connection:
     connection.enable_load_extension(True)

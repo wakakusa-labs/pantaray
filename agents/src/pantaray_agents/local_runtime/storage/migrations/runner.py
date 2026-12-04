@@ -8,23 +8,6 @@ from pathlib import Path
 from pantaray_agents import __version__ as APP_VERSION
 
 from ..transactions import immediate_transaction
-from .action_assistant_messages import apply_action_assistant_messages_migration
-from .action_creation_cutover import apply_action_creation_cutover_migration
-from .action_file_read_memory import apply_action_file_read_memory_migration
-from .action_history_alignment import apply_local_action_state_migration
-from .action_job_payload_enqueued_at import (
-    apply_action_job_payload_enqueued_at_migration,
-)
-from .action_status_alignment import apply_action_status_alignment_migration
-from .action_subagent_processes import apply_action_subagent_processes_migration
-from .action_user_process_ownership import apply_action_user_process_ownership_migration
-from .action_user_state_contract import apply_action_user_state_contract_migration
-from .activity_summary_fact_followup import (
-    apply_activity_summary_fact_followup_migration,
-)
-from .command_invocation_executable_sources import (
-    apply_command_invocation_executable_sources_migration,
-)
 from .connection import configure_connection, ensure_meta_tables
 from .constants import (
     FOREIGN_KEY_CHECK_QUERY,
@@ -35,41 +18,7 @@ from .constants import (
     JOURNAL_STATUS_RUNNING,
     MIGRATION_COMPONENT_LOCAL_RUNTIME,
 )
-from .embedding_chunk_generation_rebase import (
-    apply_embedding_chunk_generation_rebase_migration,
-)
-from .legacy_agent_experience_job_cutover import (
-    apply_legacy_agent_experience_job_cutover,
-)
-from .legacy_fact_job_cutover import apply_legacy_fact_job_cutover
-from .legacy_goal_worker_convergence import (
-    apply_legacy_goal_worker_convergence_migration,
-)
-from .legacy_memory_agent_cutover import apply_legacy_memory_agent_cutover
-from .legacy_memory_restore import apply_legacy_memory_schema_restore_migration
-from .memory_agent_triggers import apply_memory_agent_trigger_migration
 from .memory_search_indexes import apply_memory_search_indexes_migration
-from .phase3 import (
-    apply_public_event_projection_alignment_migration,
-    apply_remove_socket_resource_scope_migration,
-    apply_runtime_process_lock_ledger_migration,
-    apply_tool_runtime_resource_events_migration,
-    apply_tool_runtime_resource_migration,
-    apply_tooling_contract_migration,
-    apply_workspace_lock_owner_token_migration,
-)
-from .post_action_pipeline_process_kind import (
-    apply_post_action_pipeline_process_kind_migration,
-)
-from .process_status_genericization import (
-    apply_process_status_genericization_migration,
-)
-from .remove_intervention_mode import apply_remove_intervention_mode_migration
-from .schema_probes import (
-    agent_memory_run_logs_schema_is_current,
-    manifest_runtime_authority_is_current,
-)
-from .screenshot_era_agent_cutover import apply_screenshot_era_agent_cutover
 from .source_records_memory import apply_source_records_memory_migration
 from .specs import MigrationError, MigrationSpec
 from .sql_script import (
@@ -78,40 +27,10 @@ from .sql_script import (
     execute_sql_statements,
     prepare_sql_script,
 )
-from .suggestion_critic_process_kind import (
-    apply_suggestion_critic_process_kind_migration,
-)
-from .suggestion_reaction_text_domain import (
-    apply_suggestion_reaction_text_domain_migration,
-)
-from .tool_output_storage_kind import apply_tool_output_storage_kind_migration
-from .unified_memory_triggers import apply_unified_memory_trigger_migration
 from .workspace_folders_in_projects import apply_workspace_folders_in_projects_migration
 
 logger = logging.getLogger(__name__)
-MANIFEST_RUNTIME_AUTHORITY_VERSION = 37
-AGENT_MEMORY_RUN_LOGS_VERSION = 40
 INTERRUPTED_MIGRATION_ERROR = "Interrupted before completion; superseded by retry"
-# 0066 shipped with script-owned BEGIN/COMMIT. Keep its immutable checksum while
-# executing those statements under the runner-owned transaction contract.
-LEGACY_SCRIPT_TRANSACTION_VERSIONS = frozenset({66})
-# These versions shipped on the pre-reset context branch and are intentionally
-# absent from this build. Migration 0061 restores their compatible schema surface.
-RETIRED_CONTEXT_SCHEMA_VERSIONS = frozenset(range(53, 61))
-RETIRED_MIGRATION_IDENTITIES = frozenset(
-    {
-        (
-            75,
-            "0075_formal_tool_step_output_envelope.sql",
-            "b35770ae305a15e717670f2083387d301576a7d76c64a8415b6c890d4e2d74b6",
-        ),
-        (
-            75,
-            "0075_formal_tool_step_cutover.sql",
-            "d99a61325c2278fd4290af2130af90d66de85dc1283e34602b36127393e361db",
-        ),
-    }
-)
 
 
 def apply_migrations(
@@ -174,12 +93,7 @@ def _apply_single_migration(
     connection: sqlite3.Connection, migration: MigrationSpec
 ) -> None:
     try:
-        prepared_script = prepare_sql_script(
-            migration.sql,
-            strip_transaction_control=(
-                migration.version in LEGACY_SCRIPT_TRANSACTION_VERSIONS
-            ),
-        )
+        prepared_script = prepare_sql_script(migration.sql)
     except SqlScriptContractError as exc:
         raise MigrationError(
             f"Invalid transaction contract in migration {migration.name}"
@@ -191,29 +105,11 @@ def _apply_single_migration(
             return
         if applied_version == migration.version:
             if applied_checksum != migration.checksum_sha256:
-                if migration.version == MANIFEST_RUNTIME_AUTHORITY_VERSION:
-                    if manifest_runtime_authority_is_current(connection):
-                        _sync_current_schema_checksum(
-                            connection=connection,
-                            migration=migration,
-                        )
-                        return
-                    from_version = applied_version
-                elif migration.version == AGENT_MEMORY_RUN_LOGS_VERSION:
-                    if agent_memory_run_logs_schema_is_current(connection):
-                        _sync_current_schema_checksum(
-                            connection=connection,
-                            migration=migration,
-                        )
-                        return
-                    from_version = applied_version
-                else:
-                    raise MigrationError(
-                        "Schema checksum mismatch for version "
-                        f"{migration.version}: expected {migration.checksum_sha256}, got {applied_checksum}"
-                    )
-            else:
-                return
+                raise MigrationError(
+                    "Schema checksum mismatch for version "
+                    f"{migration.version}: expected {migration.checksum_sha256}, got {applied_checksum}"
+                )
+            return
         from_version = applied_version
     else:
         from_version = 0
@@ -341,128 +237,6 @@ def _execute_migration(
     migration: MigrationSpec,
     prepared_script: PreparedSqlScript,
 ) -> None:
-    if migration.version == 7:
-        apply_local_action_state_migration(connection)
-        return
-    if migration.version == 8:
-        return
-    if migration.version == 9:
-        apply_tooling_contract_migration(connection)
-        return
-    if migration.version == 10:
-        apply_tool_runtime_resource_migration(connection)
-        return
-    if migration.version == 11:
-        apply_tool_runtime_resource_events_migration(connection)
-        return
-    if migration.version == 12:
-        apply_runtime_process_lock_ledger_migration(connection)
-        return
-    if migration.version == 13:
-        apply_remove_socket_resource_scope_migration(connection)
-        return
-    if migration.version == 14:
-        apply_workspace_lock_owner_token_migration(connection)
-        return
-    if migration.version == 15:
-        apply_public_event_projection_alignment_migration(connection)
-        return
-    if migration.version == 16:
-        apply_action_status_alignment_migration(connection)
-        return
-    if migration.version == 20:
-        apply_process_status_genericization_migration(connection)
-        return
-    if migration.version == 21:
-        apply_action_job_payload_enqueued_at_migration(connection)
-        return
-    if migration.version == 22:
-        apply_suggestion_critic_process_kind_migration(connection)
-        return
-    if migration.version == 23:
-        apply_activity_summary_fact_followup_migration(connection)
-        return
-    if migration.version == 28:
-        apply_remove_intervention_mode_migration(connection)
-        return
-    if migration.version == 29:
-        apply_command_invocation_executable_sources_migration(
-            connection,
-            migration_statements=prepared_script.statements,
-        )
-        return
-    if migration.version == 31:
-        apply_post_action_pipeline_process_kind_migration(connection)
-        return
-    if migration.version == 35:
-        apply_suggestion_reaction_text_domain_migration(connection)
-        return
-    if migration.version in (36, 37) and manifest_runtime_authority_is_current(
-        connection
-    ):
-        return
-    if migration.version == 61:
-        apply_legacy_memory_schema_restore_migration(connection)
-        return
-    if migration.version == 66:
-        apply_action_file_read_memory_migration(
-            connection,
-            migration_statements=prepared_script.statements,
-        )
-        return
-    if migration.version == 74:
-        apply_tool_output_storage_kind_migration(
-            connection,
-            migration_statements=prepared_script.statements,
-        )
-        return
-    if migration.version == 80:
-        apply_memory_agent_trigger_migration(
-            connection,
-            migration_statements=prepared_script.statements,
-        )
-        return
-    if migration.version == 81:
-        apply_legacy_fact_job_cutover(connection)
-        return
-    if migration.version == 82:
-        apply_action_creation_cutover_migration(connection)
-        return
-    if migration.version == 84:
-        apply_embedding_chunk_generation_rebase_migration(connection)
-        return
-    if migration.version == 85:
-        apply_legacy_goal_worker_convergence_migration(connection)
-        return
-    if migration.version == 86:
-        apply_action_user_process_ownership_migration(connection)
-        return
-    if migration.version == 89:
-        apply_action_user_state_contract_migration(connection)
-        return
-    if migration.version == 93:
-        apply_action_subagent_processes_migration(
-            connection,
-            migration_statements=prepared_script.statements,
-        )
-        return
-    if migration.version == 99:
-        apply_unified_memory_trigger_migration(
-            connection,
-            migration_statements=prepared_script.statements,
-        )
-        return
-    if migration.version == 100:
-        apply_legacy_agent_experience_job_cutover(connection)
-        return
-    if migration.version == 101:
-        apply_legacy_memory_agent_cutover(connection)
-        return
-    if migration.version == 107:
-        apply_action_assistant_messages_migration(
-            connection, migration_statements=prepared_script.statements
-        )
-        return
     if migration.version == 118:
         apply_source_records_memory_migration(
             connection, migration_statements=prepared_script.statements
@@ -470,9 +244,6 @@ def _execute_migration(
         return
     if migration.version == 125:
         apply_workspace_folders_in_projects_migration(connection)
-        return
-    if migration.version == 102:
-        apply_screenshot_era_agent_cutover(connection)
         return
     if migration.version == 132:
         apply_memory_search_indexes_migration(
@@ -495,28 +266,6 @@ def _set_foreign_keys_for_migration(
         raise MigrationError(f"SQLite foreign keys could not be {state}")
 
 
-def _sync_current_schema_checksum(
-    *,
-    connection: sqlite3.Connection,
-    migration: MigrationSpec,
-) -> None:
-    connection.execute(
-        """
-        UPDATE schema_versions
-        SET checksum = ?,
-            migration_name = ?,
-            applied_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-        WHERE component = ? AND current_version = ?
-        """,
-        (
-            migration.checksum_sha256,
-            migration.name,
-            MIGRATION_COMPONENT_LOCAL_RUNTIME,
-            migration.version,
-        ),
-    )
-
-
 def _validate_current_schema_version(
     *,
     connection: sqlite3.Connection,
@@ -525,30 +274,13 @@ def _validate_current_schema_version(
     applied_state = _load_applied_schema_state(connection)
     if applied_state is None:
         return
-    applied_version, migration_name, applied_checksum = applied_state
+    applied_version, migration_name, _applied_checksum = applied_state
     known_versions = frozenset(migration.version for migration in migrations)
     if not known_versions:
         raise MigrationError(
             "Migration plan must not be empty for an existing database"
         )
     if applied_version in known_versions:
-        return
-    retired_identity = (applied_version, migration_name, applied_checksum)
-    if retired_identity in RETIRED_MIGRATION_IDENTITIES:
-        logger.warning(
-            "Local runtime schema is at retired migration version %s (%s); "
-            "continuing to the current migration plan.",
-            applied_version,
-            migration_name,
-        )
-        return
-    if applied_version in RETIRED_CONTEXT_SCHEMA_VERSIONS:
-        logger.warning(
-            "Local runtime schema is at retired context migration version %s "
-            "(%s); continuing to the compatibility restore migration.",
-            applied_version,
-            migration_name,
-        )
         return
     plan_start = min(known_versions)
     if applied_version < plan_start:

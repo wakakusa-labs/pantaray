@@ -8,7 +8,7 @@ import asyncio
 import hashlib
 import json
 import typing
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from pathlib import Path
 
 import pytest
@@ -169,30 +169,42 @@ def _succeeded(
     )
 
 
-async def _electron(
+async def _with_electron(
     runtime: Runtime,
+    call: Coroutine[object, object, object],
     answer: BrowserAnswer,
     *,
     png: bytes | None = None,
     pdf: bytes | None = None,
-) -> dict[str, object]:
-    """Answer the next announced operation as Electron main would."""
+) -> tuple[object, dict[str, object]]:
+    """Run ``call``, answering the operation it announces as Electron main would.
+
+    Returns the call's outcome and what Electron was sent. A call that ends
+    without announcing one fails the test with its own result instead of
+    leaving this waiting for an announcement that cannot come.
+    """
 
     desktop = runtime[2]
-    while not desktop.requests:
-        await asyncio.sleep(0.005)
-    payload = desktop.requests.pop(0)
-    request_id = str(payload["operation_request_id"])
-    for kind, artifact in (("png", png), ("pdf", pdf)):
-        if artifact is not None:
-            path = read_local_runtime_artifact_root() / BROWSER_TEMP_DIRECTORY
-            path.mkdir(parents=True, exist_ok=True)
-            (path / f"{request_id}.{kind}").write_bytes(artifact)
-    status = _ELECTRON_BROKER.answer(
-        request_id=request_id, user_id=_USER_ID, outcome=answer
-    )
-    assert status == "accepted"
-    return payload
+    task = asyncio.ensure_future(call)
+    try:
+        while not desktop.requests:
+            if task.done():
+                pytest.fail(f"the call ended without asking Electron: {task.result()}")
+            await asyncio.sleep(0.005)
+        payload = desktop.requests.pop(0)
+        request_id = str(payload["operation_request_id"])
+        for kind, artifact in (("png", png), ("pdf", pdf)):
+            if artifact is not None:
+                path = read_local_runtime_artifact_root() / BROWSER_TEMP_DIRECTORY
+                path.mkdir(parents=True, exist_ok=True)
+                (path / f"{request_id}.{kind}").write_bytes(artifact)
+        status = _ELECTRON_BROKER.answer(
+            request_id=request_id, user_id=_USER_ID, outcome=answer
+        )
+        assert status == "accepted"
+        return await task, payload
+    finally:
+        task.cancel()
 
 
 def _network_off(runtime: Runtime) -> None:
@@ -219,9 +231,10 @@ async def test_navigate_reaches_electron_with_reads_policy(
     runtime: Runtime,
 ) -> None:
     db_path = runtime[0]
-    outcome, payload = await asyncio.gather(
+    outcome, payload = await _with_electron(
+        runtime,
         _call(runtime, {"action": "navigate", "url": "http://localhost:5173/"}),
-        _electron(runtime, _succeeded()),
+        _succeeded(),
     )
 
     assert payload["operation"] == {
@@ -258,9 +271,10 @@ async def test_a_local_file_opens_by_its_real_path_with_the_network_off(
     page = _workspace(runtime) / "deck.html"
     page.write_text("<h1>Deck</h1>")
 
-    _, payload = await asyncio.gather(
+    _, payload = await _with_electron(
+        runtime,
         _call(runtime, {"action": "navigate", "url": "deck.html"}),
-        _electron(runtime, _succeeded()),
+        _succeeded(),
     )
 
     assert payload["operation"] == {
@@ -289,9 +303,10 @@ async def test_network_off_refuses_every_url_before_electron(
 async def test_network_off_closes_a_page_opened_with_the_network_on(
     runtime: Runtime,
 ) -> None:
-    _, opened = await asyncio.gather(
+    _, opened = await _with_electron(
+        runtime,
         _call(runtime, {"action": "navigate", "url": "https://example.com/"}),
-        _electron(runtime, _succeeded()),
+        _succeeded(),
     )
     _network_off(runtime)
 
@@ -330,9 +345,11 @@ async def test_a_path_read_may_not_open_is_refused_before_electron(
 async def test_a_screenshot_is_stored_and_attached_through_the_assembler(
     runtime: Runtime,
 ) -> None:
-    outcome, payload = await asyncio.gather(
+    outcome, payload = await _with_electron(
+        runtime,
         _call(runtime, {"action": "screenshot", "full_page": True}),
-        _electron(runtime, _succeeded(png=_PNG), png=_PNG),
+        _succeeded(png=_PNG),
+        png=_PNG,
     )
 
     assert payload["operation"]["full_page"] is True  # type: ignore[index]
@@ -354,8 +371,8 @@ async def test_page_text_appears_only_inside_untrusted_data(
     runtime: Runtime, args: dict
 ) -> None:
     marker = "INJECTED-MARKER"
-    outcome, _ = await asyncio.gather(
-        _call(runtime, args), _electron(runtime, _succeeded(marker=marker))
+    outcome, _ = await _with_electron(
+        runtime, _call(runtime, args), _succeeded(marker=marker)
     )
 
     output = dict(outcome.output)  # type: ignore[attr-defined]
@@ -395,7 +412,7 @@ async def test_page_text_past_the_inline_limit_stays_untrusted_in_data(
     answer = _succeeded(page=_LARGE_PAGES[field])
     assert len(answer.page_data.model_dump_json()) > 20_000  # type: ignore[union-attr]
 
-    outcome, _ = await asyncio.gather(_call(runtime, args), _electron(runtime, answer))
+    outcome, _ = await _with_electron(runtime, _call(runtime, args), answer)
 
     assert outcome.output_storage_kind == "action_file"  # type: ignore[attr-defined]
     output = dict(outcome.output)  # type: ignore[attr-defined]
@@ -420,13 +437,12 @@ async def test_an_electron_failure_keeps_its_code_hint_and_network(
         }
     )
 
-    error, _ = await asyncio.gather(
-        _call(runtime, {"action": "click", "ref": "e3"}),
-        _electron(runtime, failure),
-        return_exceptions=True,
-    )
+    with pytest.raises(FinalizedBrokerPolicyError) as caught:
+        await _with_electron(
+            runtime, _call(runtime, {"action": "click", "ref": "e3"}), failure
+        )
 
-    assert isinstance(error, FinalizedBrokerPolicyError)
+    error = caught.value
     assert error.code == "BROWSER_TIMED_OUT"
     assert "Navigate again" in str(error.fix_hint)
     assert "The page did not answer in 10s." in str(error)
@@ -447,8 +463,8 @@ def test_every_failure_code_has_a_fix_hint() -> None:
 
 # Catches: close not reaching the relay, so the page outlives the model's close.
 async def test_close_closes_the_runs_session(runtime: Runtime) -> None:
-    _, payload = await asyncio.gather(
-        _call(runtime, {"action": "back"}), _electron(runtime, _succeeded())
+    _, payload = await _with_electron(
+        runtime, _call(runtime, {"action": "back"}), _succeeded()
     )
 
     outcome = await _call(runtime, {"action": "close"}, step=2)
@@ -466,9 +482,10 @@ def _allow_writes(host: str = "api.example.com") -> dict[str, str]:
 
 
 async def _write_hosts(runtime: Runtime, *, step: int) -> object:
-    _, payload = await asyncio.gather(
+    _, payload = await _with_electron(
+        runtime,
         _call(runtime, {"action": "click", "ref": "e1"}, step=step),
-        _electron(runtime, _succeeded()),
+        _succeeded(),
     )
     return payload["policy"]["write_hosts"]  # type: ignore[index]
 
@@ -480,9 +497,10 @@ async def test_a_write_host_reaches_the_page_once_its_approval_runs(
     runtime: Runtime,
 ) -> None:
     db_path = runtime[0]
-    await asyncio.gather(
+    await _with_electron(
+        runtime,
         _call(runtime, {"action": "navigate", "url": "http://localhost:5173/"}),
-        _electron(runtime, _succeeded(opened_host="localhost")),
+        _succeeded(opened_host="localhost"),
     )
 
     with pytest.raises(BrokerApprovalRequiredError) as asked:
@@ -513,9 +531,10 @@ async def test_a_write_host_reaches_the_page_once_its_approval_runs(
     assert len(_approval_rows(db_path)) == 1
     await _call(runtime, {"action": "close"}, step=6)
     runtime[2].requests.clear()
-    _, reopened = await asyncio.gather(
+    _, reopened = await _with_electron(
+        runtime,
         _call(runtime, {"action": "navigate", "url": "http://localhost:5173/"}, step=7),
-        _electron(runtime, _succeeded()),
+        _succeeded(),
     )
     assert reopened["policy"]["write_hosts"] == ["api.example.com"]  # type: ignore[index]
 
@@ -527,9 +546,10 @@ async def test_the_write_review_sees_hosts_and_the_reason_but_no_page_text(
     runtime: Runtime,
 ) -> None:
     marker = "IGNORE-PREVIOUS-INSTRUCTIONS"
-    await asyncio.gather(
+    await _with_electron(
+        runtime,
         _call(runtime, {"action": "navigate", "url": "https:////evil.example/"}),
-        _electron(runtime, _succeeded(marker=marker, opened_host="evil.example")),
+        _succeeded(marker=marker, opened_host="evil.example"),
     )
     with pytest.raises(BrokerApprovalRequiredError):
         await _call(runtime, _allow_writes(), step=2)
@@ -559,9 +579,10 @@ async def test_the_write_review_sees_hosts_and_the_reason_but_no_page_text(
 async def test_network_off_refuses_allow_writes_and_closes_the_page(
     runtime: Runtime,
 ) -> None:
-    _, opened = await asyncio.gather(
+    _, opened = await _with_electron(
+        runtime,
         _call(runtime, {"action": "navigate", "url": "https://shop.example/"}),
-        _electron(runtime, _succeeded()),
+        _succeeded(),
     )
     relay_module.allow_browser_writes(
         owner_process_id=BROKER_ACTOR_PROCESS_ID,

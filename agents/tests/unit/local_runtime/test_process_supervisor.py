@@ -272,10 +272,15 @@ async def test_cancelling_a_start_stops_the_process(
     run: _Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(runtime_policy, "PROCESS_START_WINDOW_MS", 10_000)
+    start = asyncio.create_task(run.start("echo $$ > command.pid; exec sleep 60"))
 
-    with pytest.raises(TimeoutError):
-        await asyncio.wait_for(run.start("echo $$ > command.pid; exec sleep 60"), 1)
-    await _wait_gone(await run.command_pid())
+    # Cancelled once the command runs, while the start still waits out its window.
+    pid = await run.command_pid()
+    assert not start.done()
+    start.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await start
+    await _wait_gone(pid)
     async with asyncio.timeout(WAIT_TIMEOUT_S):
         while {status for _, status, _ in run.resources()} != {"cleaned"}:
             await asyncio.sleep(0.05)

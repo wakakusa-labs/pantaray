@@ -506,6 +506,17 @@ def test_apply_patch_edits_keep_line_endings(
     assert apply_patch_edits(old_text=old_text, edits=[edit]) == expected
 
 
+# Catches: a later edit searched from the start of the previous edit, so it
+# matches a line that edit just wrote and fails as ambiguous.
+def test_a_later_edit_is_found_after_the_lines_an_earlier_one_wrote() -> None:
+    edits = [
+        ApplyPatchEdit(old_lines=["a"], new_lines=["a", "c"]),
+        ApplyPatchEdit(old_lines=["c"], new_lines=["C"]),
+    ]
+
+    assert apply_patch_edits(old_text="a\nb\nc\n", edits=edits) == "a\nc\nb\nC\n"
+
+
 @pytest.mark.parametrize(
     "old_text",
     [
@@ -545,8 +556,15 @@ def test_apply_patch_edits_never_merge_or_split_untouched_lines(old_text: str) -
             (1, 1),
         ),
         ("-- a\nb\n", "b\n", "--- a\n b\n", (0, 1)),
+        # A last line ending in CR is terminated: no marker.
+        ("a\nb\r", "a\nc\r", " a\n-b\r+c\r", (1, 1)),
     ],
-    ids=["unterminated-both", "newline-added", "removed-line-looks-like-header"],
+    ids=[
+        "unterminated-both",
+        "newline-added",
+        "removed-line-looks-like-header",
+        "cr-terminated-last-line",
+    ],
 )
 def test_patch_diff_is_a_valid_unified_diff_and_counts_its_lines(
     old_text: str,

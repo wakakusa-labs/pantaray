@@ -191,8 +191,8 @@ def action_request_words(
                 )
             continue
         if row.step_name == ACTION_HOOK_STEP_NAME and row.user_request_text:
-            # Pantaray sent a task's prompt; the user approved the task, not
-            # this turn.
+            # Pantaray sent a task's prompt; the task may have been set up
+            # without the user, so only the user's own words ask for anything.
             not_by_user = RequestTextNotByUser(
                 source="hook", text=row.user_request_text, declined=False
             )

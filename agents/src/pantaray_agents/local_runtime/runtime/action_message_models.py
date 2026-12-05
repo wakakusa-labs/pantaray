@@ -78,8 +78,7 @@ ACTION_RESUME_REQUEST_TEXT = (
 ACTION_TODO_PICKUP_REQUEST_TEXT = (
     "Pantaray started this turn, not the user: your message above is a TODO you "
     "wrote earlier, and you are picking it up now. Do the next part of the work "
-    "it describes. The user has not asked for it in their own words, so keep to "
-    "what it says and ask the user before going beyond it."
+    "it describes. The user has not asked for it in their own words."
 )
 
 
@@ -94,17 +93,27 @@ ACTION_TODO_CONTINUE_REQUEST_TEXT = (
 # What the model reads after a task's prompt, which a ``hook`` turn sends as it
 # came due. The prompt comes first, so it is what the conversation is titled by.
 ACTION_HOOK_REQUEST_NOTE = (
-    "Pantaray started this turn, not the user: the message above is a task the "
-    "user set up and approved earlier, sent now because it came due. The user has "
-    "not asked for this turn in their own words, so keep to what the task says "
-    "and ask the user before going beyond it."
+    "Pantaray started this turn, not the user: the message above is a scheduled "
+    "task's message, sent now because it came due. The user has not asked for "
+    "this turn in their own words."
+)
+# Added for a task that fires again. A conversation it opens anew does not list
+# it among its hooks, so without this the turn proposes the same watch again.
+ACTION_HOOK_REPEATS_NOTE = (
+    "This task fires again on its own, so do not create a hook for the same "
+    "watch or schedule."
 )
 
 
-def action_hook_request_text(prompt: str) -> str:
+def action_hook_request_text(prompt: str, *, repeats: bool) -> str:
     """The content of a ``hook`` turn's USER row for a task's prompt."""
 
-    return f"{prompt}\n\n{ACTION_HOOK_REQUEST_NOTE}"
+    note = (
+        f"{ACTION_HOOK_REQUEST_NOTE} {ACTION_HOOK_REPEATS_NOTE}"
+        if repeats
+        else ACTION_HOOK_REQUEST_NOTE
+    )
+    return f"{prompt}\n\n{note}"
 
 
 # What the model reads after the next step a ``look_back`` turn hands over. Only

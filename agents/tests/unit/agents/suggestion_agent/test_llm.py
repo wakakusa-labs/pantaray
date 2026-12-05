@@ -44,7 +44,7 @@ def _suggestion_output(point: str) -> dict[str, object]:
         "has_suggestion": True,
         "interaction_contract": "action_offer",
         "key_point": point,
-        "suggestion_summary": "Action handoff summary",
+        "suggestion_summary": "### Target\nThe handoff is accepted.\n### Work Surface\nAction handoff summary",
         "target_context": {
             "organization_name": "Wakakusa",
             "project_name": "Pantaray",
@@ -196,7 +196,9 @@ def test_parse_suggestion_output_with_plain_suggestion(
         ),
     }
     assert result["has_suggestion"] is True
-    assert result["suggestion_summary"] == "Action handoff summary"
+    assert result["suggestion_summary"] == (
+        "### Target\nThe handoff is accepted.\n### Work Surface\nAction handoff summary"
+    )
 
 
 def test_parse_suggestion_output_rejects_missing_suggestion_summary(
@@ -219,6 +221,24 @@ def test_parse_suggestion_output_rejects_blank_suggestion_summary(
     payload["suggestion_summary"] = "   "
 
     with pytest.raises(ValueError, match="suggestion_summary must be non-empty"):
+        parse_suggestion_output(
+            raw_text=json.dumps(payload, ensure_ascii=False),
+            parsed_output=SuggestionStructuredOutput.model_validate(payload),
+        )
+
+
+@pytest.mark.parametrize(
+    "summary",
+    ["Action handoff summary", "### Target\n\n### Work Surface\nThe sheet"],
+)
+def test_parse_suggestion_output_rejects_a_summary_without_its_goal(
+    suggestion_agent: SuggestionAgent, summary: str
+) -> None:
+    # The TODO line and the completion judge both read the goal from here.
+    payload = _suggestion_output("Try task 1?")
+    payload["suggestion_summary"] = summary
+
+    with pytest.raises(ValueError, match="must open with `### Target`"):
         parse_suggestion_output(
             raw_text=json.dumps(payload, ensure_ascii=False),
             parsed_output=SuggestionStructuredOutput.model_validate(payload),

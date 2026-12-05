@@ -72,7 +72,7 @@ def _suggestion_output(point: str) -> dict[str, object]:
         "has_suggestion": True,
         "interaction_contract": "action_offer",
         "key_point": point,
-        "suggestion_summary": "Action handoff summary",
+        "suggestion_summary": "### Target\nThe handoff is accepted.\n### Work Surface\nAction handoff summary",
         "target_context": {
             "organization_name": "Wakakusa",
             "project_name": "Pantaray",
@@ -338,7 +338,9 @@ async def test_suggestion_agent_process_with_suggestion(
     assert response.has_suggestion
     assert response.answer == "Try task 1?"
     assert response.thinking is None
-    assert response.suggestion_summary == "Action handoff summary"
+    assert response.suggestion_summary == (
+        "### Target\nThe handoff is accepted.\n### Work Surface\nAction handoff summary"
+    )
     assert response.target_context is not None
     assert response.target_context.organization_name == "Wakakusa"
     assert response.target_context.project_name == "Pantaray"

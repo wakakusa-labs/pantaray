@@ -27,7 +27,10 @@ POINT = (
     "The client asked twice for the March invoice; it is still unsent. "
     "Pantaray can write a reply with the invoice attached."
 )
-SUMMARY = "ACTION-ONLY summary: procedure, conditions and ambiguity."
+GOAL = "The client has the March invoice."
+SUMMARY = (
+    f"### Target\n{GOAL}\n### Expected Action\nACTION-ONLY procedure and ambiguity."
+)
 INSIGHT = "RUN-ONLY insight: the user reviewed the billing sheet."
 WRITTEN = "3月の請求書、先方から2回催促が来ています。添付して返信文を書きましょうか？"
 TODO_LINE = "3月の請求書を添付して返信する"
@@ -88,7 +91,9 @@ async def test_the_writer_receives_only_the_decided_content(
     writer_prompt = mock_llm_client.last_prompt
     assert writer_prompt is not None
     assert POINT in writer_prompt
-    for leaked in (SUMMARY, INSIGHT, "suggestion task"):
+    # The goal the TODO line names comes from the summary, and nothing else does.
+    assert GOAL in writer_prompt
+    for leaked in ("ACTION-ONLY", INSIGHT, "suggestion task"):
         assert leaked not in writer_prompt
     writer_config = _SpyConfig.calls[-1]
     assert writer_config["system_instruction"] == "Write one message in English."

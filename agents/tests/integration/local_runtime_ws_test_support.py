@@ -30,6 +30,7 @@ import pantaray_agents.dependencies_memory as memory_deps
 from pantaray_agents.agents.suggestion_agent.context_types import (
     SuggestionStableMemoryContext,
 )
+from pantaray_agents.agents.suggestion_agent.lenses import LENSES_PER_SUGGESTION
 from pantaray_agents.local_runtime.runtime.local_api_auth import read_local_api_token
 from pantaray_agents.local_runtime.runtime.session_store import (
     import_desktop_session,
@@ -212,7 +213,7 @@ def local_runtime_ws_harness(
         ).model_dump()
     )
 
-    # The other two lens runs find nothing; the selector picks the candidate.
+    # The other lens runs find nothing; the selector picks the candidate.
     nothing = SuggestionStructuredOutput.model_validate(
         {
             "has_suggestion": False,
@@ -223,9 +224,8 @@ def local_runtime_ws_harness(
         }
     ).model_dump()
     suggestion_llm.queued_responses = [
-        nothing,
-        nothing,
-        {"tool_id": "select_suggestion", "args": {"choice": 1, "reason": "it"}},
+        *[nothing] * (LENSES_PER_SUGGESTION - 1),
+        {"tool_id": "select_suggestion", "args": {"choices": [1], "reason": "it"}},
         keep_decision("action_offer", "The local runtime verification is half done."),
         writer_reply(
             "action_offer", "Continue the focused local runtime verification."

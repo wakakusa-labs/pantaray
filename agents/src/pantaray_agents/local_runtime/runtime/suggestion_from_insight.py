@@ -65,6 +65,11 @@ def suggestion_id_for_insight(insight_id: str) -> str:
     return _derived_id("suggestion", insight_id=insight_id)
 
 
+def process_id_for_goal(suggestion_id: str) -> str:
+    """The process that delivers a goal the generation made beside its own."""
+    return str(uuid.uuid5(NAMESPACE_SUGGESTION_FROM_INSIGHT, f"goal:{suggestion_id}"))
+
+
 def enqueue_suggestion_for_insight(
     *,
     connection: sqlite3.Connection,

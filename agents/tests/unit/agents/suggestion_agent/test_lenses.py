@@ -1,4 +1,4 @@
-"""Lens runs look for one pattern each; the selector picks one candidate or none."""
+"""Lens runs look for one pattern each; the selector picks candidates or none."""
 
 import asyncio
 import itertools
@@ -27,12 +27,14 @@ from pantaray_agents.agents.suggestion_agent.lenses import (
     SUGGESTION_SELECTOR_PROMPT_NAME,
     SampledLens,
     decide_with_lenses,
+    goal_suggestion_ids,
     lens_section,
     sample_lenses,
 )
 from pantaray_agents.agents.suggestion_agent.make import FINISH_SUGGESTION_TOOL_NAME
 from pantaray_agents.agents.suggestion_agent.nudges import PastSuggestions
 from pantaray_agents.agents.suggestion_agent.react import SUGGESTION_MAX_LLM_TURNS
+from pantaray_agents.agents.suggestion_agent.research import SuggestionMakeTools
 from pantaray_agents.config_tunables import load_local_runtime_tunables
 from pantaray_agents.conversation.loop import (
     REPAIR_MAX_ATTEMPTS,
@@ -125,8 +127,8 @@ def _model(selections, submissions: dict[str, dict[str, object]]):
     return send, selector_requests
 
 
-def _choose(choice: int | None) -> tuple[str, dict[str, object]]:
-    return "select_suggestion", {"choice": choice, "reason": "why"}
+def _choose(*choices: int) -> tuple[str, dict[str, object]]:
+    return "select_suggestion", {"choices": list(choices), "reason": "why"}
 
 
 async def _decide(send, steps: list[ReactLoopStep], research_tools=None):
@@ -160,7 +162,7 @@ async def _decide(send, steps: list[ReactLoopStep], research_tools=None):
     )
 
 
-def test_each_suggestion_samples_three_distinct_lenses_from_the_whole_pool() -> None:
+def test_each_suggestion_samples_distinct_lenses_from_the_whole_pool() -> None:
     rng = random.Random(1)
     seen: set[str] = set()
     for _ in range(200):
@@ -252,6 +254,69 @@ async def test_the_selector_checks_memory_then_its_choice_maps_to_that_candidate
     assert max(selector_steps) > recorded[0].step_number
 
 
+class _MakeRunIds:
+    """Mock tools that note the Suggestion id each make stage builds its folder for."""
+
+    def __init__(self, folder: Path) -> None:
+        self.tools = build_mock_suggestion_research_tools(folder)
+        self.run_ids: list[str] = []
+
+    async def build_tool_definitions(self, **kwargs: str):
+        return await self.tools.build_tool_definitions(**kwargs)
+
+    async def build_make_tools(
+        self, *, user_id: str, run_id: str
+    ) -> SuggestionMakeTools:
+        self.run_ids.append(run_id)
+        return await self.tools.build_make_tools(user_id=user_id, run_id=run_id)
+
+
+@pytest.mark.asyncio
+async def test_each_chosen_goal_is_made_as_its_own_suggestion_in_the_chosen_order(
+    tmp_path: Path,
+) -> None:
+    send, _ = _model(
+        [_choose(2, 1)],
+        {
+            "take_over": _suggestion("first idea"),
+            "perspective": _suggestion("third idea"),
+        },
+    )
+    tools = _MakeRunIds(tmp_path / "made")
+    steps: list[ReactLoopStep] = []
+
+    decision = await _decide(send, steps, tools)
+
+    # The first choice is this Suggestion; the next takes the first other id.
+    assert decision.selected_lens == "perspective"
+    assert decision.extraction["decided"]["key_point"] == "third idea"
+    [other] = decision.others
+    assert (other.suggestion_id, other.lens) == (
+        goal_suggestion_ids("sug")[0],
+        "take_over",
+    )
+    assert other.extraction["decided"]["key_point"] == "first idea"
+    # Each makes its files in its own folder.
+    assert sorted(tools.run_ids) == sorted(["sug", other.suggestion_id])
+    # No two steps of the run share a number.
+    numbers = [s.step_number for s in steps if s.status != "processing"]
+    assert len(numbers) == len(set(numbers))
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_choice_is_sent_back_to_the_selector(tmp_path: Path) -> None:
+    send, selector_requests = _model(
+        [_choose(1, 1), _choose(1)], {"take_over": _suggestion("only idea")}
+    )
+
+    decision = await _decide(
+        send, [], build_mock_suggestion_research_tools(tmp_path / "made")
+    )
+
+    assert len(selector_requests) == 2
+    assert decision.others == ()
+
+
 def test_a_lens_run_cannot_record_into_the_next_runs_step_range() -> None:
     parallel = load_local_runtime_tunables().action_agent.max_parallel_tool_calls
     per_turn = 1 + parallel + 2 * REPAIR_MAX_ATTEMPTS
@@ -261,7 +326,7 @@ def test_a_lens_run_cannot_record_into_the_next_runs_step_range() -> None:
 
 @pytest.mark.asyncio
 async def test_the_selector_can_decline_every_candidate() -> None:
-    send, _ = _model([_choose(None)], {"likely_forgotten": _suggestion("only idea")})
+    send, _ = _model([_choose()], {"likely_forgotten": _suggestion("only idea")})
     steps: list[ReactLoopStep] = []
 
     decision = await _decide(send, steps)

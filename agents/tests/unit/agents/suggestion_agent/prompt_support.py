@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 from pantaray_agents.agents.suggestion_agent.lenses import (
     LENS_WEIGHTS,
+    LENSES_PER_SUGGESTION,
     SUGGESTION_LENS_PROMPT_NAME,
     SUGGESTION_SELECTOR_PROMPT_NAME,
 )
@@ -58,7 +59,7 @@ TODO_DUE = date.today() + timedelta(days=30)
 OPEN_TODO_ID = "open-todo"
 SELECT_FIRST = {
     "tool_id": "select_suggestion",
-    "args": {"choice": 1, "reason": "test"},
+    "args": {"choices": [1], "reason": "test"},
 }
 
 
@@ -82,7 +83,7 @@ def writer_call(
 def serve_lens_runs(
     client: MockLLMClient, first: object, written: object | None = None
 ) -> None:
-    """The first lens run submits `first`, the other two find nothing, and the
+    """The first lens run submits `first`, the others find nothing, and the
     selector picks the first candidate when there is one, which then finishes
     its make stage with the same decision and no files, and the writer returns
     `written` (by default a short message and its TODO)."""
@@ -106,8 +107,7 @@ def serve_lens_runs(
         else None
     )
     client.queued_responses = [
-        NO_SUGGESTION,
-        NO_SUGGESTION,
+        *[NO_SUGGESTION] * (LENSES_PER_SUGGESTION - 1),
         *(
             [
                 SELECT_FIRST,

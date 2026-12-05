@@ -173,6 +173,29 @@ def owns_organization(
     return row is not None
 
 
+type PlaceNotFound = Literal["project_not_found", "organization_not_found"]
+
+
+def missing_place(
+    connection: sqlite3.Connection,
+    *,
+    user_id: str,
+    project_id: str | None,
+    organization_id: str | None,
+) -> PlaceNotFound | None:
+    """Why a TODO's place is not the user's own, in the caller's transaction."""
+
+    if project_id is not None and not owns_project(
+        connection, user_id=user_id, project_id=project_id
+    ):
+        return "project_not_found"
+    if organization_id is not None and not owns_organization(
+        connection, user_id=user_id, organization_id=organization_id
+    ):
+        return "organization_not_found"
+    return None
+
+
 def project_id_named(
     connection: sqlite3.Connection, *, user_id: str, display_name: str
 ) -> str | None:

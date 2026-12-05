@@ -45,6 +45,7 @@ from pantaray_agents.local_runtime.todos.writes import (
     create_todo_item,
     open_suggestion_todo,
     set_todo_check,
+    set_todo_place,
     set_todo_start,
     update_todo,
 )
@@ -60,6 +61,7 @@ from pantaray_agents.schema.todos import (
     TodoDueRequest,
     TodoListPage,
     TodoListQuery,
+    TodoPlaceRequest,
     TodoReplyRequest,
     TodoScopeQuery,
     TodoStartRequest,
@@ -284,6 +286,36 @@ def put_todo_due(
     _require_path_user(user_id, resolved_user_id)
     due = None if body.due is None else body.due.due()
     _apply(user_id, todo_id, lambda todo: core.set_due(todo, due))
+    return _read_view(user_id, todo_id, read_todo_clock())
+
+
+@router.put(
+    "/{user_id}/todos/{todo_id}/place",
+    response_model=TodoView,
+    description=(
+        "Move the TODO to one of the user's projects, to one of the user's "
+        "organizations with no project, or to neither. 404 "
+        "`PROJECT_NOT_FOUND` or `ORGANIZATION_NOT_FOUND` for a place that is "
+        "not the user's; 409 `TODO_DELETED` for a deleted TODO."
+    ),
+)
+def put_todo_place(
+    user_id: str,
+    todo_id: str,
+    body: TodoPlaceRequest,
+    resolved_user_id: str = Depends(get_current_user_id_from_token),
+) -> TodoView:
+    _require_path_user(user_id, resolved_user_id)
+    result = set_todo_place(
+        user_id=user_id,
+        todo_id=todo_id,
+        project_id=body.project_id,
+        organization_id=body.organization_id,
+    )
+    if result is None:
+        raise _not_found()
+    if isinstance(result, Rejected):
+        _fail(result.reason)
     return _read_view(user_id, todo_id, read_todo_clock())
 
 

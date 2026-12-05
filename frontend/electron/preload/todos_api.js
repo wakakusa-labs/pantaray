@@ -9,6 +9,7 @@ function createTodosApi({ ipcRenderer }) {
       setCheck: (request) => ipcRenderer.invoke('todos:setCheck', request),
       setDue: (request) => ipcRenderer.invoke('todos:setDue', request),
       setStart: (request) => ipcRenderer.invoke('todos:setStart', request),
+      setPlace: (request) => ipcRenderer.invoke('todos:setPlace', request),
       delete: (request) => ipcRenderer.invoke('todos:delete', request),
       answerDeletion: (request) => ipcRenderer.invoke('todos:answerDeletion', request),
       readDeletionRequest: (request) => ipcRenderer.invoke('todos:readDeletionRequest', request),

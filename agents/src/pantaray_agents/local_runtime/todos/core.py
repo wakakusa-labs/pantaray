@@ -72,6 +72,7 @@ type AutoCompletionRejection = Literal[
 type ReportRejection = Literal["deleted"]
 type DueRejection = Literal["deleted"]
 type StartRejection = Literal["deleted"]
+type PlaceRejection = Literal["deleted"]
 type DeletionRequestRejection = Literal["already_pending", "declined_before", "deleted"]
 type DeletionAnswerRejection = Literal["stale_request"]
 type UserDeletionRejection = Literal["already_deleted"]
@@ -259,6 +260,16 @@ def set_due(todo: Todo, due: TodoDue | None) -> Todo | Rejected[DueRejection]:
     if todo.deletion is not None:
         return Rejected("deleted")
     return replace(todo, due=due)
+
+
+def set_place(
+    todo: Todo, *, project_id: str | None, organization_id: str | None
+) -> Todo | Rejected[PlaceRejection]:
+    """The user's new project, or organization with no project, or neither."""
+
+    if todo.deletion is not None:
+        return Rejected("deleted")
+    return replace(todo, project_id=project_id, organization_id=organization_id)
 
 
 def set_start(

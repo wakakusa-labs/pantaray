@@ -41,8 +41,8 @@ from pantaray_agents.local_runtime.todos.core import CheckSet, Rejected
 from pantaray_agents.local_runtime.todos.db import (
     TODO_COLUMNS,
     TODO_SELECT,
-    owns_organization,
-    owns_project,
+    PlaceNotFound,
+    missing_place,
     project_id_named,
     read_todo_row,
     todo_db_connection,
@@ -86,12 +86,9 @@ _UPDATE_SQL: Final = (
     + " WHERE user_id = :user_id AND todo_id = :todo_id"
 )
 
-type CreateItemRejection = Literal[
-    "project_not_found",
-    "organization_not_found",
-    "client_todo_conflict",
-    "attachment_unavailable",
-]
+type CreateItemRejection = (
+    PlaceNotFound | Literal["client_todo_conflict", "attachment_unavailable"]
+)
 
 _NAMESPACE_SUGGESTION_TODO: Final = uuid.uuid5(
     uuid.NAMESPACE_URL, "pantaray:suggestion_todo:v1"
@@ -145,14 +142,14 @@ def create_todo_item(
             if _request(existing) != _request(created):
                 return Rejected("client_todo_conflict")
             return existing
-        if project_id is not None and not owns_project(
-            connection, user_id=user_id, project_id=project_id
-        ):
-            return Rejected("project_not_found")
-        if organization_id is not None and not owns_organization(
-            connection, user_id=user_id, organization_id=organization_id
-        ):
-            return Rejected("organization_not_found")
+        missing = missing_place(
+            connection,
+            user_id=user_id,
+            project_id=project_id,
+            organization_id=organization_id,
+        )
+        if missing is not None:
+            return Rejected(missing)
         # Checked only for a new TODO: a replay finds its files already taken
         # by the Action the pickup started.
         if not _attachments_available(user_id, files, images):
@@ -401,6 +398,39 @@ def set_todo_start(
             current, starts_on, conversation=conversation, today=today
         )
         if isinstance(result, Todo) and result != current:
+            _update(connection, user_id=user_id, todo=result)
+    return result
+
+
+def set_todo_place(
+    *,
+    user_id: str,
+    todo_id: TodoId,
+    project_id: str | None,
+    organization_id: str | None,
+) -> Todo | Rejected[core.PlaceRejection | PlaceNotFound] | None:
+    """Move the TODO to the user's own project, or organization with no
+    project, or neither; None when there is no such TODO."""
+
+    verify_current_owner(user_id)
+    with todo_db_connection() as connection, immediate_transaction(connection):
+        current = read_todo_row(connection, user_id=user_id, todo_id=todo_id)
+        if current is None:
+            return None
+        result = core.set_place(
+            current, project_id=project_id, organization_id=organization_id
+        )
+        if isinstance(result, Rejected):
+            return result
+        missing = missing_place(
+            connection,
+            user_id=user_id,
+            project_id=project_id,
+            organization_id=organization_id,
+        )
+        if missing is not None:
+            return Rejected(missing)
+        if result != current:
             _update(connection, user_id=user_id, todo=result)
     return result
 

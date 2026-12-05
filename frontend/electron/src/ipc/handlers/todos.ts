@@ -19,6 +19,7 @@ import {
   TodoDueRequestSchema,
   TodoGoalRequestSchema,
   TodoListQuerySchema,
+  TodoPlaceRequestSchema,
   TodoProgressQuerySchema,
   TodoProjectRefRequestSchema,
   TodoRefRequestSchema,
@@ -43,6 +44,9 @@ export function registerTodoHandlers(ctx: MainContext, registrar: IpcRegistrar):
   );
   registrar.handle('todos:setStart', async (_event, request) =>
     ctx.todos.setStart(parseInput(TodoStartRequestSchema, 'todos:setStart', request))
+  );
+  registrar.handle('todos:setPlace', async (_event, request) =>
+    ctx.todos.setPlace(parseInput(TodoPlaceRequestSchema, 'todos:setPlace', request))
   );
   registrar.handle('todos:delete', async (_event, request) =>
     ctx.todos.delete(parseInput(TodoRefRequestSchema, 'todos:delete', request))

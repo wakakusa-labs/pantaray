@@ -23,6 +23,7 @@ import {
   type TodoGoalRequest,
   type TodoListQuery,
   type TodoListResult,
+  type TodoPlaceRequest,
   type TodoProgressPage,
   type TodoProgressQuery,
   type TodoProjectRefRequest,
@@ -90,6 +91,7 @@ export function createTodoFetcher(params: {
   setCheck: (request: TodoCheckRequest) => Promise<TodoWriteResult<TodoCheckResult>>;
   setDue: (request: TodoDueRequest) => Promise<TodoWriteResult<TodoView>>;
   setStart: (request: TodoStartRequest) => Promise<TodoWriteResult<TodoView>>;
+  setPlace: (request: TodoPlaceRequest) => Promise<TodoWriteResult<TodoView>>;
   delete: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
   answerDeletion: (request: TodoDeletionAnswerRequest) => Promise<TodoWriteResult<TodoView>>;
   deletionRequestOf: (request: TodoActionRefRequest) => Promise<TodoDeletionRequest | null>;
@@ -169,6 +171,8 @@ export function createTodoFetcher(params: {
         { path: `${todoPath(todo_id)}/start`, method: 'PUT', body: { starts_on } },
         parseTodoView
       ),
+    setPlace: ({ todo_id, ...place }) =>
+      write({ path: `${todoPath(todo_id)}/place`, method: 'PUT', body: place }, parseTodoView),
     delete: ({ todo_id }) => write({ path: todoPath(todo_id), method: 'DELETE' }, parseTodoView),
     reply: ({ todo_id, content }) =>
       write(

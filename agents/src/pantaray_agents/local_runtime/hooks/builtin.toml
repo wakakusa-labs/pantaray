@@ -30,15 +30,15 @@ requires = ["owner_settled"]
 run = { job = "memory_update" }
 
 # A Memory update that took a short Insight asks for a Suggestion. One runs at
-# a time; requests that pile up meanwhile leave only the newest. A start comes
-# at most once per Insight window after the previous generation start, retries
-# included, and a request inside that interval waits for it. The Suggestion job
-# holds its own retries to the same interval (`reserve_suggestion_start`).
+# a time; requests that pile up meanwhile leave only the newest. Each
+# generation start, retries included, draws the gap to the earliest next one,
+# and a request waits for that moment (`suggestion_start_due`); the Suggestion
+# job holds its own retries to the same moment (`reserve_suggestion_start`).
 [[hooks]]
 id = "builtin.suggestion"
 trigger = { on = ["suggestion.requested"] }
-deliver = { immediate = ["suggestion.requested"], collapse = "latest", min_interval = { after = "suggestion.generation_started", duration = "15m" } }
-requires = ["owner_settled"]
+deliver = { immediate = ["suggestion.requested"], collapse = "latest" }
+requires = ["owner_settled", "suggestion_start_due"]
 run = { job = "generate_suggestion" }
 
 # A TODO starts its Action once its start date has come: when it is saved with

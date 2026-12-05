@@ -12,7 +12,6 @@ from pantaray_agents.hooks.definitions import (
     FieldMatch,
     HookDefinition,
     HookDefinitionError,
-    MinInterval,
     NamedPredicate,
     On,
     RunJob,
@@ -105,7 +104,7 @@ def test_an_on_hook_parses_its_conditions_and_delivery() -> None:
         id = "builtin.memory"
         trigger = { on = ["a.done", "chat.said", "a.failed"] }
         if = { "a.done" = { kind = "24h" }, "chat.said" = "still_true" }
-        deliver = { immediate = ["a.done"], max_wait = "15m", collapse = "all", min_interval = { after = "b.started", duration = "15m" } }
+        deliver = { immediate = ["a.done"], max_wait = "15m", collapse = "all" }
         run = { job = "j" }
         """
     )
@@ -120,7 +119,6 @@ def test_an_on_hook_parses_its_conditions_and_delivery() -> None:
             immediate=frozenset({"a.done"}),
             max_wait=timedelta(minutes=15),
             collapse="all",
-            min_interval=MinInterval(after="b.started", duration=timedelta(minutes=15)),
         ),
     )
 
@@ -185,7 +183,6 @@ _ON = 'id = "a"\ntrigger = { on = ["a.done"] }\nrun = { job = "j" }'
         'deliver = { collapse = "all" }',
         'deliver = { immediate = ["a.done"], collapse = "some" }',
         'deliver = { immediate = ["chat.said"], collapse = "all" }',
-        'deliver = { immediate = ["a.done"], collapse = "all", min_interval = { after = "a.done", duration = "1m" } }',
         'deliver = { immediate = ["a.done"], collapse = "all" }\nif = { "chat.said" = "still_true" }',
         'deliver = { immediate = ["a.done"], collapse = "all" }\nif = { "a.done" = "unknown" }',
         'deliver = { immediate = ["a.done"], collapse = "all" }\nif = { "a.done" = { x = 1 } }',

@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -25,6 +26,9 @@ from pantaray_agents.local_runtime.runtime.memory_dismissal_range import (
 )
 from pantaray_agents.local_runtime.runtime.memory_rating_range import is_rated
 from pantaray_agents.local_runtime.runtime.session_store import read_configured
+from pantaray_agents.local_runtime.runtime.suggestion_from_insight import (
+    suggestion_start_is_due,
+)
 
 from .builtin import GATE_NAMES, PREDICATE_NAMES
 
@@ -66,19 +70,28 @@ async def _recording_is_ready(
     return source is not None and source.kind == "ready" and not source.capture_paused
 
 
+def recording_is_ready(*, db_path: Path, busy_timeout_ms: int, user_id: str) -> bool:
+    return asyncio.run(
+        _recording_is_ready(
+            db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
+        )
+    )
+
+
 def build_gates(
-    *, db_path: Path, busy_timeout_ms: int, user_id: str
+    *, db_path: Path, busy_timeout_ms: int, user_id: str, now: datetime
 ) -> Mapping[str, Callable[[], bool]]:
     gates: dict[str, Callable[[], bool]] = {
         "owner_settled": owner_is_settled,
-        "recording_ready": lambda: asyncio.run(
-            _recording_is_ready(
-                db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
-            )
+        "recording_ready": lambda: recording_is_ready(
+            db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
         ),
         "background_can_send": lambda: background_requests_can_send(),
         # Off, no TODO turns into an Action, as before the TODO list.
         "todo_ux_enabled": lambda: todo_ux_feature.TODO_UX_ENABLED,
+        "suggestion_start_due": lambda: suggestion_start_is_due(
+            db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id, now=now
+        ),
     }
     assert gates.keys() == GATE_NAMES
     return gates

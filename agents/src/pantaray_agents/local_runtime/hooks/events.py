@@ -115,13 +115,6 @@ class SuggestionRequested(_DomainEvent):
 
 
 @dataclass(frozen=True, slots=True)
-class SuggestionGenerationStarted(_DomainEvent):
-    """A Suggestion run, or its retry, is about to enter the agent."""
-
-    NAME: ClassVar[str] = "suggestion.generation_started"
-
-
-@dataclass(frozen=True, slots=True)
 class TodoSaved(_DomainEvent):
     """A TODO was stored or changed, by the user, an Action or the pickup."""
 
@@ -166,7 +159,6 @@ HookEvent = (
     | SuggestionDismissed
     | SuggestionRated
     | SuggestionRequested
-    | SuggestionGenerationStarted
     | TodoSaved
     | ActivityStarted
     | MicrophoneStarted
@@ -192,7 +184,6 @@ EVENT_NAMES: Final = frozenset(
         SuggestionDismissed,
         SuggestionRated,
         SuggestionRequested,
-        SuggestionGenerationStarted,
         TodoSaved,
     )
 }

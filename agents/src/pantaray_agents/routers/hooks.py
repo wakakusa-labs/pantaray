@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from pantaray_agents.agents.core import PublicAgentHTTPError
 from pantaray_agents.auth_http import get_current_user_id_from_token
-from pantaray_agents.local_runtime.hooks.gates import build_gates
+from pantaray_agents.local_runtime.hooks.gates import recording_is_ready
 from pantaray_agents.local_runtime.hooks.listing import list_hooks, set_hook_enabled
 from pantaray_agents.local_runtime.runtime.runtime_env import (
     read_local_runtime_db_config,
@@ -52,9 +52,9 @@ def get_hooks(
                 db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
             )
         ),
-        recording_ready=build_gates(
+        recording_ready=recording_is_ready(
             db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
-        )["recording_ready"](),
+        ),
     )
 
 

@@ -44,30 +44,6 @@ def _serialize_submit_final_answer_payload(
 
 
 def _validate_finalization_boundary(state: ActionAgentState) -> None:
-    active_goal_ids: list[JSONValue] = []
-    pending_goal_ids: list[JSONValue] = []
-    unread_goal_ids: list[JSONValue] = []
-    for goal_id, conversation in state["goal_conversations"].items():
-        if conversation.active_turn is not None:
-            active_goal_ids.append(goal_id)
-        if conversation.pending_completion is not None:
-            pending_goal_ids.append(goal_id)
-        if any(
-            message.direction == "worker_to_supervisor"
-            and message.sequence > conversation.supervisor_read_through_sequence
-            for message in conversation.messages
-        ):
-            unread_goal_ids.append(goal_id)
-    if active_goal_ids or pending_goal_ids or unread_goal_ids:
-        raise ToolValidationError(
-            "submit_final_answer requires all Goal Worker conversations to be settled.",
-            details={
-                "path": ["state", "goal_conversations"],
-                "active_goals": active_goal_ids,
-                "pending_completion_goals": pending_goal_ids,
-                "unread_worker_message_goals": unread_goal_ids,
-            },
-        )
     if state.get("pending_approval_request") is not None or state.get(
         "current_approval_blockers"
     ):

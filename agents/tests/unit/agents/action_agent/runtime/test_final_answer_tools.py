@@ -22,9 +22,6 @@ from tests.unit.local_runtime.test_action_parent_child_settlement import (
     _seed_child,
 )
 
-from pantaray_agents.agents.action_agent.runtime.conversation_service import (
-    append_goal_message,
-)
 from pantaray_agents.agents.action_agent.runtime.graph import ActionGraphRuntime
 from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.execution import (
     run_validated_tool_impl,
@@ -35,9 +32,6 @@ from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.memory_li
 from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.shared import (
     ToolValidationError,
     UnprojectedToolExecutionResult,
-)
-from pantaray_agents.agents.action_agent.runtime.models.conversation import (
-    GoalConversationStateModel,
 )
 from pantaray_agents.agents.action_agent.runtime.state import ActionAgentState
 from pantaray_agents.agents.action_agent.tools import (
@@ -403,39 +397,6 @@ def test_supervisor_tool_registries_include_final_answer_tools() -> None:
     assert "submit_final_answer" in TOOL_REGISTRY
     assert "draft_final_answer" in SUPERVISOR_SINGLE_REACT_TOOL_IDS
     assert "submit_final_answer" in SUPERVISOR_SINGLE_REACT_TOOL_IDS
-
-
-@pytest.mark.asyncio
-async def test_submit_final_answer_requires_settled_goal_conversations() -> None:
-    state = _drafted_state()
-    state["goal_conversations"] = {
-        "G1": append_goal_message(
-            GoalConversationStateModel(goal_id="G1"),
-            message_id="m1",
-            direction="worker_to_supervisor",
-            content="未確認の報告",
-            created_at="2026-07-18T00:00:00+00:00",
-        )
-    }
-
-    with pytest.raises(ToolValidationError, match="Goal Worker") as exc_info:
-        await run_validated_tool_impl(
-            MagicMock(),
-            SUBMIT_FINAL_ANSWER_TOOL,
-            {},
-            state,
-            sink=CountingSink(),
-            runtime=SimpleNamespace(),
-            actor="supervisor",
-            step_id="step-submit",
-        )
-
-    assert exc_info.value.details == {
-        "path": ["state", "goal_conversations"],
-        "active_goals": [],
-        "pending_completion_goals": [],
-        "unread_worker_message_goals": ["G1"],
-    }
 
 
 def test_route_after_submit_terminal_state_goes_to_finalize() -> None:

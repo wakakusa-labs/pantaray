@@ -21,9 +21,6 @@ from pantaray_agents.agents.action_agent.runtime.models import (
 from pantaray_agents.agents.action_agent.runtime.models.checkpoint import (
     HistoryEntryModel,
 )
-from pantaray_agents.agents.action_agent.runtime.models.conversation import (
-    GoalConversationStateModel,
-)
 from pantaray_agents.agents.action_agent.runtime.state import (
     ActionAgentState,
     ActionPhase,
@@ -92,7 +89,9 @@ def test_runtime_checkpoint_restores_stored_memory_artifact_references() -> None
     assert checkpoint["memory_artifact_references"] == []
 
 
-def test_runtime_checkpoint_v4_roundtrip_preserves_strict_context_extensions() -> None:
+def test_runtime_checkpoint_keeps_the_empty_goal_conversations_key() -> None:
+    """Released builds require the retired key, so it is written and read empty."""
+
     state = create_initial_state(
         user_id="user-1",
         suggestion_id="suggestion-1",
@@ -102,7 +101,6 @@ def test_runtime_checkpoint_v4_roundtrip_preserves_strict_context_extensions() -
         max_tool_steps=20,
         token_budget=None,
     )
-    state["goal_conversations"] = {"G1": GoalConversationStateModel(goal_id="G1")}
     checkpoint = build_runtime_state_checkpoint(state)
     restored = restore_runtime_state_checkpoint(
         checkpoint,
@@ -112,7 +110,18 @@ def test_runtime_checkpoint_v4_roundtrip_preserves_strict_context_extensions() -
     )
 
     assert RUNTIME_STATE_CHECKPOINT_VERSION == 4
-    assert restored["goal_conversations"]["G1"].goal_id == "G1"
+    assert checkpoint["goal_conversations"] == {}
+    assert "goal_conversations" not in restored
+
+    checkpoint["goal_conversations"] = {"G1": {"goal_id": "G1"}}
+    with pytest.raises(ResumeFailureException) as exc_info:
+        restore_runtime_state_checkpoint(
+            checkpoint,
+            expected_action_id="action-1",
+            expected_suggestion_id="suggestion-1",
+            expected_user_id="user-1",
+        )
+    assert exc_info.value.failure_code == "ACTION_RESUME_CHECKPOINT_INVALID"
 
 
 def test_runtime_checkpoint_roundtrip_preserves_state() -> None:

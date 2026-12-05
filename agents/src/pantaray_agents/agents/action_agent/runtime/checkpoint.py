@@ -41,7 +41,6 @@ _REQUIRED_CHECKPOINT_STATE_FIELDS = (
     "total_completion_tokens",
     "chunks_sent",
     "history_by_scope",
-    "goal_conversations",
     "next_action",
     "final_output",
     "errors",
@@ -126,6 +125,7 @@ def _restore_runtime_state_from_model(
 ) -> ActionAgentState:
     restored_payload = checkpoint_model.model_dump(mode="json")
     restored_payload["history_by_scope"] = _dump_history_by_scope(checkpoint_model)
+    del restored_payload["goal_conversations"]
     _strip_optional_runtime_fields(restored_payload)
     restored_state = cast(ActionAgentState, restored_payload)
     if checkpoint_model.next_action is not None:
@@ -149,10 +149,6 @@ def _restore_runtime_state_from_model(
         restored_state["memory_context_epoch"] = (
             checkpoint_model.memory_context_epoch.model_copy(deep=True)
         )
-    restored_state["goal_conversations"] = {
-        goal_id: conversation.model_copy(deep=True)
-        for goal_id, conversation in checkpoint_model.goal_conversations.items()
-    }
     return restored_state
 
 
@@ -212,7 +208,7 @@ def _build_runtime_checkpoint_model(state: ActionAgentState) -> RuntimeCheckpoin
         "chunks_sent": _require_state_field(state, "chunks_sent"),
         "context": cast(dict[str, JSONValue], context),
         "history_by_scope": _require_state_field(state, "history_by_scope"),
-        "goal_conversations": _require_state_field(state, "goal_conversations"),
+        "goal_conversations": {},
         "next_action": _require_state_field(state, "next_action"),
         "final_output": _require_state_field(state, "final_output"),
         "supervisor_pending_final_answer": copy.deepcopy(

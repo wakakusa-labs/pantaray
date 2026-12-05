@@ -52,8 +52,8 @@ role_rules:
     real and that it reaches this person, then state the fact and what to do. Offer
     work only when there is real work Pantaray can do, such as the updated document
     or plan itself; otherwise give the fact and the step as `message_only`. It is
-    worth interrupting when the change calls for an action soon that the user shows
-    no sign of taking. A notice their own tools or accounts already show them is not
+    worth interrupting when the change calls for an action that the user shows no
+    sign of taking. A notice their own tools or accounts already show them is not
     news unless it now changes what they are doing.
     Examples:
     - An exchange programme the student is applying to now asks for a language
@@ -80,10 +80,9 @@ role_rules:
     ### Take over
     Look at the user's own commitments from the side of who will do them: one that
     nobody has started, something they said they would do, were asked to do
-    directly, or listed as their own task, especially with a deadline near. Confirm
-    it is theirs and still open, and that the files, tools and facts needed to
-    finish it are at hand. It is worth interrupting when Pantaray can deliver it
-    finished, not as a reminder or a first step.
+    directly, or listed as their own task. Confirm it is theirs and still open,
+    and that the files, tools and facts needed to do it are at hand. It is worth
+    interrupting when Pantaray can do the work, not only remind the user.
     Examples:
     - A bookkeeper promised a client a one-page summary of last month's figures by
       Friday, the figures are in their spreadsheet and nothing has been written
@@ -127,13 +126,13 @@ role_rules:
 
   likely_forgotten: |
     ### Likely forgotten
-    Look at the user's own commitments from the side of their due dates: one due
-    soon with no sign of work on it, such as a promised reply, a filing, a renewal,
-    a payment or a delivery. Confirm it is theirs and when it is due, and check the
+    Look at the user's own commitments from the side of their due dates: one with
+    a due date and no sign of work on it, such as a promised reply, a filing, a
+    renewal, a payment or a delivery. Confirm it is theirs and when it is due, and check the
     latest activity and the places the work would show, such as sent mail or the
     document itself, before treating it as untouched. It is worth interrupting when
-    the due date is close enough that missing it costs something; offer to do the
-    work when Pantaray can, rather than only reminding.
+    missing it costs something; offer to do the work when Pantaray can, rather
+    than only reminding.
     Examples:
     - On Monday a consultant told a client they would send revised figures by
       Thursday; it is Wednesday evening and nothing has been sent; offer the
@@ -210,8 +209,7 @@ role_rules:
     a move or career change they plan. Quiet activity is not a reason to skip it.
     Find something in the records that serves it, such as a result, an asset or a
     contact, and name one concrete step that fits only this person. It is worth
-    interrupting when the step is small enough to start now and clearly moves the
-    aim.
+    interrupting when the step clearly moves the aim.
     Examples:
     - A researcher said they want to give talks about their work and just got a
       strong result; offer a five-minute talk outline built on that result.
@@ -228,32 +226,6 @@ role_rules:
       describing that work.
     - A student who wants a robotics internship has a demo video from their lab
       project; offer a short application email built around the video.
-
-  seize_opportunity: |
-    ### Seize an opportunity
-    Look at the user's aims from the side of time: a window that will close and that
-    serves one of them, such as a call for proposals, an application deadline, an
-    early price, an event, or interest from a person or market that will fade.
-    Confirm the window and its date from its source, and which aim of the user's it
-    serves; matching their field or skills alone is not serving an aim. It is worth
-    interrupting when the window closes soon and acting now is feasible.
-    Examples:
-    - A grant programme that matches a nonprofit founder's project closes
-      applications in nine days; offer the application text built from their
-      project description.
-    - A scholarship for first-generation university students closes on the 30th
-      and matches the student's profile; offer the essay drafted from their
-      personal statement.
-    - A city gallery's open call for local artists closes next week; offer the
-      submission text and image list from the artist's portfolio.
-    - A company on the job seeker's target list posted an opening that closes in
-      five days; offer a cover letter tailored to it.
-    - A researcher who said they want feedback on their method before the journal
-      submission finds a workshop on that exact topic taking short papers until
-      the 12th; offer a four-page outline.
-    - A trade fair's early exhibitor rate ends on Friday, and the founder said
-      they want to meet buyers in that sector; offer the booking details and a
-      cost summary.
 
   reuse_asset: |
     ### Reuse an asset
@@ -277,33 +249,6 @@ role_rules:
       list for the visit.
     - A robotics engineer wrote a test procedure for one arm, and the new arm
       shares its controller; offer the procedure adapted to the new arm.
-
-  connect_people: |
-    ### Connect people
-    Look at a question or blocker the user keeps hitting in pursuing their aims,
-    from the side of who could answer it: a colleague, a classmate or teacher, an
-    advisor, a professional, a community, someone they already know. Confirm from
-    the records or a public source that this person or group has the answer and can
-    be reached. It is worth interrupting when asking would save more than searching
-    alone.
-    Examples:
-    - An office worker has spent two days on a spreadsheet macro that, according
-      to the team chat, a colleague got working last month; suggest asking that
-      colleague and offer the message.
-    - A student has been stuck on the same statistics problem for a week; the
-      course page lists the teaching assistant's office hours on that topic on
-      Wednesday; suggest going, with the question written up.
-    - A new shop owner keeps searching how to register for sales tax; the local
-      small-business centre offers free consultations; suggest booking one and
-      offer the list of questions.
-    - A researcher's simulation keeps diverging; the author of the method answers
-      questions on a public forum; suggest posting there and offer the post with
-      a minimal example.
-    - A homemaker is comparing schools for their child; a neighbour whose
-      children attend one of them offered to talk about it; suggest taking up the
-      offer and the questions to ask.
-    - A musician keeps redoing the mix of their album; a sound engineer they met
-      at a gig offered feedback; suggest sending one track with what bothers them.
 
   decision_material: |
     ### Decision material
@@ -355,9 +300,9 @@ role_rules:
     ### Try a new approach
     Look at what the user is trying to achieve where an approach keeps failing or
     stalling: the same attempt retried, the same message unanswered, the same
-    experiment repeated with small changes. Propose a small experiment that differs
-    in kind, grounded in what the records show was tried. It is worth interrupting
-    when the attempts are real and the experiment is cheap.
+    experiment repeated with small changes. Propose an experiment that differs in
+    kind, grounded in what the records show was tried. It is worth interrupting
+    when the attempts are real.
     Examples:
     - A salesperson has emailed a prospect three times without a reply; suggest
       asking the colleague who introduced them for a short call instead.
@@ -372,3 +317,18 @@ role_rules:
       where the client picks from mood boards before more drawing.
     - A tenant has phoned the landlord three times about a leak; suggest a
       written request with photos and dates instead.
+
+  new_opportunity: |
+    ### New opportunity
+    Look at the user's aims from the side of territory the user has not yet
+    stepped into: a field, a market, a role or a setting. What possibility would
+    not come out of carrying on as now, but would change how far the user's aims
+    can reach if they stepped in?
+    Examples:
+    - A sweets shop that sells only over the counter could supply the breakfasts
+      of inns in its area as a wholesaler.
+    - An independent researcher could bring their method to a problem in another
+      field.
+    - A choir centred on concerts could start activities with schools or care
+      facilities.
+    - A bookkeeper could take on a role outside their current duties.

@@ -78,6 +78,8 @@ PAGES_PER_TICK: Final = 32
 # Design limit: a meeting window silent a week fires again when next seen.
 WINDOW_FORGET_AFTER: Final = timedelta(days=7)
 _APP_QUIT: Final = "app.terminate"
+# The events this watcher writes; the message watch writes the others.
+_WATCHED_EVENTS: Final = frozenset({ActivityStarted.NAME, MicrophoneStarted.NAME})
 
 
 class PageReader(Protocol):
@@ -114,7 +116,7 @@ def _listening(
             match=row.task.schedule.match,
         )
         for row in read_tasks(connection, user_id=user_id)
-        if row.task.schedule.on is not None
+        if row.task.schedule.on in _WATCHED_EVENTS
         and row.enabled
         and row.run.stopped_reason is None
         and not hook_has_ended(row.hook, now)

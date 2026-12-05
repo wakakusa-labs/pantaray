@@ -6,6 +6,9 @@ bounds the external calls by construction. The arguments come from the start
 of the period to look at alone, which the caller derives from the last Insight
 that ran, so no read position is stored here; a window whose run is skipped is
 never probed, and the next run that proceeds reaches back over it.
+
+The messages a mail or chat service's probe reads also go to the on message
+hooks (`hooks.message_watch`), so those hooks see a message when a probe runs.
 """
 
 from __future__ import annotations
@@ -13,11 +16,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import sqlite3
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
+from pantaray_agents.local_runtime.hooks.message_watch import record_messages
 from pantaray_agents.local_runtime.tooling.repository.integration_permissions import (
     resolve_integration_tool,
 )
@@ -127,7 +132,23 @@ async def _collect_sections(
             )
             if outcome is None:
                 continue
-            data = _section_data(probe, outcome, toolkit=entry.toolkit, since=since)
+            messages = _read_messages(
+                probe, outcome, toolkit=entry.toolkit, since=since
+            )
+            if messages:
+                _record_messages(
+                    db_path=db_path,
+                    busy_timeout_ms=busy_timeout_ms,
+                    user_id=user_id,
+                    service=entry.display_name,
+                    account=account.account,
+                    messages=messages,
+                )
+            data = (
+                outcome.data
+                if probe.query_bounds_window
+                else [_message_data(message) for message in messages or ()]
+            )
             if _has_content(data):
                 sections.append(
                     f"### {entry.display_name} ({account.label})\n{_compact(data)}"
@@ -166,21 +187,46 @@ async def _probe(
     return outcome
 
 
-def _section_data(
+def _read_messages(
     probe: ChangeProbe, outcome: ToolSucceeded, *, toolkit: str, since: datetime
-) -> JSONValue:
-    """What the run sees of the result: all of it, or, when the query takes
-    whole days, the messages read since the window start."""
+) -> tuple[ProbedMessage, ...] | None:
+    """The messages the result holds since ``since``; None for a probe that
+    reads none, or a result that is not of its format."""
 
-    if probe.query_bounds_window:
-        return outcome.data
-    assert probe.messages is not None  # ChangeProbe's validator.
+    if probe.messages is None:
+        return None
     try:
         messages = read_messages(probe.messages, outcome)
     except ValueError:
         _warn(toolkit=toolkit, reason="unreadable_result")
         return None
-    return [_message_data(message) for message in messages if message.at >= since]
+    return tuple(message for message in messages if message.at >= since)
+
+
+def _record_messages(
+    *,
+    db_path: Path,
+    busy_timeout_ms: int,
+    user_id: str,
+    service: str,
+    account: str,
+    messages: tuple[ProbedMessage, ...],
+) -> None:
+    try:
+        record_messages(
+            db_path=db_path,
+            busy_timeout_ms=busy_timeout_ms,
+            user_id=user_id,
+            service=service,
+            account=account,
+            messages=messages,
+            now=datetime.now(UTC),
+        )
+    # Firing the message hooks rides on the probe, which must not stop the run
+    # it enriches; what failed is logged, and the next probe reads the
+    # messages again.
+    except sqlite3.Error:
+        logger.exception("Message hooks were not recorded", extra={"toolkit": service})
 
 
 def _message_data(message: ProbedMessage) -> JSONValue:

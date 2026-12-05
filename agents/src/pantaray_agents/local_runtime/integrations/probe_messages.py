@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from .contracts import MessageFormat, ToolSucceeded
 
@@ -37,6 +37,26 @@ class ProbedMessage:
 
 class _External(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
+
+
+class _GmailPreview(_External):
+    body: str | None = None
+
+
+class _GmailMessage(_External):
+    message_id: str = Field(alias="messageId")
+    at: AwareDatetime = Field(alias="messageTimestamp")
+    label_ids: list[str] = Field(default=[], alias="labelIds")
+    # "Name <address>", as the mail's From header gives it.
+    sender: str | None = None
+    subject: str | None = None
+    # Empty without the payload; the preview holds the start of the body.
+    message_text: str | None = Field(default=None, alias="messageText")
+    preview: _GmailPreview | None = None
+
+
+class _GmailMessages(_External):
+    messages: list[_GmailMessage] = []
 
 
 class _SlackChannel(_External):
@@ -74,8 +94,27 @@ def read_messages(
     """
 
     match format:
+        case "gmail_messages":
+            return _gmail(outcome)
         case "slack_search":
             return _slack(outcome)
+
+
+def _gmail(outcome: ToolSucceeded) -> tuple[ProbedMessage, ...]:
+    return tuple(
+        ProbedMessage(
+            key=message.message_id,
+            at=message.at,
+            by_user="SENT" in message.label_ids,
+            sender=message.sender,
+            subject=message.subject,
+            text=message.message_text
+            or (None if message.preview is None else message.preview.body),
+            channel=None,
+            direct=False,
+        )
+        for message in _GmailMessages.model_validate(outcome.data).messages
+    )
 
 
 def _slack(outcome: ToolSucceeded) -> tuple[ProbedMessage, ...]:

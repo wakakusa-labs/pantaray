@@ -153,8 +153,15 @@ def fire_task(
                     else NewActionTarget(),
                     message=ActionUserMessageInput(
                         message_id=message_id,
+                        # Oldest first by when each happened: the inbox holds
+                        # them as written, newest first from some services.
                         content=task.task.text(
-                            None if handed is None else handed.payload
+                            tuple(
+                                event.payload
+                                for event in sorted(
+                                    fire.events, key=lambda event: event.occurred_at
+                                )
+                            )
                         ),
                         todo_handoff=None
                         if isinstance(claim.target, str)

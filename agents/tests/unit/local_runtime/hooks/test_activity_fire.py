@@ -23,6 +23,12 @@ from pantaray_agents.local_runtime.runtime.action_approval_review import (
     action_request_rows,
     action_request_words,
 )
+from pantaray_agents.local_runtime.runtime.action_message_models import (
+    action_hook_request_text,
+)
+from pantaray_agents.schema.agent.action_message import (
+    ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
+)
 
 from . import test_tasks
 from .test_tasks import USER, _conversation, _World
@@ -174,3 +180,29 @@ def test_a_match_on_no_activity_field_or_no_value_is_refused(
 ) -> None:
     with pytest.raises(HookDefinitionError):
         build_task(HOOK, _schedule(match), "Take notes.")
+
+
+def test_an_activity_task_saved_at_the_earlier_bound_still_reads(
+    world: _World,
+) -> None:
+    # Catches the room kept for the quoted event growing for every event,
+    # which leaves a task saved before unreadable, and with it the schedule
+    # list and every hook.
+    note = len(action_hook_request_text("x", repeats=True)) - 1
+    longest = "x" * (ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS - 4_000 - note)
+    _save(world, longest)
+
+    assert world.view(HOOK).message == longest
+    with pytest.raises(HookDefinitionError):
+        build_task(
+            HOOK,
+            TaskSchedule(
+                at=None,
+                every=None,
+                offset=None,
+                until=None,
+                on="message",
+                match=(FieldMatch(field="sender", op="contains", values=("a",)),),
+            ),
+            longest,
+        )

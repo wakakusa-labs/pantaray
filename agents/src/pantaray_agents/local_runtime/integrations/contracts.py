@@ -42,7 +42,7 @@ class IntegrationAccount(InternalStrictModel):
 
 
 # The result shapes Pantaray reads as messages (`probe_messages`).
-type MessageFormat = Literal["slack_search"]
+type MessageFormat = Literal["gmail_messages", "slack_search"]
 
 
 class ChangeProbe(InternalStrictModel):

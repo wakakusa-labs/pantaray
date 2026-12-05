@@ -151,6 +151,25 @@ class MicrophoneStarted(_DomainEvent):
     window_title: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class MessageArrived(_DomainEvent):
+    """Someone else's message that a connected mail or chat service's change
+    probe read matched an on message hook it had not fired yet.
+
+    Written by the message watch into the one hook's inbox. The fields are as
+    the service gave them; one it does not have, such as a chat message's
+    subject or a mail's channel, is None.
+    """
+
+    NAME: ClassVar[str] = "message"
+    # The service's name as Pantaray shows it: Gmail, Slack.
+    service: str
+    sender: str | None
+    subject: str | None
+    text: str | None
+    channel: str | None
+
+
 HookEvent = (
     JobLifecycleEvent
     | InsightRecorded
@@ -162,6 +181,7 @@ HookEvent = (
     | TodoSaved
     | ActivityStarted
     | MicrophoneStarted
+    | MessageArrived
 )
 
 # An Action run's terminal is written by the Action terminal repository, not
@@ -193,7 +213,11 @@ EVENT_NAMES: Final = frozenset(
 USER_HOOK_EVENT_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     ActivityStarted.NAME: frozenset({"app_name", "bundle_id", "window_title"}),
     MicrophoneStarted.NAME: frozenset({"app_name", "bundle_id", "window_title"}),
+    MessageArrived.NAME: frozenset({"service", "sender", "subject", "text", "channel"}),
 }
 # The events a user hook may listen to with no match, hearing every one; the
 # others need at least one field match.
 USER_HOOK_EVENTS_MATCHING_ALL: Final = frozenset({MicrophoneStarted.NAME})
+# The events a fire hands every one of: each carries its own content. Of the
+# others only the newest matters, since each says what the screen shows now.
+USER_HOOK_EVENTS_HANDED_WHOLE: Final = frozenset({MessageArrived.NAME})

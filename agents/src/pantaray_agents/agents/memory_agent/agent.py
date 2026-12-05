@@ -7,6 +7,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from pantaray_agents.agents.artifact_react import COMPLETED_TOOL_NAME
+from pantaray_agents.agents.core.llm_file_inputs import tool_image_file_input
 from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import (
     ActionTurnReply,
     LlmToolUseMixin,
@@ -28,6 +29,7 @@ from pantaray_agents.agents.memory_file_editor.tools import (
     UNLINK_MEMORY_TOOL_NAME,
     WRITE_FILE_TOOL_NAME,
 )
+from pantaray_agents.agents.suggestion_agent.react import SUGGESTION_TOOL_IDS
 from pantaray_agents.conversation.loop import (
     Continue,
     ConversationRequest,
@@ -84,12 +86,15 @@ MEMORY_UPDATE_MAX_TOOL_CALLS = 96
 # edits that record what they changed, each finding in the endeavor's insights
 # file and the big picture's summary beside it. As a run of its own it first
 # reads the memory it edits: replays with five due items took 44-52 turns and
-# 44-52 tool calls. Stopping at the limit discards the look-back's edits; widen
-# again when real runs stop at it.
+# 44-52 tool calls before it read the sources outside memory, which add about
+# six reads per item (mail, meeting notes, files, the web). Stopping at the
+# limit discards the look-back's edits; widen again when real runs stop at it.
 OUTCOMES_PROMPT_NAME = "memory_update_outcomes"
-OUTCOMES_PROMPT_VERSION = "1.1"
-OUTCOMES_MAX_LLM_TURNS = 80
-OUTCOMES_MAX_TOOL_CALLS = 96
+OUTCOMES_PROMPT_VERSION = "1.2"
+OUTCOMES_MAX_LLM_TURNS = 120
+OUTCOMES_MAX_TOOL_CALLS = 144
+# The research tools' file read, which the look-back reads its saved results by.
+_RESEARCH_READ_TOOL_NAME = "read"
 # The look-back's `completed` argument: where it left each due item.
 OUTCOMES_ARG = "outcomes"
 # A consolidation writes its one file whole, then may rewrite it after a refused
@@ -151,7 +156,7 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
     """ReAct editor for one user's Fact, Insight and Agent Experience memory."""
 
     PROMPT_NAME = "memory_update"
-    PROMPT_VERSION = "1.8"
+    PROMPT_VERSION = "1.9"
     TOOL_IDS = (
         READ_FILE_TOOL_NAME,
         SEARCH_FILES_TOOL_NAME,
@@ -195,7 +200,7 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
     ) -> MemoryUpdateAgentResult:
         selected_tools = resolve_react_tool_definitions(
             definitions=tool_definitions,
-            tool_ids=self._selected_tool_ids(tool_definitions),
+            tool_ids=_offered(tool_definitions, self.TOOL_IDS),
         )
         initial_prompt = self._prompt_config.prompt.format(
             short_term_insights=context.short_term_insights or "- none",
@@ -272,18 +277,18 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
         )
         head, _, task = initial_prompt.rstrip().rpartition("\n\n")
         sink = CountingSink()
-        save_result, read_saved_results = saved_results_for_run(
-            tool_results_path=tool_results_path, db_path=db_path
-        )
         today = request.now.astimezone().date()
         return await run_memory_file_editor_until(
             MemoryFileEditorRunInput(
                 run_id=request.run_id,
-                save_result=save_result,
-                read_saved_results=read_saved_results,
+                save_result=_saver(tool_results_path),
+                # The research `read`, which reads the saved results too.
+                read_saved_results=resolve_react_tool_definitions(
+                    definitions=tool_definitions, tool_ids=(_RESEARCH_READ_TOOL_NAME,)
+                )[0],
                 tool_definitions=resolve_react_tool_definitions(
                     definitions=tool_definitions,
-                    tool_ids=self._selected_tool_ids(tool_definitions),
+                    tool_ids=_offered(tool_definitions, OUTCOMES_TOOL_IDS),
                 ),
                 prompt=head,
                 task=task,
@@ -361,19 +366,38 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
                 tools=request.tools,
                 max_parallel_tool_calls=request.max_parallel_tool_calls,
                 system_instruction=request.system_instruction,
+                # The images the look-back's reads show, read from their files
+                # when sent, as a Suggestion's research sends them.
+                file_inputs=[tool_image_file_input(image) for image in request.images],
                 conversation=request.conversation,
                 stage=stage,
             )
 
         return send
 
-    def _selected_tool_ids(
-        self, tool_definitions: tuple[ReactToolDefinition, ...]
-    ) -> tuple[str, ...]:
-        # A run without an Action terminal has no Action history to read, so its
-        # history tools are absent rather than empty.
-        available = {definition.name for definition in tool_definitions}
-        return tuple(item for item in self.TOOL_IDS if item in available)
+
+# The look-back also reads what the records point to outside memory with a
+# Suggestion's research tools; `read` among them is the run's read of its saved
+# results. Its own memory search and SQL stay the editor's.
+OUTCOMES_TOOL_IDS: tuple[str, ...] = (
+    *MemoryUpdateAgent.TOOL_IDS,
+    *(
+        tool_id
+        for tool_id in SUGGESTION_TOOL_IDS
+        if tool_id not in MemoryUpdateAgent.TOOL_IDS
+        and tool_id != _RESEARCH_READ_TOOL_NAME
+    ),
+)
+
+
+def _offered(
+    tool_definitions: tuple[ReactToolDefinition, ...], tool_ids: tuple[str, ...]
+) -> tuple[str, ...]:
+    # A run without an Action terminal has no Action history to read, and one
+    # without a connected app no integration tools, so those are absent rather
+    # than empty.
+    available = {definition.name for definition in tool_definitions}
+    return tuple(item for item in tool_ids if item in available)
 
 
 def _due_item(item: DueOutcome) -> JSONValue:
@@ -499,14 +523,20 @@ def saved_results_for_run(
     """Save oversized results in the run's folder, which goes with its workspace,
     the way an Action saves its own, and read them back the same way."""
 
+    # read's db_path locates the Office converter, which no saved result needs.
+    return _saver(tool_results_path), build_saved_result_read_tool(
+        db_path=db_path, spill_root=tool_results_path.resolve(strict=True)
+    )
+
+
+def _saver(tool_results_path: Path) -> Callable[[JSONValue], JSONValue]:
     # Saved results are named by the same path read checks them against.
     root = tool_results_path.resolve(strict=True)
 
     def save_result(output: JSONValue) -> JSONValue:
         return store_run_tool_result(spill_root=root, output=output)
 
-    # read's db_path locates the Office converter, which no saved result needs.
-    return save_result, build_saved_result_read_tool(db_path=db_path, spill_root=root)
+    return save_result
 
 
 __all__ = [

@@ -9,8 +9,12 @@ from pantaray_agents.local_runtime.context.source_reader import SourceReader
 from pantaray_agents.local_runtime.integrations.search import (
     integration_tools_available,
 )
+from pantaray_agents.schema.read_access import ReadAccessScope
 from pantaray_agents.tools.contract import ReactToolDefinition
-from pantaray_agents.tools.files.read_only_tools import read_only_file_tools
+from pantaray_agents.tools.files.read_only_tools import (
+    ReadOnlyFileTools,
+    read_only_file_tools,
+)
 from pantaray_agents.tools.memory.retrieval import (
     MemoryContextSession,
     MemoryRetrievalPolicy,
@@ -156,7 +160,6 @@ class LocalSuggestionResearchTools:
                 busy_timeout_ms=self.busy_timeout_ms,
                 user_id=user_id,
             ).definition(),
-            *files.definitions(),
             *(
                 ()
                 if artifact_folder is None
@@ -167,39 +170,78 @@ class LocalSuggestionResearchTools:
                     run_id=run_id,
                 ).definitions()
             ),
-            *WebResearchToolSession(
-                user_id=user_id,
-                speaks_to_user=False,
-                spill_root=spill_root,
-            ).definitions(),
-            *SuggestionZaneiSession(
-                reader=SourceReader(context_source_control.gate),
-                start=self.activity_start,
-            ).definitions(),
-            *SuggestionCommandSession(
+            *await research_tools_beyond_memory(
                 db_path=self.db_path,
+                busy_timeout_ms=self.busy_timeout_ms,
+                user_id=user_id,
+                files=files,
                 workspace_roots=self.snapshot.folders,
                 read_access_scope=self.snapshot.read_access_scope,
                 spill_root=spill_root,
+                activity=SuggestionZaneiSession(
+                    reader=SourceReader(context_source_control.gate),
+                    start=self.activity_start,
+                ).definitions(),
+                integration_runs=self.integration_runs,
                 artifact_folder=artifact_folder,
-            ).definitions(),
-            # Decided when each lens run starts, as an Action decides when it starts.
-            *(
-                SuggestionIntegrationSession(
-                    db_path=self.db_path,
-                    busy_timeout_ms=self.busy_timeout_ms,
-                    user_id=user_id,
-                    budget=self.integration_runs,
-                    spill_root=spill_root,
-                ).definitions()
-                if await integration_tools_available()
-                else ()
             ),
         )
+
+
+async def research_tools_beyond_memory(
+    *,
+    db_path: Path,
+    busy_timeout_ms: int,
+    user_id: str,
+    files: ReadOnlyFileTools,
+    workspace_roots: tuple[Path, ...],
+    read_access_scope: ReadAccessScope,
+    spill_root: Path,
+    activity: tuple[ReactToolDefinition, ...],
+    integration_runs: IntegrationRunBudget,
+    artifact_folder: PinnedFolder | None = None,
+) -> tuple[ReactToolDefinition, ...]:
+    """What a run nobody can answer reads beyond memory: ``files``, the web,
+    the recorded ``activity``, commands that write nowhere but
+    ``artifact_folder``, and the user's connected apps, read only.
+
+    The caller reads activity as its read permit allows. Every result too large
+    to show inline is saved under ``spill_root``, which ``files`` reads back.
+    """
+
+    return (
+        *files.definitions(),
+        *WebResearchToolSession(
+            user_id=user_id,
+            speaks_to_user=False,
+            spill_root=spill_root,
+        ).definitions(),
+        *activity,
+        *SuggestionCommandSession(
+            db_path=db_path,
+            workspace_roots=workspace_roots,
+            read_access_scope=read_access_scope,
+            spill_root=spill_root,
+            artifact_folder=artifact_folder,
+        ).definitions(),
+        # Decided when each run starts, as an Action decides when it starts.
+        *(
+            SuggestionIntegrationSession(
+                db_path=db_path,
+                busy_timeout_ms=busy_timeout_ms,
+                user_id=user_id,
+                budget=integration_runs,
+                spill_root=spill_root,
+            ).definitions()
+            if await integration_tools_available()
+            else ()
+        ),
+    )
 
 
 __all__ = [
     "LocalSuggestionResearchTools",
     "discard_suggestion_tool_results",
+    "research_tools_beyond_memory",
     "suggestion_tool_results_root",
 ]

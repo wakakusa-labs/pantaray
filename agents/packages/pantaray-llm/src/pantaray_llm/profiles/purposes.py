@@ -33,7 +33,9 @@ class Purpose:
 LLM_PURPOSES = {
     purpose.id: purpose
     for purpose in (
-        Purpose(MEMORY_UPDATE_PROFILE_ID, "high", frozenset({"tool_use"})),
+        # The look-back after a Memory update reads documents and images as a
+        # Suggestion's research does.
+        Purpose(MEMORY_UPDATE_PROFILE_ID, "high", frozenset({"tool_use"}), "high"),
         Purpose(SUGGESTION_PROFILE_ID, "high", frozenset({"tool_use"}), "high"),
         Purpose(INSIGHT_PROFILE_ID, "medium", frozenset({"tool_use"}), "high"),
         # The chat answers first and hands long work to an Action, so it stays quick.

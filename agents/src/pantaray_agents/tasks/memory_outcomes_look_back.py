@@ -10,6 +10,11 @@ statuses are its own: a look-back that fails publishes nothing it had not
 published already and records no status, the update stays as published, and
 each item comes back when it is next due.
 
+Besides the memory it edits, it reads what the records point to with a
+Suggestion's research tools, which write nothing: the registered folders, the
+web, activity since the latest short Insight, read-only commands and the
+user's connected apps.
+
 Its end, with the statuses or with nothing due, is recorded on the run's
 process; a run stopped before then leaves its items to the next run's range.
 """
@@ -55,6 +60,19 @@ from pantaray_agents.local_runtime.storage.transactions import immediate_transac
 from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     LocalMemoryFileEditorRuntime,
 )
+from pantaray_agents.local_runtime.tooling.outside_workspace_grant import (
+    app_owned_roots,
+)
+from pantaray_agents.local_runtime.tooling.repository.workspace_settings import (
+    list_workspace_settings,
+)
+from pantaray_agents.local_runtime.tooling.suggestion_research import (
+    latest_activity_tools,
+    research_tools_beyond_memory,
+)
+from pantaray_agents.local_runtime.tooling.suggestion_research.integrations import (
+    IntegrationRunBudget,
+)
 from pantaray_agents.tasks.memory_update_completion import publish_memory_drafts
 from pantaray_agents.tasks.memory_update_context import (
     missing_file_link_correction,
@@ -63,6 +81,7 @@ from pantaray_agents.tasks.memory_update_context import (
 )
 from pantaray_agents.tasks.types import MemoryUpdateJobPayload
 from pantaray_agents.tools.contract import ReactToolDefinition
+from pantaray_agents.tools.files.read_only_tools import read_only_file_tools
 from pantaray_agents.utils.structured_logging import log_structured_event
 
 logger = logging.getLogger(__name__)
@@ -136,6 +155,7 @@ async def _look_back(
         with open_memory_catalog_connection(
             db_path=runtime.db_path, busy_timeout_ms=runtime.busy_timeout_ms
         ) as connection:
+            # The research tools below read the registered folders.
             drafts = open_memory_drafts(
                 connection=connection,
                 runtime=runtime,
@@ -143,7 +163,12 @@ async def _look_back(
                 run_id=run_id,
                 fact_id=fact_id,
                 skipped=frozenset(),
+                read_workspaces=False,
             )
+        tool_results_path = workspace_scope.require_tool_results_path()
+        research = await _research_tools(
+            runtime=runtime, user_id=user_id, spill_root=tool_results_path
+        )
         now = utc_now()
         statuses = await agent.look_back_on_outcomes(
             OutcomesLookBackRequest(
@@ -156,9 +181,9 @@ async def _look_back(
                 new_experience_ids=look_back_experience_ids(run_id),
                 draft_revision=drafts.router.draft.draft_revision,
             ),
-            tool_definitions=drafts.tool_definitions,
+            tool_definitions=(*drafts.tool_definitions, *research),
             required_fixes=lambda: missing_file_link_correction(drafts.router),
-            tool_results_path=workspace_scope.require_tool_results_path(),
+            tool_results_path=tool_results_path,
             db_path=runtime.db_path,
         )
     await require_current_route_identity()
@@ -172,6 +197,47 @@ async def _look_back(
         prompt_version=OUTCOMES_PROMPT_VERSION,
     )
     _record_look_back(runtime=runtime, payload=payload, statuses=statuses)
+
+
+async def _research_tools(
+    *, runtime: LocalMemoryFileEditorRuntime, user_id: str, spill_root: Path
+) -> tuple[ReactToolDefinition, ...]:
+    """A Suggestion's research beyond memory, to read what the records point
+    to: the registered folders, the web, activity since the latest short
+    Insight, read-only commands and the user's connected apps, read only.
+
+    Their `read` also reads back the results saved under ``spill_root``.
+    """
+
+    settings = list_workspace_settings(
+        db_path=runtime.db_path,
+        busy_timeout_ms=runtime.busy_timeout_ms,
+        user_id=user_id,
+    )
+    folders = tuple(Path(folder.canonical_real_path) for folder in settings.folders)
+    return await research_tools_beyond_memory(
+        db_path=runtime.db_path,
+        busy_timeout_ms=runtime.busy_timeout_ms,
+        user_id=user_id,
+        files=read_only_file_tools(
+            db_path=runtime.db_path,
+            folders=folders,
+            read_access_scope=settings.read_access_scope,
+            app_storage_roots=app_owned_roots(runtime.db_path),
+            spill_root=spill_root,
+        ),
+        workspace_roots=folders,
+        read_access_scope=settings.read_access_scope,
+        spill_root=spill_root,
+        activity=await latest_activity_tools(
+            db_path=runtime.db_path,
+            busy_timeout_ms=runtime.busy_timeout_ms,
+            user_id=user_id,
+        ),
+        # A Suggestion's cap on calls that reach a connected service: about
+        # four for each of the MAX_OUTCOMES_PER_RUN items.
+        integration_runs=IntegrationRunBudget(),
+    )
 
 
 def _record_look_back(

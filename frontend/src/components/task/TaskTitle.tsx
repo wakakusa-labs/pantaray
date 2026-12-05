@@ -4,8 +4,8 @@ import type { TodoPlaceName } from '@/todos/groupTodosByProject';
 import './actionTaskPane.css';
 
 /**
- * A task pane's title, and under it where its TODO sits; a conversation with no TODO, or one
- * whose place is not read yet, has the title alone.
+ * A task pane's title, and after it on the same line where its TODO sits; a conversation with no
+ * TODO, or one whose place is not read yet, has the title alone.
  */
 export function TaskTitle({
   id,

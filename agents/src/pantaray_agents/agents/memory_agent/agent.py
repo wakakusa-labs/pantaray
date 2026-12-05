@@ -90,7 +90,7 @@ MEMORY_UPDATE_MAX_TOOL_CALLS = 96
 # six reads per item (mail, meeting notes, files, the web). Stopping at the
 # limit discards the look-back's edits; widen again when real runs stop at it.
 OUTCOMES_PROMPT_NAME = "memory_update_outcomes"
-OUTCOMES_PROMPT_VERSION = "1.2"
+OUTCOMES_PROMPT_VERSION = "1.3"
 OUTCOMES_MAX_LLM_TURNS = 120
 OUTCOMES_MAX_TOOL_CALLS = 144
 # The research tools' file read, which the look-back reads its saved results by.
@@ -156,7 +156,7 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
     """ReAct editor for one user's Fact, Insight and Agent Experience memory."""
 
     PROMPT_NAME = "memory_update"
-    PROMPT_VERSION = "1.9"
+    PROMPT_VERSION = "1.10"
     TOOL_IDS = (
         READ_FILE_TOOL_NAME,
         SEARCH_FILES_TOOL_NAME,

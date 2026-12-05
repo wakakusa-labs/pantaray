@@ -18,6 +18,7 @@ from pantaray_agents.local_runtime.runtime.action_approval_review import (
 from pantaray_agents.local_runtime.runtime.action_message_models import (
     ACTION_LOOK_BACK_STEP_NAME,
     ExistingActionTarget,
+    ExpectedProcessConflictError,
     LookBackTargetClosedError,
     NewActionTarget,
     SubmitActionMessageCommand,
@@ -189,13 +190,38 @@ def test_the_approval_review_reads_the_turn_as_pantarays_own(db: Path) -> None:
     )
 
 
-def test_a_look_back_turn_cannot_open_a_conversation() -> None:
+@pytest.mark.parametrize(
+    "target",
+    [
+        NewActionTarget(),
+        ExistingActionTarget(action_id="a-1", expected_process_id="run-1"),
+    ],
+)
+def test_a_look_back_turn_neither_opens_a_conversation_nor_joins_a_run(
+    target: NewActionTarget | ExistingActionTarget,
+) -> None:
     # Catches a caller that would start the conversation of a suggestion the
-    # user has not taken up.
+    # user has not taken up, or join a run and take over what it was allowed.
     with pytest.raises(ValidationError):
         SubmitActionMessageCommand(
             user_id=USER,
             origin="look_back",
-            target=NewActionTarget(),
+            target=target,
             message=ActionUserMessageInput(message_id="m-1", content=STEP),
         )
+
+
+@pytest.mark.parametrize(
+    ("process", "action"), [("running", "processing"), ("paused", "processing")]
+)
+def test_no_look_back_turn_enters_work_that_is_running_or_waiting(
+    db: Path, process: str, action: str
+) -> None:
+    # Catches a look-back turn queued into a run that is going or waiting for
+    # the user's approval, where it would act under that run's permissions.
+    _todo_id, action_id = started_work(db)
+    end_runs(db, process, action)
+
+    with pytest.raises(ExpectedProcessConflictError):
+        _send(action_id)
+    assert look_back_steps(db) == 0

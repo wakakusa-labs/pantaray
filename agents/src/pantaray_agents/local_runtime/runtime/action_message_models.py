@@ -172,7 +172,7 @@ class SubmitActionMessageCommand(BaseModel):
     # ``hook`` is Pantaray sending a task's prompt (``action_hook_request_text``).
     # ``look_back`` is Pantaray handing work the user started its next step; it
     # never starts a conversation, so a suggestion the user has not taken up
-    # stays unstarted.
+    # stays unstarted, and never joins a run.
     origin: ActionMessageOrigin = "user"
 
     _validate_message = field_validator("message")(
@@ -182,8 +182,15 @@ class SubmitActionMessageCommand(BaseModel):
     @model_validator(mode="after")
     def _require_todo_pickup_shape(self) -> Self:
         target = self.target
-        if self.origin == "look_back" and not isinstance(target, ExistingActionTarget):
-            raise ValueError("A look-back hand-off continues an existing Action")
+        # It never joins a run that is going or waiting for approval: with no
+        # expected process, the submit refuses an Action that has one.
+        if self.origin == "look_back" and not (
+            isinstance(target, ExistingActionTarget)
+            and target.expected_process_id is None
+        ):
+            raise ValueError(
+                "A look-back hand-off continues an existing Action between runs"
+            )
         if self.origin != "todo_pickup":
             # The user's reply to an AI-written TODO nothing has started opens
             # with that TODO too.

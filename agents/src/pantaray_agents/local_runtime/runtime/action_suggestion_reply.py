@@ -10,8 +10,6 @@ follows is Pantaray's, not the user's.
 import sqlite3
 import uuid
 
-from pantaray_agents.local_runtime.todos.writes import reopen_suggestion_todo_on_reply
-
 from .action_message_models import (
     ACTION_HOST_STEP_NAMES_SQL,
     ActionMessageConflictError,
@@ -110,9 +108,6 @@ def _insert_suggestion_reply_message(
         written_at=source["created_at"],
     ):
         raise ActionMessageConflictError("Suggestion already has a reply conversation")
-    reopen_suggestion_todo_on_reply(
-        connection, user_id=user_id, suggestion_id=suggestion_id
-    )
 
 
 def _insert_opening_step(

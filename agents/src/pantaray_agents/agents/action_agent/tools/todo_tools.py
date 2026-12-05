@@ -118,15 +118,22 @@ UPDATE_TODO_TOOL = ToolDefinition.from_spec(
                 "the note under it."
             ),
             when=(
-                "Use done when the TODO's work is done: you did it and verified "
-                "the outcome, or the user tells you it was done. Use partial when "
-                "some of it is left, and needs_user when you stop for the user's "
-                "reply or decision."
+                "Use done when the user says the work is done or good, or when "
+                "its outcome is a fact you checked, such as a message sent, a form "
+                "submitted, a setting changed, a fix confirmed or a value looked "
+                "up. When the outcome is something the user judges, such as a "
+                "document, proposal, plan, design, analysis or advice you made, "
+                "use needs_user once it is ready, with a note on what they should "
+                "look at: only they can tell whether it meets what they wanted, "
+                "and a checked TODO reads to them as finished. Use partial when "
+                "some of the work is left, and needs_user also when you stop for "
+                "the user's reply or decision."
             ),
             pitfalls=(
                 "The note is one short line in the user's language, saying what "
                 "is left or what you need from them; the reply carries the "
-                "details. A check cannot be undone by you, only by the user."
+                "details. Reporting partial or needs_user takes back a check you "
+                "set earlier; a check the user set stays."
             ),
         ),
         concurrency=ToolConcurrency("sequential"),

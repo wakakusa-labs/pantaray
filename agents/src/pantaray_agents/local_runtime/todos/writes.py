@@ -340,7 +340,8 @@ def update_todo[R: str](
     `step` is a core operation with its arguments bound, such as
     ``lambda todo: core.restore(todo, now=clock.now)``.
 
-    A transition that deletes the TODO also deletes the hooks asked for in
+    A transition that takes the check back undoes Pantaray's completion, as
+    the user's uncheck does. A transition that deletes the TODO also deletes the hooks asked for in
     its conversation and those that send to it, as deleting the conversation
     would; restoring the TODO does not bring them back. Deleting a
     Suggestion's TODO may dismiss the Suggestion, and restoring it takes that
@@ -355,6 +356,10 @@ def update_todo[R: str](
         result = step(current)
         if isinstance(result, Todo) and result != current:
             _update(connection, user_id=user_id, todo=result)
+            if current.check is not None and result.check is None:
+                mark_auto_completions_undone(
+                    connection, user_id=user_id, todo_id=todo_id, now=now_utc_iso()
+                )
             if current.deletion is None and result.deletion is not None:
                 conversation = resolve_todo_conversations(
                     connection, user_id=user_id, todos=(result,)
@@ -454,22 +459,26 @@ def open_suggestion_todo(*, user_id: str, suggestion_id: str, clock: TodoClock) 
         _store_check(connection, user_id=user_id, current=current, result=result)
 
 
-def reopen_suggestion_todo_on_reply(
-    connection: sqlite3.Connection, *, user_id: str, suggestion_id: str
+def reopen_todo_on_user_message(
+    connection: sqlite3.Connection,
+    *,
+    user_id: str,
+    todo_id: TodoId,
+    takes_up_suggestion: bool,
 ) -> None:
-    """In the transaction that opens the reply's Action: `core.reopen_on_reply`
-    on the Suggestion's TODO, if any."""
+    """In the transaction that accepts the user's message in the TODO's
+    conversation: `core.reopen_on_user_message`. A check it takes back undoes
+    Pantaray's completion, as the user's uncheck does."""
 
-    current = read_todo_row(
-        connection, user_id=user_id, todo_id=suggestion_todo_id(suggestion_id)
+    current = read_todo_row(connection, user_id=user_id, todo_id=todo_id)
+    assert current is not None  # The caller found it in this transaction.
+    result = core.reopen_on_user_message(
+        current, takes_up_suggestion=takes_up_suggestion
     )
-    if current is None:
-        return
-    result = core.reopen_on_reply(current)
     if result != current:
         _update(connection, user_id=user_id, todo=result)
         mark_auto_completions_undone(
-            connection, user_id=user_id, todo_id=result.todo_id, now=now_utc_iso()
+            connection, user_id=user_id, todo_id=todo_id, now=now_utc_iso()
         )
 
 

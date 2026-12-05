@@ -7,10 +7,22 @@ from contextlib import closing
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from pantaray_agents.local_runtime.runtime.action_message_models import (
+    ActionMessageOrigin,
+)
+from pantaray_agents.local_runtime.runtime.action_messages import (
+    ExistingActionTarget,
+    NewActionTarget,
+    SubmitActionMessageCommand,
+    submit_action_message,
+)
 from pantaray_agents.local_runtime.todos.clock import (
     TodoClock,
 )
-from pantaray_agents.schema.agent.action_message import FileAttachmentInput
+from pantaray_agents.schema.agent.action_message import (
+    ActionUserMessageInput,
+    FileAttachmentInput,
+)
 from pantaray_agents.schema.agent.image import ImageInput
 
 USER = "user-1"
@@ -127,3 +139,22 @@ def seed_suggestion(
 def count(db_path: Path, sql: str) -> int:
     with closing(sqlite3.connect(db_path)) as connection:
         return int(connection.execute(sql).fetchone()[0])
+
+
+def send_message(
+    target: NewActionTarget | ExistingActionTarget,
+    *,
+    message_id: str,
+    content: str = "Go on",
+    origin: ActionMessageOrigin = "user",
+) -> str:
+    """A message accepted the way the message route accepts it; its Action."""
+
+    return submit_action_message(
+        SubmitActionMessageCommand(
+            user_id=USER,
+            origin=origin,
+            target=target,
+            message=ActionUserMessageInput(message_id=message_id, content=content),
+        )
+    ).action_id

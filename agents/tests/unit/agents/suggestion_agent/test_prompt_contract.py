@@ -8,6 +8,9 @@ from unittest.mock import patch
 import pytest
 
 from pantaray_agents import todo_ux_feature
+from pantaray_agents.agents.insight_agent.todo_completion import (
+    PROPOSAL_START_MAX_CHARS,
+)
 from pantaray_agents.agents.suggestion_agent import SuggestionAgent
 from pantaray_agents.agents.suggestion_agent.agent import (
     SUGGESTION_INITIAL_PROMPT_MAX_CHARS,
@@ -278,3 +281,15 @@ def test_the_make_stage_is_asked_for_a_due_date_only_while_the_todo_list_is_on(
 
     assert "{" not in instruction
     assert ("`todo_due`" in instruction) is enabled
+
+
+def test_the_example_goal_fits_in_what_the_completion_judge_reads() -> None:
+    # The judge reads only the start of a Suggestion's summary, where the
+    # Target states the goal it checks a TODO against.
+    config = PromptLoader().load_config("suggestion/suggestion")
+    for example in re.findall(
+        r"```json\s*(.*?)\s*```", config.system_instruction or "", re.S
+    ):
+        summary = json.loads(example)["suggestion_summary"]
+        target = summary.split("\n### ", 1)[0]
+        assert len(target) <= PROPOSAL_START_MAX_CHARS

@@ -86,8 +86,8 @@ system_instruction: |
     known about which kinds of help work for the user overall.
 
   ### Handing off the next step
-  An item with `can_hand_off` belongs to work the user started in a
-  conversation with Pantaray that is still open. When the next step you wrote
+  An item with `can_hand_off` belongs to open work in a conversation with
+  Pantaray that the user started, or that serves a TODO the user wrote. When the next step you wrote
   for it is one Pantaray can make on its own now (research, a draft, prepared
   materials) and it is due by a date, hand it to that conversation with
   `completed`'s `hand_off`: Pantaray sends it there, and the conversation

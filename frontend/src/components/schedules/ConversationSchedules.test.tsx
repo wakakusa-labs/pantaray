@@ -104,8 +104,8 @@ describe('ConversationSchedules', () => {
     expect(lines[0]).not.toHaveTextContent(ja('schedules.notWatching'));
   });
 
-  // Catches 「再開する」 that switches another schedule, or a strip still showing it stopped.
-  it('runs a stopped schedule again', async () => {
+  // Catches 「オンに戻す」 that switches another schedule, or a strip still showing it turned off.
+  it('turns a schedule that failures turned off back on', async () => {
     const stopped = hook({ stopped_reason: 'turn_failed', offset: '450m' });
     const bridge = installBridge([
       { hooks: [stopped], recording_ready: true },

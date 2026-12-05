@@ -7,6 +7,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from pantaray_agents.agents.artifact_react import COMPLETED_TOOL_NAME
+from pantaray_agents.agents.core.llm_file_inputs import tool_image_file_input
 from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import (
     ActionTurnReply,
     LlmToolUseMixin,
@@ -365,6 +366,9 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
                 tools=request.tools,
                 max_parallel_tool_calls=request.max_parallel_tool_calls,
                 system_instruction=request.system_instruction,
+                # The images the look-back's reads show, read from their files
+                # when sent, as a Suggestion's research sends them.
+                file_inputs=[tool_image_file_input(image) for image in request.images],
                 conversation=request.conversation,
                 stage=stage,
             )

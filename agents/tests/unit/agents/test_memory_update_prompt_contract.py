@@ -5,9 +5,12 @@ from __future__ import annotations
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from tests.unit.pantaray_llm.llm_profiles import get_llm_profile
 
+from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import ActionTurnReply
 from pantaray_agents.agents.memory_agent import (
     MEMORY_CONSOLIDATION_PROMPT_NAME,
     MemoryConsolidationRequest,
@@ -18,6 +21,8 @@ from pantaray_agents.agents.memory_agent import agent as memory_agent_module
 from pantaray_agents.agents.memory_file_editor.runner import (
     MemoryFileEditorRunInput,
 )
+from pantaray_agents.conversation import provider_turns
+from pantaray_agents.local_runtime.llm_proxy.request_builder import build_llm_request
 from pantaray_agents.local_runtime.memory_catalog.agent_experience_content import (
     parse_agent_experience_markdown,
 )
@@ -36,7 +41,13 @@ from pantaray_llm.contracts.conversation import (
     LlmTurnUserItem,
 )
 from pantaray_llm.contracts.input_block import LlmInputTextBlock
+from pantaray_llm.contracts.uploaded_blob import UploadedBlob
+from pantaray_llm.profiles import MEMORY_UPDATE_PROFILE_ID
+from pantaray_llm.providers.openai_responses.input_items import (
+    build_openai_conversation_items,
+)
 
+from ..local_runtime.test_read_document_broker import PIXEL_PNG
 from .test_memory_file_editor_runner import _reply, _scripted
 
 _ENTRY_HEADER = "# Agent Experience"
@@ -244,4 +255,104 @@ async def test_the_look_back_is_a_conversation_of_its_own_ending_on_its_statuses
     assert len(requests) == 3
     assert statuses == (
         OutcomeStatus(kind="action", item_id="action-1", expected_by=None),
+    )
+
+
+class _RecordingModels:
+    """The LLM client's generate_content: what each send carried, and a script."""
+
+    def __init__(self, *replies: ActionTurnReply) -> None:
+        self.replies = list(replies)
+        self.sent: list[tuple[object, object]] = []
+
+    async def generate_content(self, *, contents: object, config: object) -> object:
+        self.sent.append((contents, config))
+        return SimpleNamespace(
+            action_turn=self.replies.pop(0).response,
+            provider_turn=None,
+            usage_metadata=None,
+        )
+
+
+@pytest.mark.usefixtures("tokyo_local_zone")
+async def test_a_page_the_look_back_reads_as_an_image_reaches_the_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(provider_turns, "read_llm_route", lambda: "cloud")
+    folder = (tmp_path / "workspace").resolve()
+    folder.mkdir()
+    (folder / "minutes.png").write_bytes(PIXEL_PNG)
+    tool_results_path = tmp_path / "tool-results"
+    tool_results_path.mkdir()
+    models = _RecordingModels(
+        _reply(("read", {"path": str(folder / "minutes.png")})),
+        _reply(
+            (
+                "completed",
+                {
+                    "outcomes": [
+                        {"item_id": "s-1", "status": "settled", "expected_by": None}
+                    ]
+                },
+            )
+        ),
+    )
+    agent = MemoryUpdateAgent(
+        client=SimpleNamespace(aio=SimpleNamespace(models=models)), llm_config={}
+    )
+
+    await agent.look_back_on_outcomes(
+        OutcomesLookBackRequest(
+            run_id="run-1",
+            due=(
+                DueOutcome(
+                    kind="suggestion",
+                    item_id="s-1",
+                    delivered_at="2026-02-20T09:00:00.000Z",
+                    expectation="Prepare the meeting notes.",
+                    source_suggestion_id=None,
+                    expected_by=None,
+                ),
+            ),
+            now=datetime(2026, 3, 1, 12, 0, tzinfo=UTC),
+            memory_file_manifest="- insights/acme/checkout.md (120 chars)",
+            new_experience_ids=(),
+            draft_revision="sha256:" + "0" * 64,
+        ),
+        tool_definitions=read_only_file_tools(
+            db_path=tmp_path / "runtime.sqlite3",
+            folders=(folder,),
+            read_access_scope="workspace",
+            app_storage_roots=(),
+            spill_root=tool_results_path,
+        ).definitions(),
+        required_fixes=lambda: "",
+        tool_results_path=tool_results_path,
+        db_path=tmp_path / "runtime.sqlite3",
+    )
+
+    # The send after the read uploads the page and the memory purpose renders
+    # it for the provider, instead of refusing the request.
+    contents, config = models.sent[1]
+    built = build_llm_request(
+        contents=contents, config=config, user_id="user-1", local_job_id="run-1"
+    )
+    ((blob_ref, (_name, payload, mime_type)),) = built.multipart_files
+    assert payload == PIXEL_PNG
+    assert built.request.tool_use is not None
+    items, _slots = build_openai_conversation_items(
+        conversation=built.request.tool_use.conversation or [],
+        profile=get_llm_profile(MEMORY_UPDATE_PROFILE_ID),
+        uploaded_blobs={
+            blob_ref: UploadedBlob(
+                field_name=blob_ref, payload=payload, mime_type=mime_type
+            )
+        },
+        first_item_index=0,
+    )
+    assert any(
+        isinstance(part, dict) and part.get("type") == "input_image"
+        for item in items
+        for part in item.get("content", [])  # type: ignore[union-attr]
+        if isinstance(item, dict)
     )

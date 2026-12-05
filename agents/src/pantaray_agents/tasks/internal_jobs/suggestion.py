@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -48,7 +47,7 @@ from pantaray_agents.local_runtime.tooling.suggestion_research import (
 from pantaray_agents.local_runtime.tooling.tool_result_storage import (
     discard_run_tool_results,
 )
-from pantaray_agents.repositories.runtime_ports import SuggestionDelivery
+from pantaray_agents.repositories.runtime_ports import OtherGoalSuggestion
 from pantaray_agents.schema.agent.base import StatusType
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionAgentRequest,
@@ -152,15 +151,31 @@ async def _drop_if_capture_paused(
     return True
 
 
-async def _persist_terminal_response(
-    *,
-    repository,
-    agent,
-    response,
-    on_committed: Callable[[], None],
-    delivery: SuggestionDelivery | None = None,
-) -> None:
+async def _persist_run(*, repository, agent, response, folder: _ArtifactFolder) -> None:
+    """Save the job's own Suggestion and every other goal its run made, in one
+    transaction: a retry finds either all of them saved or none."""
+
     payload = agent.build_persistence_payload(response)
+    others = (
+        [
+            OtherGoalSuggestion(
+                suggestion=goal.response,
+                response_text=agent.build_persistence_payload(goal.response)[
+                    "response_text"
+                ],
+                process_id=process_id_for_goal(goal.response.suggestion_id),
+                lens=goal.lens,
+            )
+            for goal in agent.other_goals()
+        ]
+        if response.status == StatusType.SUCCESS
+        else []
+    )
+
+    def keep_files() -> None:
+        for made in (response, *(other.suggestion for other in others)):
+            folder.keep(made)
+
     result = await repository.save_suggestion(
         response,
         prompt_name=payload["prompt_name"],
@@ -169,40 +184,11 @@ async def _persist_terminal_response(
         response_text=payload["response_text"],
         request_images_count=payload["request_images_count"],
         used_images_count=payload["used_images_count"],
-        on_committed=on_committed,
-        delivery=delivery,
+        on_committed=keep_files,
+        others=others,
     )
     if result.error:
         raise RuntimeError(result.error)
-
-
-async def _persist_run(*, repository, agent, response, folder: _ArtifactFolder) -> None:
-    """Save the job's own Suggestion, then each other goal its run made.
-
-    Each save is one transaction. A failure leaves the goals saved before it,
-    and the job's retry returns once its own row has finished, so it never
-    saves one twice.
-    """
-
-    await _persist_terminal_response(
-        repository=repository,
-        agent=agent,
-        response=response,
-        on_committed=lambda: folder.keep(response),
-    )
-    if response.status != StatusType.SUCCESS:
-        return
-    for goal in agent.other_goals():
-        await _persist_terminal_response(
-            repository=repository,
-            agent=agent,
-            response=goal.response,
-            on_committed=lambda made=goal.response: folder.keep(made),
-            delivery=SuggestionDelivery(
-                process_id=process_id_for_goal(goal.response.suggestion_id),
-                lens=goal.lens,
-            ),
-        )
 
 
 async def _insight_activity_start(

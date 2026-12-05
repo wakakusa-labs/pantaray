@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -167,10 +167,12 @@ class ActionRepositoryPort(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class SuggestionDelivery:
-    """How a Suggestion made beside its generation's own is saved: with its row,
-    the lens that found it and the finished process that delivers it."""
+class OtherGoalSuggestion:
+    """A goal a generation made beside its own Suggestion, saved with it: its
+    row, the lens that found it and the finished process that delivers it."""
 
+    suggestion: SuggestionAgentResponse
+    response_text: str
     process_id: str
     lens: str
 
@@ -201,7 +203,7 @@ class SuggestionRepositoryPort(Protocol):
         request_images_count: int = 0,
         used_images_count: int = 0,
         on_committed: Callable[[], None] | None = None,
-        delivery: SuggestionDelivery | None = None,
+        others: Sequence[OtherGoalSuggestion] = (),
     ) -> RepositoryResult[DBRow]: ...
 
     async def save_suggestion_run_step(

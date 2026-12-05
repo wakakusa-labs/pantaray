@@ -100,7 +100,7 @@ def _step_summary(db: Path, suggestion_id: str) -> dict[str, object]:
     for number, kind, status, tool, response in rows:
         index = (number - 1) // LENS_STEP_STRIDE
         if index >= LENSES_PER_SUGGESTION:  # the selector's step, then the writer's
-            if response and response.startswith(("choice=", "choices=")):
+            if response and response.startswith("choice="):
                 selector = response
             continue
         run = runs[index]
@@ -317,19 +317,6 @@ async def _replay_one(
         "target_context": None if target is None else target.model_dump(),
         "todo_project": todo_project,
         "suggestion_summary": response.suggestion_summary,
-        # The goals the run chose after its first; a tree before them has none.
-        "other_goals": [
-            {
-                "lens": goal.lens,
-                "interaction_contract": goal.response.interaction_contract,
-                "answer": goal.response.answer,
-                "todo": None
-                if goal.response.todo is None
-                else goal.response.todo.model_dump(mode="json"),
-                "suggestion_summary": goal.response.suggestion_summary,
-            }
-            for goal in getattr(agent, "other_goals", tuple)()
-        ],
         **_step_summary(db, suggestion_id),
     }
 
@@ -487,10 +474,6 @@ def _compare(args: argparse.Namespace) -> int:
             if record.get("todo"):
                 print(f"TODO: {record['todo']}")
                 print(f"TODO project: {record.get('todo_project')}\n")
-            for goal in record.get("other_goals") or []:  # type: ignore[union-attr]
-                print(f"Other goal ({goal['lens']}, {goal['interaction_contract']}):")
-                print(f"{goal['answer']}\n")
-                print(f"TODO: {goal['todo']}\n")
     print("## Totals\n")
     for label, total in totals.items():
         print(

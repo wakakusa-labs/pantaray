@@ -608,16 +608,11 @@ const checksIn = (listName: string) =>
 
 it('lists every TODO newest first with its place, counts open TODOs in the sidebar, and hands the rail its organizations', async () => {
   renderPage(['/history']);
-  expect(await screen.findByRole('checkbox', { name: '完了: TODO T1' })).toBeInTheDocument();
+  expect(await screen.findByRole('checkbox', { name: 'TODO T1' })).toBeInTheDocument();
   expect(list).toHaveBeenCalledWith({ scope: 'all', project: 'any', sort: 'added' });
   // One list, not a group per place: newest first, the done one in its place.
   expect(projectGroups()).toHaveLength(0);
-  expect(checksIn('すべての TODO')).toEqual([
-    '完了: TODO T4',
-    '完了: TODO T3',
-    '完了: TODO T2',
-    '完了: TODO T1',
-  ]);
+  expect(checksIn('すべての TODO')).toEqual(['TODO T4', 'TODO T3', 'TODO T2', 'TODO T1']);
   expect(screen.getByRole('button', { name: 'TODO T1 Xer › 見積もり' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'TODO T3 採用' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'TODO T4' })).toBeVisible();
@@ -770,7 +765,7 @@ it('the sidebar lists the scope’s projects, and one selects its TODOs within t
   expect(screen.getByRole('region', { name: '採用' })).toBeVisible();
   expect(projectGroups()).toHaveLength(0);
   const rows = within(screen.getByRole('list', { name: '採用' })).getAllByRole('checkbox');
-  expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual(['完了: TODO T3']);
+  expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual(['TODO T3']);
   expect(screen.getByText('0 / 1 完了')).toBeVisible();
   expect(within(sidebar).getByRole('button', { name: '採用' })).toHaveAttribute(
     'aria-current',
@@ -804,7 +799,7 @@ it('orders the list by due date from the sort switch, and keeps the order in the
   const t5 = todo('T5', 'P1');
   list.mockImplementation(async () => ({ ...PAGE, items: [t1, t5, t2, ...rest] }));
   renderPage(['/history']);
-  await screen.findByRole('checkbox', { name: '完了: TODO T1' });
+  await screen.findByRole('checkbox', { name: 'TODO T1' });
   const sidebar = screen.getByRole('complementary', SIDEBAR);
   const shownIn = checksIn;
   expect(screen.getByRole('combobox', { name: '並び順' })).toHaveValue('added');
@@ -812,24 +807,22 @@ it('orders the list by due date from the sort switch, and keeps the order in the
   await userEvent.click(within(sidebar).getByRole('button', { name: '見積もり' }));
   // One project's list is newest first too, and says so.
   expect(screen.getByRole('option', { name: '新しい順' })).toBeInTheDocument();
-  expect(shownIn('見積もり')).toEqual(['完了: TODO T2', '完了: TODO T5', '完了: TODO T1']);
+  expect(shownIn('見積もり')).toEqual(['TODO T2', 'TODO T5', 'TODO T1']);
   await userEvent.selectOptions(screen.getByRole('combobox', { name: '並び順' }), '期限順');
   expect(location()).toHaveTextContent('/history?project=project:P1&sort=due');
   expect(list).toHaveBeenLastCalledWith({ scope: 'all', project: 'any', sort: 'due' });
-  await waitFor(() =>
-    expect(shownIn('見積もり')).toEqual(['完了: TODO T1', '完了: TODO T5', '完了: TODO T2'])
-  );
+  await waitFor(() => expect(shownIn('見積もり')).toEqual(['TODO T1', 'TODO T5', 'TODO T2']));
 
   // Every TODO in view keeps the order chosen, as given.
   await userEvent.click(within(sidebar).getByRole('button', { name: 'すべての TODO' }));
   expect(location()).toHaveTextContent(/^\/history\?sort=due$/);
   expect(screen.getByRole('combobox', { name: '並び順' })).toHaveValue('due');
-  await waitFor(() => expect(shownIn('すべての TODO')[0]).toBe('完了: TODO T1'));
+  await waitFor(() => expect(shownIn('すべての TODO')[0]).toBe('TODO T1'));
 });
 
 it('adds from the top line of every TODO to no project in no organization', async () => {
   renderPage(['/history']);
-  await screen.findByRole('checkbox', { name: '完了: TODO T1' });
+  await screen.findByRole('checkbox', { name: 'TODO T1' });
   const line = screen.getByRole('textbox', { name: 'その他に TODO を追加' });
   // Written on at the top, where the TODO added shows, newest first.
   expect(
@@ -843,7 +836,7 @@ it('adds from the top line of every TODO to no project in no organization', asyn
 
 it('adds to the project of the group’s new line from today with its due day, and tells a refused write under its row', async () => {
   renderPage(['/history?scope=organization:O1']);
-  await screen.findByRole('checkbox', { name: '完了: TODO T1' });
+  await screen.findByRole('checkbox', { name: 'TODO T1' });
   // The due day is picked on the line before Enter, on its calendar.
   const due = screen.getByRole('button', { name: '期限なし: 見積もりに TODO を追加' });
   const calendar = due.nextElementSibling as HTMLElement;
@@ -877,7 +870,7 @@ const addFields = () => screen.getAllByRole('textbox', { name: /TODO を追加/ 
 
 it("closes the list's writes while another order is read", async () => {
   renderPage(['/history']);
-  await screen.findByRole('checkbox', { name: '完了: TODO T1' });
+  await screen.findByRole('checkbox', { name: 'TODO T1' });
   expect(addFields()[0]).toBeEnabled();
   list.mockImplementation(({ sort }) =>
     sort === 'due' ? new Promise(() => {}) : Promise.resolve(PAGE)
@@ -886,14 +879,14 @@ it("closes the list's writes while another order is read", async () => {
   await userEvent.selectOptions(screen.getByRole('combobox', { name: '並び順' }), '期限順');
   // The last page stays on screen, closed: its fields and checks take nothing.
   for (const field of addFields()) expect(field).toBeDisabled();
-  expect(screen.getByRole('checkbox', { name: '完了: TODO T1' })).toBeDisabled();
+  expect(screen.getByRole('checkbox', { name: 'TODO T1' })).toBeDisabled();
   await userEvent.type(addFields()[0], '請求書を送る{Enter}');
   expect(createTodo).not.toHaveBeenCalled();
 });
 
 it('keeps the last page closed and says so when the selected order fails to load', async () => {
   renderPage(['/history']);
-  await screen.findByRole('checkbox', { name: '完了: TODO T1' });
+  await screen.findByRole('checkbox', { name: 'TODO T1' });
   list.mockImplementation(async ({ sort }) => {
     if (sort === 'due') throw new Error('offline');
     return PAGE;
@@ -932,11 +925,11 @@ it('says a list may be out of date when it fails to load again after a read', as
 
   // The TODO list says the same over the TODOs it last read.
   renderPage(['/history']);
-  await screen.findByRole('checkbox', { name: '完了: TODO T1' });
+  await screen.findByRole('checkbox', { name: 'TODO T1' });
   list.mockRejectedValue(new Error('offline'));
   act(() => todosChanged());
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(STALE));
-  expect(screen.getByRole('checkbox', { name: '完了: TODO T1' })).toBeVisible();
+  expect(screen.getByRole('checkbox', { name: 'TODO T1' })).toBeVisible();
 });
 
 it('a project’s menu manages its folders in a dialog, to open in Finder or remove', async () => {

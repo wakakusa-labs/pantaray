@@ -1,7 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 
 /**
- * One of the page's controls for a task pane (expand, shrink, close), at the end of the pane's
+ * One of the page's controls for a task pane (close), at the end of the pane's
  * header and set apart from the pane's own actions.
  */
 export function PageControlButton({

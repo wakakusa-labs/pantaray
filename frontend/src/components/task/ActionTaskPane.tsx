@@ -55,7 +55,7 @@ type ActionTaskPaneProps = {
    * user to confirm; it is told whether a run is going (or waits on an approval).
    */
   renderUnderConversation?: (running: boolean) => ReactNode;
-  /** The page's controls for the pane (expand, shrink, close), last in its header. */
+  /** The page's controls for the pane (close), last in its header. */
   pageControls?: ReactNode;
   /** What the conversation opens with, above its messages, such as what started it. */
   conversationStart?: ReactNode;

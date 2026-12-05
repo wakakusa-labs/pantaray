@@ -120,14 +120,14 @@ function isSidebarShortcut(event: KeyboardEvent, isMac: boolean): boolean {
 }
 
 /**
- * The home page: the sidebar, and beside it the TODO list with the selected TODO's conversation,
+ * The home page: the sidebar, and beside it the TODO list or the selected TODO's conversation,
  * or, once the sidebar's chat or another conversation is chosen (`?item=`), that one alone, as
  * History always showed it. Without the TODO list (`TODO_UX_ENABLED`) it is History as it was
  * before: the chat unless another conversation is chosen. What is shown is the URL's query, so it
  * survives a reload and the back button returns to it. A conversation that is a TODO's, however it
  * was named (an Overlay's 「メイン画面で開く」, a link, a work named in a message), is shown as that
- * TODO's, expanded, so it shrinks back beside the list. A toggle in the title bar row (and ⌘B /
- * Ctrl+B) hides the sidebar so the main area widens.
+ * TODO's, so it closes to the list. A toggle in the title bar row (and ⌘B / Ctrl+B) hides the
+ * sidebar so the main area widens.
  */
 const SuggestionHistoryPage = () => {
   const { chat, composer } = useChatSession();
@@ -170,7 +170,7 @@ const SuggestionHistoryPage = () => {
   const todoSelection: TodoSelection =
     ownerTodoId === null
       ? namedTodoSelection
-      : { ...DEFAULT_TODO_SELECTION, scope, sort, todoId: ownerTodoId, expanded: true };
+      : { ...DEFAULT_TODO_SELECTION, scope, sort, todoId: ownerTodoId };
   const { settings } = workspace;
 
   // The rail's organizations are the ones this visit read.
@@ -197,17 +197,17 @@ const SuggestionHistoryPage = () => {
   const isMac = window.electron?.process.platform === 'darwin';
 
   const [savedSidebarHidden, setSavedSidebarHidden] = useState(readSidebarHidden);
-  // Beside an open TODO, or a day of the progress, the sidebar folds away so the list keeps its
-  // width; the toggle shows it there, unsaved, until the pane closes.
+  // Told by the TODO's conversation, which holds what it has open.
+  const [previewBesideTodo, setPreviewBesideTodo] = useState(false);
+  // Beside a file or page open by a TODO's conversation, or beside a day of the progress, the
+  // sidebar folds away so both keep their width; the toggle shows it there, unsaved, until the
+  // pane closes.
   const paneOpen =
-    selection === null &&
-    (todoSelection.view === 'list'
-      ? todoList.page !== null &&
-        (todoSelection.importId !== null ||
-          todoList.page.items.some((todo) => todo.todo_id === todoSelection.todoId))
-      : todoSelection.view === 'progress' &&
-        todoSelection.progressSpan === 'month' &&
-        todoSelection.progressDay !== null);
+    previewBesideTodo ||
+    (selection === null &&
+      todoSelection.view === 'progress' &&
+      todoSelection.progressSpan === 'month' &&
+      todoSelection.progressDay !== null);
   const [sidebarBesidePane, setSidebarBesidePane] = useState(false);
   if (!paneOpen && sidebarBesidePane) setSidebarBesidePane(false);
   const sidebarHidden = paneOpen ? !sidebarBesidePane : savedSidebarHidden;
@@ -473,6 +473,7 @@ const SuggestionHistoryPage = () => {
           onCreateProject={workspace.createProject}
           projectFailure={workspace.errorMessage}
           onWorkspaceChanged={workspace.reload}
+          onPreviewOpenChange={setPreviewBesideTodo}
           requestedFile={requestedFile}
           handedPreview={handedPreview}
         />

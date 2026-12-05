@@ -26,13 +26,13 @@ import { AutoCompletionComment } from './AutoCompletionComment';
 import { DeletionRequestMessage } from './DeletionRequestMessage';
 
 /**
- * A TODO's conversation beside the list, or in its place: its Action, its suggestion while no Action answers it
+ * A TODO's conversation in the list's place: its Action, its suggestion while no Action answers it
  * yet, or a short note while it has neither. The suggestions added to it because they continue its
  * work are Pantaray's messages in it, among the Action's turns by when they came, after its
  * suggestion, or alone with a composer whose reply opens the conversation. Pantaray's comment on a
  * TODO it marked done, then its pending question whether to delete the TODO, end the conversation,
- * whichever it is. The conversation itself is the task panes' to hold; the page's controls (expand
- * or shrink, close) sit at the end of whichever header it has.
+ * whichever it is. The conversation itself is the task panes' to hold; the page's control (close)
+ * sits at the end of whichever header it has.
  */
 export function TodoConversationPane({
   todo,
@@ -43,6 +43,7 @@ export function TodoConversationPane({
   onUndoCompletion,
   onReply,
   onAddProject,
+  onPreviewOpenChange,
   requestedFile,
   handedPreview,
   pageControls,
@@ -60,6 +61,8 @@ export function TodoConversationPane({
   /** Opens the conversation of a TODO nothing has started with the reply; whether it did. */
   onReply: (content: string) => Promise<boolean>;
   onAddProject: () => void;
+  /** Whether a file or page is open beside the conversation. */
+  onPreviewOpenChange: (open: boolean) => void;
   /** One of its suggestion's files to preview, asked for by an Overlay chip. */
   requestedFile: string | null;
   /** The file a suggestion had open, handed to the Action that took its place. */
@@ -100,6 +103,7 @@ export function TodoConversationPane({
         pending={pending}
         onReply={onReply}
         onAddProject={onAddProject}
+        onPreviewOpenChange={onPreviewOpenChange}
         requestedFile={requestedFile}
         handedPreview={handedPreview}
         pageControls={pageControls}
@@ -116,6 +120,7 @@ function Conversation({
   pending,
   onReply,
   onAddProject,
+  onPreviewOpenChange,
   requestedFile,
   handedPreview,
   pageControls,
@@ -127,6 +132,7 @@ function Conversation({
   pending: boolean;
   onReply: (content: string) => Promise<boolean>;
   onAddProject: () => void;
+  onPreviewOpenChange: (open: boolean) => void;
   requestedFile: string | null;
   handedPreview: { actionId: string; preview: TaskPreview } | null;
   pageControls: ReactNode;
@@ -158,6 +164,7 @@ function Conversation({
               : null
         }
         onAddProject={onAddProject}
+        onPreviewOpenChange={onPreviewOpenChange}
         pageControls={pageControls}
         conversationStart={
           todo.origin.kind === 'hook' ? (
@@ -178,6 +185,7 @@ function Conversation({
         requestedFile={requestedFile}
         onStarted={(id, preview) => setStarted({ actionId: id, preview })}
         onAddProject={onAddProject}
+        onPreviewOpenChange={onPreviewOpenChange}
         pageControls={pageControls}
         conversationEnd={
           <>

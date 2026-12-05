@@ -982,13 +982,19 @@ test('the home lists every organization’s TODOs newest first with their places
   ).toBeFocused();
 });
 
-test('a selected TODO opens its conversation beside the list, where a reply accepts the suggestion', async ({
+test('a selected TODO opens its conversation in the list’s place, where a reply accepts the suggestion', async ({
   page,
 }, info) => {
   await openHome(page);
-  const row = page.getByRole('button', { name: /^来週の面接の質問リストを作る/ });
+  const list = page.getByRole('region', { name: 'すべての TODO' });
+  // Hidden with the list, it still marks the TODO open.
+  const row = page.getByRole('button', {
+    name: /^来週の面接の質問リストを作る/,
+    includeHidden: true,
+  });
   await row.click();
   await expect(page).toHaveURL(/#\/history\?todo=t-questions$/);
+  await expect(list).toBeHidden();
   await expect(row).toHaveAttribute('aria-current', 'true');
   const pane = page.getByRole('region', { name: '来週の面接の質問リストを作る' });
   await expect(pane.getByText(/職務経歴書と募集要項から/)).toBeVisible();
@@ -1011,6 +1017,7 @@ test('a selected TODO opens its conversation beside the list, where a reply acce
   });
 
   // An Action's TODO opens its task pane, under the suggestion it began from.
+  await page.getByRole('button', { name: '会話を閉じる' }).click();
   await page.getByRole('button', { name: /^リリースノートの下書きを書く/ }).click();
   const notes = page.getByRole('region', { name: 'リリースノートの下書きを書く' });
   await expect(notes).toBeVisible();
@@ -1023,6 +1030,7 @@ test('a selected TODO opens its conversation beside the list, where a reply acce
   await capture(page, info, 'action-from-suggestion');
 
   // Pantaray asks in the conversation whether to delete the TODO, and waits for 削除 or 残す.
+  await page.getByRole('button', { name: '会話を閉じる' }).click();
   await page.getByRole('button', { name: /^古いブランチを消す/ }).click();
   const request = page
     .getByRole('region', { name: '古いブランチを消す' })
@@ -1034,7 +1042,7 @@ test('a selected TODO opens its conversation beside the list, where a reply acce
 
   await page.getByRole('button', { name: '会話を閉じる' }).click();
   await expect(page).toHaveURL(/#\/history$/);
-  await expect(page.getByRole('region', { name: 'すべての TODO' })).toBeFocused();
+  await expect(list).toBeFocused();
 });
 
 test('the rail scopes the list to one organization, and a project shows its TODOs as one list', async ({
@@ -1105,7 +1113,7 @@ test('the rail scopes the list to one organization, and a project shows its TODO
   await expect(dialog).toHaveCount(0);
   await expect(menu).toBeFocused();
 
-  // A TODO's conversation opens beside the one list.
+  // A TODO's conversation opens in the one list's place.
   await page.getByRole('button', { name: /^見積書を再提出する/ }).click();
   await expect(page.getByRole('region', { name: '見積書を再提出する' })).toBeVisible();
   expect(await hasNoSideScroll(page)).toBe(true);
@@ -1147,12 +1155,15 @@ test('期限順 puts the TODOs by due date, done ones in place, and stays in the
   ]);
 });
 
-test('a project’s TODO opens beside its list, which starts with the line that adds to it', async ({
+test('a project’s TODO opens in its list’s place, which starts with the line that adds to it', async ({
   page,
 }, info) => {
   await openHome(page, '?project=project:hiring&todo=t-questions');
   const pane = page.getByRole('region', { name: '来週の面接の質問リストを作る' });
   await expect(pane.getByRole('textbox', { name: 'メッセージ' })).toBeVisible();
+  expect(await hasNoSideScroll(page)).toBe(true);
+  await capture(page, info, 'project-conversation');
+  await pane.getByRole('button', { name: '会話を閉じる' }).click();
   await expect(
     page
       .getByRole('list', { name: '採用' })
@@ -1160,8 +1171,6 @@ test('a project’s TODO opens beside its list, which starts with the line that 
       .first()
       .getByRole('textbox', { name: '採用に TODO を追加' })
   ).toBeVisible();
-  expect(await hasNoSideScroll(page)).toBe(true);
-  await capture(page, info, 'project-conversation');
 });
 
 test('a row’s start and due day change on one calendar, also for a TODO just added', async ({
@@ -1359,13 +1368,11 @@ test('進捗 lays out the month, keeps its page in the address, and opens a day�
   expect(await hasNoSideScroll(page)).toBe(true);
   await capture(page, info, 'progress-day');
 
-  // The record's conversation is its TODO's, so it opens as that TODO's, expanded; the address
-  // is replaced, so back returns to the day.
+  // The record's conversation is its TODO's, so it opens as that TODO's; the address is
+  // replaced, so back returns to the day.
   await day.getByRole('button', { name: 'この実績の会話を開く: 丸和商事から受注' }).click();
-  await expect(page).toHaveURL(/#\/history\?todo=t-resubmit&expanded=1$/);
-  await expect(
-    page.getByRole('region', { name: '見積書を再提出する' }).getByRole('button', { name: '縮小' })
-  ).toBeVisible();
+  await expect(page).toHaveURL(/#\/history\?todo=t-resubmit$/);
+  await expect(page.getByRole('region', { name: '見積書を再提出する' })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/view=progress&day=2026-11-03$/);
   await expect(day).toBeVisible();
@@ -1466,76 +1473,85 @@ test('a project’s goal is set from its menu or from its progress, opening on t
   await expect(page.getByRole('heading', { level: 1, name: '進捗' })).toBeFocused();
 });
 
-test('beside a conversation the sidebar folds away and the rows keep their one line', async ({
+test('a TODO’s conversation takes the list’s place and closes to the list as it was left', async ({
   page,
 }, info) => {
   await openHome(page);
-  await page.getByRole('button', { name: /^来週の面接の質問リストを作る/ }).click();
-  await expect(
-    page.getByRole('region', { name: '来週の面接の質問リストを作る' }).getByRole('button', {
-      name: '送信',
-    })
-  ).toBeVisible();
-  await expect(sidebarOf(page)).toHaveCount(0);
-  const heights = await page
-    .locator('.todo-row')
-    .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
-  expect(new Set(heights)).toEqual(new Set([40]));
-  expect(await hasNoSideScroll(page)).toBe(true);
-  await capture(page, info, 'beside-conversation');
+  const list = page.getByRole('region', { name: 'すべての TODO' });
+  // The list as the user leaves it: scrolled, and a line half written.
+  await page.setViewportSize({ width: 1360, height: 420 });
+  const newLine = page.getByRole('textbox', { name: 'その他に TODO を追加' });
+  await newLine.fill('書きかけ');
+  const scroll = page.locator('.todo-screen__scroll');
+  await scroll.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  const scrolled = await scroll.evaluate((element) => element.scrollTop);
+  expect(scrolled).toBeGreaterThan(0);
 
-  await page.getByRole('button', { name: '会話を閉じる' }).click();
-  await expect(sidebarOf(page)).toBeVisible();
-});
-
-test('the conversation expands into the list’s place, shrinks back beside it, and closes', async ({
-  page,
-}, info) => {
-  await openHome(page);
-  await page.getByRole('button', { name: /^リリースノートの下書きを書く/ }).click();
+  // From the keyboard, the row opens its conversation, which takes the focus the list held.
+  await page.getByRole('button', { name: /^リリースノートの下書きを書く/ }).focus();
+  await page.keyboard.press('Enter');
   const pane = page.getByRole('region', { name: 'リリースノートの下書きを書く' });
-  // The pane listens for its Action's updates once it is shown.
-  await expect(pane.getByRole('button', { name: '拡大' })).toBeVisible();
+  await expect(pane).toBeVisible();
+  await expect(list).toBeHidden();
+  await expect(page.locator('.todo-screen__conversation')).toBeFocused();
+  await page.setViewportSize({ width: 1360, height: 900 });
   await page.evaluate(
     (detail) => window.dispatchEvent(new CustomEvent('test:conversation', { detail })),
     actionFromSuggestion('action-notes')
   );
   await expect(pane.getByText('10 月分の変更点を下書きにまとめました。')).toBeVisible();
-  await capture(page, info, 'beside-list-controls');
-
-  const list = page.getByRole('region', { name: 'すべての TODO' });
-  // The controls stay where they were as the conversation expands and shrinks.
-  const controlTop = async (name: string) =>
-    (await pane.getByRole('button', { name }).boundingBox())!.y;
-  const besideTop = await controlTop('拡大');
-  await pane.getByRole('button', { name: '拡大' }).click();
-  await expect(page).toHaveURL(/#\/history\?todo=t-notes&expanded=1$/);
-  await expect(list).toBeHidden();
-  // The same conversation, not opened again, across the screen; its header clears the toggle.
-  await expect(pane.getByText('10 月分の変更点を下書きにまとめました。')).toBeVisible();
+  // Across the screen, with the sidebar as the user left it.
   const screenBox = (await page.locator('.todo-screen').boundingBox())!;
   const paneBox = (await page.locator('.todo-screen__conversation').boundingBox())!;
   expect(paneBox.width).toBe(screenBox.width);
+  await expect(sidebarOf(page)).toBeVisible();
+  expect(await hasNoSideScroll(page)).toBe(true);
+  await capture(page, info, 'conversation-centered');
+
+  // Hidden, the sidebar leaves the conversation's header clear of its toggle.
+  await page.keyboard.press('Meta+B');
+  await expect(sidebarOf(page)).toHaveCount(0);
   const toggle = (await page.getByRole('button', { name: 'サイドバーを表示' }).boundingBox())!;
   const header = (await pane.locator('header').first().boundingBox())!;
   expect(header.x).toBeGreaterThanOrEqual(toggle.x + toggle.width);
-  await expect(pane.getByRole('button', { name: '縮小' })).toBeFocused();
-  expect(await controlTop('縮小')).toBe(besideTop);
-  expect(await hasNoSideScroll(page)).toBe(true);
-  await capture(page, info, 'expanded');
+  await page.keyboard.press('Meta+B');
+  await expect(sidebarOf(page)).toBeVisible();
 
-  await pane.getByRole('button', { name: '縮小' }).click();
-  await expect(page).toHaveURL(/#\/history\?todo=t-notes$/);
-  await expect(list).toBeVisible();
-  await expect(page.getByRole('button', { name: /^リリースノートの下書きを書く/ })).toHaveAttribute(
-    'aria-current',
-    'true'
-  );
-
-  await pane.getByRole('button', { name: '拡大' }).click();
+  await page.setViewportSize({ width: 1360, height: 420 });
   await pane.getByRole('button', { name: '会話を閉じる' }).click();
   await expect(page).toHaveURL(/#\/history$/);
   await expect(list).toBeFocused();
+  await expect(newLine).toHaveValue('書きかけ');
+  expect(await scroll.evaluate((element) => element.scrollTop)).toBe(scrolled);
+});
+
+test('a file open beside a TODO’s conversation folds the sidebar until it closes', async ({
+  page,
+}, info) => {
+  await openHome(page, '', { ...SUGGESTION, artifacts: ['/Users/me/Documents/質問リスト.md'] });
+  await page.getByRole('button', { name: /^来週の面接の質問リストを作る/ }).click();
+  const pane = page.getByRole('region', { name: '来週の面接の質問リストを作る' });
+  const chip = pane.getByRole('button', { name: 'MD 質問リスト.md' });
+  await expect(sidebarOf(page)).toBeVisible();
+  await chip.click();
+  await expect(page.locator('.suggestion-task--split')).toBeVisible();
+  await expect(sidebarOf(page)).toHaveCount(0);
+  expect(await hasNoSideScroll(page)).toBe(true);
+  await capture(page, info, 'conversation-file');
+
+  // The toggle shows it beside the file; the file closed, it is as the user left it.
+  await page.getByRole('button', { name: 'サイドバーを表示' }).click();
+  await expect(sidebarOf(page)).toBeVisible();
+  await chip.click();
+  await expect(page.locator('.suggestion-task--split')).toHaveCount(0);
+  await expect(sidebarOf(page)).toBeVisible();
+  await capture(page, info, 'conversation-file-closed');
+
+  // Closing the conversation with the file open leaves the sidebar as the user left it too.
+  await chip.click();
+  await expect(sidebarOf(page)).toHaveCount(0);
+  await pane.getByRole('button', { name: '会話を閉じる' }).click();
+  await expect(sidebarOf(page)).toBeVisible();
 });
 
 test('the rail’s ＋ adds an organization with its image shrunk to a small icon, and shows it', async ({
@@ -1601,8 +1617,11 @@ const importStarts = (page: Page) =>
     () => (window as unknown as { importStarts: TodoImportStartRequest[] }).importStarts
   );
 
+// Hidden with the list while a draft is open, they still mark it.
 const openImportRows = (page: Page) =>
-  page.getByRole('list', { name: '途中の取り込み' }).getByRole('button');
+  page
+    .getByRole('list', { name: '途中の取り込み', includeHidden: true })
+    .getByRole('button', { includeHidden: true });
 
 /** Opens the area under the list where text and files are imported, and returns its field. */
 async function openImportField(page: Page) {
@@ -1612,7 +1631,7 @@ async function openImportField(page: Page) {
   return field;
 }
 
-test('lines pasted into the bar open a draft beside the list, which registers what it names', async ({
+test('lines pasted into the bar open a draft in the list’s place, which registers what it names', async ({
   page,
 }, info) => {
   await openHome(page);
@@ -1625,6 +1644,8 @@ test('lines pasted into the bar open a draft beside the list, which registers wh
   const pane = page.locator('.todo-screen__import');
   await expect(pane.getByRole('heading', { level: 1, name: 'TODO の取り込み' })).toBeVisible();
   await expect(pane).toBeFocused();
+  await expect(page.getByRole('region', { name: 'すべての TODO' })).toBeHidden();
+  await expect(sidebarOf(page)).toBeVisible();
   await expect(page).toHaveURL(/[?&]import=[0-9a-f-]{36}/);
   expect(await importStarts(page)).toEqual([
     {
@@ -1659,9 +1680,8 @@ test('lines pasted into the bar open a draft beside the list, which registers wh
     'トップページの見出しを直す'
   );
 
-  // A narrow window gives the draft the list's place.
+  // A narrow window keeps it on screen.
   await page.setViewportSize({ width: 900, height: 820 });
-  await expect(page.getByRole('checkbox', { name: '名刺 40 枚を入れておく' })).toBeHidden();
   expect(await hasNoSideScroll(page)).toBe(true);
   await capture(page, info, 'import-narrow');
   await page.setViewportSize({ width: 1360, height: 900 });
@@ -1707,15 +1727,14 @@ test('a file attached in an organization drafts inside it, and やめる closes 
       { attachment_id: '6f1c7a64-5d1e-4c4b-9b5b-3d0d7c3f2a10', name: 'notes.md', byte_size: 11 },
     ],
   });
-  // A started import closes the area back to its button.
+  // A started import closes the area back to its button, hidden with the list.
   await expect(page.locator('.todo-import-bar')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'TODO をインポート' })).toHaveAttribute(
-    'aria-expanded',
-    'false'
-  );
+  await expect(
+    page.getByRole('button', { name: 'TODO をインポート', includeHidden: true })
+  ).toHaveAttribute('aria-expanded', 'false');
   // Sent with no text, the draft in progress is named by its file.
   await expect(openImportRows(page)).toHaveCount(1);
-  await expect(page.getByRole('button', { name: '下書きを開く: notes.md' })).toHaveAttribute(
+  await expect(openImportRows(page).filter({ hasText: 'notes.md' })).toHaveAttribute(
     'aria-current',
     'true'
   );
@@ -1726,7 +1745,7 @@ test('a file attached in an organization drafts inside it, and やめる closes 
   await expect(page.getByRole('region', { name: 'すべての TODO' })).toBeFocused();
 });
 
-test('a draft left for another organization is listed over its TODOs, and reopens beside them', async ({
+test('a draft left for another organization is listed over its TODOs, and reopens in their place', async ({
   page,
 }, info) => {
   await openHome(page);
@@ -1735,7 +1754,10 @@ test('a draft left for another organization is listed over its TODOs, and reopen
   await field.press('Enter');
   const pane = page.locator('.todo-screen__import');
   await expect(pane.getByRole('heading', { level: 1, name: 'TODO の取り込み' })).toBeVisible();
-  const row = page.getByRole('button', { name: '下書きを開く: 見積書を再提出する' });
+  const row = page.getByRole('button', {
+    name: '下書きを開く: 見積書を再提出する',
+    includeHidden: true,
+  });
   await expect(row).toHaveAttribute('aria-current', 'true');
 
   // Another organization leaves the draft, and lists only the imports started in it.
@@ -1838,153 +1860,4 @@ test('an organization’s list keeps every place while it is written on, and nam
   await expect(page.getByRole('region', { name: 'すべての TODO' })).toBeVisible();
   await expect(groups(page)).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: 'プロジェクトを追加' })).toHaveCount(0);
-});
-
-/** The list's and the pane's widths, and the rule's place, as drawn. */
-async function paneWidths(page: Page) {
-  const width = async (selector: string) => (await page.locator(selector).boundingBox())!.width;
-  return {
-    list: await width('.todo-screen__list'),
-    pane: await width('.todo-screen__conversation'),
-    screen: await width('.todo-screen'),
-  };
-}
-
-/** Drags the rule by `dx` with the mouse, from a point on its hit area beside the line. */
-async function dragRule(page: Page, dx: number) {
-  const box = (await page.locator('.todo-screen__rule').boundingBox())!;
-  const x = box.x + 3;
-  const y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + dx, y, { steps: 6 });
-  await page.mouse.up();
-}
-
-test('the rule beside a conversation drags, steps with the keys and is remembered', async ({
-  page,
-}, info) => {
-  await openHome(page);
-  await page.getByRole('button', { name: /^来週の面接の質問リストを作る/ }).click();
-  const rule = page.getByRole('separator', { name: 'TODO と会話の幅' });
-  await expect(rule).toHaveAttribute('aria-orientation', 'vertical');
-  const initial = await paneWidths(page);
-  // The default: 40% of the screen, between 420px and 560px.
-  expect(initial.pane).toBeCloseTo(Math.min(Math.max(initial.screen * 0.4, 420), 560), 0);
-
-  const box = (await rule.boundingBox())!;
-  await page.mouse.move(box.x + 3, box.y + box.height / 2);
-  await expect(rule).toHaveCSS('cursor', 'col-resize');
-  await capture(page, info, 'rule-hover');
-
-  await dragRule(page, -200);
-  let widths = await paneWidths(page);
-  expect(widths.pane).toBeCloseTo(initial.pane + 200, 0);
-  await expect(rule).toHaveAttribute('aria-valuenow', String(Math.round(widths.list)));
-  await capture(page, info, 'rule-wider');
-
-  // Past either end the other side keeps its least.
-  await dragRule(page, -2000);
-  expect((await paneWidths(page)).list).toBeCloseTo(440, 0);
-  await dragRule(page, 2000);
-  widths = await paneWidths(page);
-  expect(widths.pane).toBeCloseTo(360, 0);
-  await capture(page, info, 'rule-narrower');
-
-  // The keys: an arrow moves it a step, Home and End to the ends.
-  await rule.focus();
-  await page.keyboard.press('ArrowLeft');
-  expect((await paneWidths(page)).pane).toBeCloseTo(360 + 24, 0);
-  await page.keyboard.press('Home');
-  await expect(rule).toHaveAttribute('aria-valuenow', '440');
-  // At the list's least a row's title still shows, and opens its conversation.
-  const title = page
-    .getByRole('button', { name: /^リリースノートの下書きを書く/ })
-    .locator('.todo-row__text');
-  expect((await title.boundingBox())!.width).toBeGreaterThan(80);
-  await capture(page, info, 'rule-list-least');
-  await title.click();
-  await expect(page.getByRole('region', { name: 'リリースノートの下書きを書く' })).toBeVisible();
-  await page.getByRole('button', { name: /^来週の面接の質問リストを作る/ }).click();
-  await rule.focus();
-  await page.keyboard.press('End');
-  await expect(rule).toHaveAttribute('aria-valuenow', await rule.getAttribute('aria-valuemax'));
-  await page.keyboard.press('ArrowLeft');
-  await page.keyboard.press('ArrowLeft');
-  const chosen = (await paneWidths(page)).pane;
-  expect(chosen).toBeCloseTo(360 + 48, 0);
-  await capture(page, info, 'rule-focus');
-
-  // Closed and opened again, and after a restart, it keeps its width.
-  await page.getByRole('button', { name: '会話を閉じる' }).click();
-  await expect(rule).toHaveCount(0);
-  await page.getByRole('button', { name: /^来週の面接の質問リストを作る/ }).click();
-  expect((await paneWidths(page)).pane).toBeCloseTo(chosen, 0);
-  await page.reload();
-  await expect(rule).toBeVisible();
-  expect((await paneWidths(page)).pane).toBeCloseTo(chosen, 0);
-
-  // A narrower window keeps the list its least; made wide again, the width the user chose returns.
-  await rule.focus();
-  await page.keyboard.press('Home');
-  const widest = (await paneWidths(page)).pane;
-  await page.setViewportSize({ width: 1180, height: 900 });
-  await expect.poll(async () => (await paneWidths(page)).list).toBeCloseTo(440, 0);
-  expect(await hasNoSideScroll(page)).toBe(true);
-  await page.setViewportSize({ width: 1360, height: 900 });
-  await expect.poll(async () => (await paneWidths(page)).pane).toBeCloseTo(widest, 0);
-
-  // A double click goes back to the default.
-  await rule.dblclick();
-  expect((await paneWidths(page)).pane).toBeCloseTo(initial.pane, 0);
-  await page.reload();
-  await expect(rule).toBeVisible();
-  expect((await paneWidths(page)).pane).toBeCloseTo(initial.pane, 0);
-});
-
-test('beside a file the same rule sets the list, remembered apart from the conversation’s', async ({
-  page,
-}) => {
-  await openHome(page, '', { ...SUGGESTION, artifacts: ['/Users/me/Documents/質問リスト.md'] });
-  await page.getByRole('button', { name: /^来週の面接の質問リストを作る/ }).click();
-  const chip = page
-    .getByRole('region', { name: '来週の面接の質問リストを作る' })
-    .getByRole('button', { name: 'MD 質問リスト.md' });
-  await chip.click();
-  await expect(page.locator('.suggestion-task--split')).toBeVisible();
-  const initial = await paneWidths(page);
-  expect(initial.list).toBeCloseTo(420, 0);
-
-  await dragRule(page, 120);
-  const split = await paneWidths(page);
-  expect(split.list).toBeCloseTo(540, 0);
-  expect(split.pane).toBeCloseTo(split.screen - 1 - 540, 0);
-  // Not past the room the file and the conversation's column need.
-  await dragRule(page, 2000);
-  expect((await paneWidths(page)).pane).toBeCloseTo(560, 0);
-  await dragRule(page, -2000);
-  expect((await paneWidths(page)).list).toBeCloseTo(440, 0);
-  await dragRule(page, 160);
-  const chosen = (await paneWidths(page)).list;
-
-  // The file closed, the conversation keeps its own default; opened again, the list its width.
-  await chip.click();
-  await expect(page.locator('.suggestion-task--split')).toHaveCount(0);
-  const conversation = await paneWidths(page);
-  expect(conversation.pane).toBeCloseTo(Math.min(Math.max(conversation.screen * 0.4, 420), 560), 0);
-  await chip.click();
-  await expect(page.locator('.suggestion-task--split')).toBeVisible();
-  expect((await paneWidths(page)).list).toBeCloseTo(chosen, 0);
-
-  // With the sidebar shown in a narrower window the list gives way, and the conversation's
-  // answer stays on screen.
-  await page.getByRole('button', { name: 'サイドバーを表示' }).click();
-  await expect(sidebarOf(page)).toBeVisible();
-  await page.setViewportSize({ width: 1170, height: 900 });
-  const send = (await page
-    .getByRole('region', { name: '来週の面接の質問リストを作る' })
-    .getByRole('button', { name: '送信' })
-    .boundingBox())!;
-  expect(send.x + send.width).toBeLessThanOrEqual(1170);
-  expect(await hasNoSideScroll(page)).toBe(true);
 });

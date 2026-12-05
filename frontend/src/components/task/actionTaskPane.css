@@ -111,7 +111,7 @@
   box-shadow: var(--focus-ring);
 }
 
-/* The page's controls (expand, shrink, close), set apart from the actions before them by a short
+/* The page's controls (close), set apart from the actions before them by a short
    line. The line is drawn outside the button so its hover face stays the same as its
    neighbours'. */
 .action-task__page-control:not(:first-child, .action-task__page-control + *) {

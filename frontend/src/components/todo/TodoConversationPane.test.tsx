@@ -81,6 +81,7 @@ function renderPane(
           onReply={onReply}
           onAnswerDeletion={vi.fn()}
           onAddProject={vi.fn()}
+          onPreviewOpenChange={vi.fn()}
           requestedFile={null}
           handedPreview={null}
           pageControls={null}
@@ -201,6 +202,7 @@ it('ends every kind of conversation with Pantaray’s question whether to delete
           onUndoCompletion={vi.fn()}
           onReply={vi.fn(async () => true)}
           onAddProject={vi.fn()}
+          onPreviewOpenChange={vi.fn()}
           requestedFile={null}
           handedPreview={null}
           pageControls={null}
@@ -251,6 +253,7 @@ it('marks the comment seen by its TODO and completion once its end is in view', 
         onUndoCompletion={vi.fn()}
         onReply={vi.fn(async () => true)}
         onAddProject={vi.fn()}
+        onPreviewOpenChange={vi.fn()}
         requestedFile={null}
         handedPreview={null}
         pageControls={null}

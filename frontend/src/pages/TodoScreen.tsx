@@ -1,4 +1,4 @@
-import { Maximize2, Minimize2, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { AiConnectionNotice } from '@/components/AiConnectionNotice';
@@ -16,7 +16,6 @@ import { TodoProjectGroup } from '@/components/todo/TodoProjectGroup';
 import { TodoProjectLine } from '@/components/todo/TodoProjectLine';
 import { TodoRow } from '@/components/todo/TodoRow';
 import { useTodoDeleteConfirmation } from '@/components/todo/useTodoDeleteConfirmation';
-import { useTodoPaneWidth } from '@/components/todo/useTodoPaneWidth';
 import { useI18n } from '@/context/useI18n';
 import type { TaskPreview } from '@/components/task/taskFiles';
 import type { HistorySelection } from '@/history/historySelection';
@@ -78,10 +77,9 @@ const newLineId = (place: TodoPlace) => `todo-new-line:${placeKey(place)}`;
 /**
  * The home page's TODO list: every TODO in view, with its place named while every place is in
  * view, by project while one organization's are, and as one list for one project (or their
- * progress, or the deleted TODOs), each list headed by the line a TODO is written on, and beside
- * the list the conversation of the TODO selected, or the draft of an import started from the
- * import bar. The conversation expands into the list's place and shrinks back beside it, the same
- * pane all along.
+ * progress, or the deleted TODOs), each list headed by the line a TODO is written on, and in the
+ * list's place the conversation of the TODO selected, or the draft of an import started from the
+ * import bar.
  * What is shown is the page's URL; this reads and writes the TODOs through the TODO hooks and
  * draws them with the TODO parts.
  */
@@ -97,6 +95,7 @@ export function TodoScreen({
   onCreateProject,
   projectFailure,
   onWorkspaceChanged,
+  onPreviewOpenChange,
   requestedFile,
   handedPreview,
 }: {
@@ -124,17 +123,16 @@ export function TodoScreen({
   projectFailure: string | null;
   /** An import created organizations or projects: the workspace is read again. */
   onWorkspaceChanged: () => void;
+  /** Whether a file or page is open beside the selected TODO's conversation. */
+  onPreviewOpenChange: (open: boolean) => void;
   /** A file of the selected TODO's suggestion an Overlay chip asked to preview. */
   requestedFile: string | null;
   /** The file a suggestion had open, handed to the Action that took its place. */
   handedPreview: { actionId: string; preview: TaskPreview } | null;
 }) {
   const { t } = useI18n();
-  const importPaneRef = useRef<HTMLDivElement>(null);
-  // Measured by the rule between the list and the pane, so held as state to follow remounts.
-  const [screenElement, setScreenElement] = useState<HTMLDivElement | null>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
   const [listElement, setListElement] = useState<HTMLElement | null>(null);
-  const paneWidth = useTodoPaneWidth(screenElement, listElement);
   const importStart = useTodoImportStart();
   const openImports = useOpenTodoImports(selection.scope);
   // How many TODOs the last import added, told over the list once its pane closed.
@@ -161,12 +159,12 @@ export function TodoScreen({
     showingList && importId === null && selection.todoId !== null
       ? (page?.items.find((todo) => todo.todo_id === selection.todoId) ?? null)
       : null;
-  const paneOpen = selectedTodo !== null || importId !== null;
-  // The conversation takes the list's place, the same pane, so it is not mounted again.
-  const expanded = selection.expanded && selectedTodo !== null;
+  // The pane takes the list's place, and with it the focus the list held.
+  const openPane =
+    importId !== null ? `import:${importId}` : selectedTodo && `todo:${selectedTodo.todo_id}`;
   useEffect(() => {
-    if (importId !== null) importPaneRef.current?.focus();
-  }, [importId]);
+    if (openPane !== null) paneRef.current?.focus();
+  }, [openPane]);
   const selectedProjectId =
     selection.project.project === 'project' ? (selection.project.project_id ?? null) : null;
   // One project in view is one list under its name; with several, the groups name them, and every
@@ -188,8 +186,8 @@ export function TodoScreen({
         ? t('todo.noProject')
         : t('todo.nav.all');
 
-  // Focus returns to the list: the pane's close button goes away once used. An expanded
-  // conversation's list is hidden until the closing selection lands, so the focus waits for it.
+  // Focus returns to the list: the pane's close button goes away once used. The list is hidden
+  // until the closing selection lands, so the focus waits for it.
   const listFocusPending = useRef(false);
   useEffect(() => {
     if (!listFocusPending.current || !listElement || listElement.hidden) return;
@@ -474,26 +472,16 @@ export function TodoScreen({
     );
 
   return (
-    <div
-      ref={setScreenElement}
-      className={
-        expanded
-          ? 'todo-screen todo-screen--expanded'
-          : paneOpen
-            ? 'todo-screen todo-screen--with-pane'
-            : 'todo-screen'
-      }
-      style={paneWidth.style}
-    >
-      {/* Hidden while the conversation is expanded, as it was left: its scroll and the text of
-          its new lines and import bar are there again on shrinking. */}
+    <div className="todo-screen">
+      {/* Hidden while a pane is open, as it was left: its scroll and the text of its new lines and
+          import bar are there again once the pane closes. */}
       <section
         ref={setListElement}
         id={TODO_SCREEN_LIST_ID}
         className="todo-screen__list"
         aria-label={listName}
         tabIndex={-1}
-        hidden={expanded}
+        hidden={openPane !== null}
       >
         {showingList ? (
           <TodoListHeader
@@ -517,16 +505,9 @@ export function TodoScreen({
         {showingList ? renderImportBar() : null}
       </section>
       {deletion.dialog}
-      {paneOpen && !expanded ? (
-        <div
-          className="todo-screen__rule"
-          aria-label={t('todo.pane.resize')}
-          {...paneWidth.separatorProps}
-        />
-      ) : null}
       {importId !== null && page ? (
         <div
-          ref={importPaneRef}
+          ref={paneRef}
           className="history-detail todo-screen__conversation todo-screen__import"
           tabIndex={-1}
         >
@@ -552,7 +533,7 @@ export function TodoScreen({
           </OpenWorkContext.Provider>
         </div>
       ) : selectedTodo ? (
-        <div className="history-detail todo-screen__conversation">
+        <div ref={paneRef} className="history-detail todo-screen__conversation" tabIndex={-1}>
           <OpenWorkContext.Provider value={onOpenWork}>
             <TodoConversationPane
               key={selectedTodo.todo_id}
@@ -568,25 +549,18 @@ export function TodoScreen({
                 void mutations.answerDeletion(selectedTodo.todo_id, requestId, answer)
               }
               onAddProject={onAddProject}
+              onPreviewOpenChange={onPreviewOpenChange}
               requestedFile={requestedFile}
               handedPreview={handedPreview}
               pageControls={
-                <>
-                  {/* One button that turns over, so the focus stays on it. */}
-                  <PageControlButton
-                    label={t(expanded ? 'todo.conversation.shrink' : 'todo.conversation.expand')}
-                    icon={expanded ? Minimize2 : Maximize2}
-                    onClick={() => onSelect({ ...selection, expanded: !expanded })}
-                  />
-                  <PageControlButton
-                    label={t('todo.conversation.close')}
-                    icon={X}
-                    onClick={() => {
-                      onSelect({ ...selection, todoId: null, expanded: false });
-                      focusList();
-                    }}
-                  />
-                </>
+                <PageControlButton
+                  label={t('todo.conversation.close')}
+                  icon={X}
+                  onClick={() => {
+                    onSelect({ ...selection, todoId: null });
+                    focusList();
+                  }}
+                />
               }
             />
           </OpenWorkContext.Provider>

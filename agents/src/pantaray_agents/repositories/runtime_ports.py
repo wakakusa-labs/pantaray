@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from pantaray_agents.repositories.action_runtime_resume_contract import (
@@ -165,6 +166,15 @@ class ActionRepositoryPort(Protocol):
     ) -> RepositoryResult[DBRow]: ...
 
 
+@dataclass(frozen=True, slots=True)
+class SuggestionDelivery:
+    """How a Suggestion made beside its generation's own is saved: with its row,
+    the lens that found it and the finished process that delivers it."""
+
+    process_id: str
+    lens: str
+
+
 class SuggestionRepositoryPort(Protocol):
     async def create_processing_suggestion_row(
         self,
@@ -191,6 +201,7 @@ class SuggestionRepositoryPort(Protocol):
         request_images_count: int = 0,
         used_images_count: int = 0,
         on_committed: Callable[[], None] | None = None,
+        delivery: SuggestionDelivery | None = None,
     ) -> RepositoryResult[DBRow]: ...
 
     async def save_suggestion_run_step(

@@ -7,7 +7,11 @@ from typing import Any
 
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
 
-from ..repositories.runtime_ports import PatchRunStepKind, PatchRunStepStatus
+from ..repositories.runtime_ports import (
+    PatchRunStepKind,
+    PatchRunStepStatus,
+    SuggestionDelivery,
+)
 from ..schema.agent.base import JSONValue
 from ..schema.repositories.repository import DBRow, RepositoryResult
 from .mock_repository import MockRepository
@@ -44,8 +48,11 @@ class MockSuggestionAgentRepository(
         request_images_count: int = 0,
         used_images_count: int = 0,
         on_committed: Callable[[], None] | None = None,
+        delivery: SuggestionDelivery | None = None,
     ) -> RepositoryResult[dict[str, Any]]:
-        """サジェスチョンレスポンスを保存する。"""
+        """サジェスチョンレスポンスを保存する。The mock keeps no processes, so a
+        delivery only saves the row."""
+        del delivery
 
         if self._next_save_suggestion_error:
             error_msg = self._next_save_suggestion_error

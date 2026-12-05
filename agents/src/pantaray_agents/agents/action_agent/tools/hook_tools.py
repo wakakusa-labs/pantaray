@@ -16,6 +16,9 @@ from pantaray_agents.local_runtime.hooks.events import (
     USER_HOOK_EVENTS_MATCHING_ALL,
 )
 from pantaray_agents.local_runtime.hooks.microphone_watch import MIC_HOLD
+from pantaray_agents.local_runtime.integrations.change_probe import (
+    MESSAGE_PAGES_MAX,
+)
 from pantaray_agents.local_runtime.integrations.composio.toolkits import TOOLKITS
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.tools.contract import ToolConcurrency
@@ -183,7 +186,11 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
                 "Messages that arrive together, or while its turn runs, go to "
                 "one turn, each quoted; when more arrive than fit, the newest "
                 "are quoted and the turn is told how many earlier ones were "
-                "left out. "
+                "left out. Each check reads the newest messages since the "
+                f"last, up to {MESSAGE_PAGES_MAX} pages per account; in a busier "
+                "period the earliest may go unread, and a turn fired from such "
+                "a period says so. A check that could not read the account is "
+                "made up by the next one that can, up to a day back. "
                 "In match, every field match must "
                 "hold, a field matches when it equals, or contains, any one of its "
                 "values, ignoring case; values are plain text, not patterns. Apps "

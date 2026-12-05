@@ -168,6 +168,9 @@ class MessageArrived(_DomainEvent):
     subject: str | None
     text: str | None
     channel: str | None
+    # Pantaray's own word on how it read the message, such as that the period
+    # it came in was not read whole; not a field a match can name.
+    note: str | None = None
 
 
 HookEvent = (

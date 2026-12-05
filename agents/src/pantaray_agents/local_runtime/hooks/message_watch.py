@@ -26,11 +26,13 @@ from pantaray_agents.hooks.definitions import FieldMatch, fields_match, hook_has
 from pantaray_agents.local_runtime.integrations.probe_messages import ProbedMessage
 from pantaray_agents.local_runtime.runtime.utc_timestamps import (
     format_utc_iso,
+    parse_utc_iso,
 )
 from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
+from pantaray_agents.local_runtime.storage.users import ensure_user_row
 
 from .controls import read_tasks
 from .events import MessageArrived
@@ -41,6 +43,10 @@ logger = logging.getLogger(__name__)
 # Past the furthest a probe reads back (a day, and one window of overlap), so a
 # message is forgotten only once no probe can read it again.
 DELIVERY_FORGET_AFTER: Final = timedelta(days=2)
+PARTLY_READ_NOTE: Final = (
+    "Pantaray read only the newest messages of the period this one came in, "
+    "so an earlier one may have matched too and not been handed here."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,10 +64,16 @@ def record_messages(
     service: str,
     account: str,
     messages: Sequence[ProbedMessage],
+    read_through: datetime | None,
     now: datetime,
 ) -> None:
     """Put each message someone else sent from ``account`` of ``service`` in
-    the inbox of each listening on message hook it matches, once per hook."""
+    the inbox of each listening on message hook it matches, once per hook.
+
+    ``read_through`` is when the read that found them started, when it went
+    through the whole of its period, and the next read may start from there;
+    None says it read only the period's newest, which the turns are told.
+    """
 
     with closing(sqlite3.connect(db_path)) as connection:
         configure_connection(connection, busy_timeout_ms)
@@ -81,7 +93,51 @@ def record_messages(
                         service=service,
                         key=f"{account}:{message.key}",
                         message=message,
+                        note=None if read_through is not None else PARTLY_READ_NOTE,
                     )
+            # A message whose author is not known yet waits for a later read,
+            # which must reach back to it.
+            if read_through is not None and all(
+                message.by_user is not None for message in messages
+            ):
+                ensure_user_row(connection, user_id=user_id)
+                connection.execute(
+                    """INSERT INTO message_watch_reads(user_id, account, read_through)
+                       VALUES (?, ?, ?)
+                       ON CONFLICT(user_id, account)
+                       DO UPDATE SET read_through = excluded.read_through""",
+                    (user_id, account, format_utc_iso(read_through)),
+                )
+
+
+def message_read_from(
+    *, db_path: Path, busy_timeout_ms: int, user_id: str, account: str, now: datetime
+) -> datetime | None:
+    """Where the hooks' reading of the account left off: when its last read
+    that went through its whole period began, or, before the first, when the
+    earliest listening on message hook began to listen; None with none."""
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        configure_connection(connection, busy_timeout_ms)
+        row = connection.execute(
+            """SELECT read_through FROM message_watch_reads
+               WHERE user_id = ? AND account = ?""",
+            (user_id, account),
+        ).fetchone()
+        if row is not None:
+            return parse_utc_iso(str(row[0]))
+        hooks = _listening(connection, user_id=user_id, now=now)
+    return min((hook.listening_since for hook in hooks), default=None)
+
+
+def message_hooks_listening(
+    *, db_path: Path, busy_timeout_ms: int, user_id: str, now: datetime
+) -> bool:
+    """Whether an on message hook may fire now."""
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        configure_connection(connection, busy_timeout_ms)
+        return bool(_listening(connection, user_id=user_id, now=now))
 
 
 def _listening(
@@ -112,6 +168,7 @@ def _deliver(
     service: str,
     key: str,
     message: ProbedMessage,
+    note: str | None,
 ) -> None:
     event = MessageArrived(
         service=service,
@@ -120,6 +177,7 @@ def _deliver(
         text=message.text,
         # A direct message has no channel; its other person is the sender.
         channel=None if message.direct else message.channel,
+        note=note,
     )
     arrived_at = format_utc_iso(message.at)
     for hook in hooks:

@@ -135,6 +135,18 @@ export const TodoStartRequestSchema = z
   .object({ todo_id: TodoIdSchema, starts_on: LocalDateSchema.nullable() })
   .strict();
 
+/**
+ * Moves the TODO to a project, to an organization with no project, or to neither; as for
+ * `TodoCreateRequestSchema`, the backend refuses both at once and a place that is not the user's.
+ */
+export const TodoPlaceRequestSchema = z
+  .object({
+    todo_id: TodoIdSchema,
+    project_id: TodoIdSchema.nullable(),
+    organization_id: TodoIdSchema.nullable(),
+  })
+  .strict();
+
 /** Names one TODO: delete and restore carry nothing else. */
 export const TodoRefRequestSchema = z.object({ todo_id: TodoIdSchema }).strict();
 
@@ -449,6 +461,7 @@ export type TodoCreateRequest = z.infer<typeof TodoCreateRequestSchema>;
 export type TodoCheckRequest = z.infer<typeof TodoCheckRequestSchema>;
 export type TodoDueRequest = z.infer<typeof TodoDueRequestSchema>;
 export type TodoStartRequest = z.infer<typeof TodoStartRequestSchema>;
+export type TodoPlaceRequest = z.infer<typeof TodoPlaceRequestSchema>;
 export type TodoRefRequest = z.infer<typeof TodoRefRequestSchema>;
 export type TodoDeletionAnswerRequest = z.infer<typeof TodoDeletionAnswerRequestSchema>;
 export type TodoActionRefRequest = z.infer<typeof TodoActionRefRequestSchema>;

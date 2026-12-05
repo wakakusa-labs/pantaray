@@ -154,6 +154,7 @@ export const validInvokeChannels = [
   'todos:setCheck',
   'todos:setDue',
   'todos:setStart',
+  'todos:setPlace',
   'todos:delete',
   'todos:answerDeletion',
   'todos:readDeletionRequest',

@@ -88,6 +88,7 @@ import type {
   TodoGoalRequest,
   TodoListQuery,
   TodoListResult,
+  TodoPlaceRequest,
   TodoProgressPage,
   TodoProgressQuery,
   TodoProjectRefRequest,
@@ -329,6 +330,8 @@ declare global {
         setCheck: (request: TodoCheckRequest) => Promise<TodoWriteResult<TodoCheckResult>>;
         setDue: (request: TodoDueRequest) => Promise<TodoWriteResult<TodoView>>;
         setStart: (request: TodoStartRequest) => Promise<TodoWriteResult<TodoView>>;
+        /** A project, an organization with no project, or neither; not both. */
+        setPlace: (request: TodoPlaceRequest) => Promise<TodoWriteResult<TodoView>>;
         delete: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
         answerDeletion: (request: TodoDeletionAnswerRequest) => Promise<TodoWriteResult<TodoView>>;
         /** The pending deletion request of the TODO whose conversation the Action is; else null. */

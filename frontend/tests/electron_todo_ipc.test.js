@@ -130,6 +130,7 @@ test('every route reaches its backend path with the token, and each response var
     jsonResponse(200, [DELETED_TODO]),
     jsonResponse(200, { today: '2026-11-04', items: [OPEN_TODO, next] }),
     jsonResponse(200, { ...OPEN_TODO, starts_on: '2026-11-09' }),
+    jsonResponse(200, { ...OPEN_TODO, project_id: null, organization_id: 'org-1' }),
     new Response(null, { status: 204 }),
   ];
   await withTodoBackend(
@@ -166,6 +167,7 @@ test('every route reaches its backend path with the token, and each response var
         unreadTodoIds: [],
       });
       await todos.setStart({ todo_id: 'todo 1', starts_on: '2026-11-09' });
+      await todos.setPlace({ todo_id: 'todo 1', project_id: null, organization_id: 'org-1' });
       await todos.openSuggestion('sug 1');
 
       assert.deepEqual(
@@ -186,6 +188,7 @@ test('every route reaches its backend path with the token, and each response var
           ['GET', '/deleted?scope=all', undefined],
           ['GET', '?scope=all&project=no_project&sort=due', undefined],
           ['PUT', '/todo%201/start', { starts_on: '2026-11-09' }],
+          ['PUT', '/todo%201/place', { project_id: null, organization_id: 'org-1' }],
           ['POST', '/suggestions/sug%201/opened', undefined],
         ]
       );
@@ -656,6 +659,7 @@ function todoHandlers() {
         setCheck: record('setCheck'),
         setDue: record('setDue'),
         setStart: record('setStart'),
+        setPlace: record('setPlace'),
         delete: record('delete'),
         answerDeletion: record('answerDeletion'),
         deletionRequestOf: record('deletionRequestOf'),
@@ -696,6 +700,7 @@ test('TODO IPC validates the renderer payload before anything reaches the backen
     'todos:setCheck': { todo_id: 't-1', checked: false },
     'todos:setDue': { todo_id: 't-1', due: null },
     'todos:setStart': { todo_id: 't-1', starts_on: null },
+    'todos:setPlace': { todo_id: 't-1', project_id: 'p-1', organization_id: null },
     'todos:delete': { todo_id: 't-1' },
     'todos:answerDeletion': { todo_id: 't-1', request_id: 'r-1', answer: 'approve' },
     'todos:readDeletionRequest': { action_id: 'a-1' },
@@ -749,6 +754,12 @@ test('TODO IPC validates the renderer payload before anything reaches the backen
     'todos:setCheck': [{ todo_id: 't-1', checked: 'true' }, { checked: true }],
     'todos:setDue': [{ todo_id: 't-1' }, { todo_id: 't-1', due: { date: '2026-11-06' } }],
     'todos:setStart': [{ todo_id: 't-1' }, { todo_id: 't-1', starts_on: '11/09/2026' }],
+    // Both ids are named, null for none, so an omitted one never reads as "no change".
+    'todos:setPlace': [
+      { todo_id: 't-1', project_id: 'p-1' },
+      { todo_id: 't-1', project_id: '', organization_id: null },
+      { project_id: null, organization_id: null },
+    ],
     'todos:delete': [{}, { todo_id: '' }],
     'todos:answerDeletion': [{ todo_id: 't-1', request_id: 'r-1', answer: 'delete' }],
     'todos:readDeletionRequest': [{ action_id: '' }, { action_id: 'a-1', todo_id: 't-1' }],

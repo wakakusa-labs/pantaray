@@ -90,7 +90,7 @@ const ALLOWED_LOCAL_BACKEND_ROUTES: ReadonlyArray<{
   },
   { path: /^\/v1\/agents\/users\/[^/]+\/todos\/[^/]+$/, methods: new Set(['DELETE']) },
   {
-    path: /^\/v1\/agents\/users\/[^/]+\/todos\/[^/]+\/(check|due|start)$/,
+    path: /^\/v1\/agents\/users\/[^/]+\/todos\/[^/]+\/(check|due|start|place)$/,
     methods: new Set(['PUT']),
   },
   { path: /^\/v1\/agents\/users\/[^/]+\/todos\/[^/]+\/restore$/, methods: new Set(['POST']) },

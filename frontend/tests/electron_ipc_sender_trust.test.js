@@ -177,6 +177,7 @@ test('Only the main window uses the chat and the TODO list; a panel adds or dele
     'todos:setCheck',
     'todos:setDue',
     'todos:setStart',
+    'todos:setPlace',
     'todos:reply',
     'todos:restore',
     'todos:listDeleted',

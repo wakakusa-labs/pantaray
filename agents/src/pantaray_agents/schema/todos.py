@@ -124,15 +124,27 @@ class TodoListQuery(TodoProjectQuery):
     sort: TodoListSort = "added"
 
 
-class TodoCreateRequest(_Request):
-    """`client_todo_id` is the idempotency key; an omitted `starts_on` starts
-    it today and `null` leaves it with no start. The text is one line, as the
-    core decides. `organization_id` puts a TODO with no project in that
-    organization; one with a project is in the project's, so not both."""
+class TodoPlaceRequest(_Request):
+    """`organization_id` puts a TODO with no project in that organization; one
+    with a project is in the project's, so not both. Neither leaves it in no
+    organization."""
 
-    client_todo_id: _Id
     project_id: _Id | None
     organization_id: _Id | None
+
+    @model_validator(mode="after")
+    def _one_place(self) -> Self:
+        if self.project_id is not None and self.organization_id is not None:
+            raise ValueError("project_id and organization_id are not given together")
+        return self
+
+
+class TodoCreateRequest(TodoPlaceRequest):
+    """`client_todo_id` is the idempotency key; an omitted `starts_on` starts
+    it today and `null` leaves it with no start. The text is one line, as the
+    core decides. Its place is as for `TodoPlaceRequest`."""
+
+    client_todo_id: _Id
     # The pickup hands the text to an Action as its first message.
     text: Annotated[str, Field(max_length=ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS)]
     starts_on: dt.date | None = None
@@ -144,12 +156,6 @@ class TodoCreateRequest(_Request):
 
     _bound_files = field_validator("files", mode="before")(bounded_files)
     _bound_images = field_validator("images", mode="before")(bounded_images)
-
-    @model_validator(mode="after")
-    def _one_place(self) -> Self:
-        if self.project_id is not None and self.organization_id is not None:
-            raise ValueError("project_id and organization_id are not given together")
-        return self
 
 
 class TodoCheckRequest(_Request):

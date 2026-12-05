@@ -210,12 +210,67 @@ def test_a_repeat_without_a_date_two_places_or_an_unknown_scope_is_an_input_erro
     assert _create(client, due={"repeat": "weekly"}).status_code == 422
     # A project's TODO is in the project's organization, never in another.
     assert _create(client, organization_id="org-a").status_code == 422
+    todo_id = _created_id(client)
+    both = {"project_id": "project-1", "organization_id": "org-a"}
+    assert client.put(f"{TODOS}/{todo_id}/place", json=both).status_code == 422
     for params in (
         {"scope": "organization", "project": "any"},
         {"scope": "all", "project": "any", "organization_id": "org-a"},
         {"scope": "all", "project": "project"},
     ):
         assert client.get(TODOS, params=params).status_code == 422
+
+
+def test_a_todo_moves_between_the_users_places_and_refuses_one_not_theirs(
+    client: TestClient, db: Path
+) -> None:
+    execute(
+        db,
+        f"""
+        INSERT INTO workspace_organizations(organization_id, user_id, display_name,
+          created_at, updated_at) VALUES ('org-1', '{USER}', 'Org', '{T}', '{T}');
+        INSERT INTO users(user_id, ui_language, created_at, updated_at)
+          VALUES ('someone-else', 'ja', '{T}', '{T}');
+        INSERT INTO workspace_projects(project_id, user_id, display_name, created_at,
+          updated_at) VALUES ('their-project', 'someone-else', 'Theirs', '{T}', '{T}');
+        """,
+    )
+    todo_id = _created_id(client)
+
+    def place(project_id: str | None, organization_id: str | None) -> Response:
+        body = {"project_id": project_id, "organization_id": organization_id}
+        return client.put(f"{TODOS}/{todo_id}/place", json=body)
+
+    def listed_in_org_1() -> list[str]:
+        query = {"scope": "organization", "organization_id": "org-1"}
+        return [item["todo_id"] for item in _list(client, **query)["items"]]
+
+    to_org = place(None, "org-1")
+    assert to_org.status_code == 200, to_org.text
+    assert (to_org.json()["project_id"], to_org.json()["organization_id"]) == (
+        None,
+        "org-1",
+    )
+    assert listed_in_org_1() == [todo_id]
+
+    for refused, error_code in (
+        (place("their-project", None), "PROJECT_NOT_FOUND"),
+        (place(None, "missing"), "ORGANIZATION_NOT_FOUND"),
+    ):
+        assert (refused.status_code, _error_code(refused)) == (404, error_code)
+    assert listed_in_org_1() == [todo_id]
+
+    neither = place(None, None)
+    assert (neither.json()["project_id"], neither.json()["organization_id"]) == (
+        None,
+        None,
+    )
+    assert place("project-1", None).json()["project_id"] == "project-1"
+    missing = client.put(
+        f"{TODOS}/no-such-todo/place",
+        json={"project_id": None, "organization_id": None},
+    )
+    assert (missing.status_code, _error_code(missing)) == (404, "TODO_NOT_FOUND")
 
 
 def test_the_user_removes_the_ais_check_and_checking_a_weekly_todo_adds_the_next(
@@ -299,12 +354,16 @@ def test_a_deleted_todo_refuses_check_and_due_but_deleting_again_is_fine(
     check = client.put(f"{TODOS}/{todo_id}/check", json={"checked": True})
     due = client.put(f"{TODOS}/{todo_id}/due", json={"due": None})
     start = client.put(f"{TODOS}/{todo_id}/start", json={"starts_on": "2026-11-05"})
+    place = client.put(
+        f"{TODOS}/{todo_id}/place", json={"project_id": None, "organization_id": None}
+    )
 
     assert first.status_code == again.status_code == 200
     assert again.json() == first.json()
     assert (check.status_code, _error_code(check)) == (409, "TODO_DELETED")
     assert (due.status_code, _error_code(due)) == (409, "TODO_DELETED")
     assert (start.status_code, _error_code(start)) == (409, "TODO_DELETED")
+    assert (place.status_code, _error_code(place)) == (409, "TODO_DELETED")
     missing = client.delete(f"{TODOS}/no-such-todo")
     assert (missing.status_code, _error_code(missing)) == (404, "TODO_NOT_FOUND")
 

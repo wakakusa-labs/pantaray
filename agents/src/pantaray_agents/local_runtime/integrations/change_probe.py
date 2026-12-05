@@ -14,7 +14,7 @@ import asyncio
 import json
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Final
 
@@ -24,7 +24,8 @@ from pantaray_agents.local_runtime.tooling.repository.integration_permissions im
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.utils.timestamps import iso_z
 
-from .contracts import ChangeProbe, IntegrationGateway, ToolFailed
+from .contracts import ChangeProbe, IntegrationGateway, ToolFailed, ToolSucceeded
+from .probe_messages import ProbedMessage, read_messages
 from .registry import get_integration_gateway
 
 logger = logging.getLogger(__name__)
@@ -116,7 +117,7 @@ async def _collect_sections(
             )
             if decision != "allow":
                 continue
-            data = await _probe(
+            outcome = await _probe(
                 gateway,
                 toolkit=entry.toolkit,
                 probe=probe,
@@ -124,6 +125,9 @@ async def _collect_sections(
                 run_id=run_id,
                 since=since,
             )
+            if outcome is None:
+                continue
+            data = _section_data(probe, outcome, toolkit=entry.toolkit, since=since)
             if _has_content(data):
                 sections.append(
                     f"### {entry.display_name} ({account.label})\n{_compact(data)}"
@@ -138,8 +142,8 @@ async def _probe(
     account: str,
     run_id: str,
     since: datetime,
-) -> JSONValue:
-    """Return the probe's data; a failure is logged and reads as nothing new."""
+) -> ToolSucceeded | None:
+    """Return the probe's result; a failure is logged and reads as nothing new."""
     try:
         outcome = await gateway.execute(
             slug=probe.tool_slug,
@@ -159,7 +163,37 @@ async def _probe(
     if isinstance(outcome, ToolFailed):
         _warn(toolkit=toolkit, reason=outcome.error.kind)
         return None
-    return outcome.data
+    return outcome
+
+
+def _section_data(
+    probe: ChangeProbe, outcome: ToolSucceeded, *, toolkit: str, since: datetime
+) -> JSONValue:
+    """What the run sees of the result: all of it, or, when the query takes
+    whole days, the messages read since the window start."""
+
+    if probe.query_bounds_window:
+        return outcome.data
+    assert probe.messages is not None  # ChangeProbe's validator.
+    try:
+        messages = read_messages(probe.messages, outcome)
+    except ValueError:
+        _warn(toolkit=toolkit, reason="unreadable_result")
+        return None
+    return [_message_data(message) for message in messages if message.at >= since]
+
+
+def _message_data(message: ProbedMessage) -> JSONValue:
+    fields: dict[str, JSONValue] = {
+        "at": iso_z(message.at),
+        "sender": message.sender,
+        "channel": message.channel,
+        "subject": message.subject,
+        "text": message.text,
+    }
+    if message.by_user:
+        fields["sent_by_user"] = True
+    return {key: value for key, value in fields.items() if value is not None}
 
 
 def _warn(*, toolkit: str, reason: str) -> None:
@@ -184,6 +218,10 @@ def substitute_window(
     values: dict[str, JSONValue] = {
         "{window_start_epoch}": int(since.timestamp()),
         "{window_start_iso}": iso_z(since),
+        # For a query that takes a whole day, read in the user's time zone and
+        # excluding the day it names (Slack's after:): two days before the
+        # start's UTC date still reaches back past the start in any zone.
+        "{window_start_date_before}": (since - timedelta(days=2)).date().isoformat(),
     }
 
     def fill(value: JSONValue) -> JSONValue:

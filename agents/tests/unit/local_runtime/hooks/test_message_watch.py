@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -11,15 +13,23 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from pantaray_agents.hooks.definitions import FieldMatch
-from pantaray_agents.local_runtime.hooks.tasks import TaskSchedule
-from pantaray_agents.local_runtime.integrations import registry
+from pantaray_agents.local_runtime.hooks import message_watch
+from pantaray_agents.local_runtime.hooks.agent_tasks import new_task_id, save_task
+from pantaray_agents.local_runtime.hooks.controls import TaskRow
+from pantaray_agents.local_runtime.hooks.message_watch import PARTLY_READ_NOTE
+from pantaray_agents.local_runtime.hooks.tasks import TaskSchedule, build_task
+from pantaray_agents.local_runtime.integrations import change_probe, registry
 from pantaray_agents.local_runtime.integrations.change_probe import (
+    MESSAGE_PAGES_MAX,
     collect_external_changes,
 )
 from pantaray_agents.local_runtime.integrations.composio.toolkits import (
     TOOLKITS_BY_SLUG,
 )
 from pantaray_agents.local_runtime.integrations.contracts import (
+    IntegrationError,
+    ToolFailed,
+    ToolOutcome,
     ToolSucceeded,
 )
 from pantaray_agents.local_runtime.runtime.action_approval_review import (
@@ -290,6 +300,85 @@ def test_a_message_held_before_the_task_listens_afresh_does_not_fire(
     assert world.turns() == []
 
 
+class _PagedGateway(_FakeGateway):
+    """Answers each Gmail page by the token it is asked with; "" is the first."""
+
+    def __init__(
+        self, pages: dict[str, ToolOutcome], hang: frozenset[str] = frozenset()
+    ) -> None:
+        super().__init__(
+            entries=[TOOLKITS_BY_SLUG["gmail"]], accounts={"gmail": [_account("work")]}
+        )
+        self.pages = pages
+        self.hang = hang
+
+    async def execute(
+        self,
+        *,
+        slug: str,
+        account: str,
+        arguments: dict[str, JSONValue],
+        tool_request_id: str,
+    ) -> ToolOutcome:
+        self.executed[account] += 1
+        token = str(arguments.get("page_token", ""))
+        if token in self.hang:
+            await asyncio.Event().wait()
+        return self.pages[token]
+
+
+def _page(mails: list[JSONValue], next_token: str) -> ToolOutcome:
+    return ToolSucceeded(data={"messages": mails, "nextPageToken": next_token})
+
+
+@pytest.mark.parametrize(
+    ("pages_until_quote", "listening", "calls", "note"),
+    [
+        (2, True, 2, False),
+        (MESSAGE_PAGES_MAX, True, MESSAGE_PAGES_MAX, True),
+        (2, False, 1, False),
+    ],
+)
+def test_a_busy_period_is_read_past_its_first_page_while_a_hook_listens(
+    world: _World, pages_until_quote: int, listening: bool, calls: int, note: bool
+) -> None:
+    # Catches a matching message missed for lying past the first page, more
+    # pages asked for when no hook waits on a message, and a period not read
+    # whole fired on without saying so.
+    world.save(QUOTE_REPLY, PROMPT, now=datetime.now(UTC))
+    if not listening:
+        world.enable(False)
+    saved = datetime.now(UTC)
+    pages: dict[str, ToolOutcome] = {}
+    for number in range(1, pages_until_quote + 1):
+        last = number == pages_until_quote
+        mails = [
+            _mail(
+                f"m-{number}-{i}",
+                saved + timedelta(minutes=30 - number, seconds=i),
+                "Revised quote" if last and i == 0 else "Lunch on Friday",
+            )
+            for i in range(10)
+        ]
+        token = "" if number == 1 else f"p{number}"
+        # The last page still points on, as a period longer than the cap does.
+        pages[token] = _page(mails, f"p{number + 1}" if not last or note else "")
+    gateway = _PagedGateway(pages)
+    _allow(world.db, "work")
+    registry.set_integration_gateway(gateway)
+
+    _probe(world, saved - timedelta(minutes=15))
+
+    assert gateway.executed["work"] == calls
+    events = _inbox(world)
+    if not listening:
+        assert events == []
+        return
+    (event,) = events
+    assert "Revised quote" in event
+    assert (PARTLY_READ_NOTE in event) is note
+
+
 def test_the_newest_messages_are_quoted_whatever_order_a_service_returns(
     world: _World,
 ) -> None:
@@ -334,3 +423,206 @@ def test_the_newest_messages_are_quoted_whatever_order_a_service_returns(
     (text,) = _turn_texts(world)
     assert "note #29" in text and "note #00" not in text
     assert text.index("note #28") < text.index("note #29")
+
+
+class _WindowGateway(_FakeGateway):
+    """Answers the Gmail probe with the mails since its query's after: epoch,
+    or with a failure while ``failing``."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            entries=[TOOLKITS_BY_SLUG["gmail"]], accounts={"gmail": [_account("work")]}
+        )
+        self.mails: list[JSONValue] = []
+        self.failing = False
+
+    async def execute(
+        self,
+        *,
+        slug: str,
+        account: str,
+        arguments: dict[str, JSONValue],
+        tool_request_id: str,
+    ) -> ToolOutcome:
+        self.executed[account] += 1
+        if self.failing:
+            return ToolFailed(error=IntegrationError(kind="upstream_failed"))
+        found = re.search(r"after:(\d+)", str(arguments["query"]))
+        assert found is not None
+        after = int(found.group(1))
+        return _page(
+            [
+                mail
+                for mail in self.mails
+                if isinstance(mail, dict)
+                and datetime.fromisoformat(str(mail["messageTimestamp"])).timestamp()
+                >= after
+            ],
+            "",
+        )
+
+
+@pytest.mark.parametrize("read_before", [True, False])
+def test_messages_from_periods_whose_probe_failed_fire_once_afterwards(
+    world: _World, read_before: bool
+) -> None:
+    # Catches probes failing twice in a row skipping what arrived meanwhile,
+    # since each run's period overlaps only the one before, whether or not a
+    # read went through before them, and the read that reaches back for it
+    # firing it again.
+    world.save(QUOTE_REPLY, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _WindowGateway()
+    _allow(world.db, "work")
+    registry.set_integration_gateway(gateway)
+    if read_before:
+        _probe(world, saved - timedelta(minutes=15))
+
+    gateway.mails.append(_mail("m-gap", saved + timedelta(minutes=10), "Revised quote"))
+    gateway.failing = True
+    _probe(world, saved + timedelta(minutes=15))
+    _probe(world, saved + timedelta(minutes=30))
+    gateway.failing = False
+    block = asyncio.run(
+        collect_external_changes(
+            db_path=world.db,
+            busy_timeout_ms=1_000,
+            user_id=USER,
+            run_id="run-back",
+            since=saved + timedelta(minutes=45),
+        )
+    )
+    (event,) = _inbox(world)
+    assert "Revised quote" in event and PARTLY_READ_NOTE not in event
+    # The run itself still sees only its own period.
+    assert block is None or "Revised quote" not in block
+
+    _probe(world, saved + timedelta(minutes=60))
+    assert len(_inbox(world)) == 1
+
+
+def test_running_out_of_time_on_a_further_page_keeps_what_was_read(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Catches a page that hangs past the budget throwing away the first page,
+    # for the hooks and the run alike, and the read counted as whole.
+    monkeypatch.setattr(change_probe, "PROBE_BUDGET_SECONDS", 0.6)
+    monkeypatch.setattr(change_probe, "PAGES_MARGIN_SECONDS", 0.3)
+    world.save(QUOTE_REPLY, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    first = [
+        _mail(
+            f"m-{i}",
+            saved + timedelta(minutes=10, seconds=i),
+            "Revised quote" if i == 0 else "Lunch on Friday",
+        )
+        for i in range(10)
+    ]
+    gateway = _PagedGateway({"": _page(first, "p2")}, hang=frozenset({"p2"}))
+    _allow(world.db, "work")
+    registry.set_integration_gateway(gateway)
+
+    block = asyncio.run(
+        collect_external_changes(
+            db_path=world.db,
+            busy_timeout_ms=1_000,
+            user_id=USER,
+            run_id="run-late",
+            since=saved - timedelta(minutes=15),
+        )
+    )
+
+    assert block is not None and "### Gmail (work@x)" in block
+    (event,) = _inbox(world)
+    assert "Revised quote" in event and PARTLY_READ_NOTE in event
+    with closing(sqlite3.connect(world.db)) as connection:
+        (reads,) = connection.execute(
+            "SELECT COUNT(*) FROM message_watch_reads"
+        ).fetchone()
+    assert reads == 0
+
+
+def test_a_message_held_for_its_unknown_author_is_read_again_once_known(
+    world: _World,
+) -> None:
+    # Catches a read that held a message for its author counting as whole,
+    # so the read once the user's own ID is known starts past it and the
+    # message never fires; and firing it twice after.
+    world.save(
+        TaskSchedule(
+            at=None,
+            every=None,
+            offset=None,
+            until=None,
+            on="message",
+            match=(FieldMatch(field="text", op="contains", values=("quote",)),),
+        ),
+        PROMPT,
+        now=datetime.now(UTC),
+    )
+    arrived = datetime.now(UTC)
+    time.sleep(0.01)
+    matches = {
+        "matches": [_slack_match(arrived, user="U2", text="The quote looks fine")]
+    }
+    gateway = _FakeGateway(
+        entries=[TOOLKITS_BY_SLUG["slack"]],
+        accounts={"slack": [_account("team", "slack")]},
+        results={"team": ToolFailed(error=IntegrationError(kind="upstream_failed"))},
+    )
+    _allow(world.db, "team", toolkit="slack")
+    registry.set_integration_gateway(gateway)
+    _probe(world, arrived - timedelta(minutes=15))
+
+    gateway.results["team"] = ToolSucceeded(data={"messages": matches})
+    _probe(world, arrived - timedelta(minutes=15))
+    assert _inbox(world) == []
+
+    gateway.results["team"] = ToolSucceeded(
+        data={"messages": matches}, account_user_id="U1"
+    )
+    _probe(world, arrived + timedelta(minutes=45))
+    _probe(world, arrived + timedelta(minutes=60))
+    (event,) = _inbox(world)
+    assert "looks fine" in event
+
+
+def test_a_hook_saved_while_the_hooks_are_read_does_not_stop_the_read(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Catches the listening start read apart from the hooks, so an Action
+    # saving a message hook in between broke the read, and with it the run.
+    action_id = world.save(QUOTE_REPLY, PROMPT, now=datetime.now(UTC))
+    reads = message_watch.read_tasks
+
+    def saved_meanwhile(
+        connection: sqlite3.Connection, *, user_id: str, origin: str | None = None
+    ) -> tuple[TaskRow, ...]:
+        save_task(
+            db_path=world.db,
+            busy_timeout_ms=1_000,
+            user_id=USER,
+            action_id=action_id,
+            change="create",
+            task=build_task(new_task_id("meanwhile"), QUOTE_REPLY, PROMPT + " Now."),
+            new_conversation=None,
+            now=datetime.now(UTC),
+            resume=False,
+        )
+        return reads(connection, user_id=user_id, origin=origin)
+
+    monkeypatch.setattr(message_watch, "read_tasks", saved_meanwhile)
+    now = datetime.now(UTC)
+    assert message_watch.message_hooks_listening(
+        db_path=world.db, busy_timeout_ms=1_000, user_id=USER, now=now
+    )
+    assert (
+        message_watch.message_read_from(
+            db_path=world.db,
+            busy_timeout_ms=1_000,
+            user_id=USER,
+            account="work",
+            now=now,
+        )
+        is not None
+    )

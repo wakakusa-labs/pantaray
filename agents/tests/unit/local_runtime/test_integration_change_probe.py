@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -62,6 +62,10 @@ class _FakeGateway:
     can_execute: bool = True
     failing_toolkits: set[str] = field(default_factory=set)
     hung: set[str] = field(default_factory=set)
+    # Accounts whose grant lacks the probe tool's scopes.
+    denied: set[str] = field(default_factory=set)
+    # Called as each account's call starts, as the user may act meanwhile.
+    on_execute: Callable[[str], None] | None = None
     executed: Counter[str] = field(default_factory=Counter)
     arguments: list[dict[str, JSONValue]] = field(default_factory=list)
 
@@ -90,7 +94,9 @@ class _FakeGateway:
         raise AssertionError("the probe does not list tools")
 
     def api_denied_reason(self, *, slug: str, account: str) -> ApiDenial | None:
-        return None
+        if account not in self.denied:
+            return None
+        return ApiDenial(source="account_grant", capability="tool", detail="scope")
 
     async def execute(
         self,
@@ -102,6 +108,8 @@ class _FakeGateway:
     ) -> ToolOutcome:
         self.executed[account] += 1
         self.arguments.append(arguments)
+        if self.on_execute is not None:
+            self.on_execute(account)
         if account in self.hung:
             await asyncio.Event().wait()
         result = self.results.get(account, ToolSucceeded(data=NEW_MAIL))
@@ -461,3 +469,38 @@ async def test_an_unreadable_slack_result_adds_nothing_and_logs_no_content(
     assert [record.__dict__["reason"] for record in caplog.records] == [
         "unreadable_result"
     ]
+
+
+async def test_an_account_turned_off_while_another_is_read_is_not_read(
+    db_path: Path,
+) -> None:
+    # Catches the accounts' access settled before the first call, so one the
+    # user turns off while another is being read is read anyway.
+    gateway = _FakeGateway(
+        entries=[_gmail()], accounts={"gmail": [_account("work"), _account("home")]}
+    )
+    for account in ("work", "home"):
+        _allow(db_path, account)
+    gateway.on_execute = lambda account: _allow(db_path, "home", access="off")
+    registry.set_integration_gateway(gateway)
+
+    await _collect(db_path)
+
+    assert gateway.executed == Counter({"work": 1})
+
+
+async def test_an_account_without_the_probes_scope_is_not_read(db_path: Path) -> None:
+    # Catches an account whose grant cannot run the probe called for a
+    # refusal every window.
+    gateway = _FakeGateway(
+        entries=[_gmail()], accounts={"gmail": [_account("work")]}, denied={"work"}
+    )
+    _allow(db_path, "work")
+    registry.set_integration_gateway(gateway)
+
+    await _collect(db_path)
+    assert gateway.executed == Counter()
+
+    gateway.denied.clear()
+    await _collect(db_path)
+    assert gateway.executed == Counter({"work": 1})

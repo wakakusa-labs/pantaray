@@ -12,6 +12,9 @@ from datetime import UTC, datetime
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from pantaray_agents.schema.agent.base import JSONValue
+from pantaray_agents.utils.timestamps import iso_z
+
 from .contracts import MessageFormat, ToolSucceeded
 
 
@@ -33,6 +36,15 @@ class ProbedMessage:
     channel: str | None
     # A one-to-one conversation rather than a channel.
     direct: bool
+
+
+@dataclass(frozen=True, slots=True)
+class MessagePage:
+    """The messages one result holds, in its order, and how to ask for the
+    next page: the arguments that replace the probe's own, or None on the last."""
+
+    messages: tuple[ProbedMessage, ...]
+    next_page: dict[str, JSONValue] | None
 
 
 class _External(BaseModel):
@@ -57,6 +69,8 @@ class _GmailMessage(_External):
 
 class _GmailMessages(_External):
     messages: list[_GmailMessage] = []
+    # Empty on the last page.
+    next_page_token: str | None = Field(default=None, alias="nextPageToken")
 
 
 class _SlackChannel(_External):
@@ -75,18 +89,22 @@ class _SlackMatch(_External):
     text: str | None = None
 
 
+class _SlackPaging(_External):
+    page: int
+    pages: int
+
+
 class _SlackMatches(_External):
     matches: list[_SlackMatch] = []
+    paging: _SlackPaging | None = None
 
 
 class _SlackSearch(_External):
     messages: _SlackMatches
 
 
-def read_messages(
-    format: MessageFormat, outcome: ToolSucceeded
-) -> tuple[ProbedMessage, ...]:
-    """The messages in the result, in its order.
+def read_messages(format: MessageFormat, outcome: ToolSucceeded) -> MessagePage:
+    """The page the result is.
 
     Raises:
         ValueError: the result is not of that format (pydantic's
@@ -100,8 +118,9 @@ def read_messages(
             return _slack(outcome)
 
 
-def _gmail(outcome: ToolSucceeded) -> tuple[ProbedMessage, ...]:
-    return tuple(
+def _gmail(outcome: ToolSucceeded) -> MessagePage:
+    result = _GmailMessages.model_validate(outcome.data)
+    messages = tuple(
         ProbedMessage(
             key=message.message_id,
             at=message.at,
@@ -113,13 +132,17 @@ def _gmail(outcome: ToolSucceeded) -> tuple[ProbedMessage, ...]:
             channel=None,
             direct=False,
         )
-        for message in _GmailMessages.model_validate(outcome.data).messages
+        for message in result.messages
+    )
+    token = result.next_page_token
+    return MessagePage(
+        messages=messages, next_page={"page_token": token} if token else None
     )
 
 
-def _slack(outcome: ToolSucceeded) -> tuple[ProbedMessage, ...]:
+def _slack(outcome: ToolSucceeded) -> MessagePage:
     search = _SlackSearch.model_validate(outcome.data)
-    return tuple(
+    messages = tuple(
         ProbedMessage(
             key=f"{match.channel.id}:{match.ts}",
             at=datetime.fromtimestamp(float(match.ts), UTC),
@@ -136,9 +159,64 @@ def _slack(outcome: ToolSucceeded) -> tuple[ProbedMessage, ...]:
         )
         for match in search.messages.matches
     )
+    paging = search.messages.paging
+    return MessagePage(
+        messages=messages,
+        next_page=None
+        if paging is None or paging.page >= paging.pages
+        else {"page": paging.page + 1},
+    )
 
 
 def _slack_sender(match: _SlackMatch) -> str | None:
     if match.user is None:
         return match.username
     return match.user if match.username is None else f"{match.username} <{match.user}>"
+
+
+def result_since(
+    format: MessageFormat, outcome: ToolSucceeded, since: datetime
+) -> JSONValue:
+    """The result as a run sees it: only what arrived since ``since``. A mail
+    result keeps the service's own shape less its earlier messages; a chat
+    search, whose whole days are no period of the run's, becomes its messages.
+
+    Raises:
+        ValueError: the result is not of that format.
+    """
+
+    match format:
+        case "gmail_messages":
+            data = outcome.data
+            raw = data.get("messages") if isinstance(data, dict) else None
+            if not isinstance(data, dict) or not isinstance(raw, list):
+                return data
+            parsed = _GmailMessages.model_validate(data).messages
+            return {
+                **data,
+                "messages": [
+                    item
+                    for item, message in zip(raw, parsed, strict=True)
+                    if message.at >= since
+                ],
+            }
+        case "slack_search":
+            return [
+                _message_data(message)
+                for message in _slack(outcome).messages
+                if message.at >= since
+            ]
+
+
+def _message_data(message: ProbedMessage) -> JSONValue:
+    fields: dict[str, JSONValue] = {
+        "at": iso_z(message.at),
+        "sender": message.sender,
+        # Who a direct message is with, so the user's own one says to whom.
+        "direct_message_with" if message.direct else "channel": message.channel,
+        "subject": message.subject,
+        "text": message.text,
+    }
+    if message.by_user is True:
+        fields["sent_by_user"] = True
+    return {key: value for key, value in fields.items() if value is not None}

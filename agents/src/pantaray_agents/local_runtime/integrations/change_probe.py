@@ -18,25 +18,48 @@ import json
 import logging
 import sqlite3
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
-from pantaray_agents.local_runtime.hooks.message_watch import record_messages
+from pantaray_agents.local_runtime.hooks.message_watch import (
+    message_hooks_listening,
+    message_read_from,
+    record_messages,
+)
 from pantaray_agents.local_runtime.tooling.repository.integration_permissions import (
     resolve_integration_tool,
 )
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.utils.timestamps import iso_z
 
-from .contracts import ChangeProbe, IntegrationGateway, ToolFailed, ToolSucceeded
-from .probe_messages import ProbedMessage, read_messages
+from .contracts import (
+    ChangeProbe,
+    IntegrationGateway,
+    MessageFormat,
+    ToolFailed,
+    ToolSucceeded,
+)
+from .probe_messages import MessagePage, ProbedMessage, read_messages, result_since
 from .registry import get_integration_gateway
 
 logger = logging.getLogger(__name__)
 
 # Per account, so one busy inbox cannot crowd the others or the Zanei budget.
 PROBE_RESULT_MAX_CHARS: Final = 3_000
+# While a hook waits on a message, the pages read per account and probe, so a
+# busy period's earlier messages are read too. Design limit: past this many a
+# period's earliest messages go unread, which the turns they would fire are
+# told; raise it when that note shows up in turns.
+MESSAGE_PAGES_MAX: Final = 5
+# Further pages stop this long before the budget, so what they read is still
+# recorded, and the run keeps the first page.
+PAGES_MARGIN_SECONDS: Final = 2.0
+# As far back as a run's probe reaches after an absence (short_insight's
+# PROBE_MAX_LOOKBACK): while a hook waits on a message, an account's read
+# reaches back to where the hooks' reading of it left off, no further.
+MESSAGE_READ_MAX_LOOKBACK: Final = timedelta(hours=24)
 # All probes of one run together. The run is the only Suggestion trigger and
 # runs one at a time, so a hung service must not hold back this window or the
 # next; 25 s is far below the 15-minute cadence and leaves the Insight its time.
@@ -66,8 +89,9 @@ async def collect_external_changes(
     if gateway is None or not gateway.limits().can_execute:
         return None
     sections: list[str] = []
+    deadline = asyncio.get_running_loop().time() + PROBE_BUDGET_SECONDS
     try:
-        async with asyncio.timeout(PROBE_BUDGET_SECONDS):
+        async with asyncio.timeout_at(deadline):
             await _collect_sections(
                 gateway,
                 sections,
@@ -76,6 +100,7 @@ async def collect_external_changes(
                 user_id=user_id,
                 run_id=run_id,
                 since=since,
+                pages_deadline=deadline - PAGES_MARGIN_SECONDS,
             )
     except TimeoutError:
         logger.warning(
@@ -96,7 +121,15 @@ async def _collect_sections(
     user_id: str,
     run_id: str,
     since: datetime,
+    pages_deadline: float,
 ) -> None:
+    # Only while a hook waits on a message are further pages worth reading.
+    listening = message_hooks_listening(
+        db_path=db_path,
+        busy_timeout_ms=busy_timeout_ms,
+        user_id=user_id,
+        now=datetime.now(UTC),
+    )
     # Appends as each probe finishes, so a timeout keeps what already arrived.
     for entry in gateway.toolkits():
         probe = entry.probe
@@ -109,70 +142,149 @@ async def _collect_sections(
             _warn(toolkit=entry.toolkit, reason=type(error).__name__)
             continue
         for account in accounts:
-            if gateway.health(account.account) != "ok":
-                continue
-            decision = resolve_integration_tool(
+            if not _may_probe(
+                gateway,
+                toolkit=entry.toolkit,
+                slug=probe.tool_slug,
+                account=account.account,
                 db_path=db_path,
                 busy_timeout_ms=busy_timeout_ms,
                 user_id=user_id,
-                toolkit=entry.toolkit,
-                account=account.account,
-                slug=probe.tool_slug,
-                tool_class="read",
-            )
-            if decision != "allow":
+            ):
                 continue
+            read_at = datetime.now(UTC)
+            # While a hook waits on a message, the one read reaches back to
+            # where the account's last whole read began, so a period whose
+            # read failed or fell short is read again.
+            start = (
+                _read_start(
+                    message_read_from(
+                        db_path=db_path,
+                        busy_timeout_ms=busy_timeout_ms,
+                        user_id=user_id,
+                        account=account.account,
+                        now=read_at,
+                    ),
+                    since=since,
+                    read_at=read_at,
+                )
+                if listening and probe.messages is not None
+                else since
+            )
+            arguments = substitute_window(probe.arguments, start)
             outcome = await _probe(
                 gateway,
                 toolkit=entry.toolkit,
-                probe=probe,
+                slug=probe.tool_slug,
                 account=account.account,
-                run_id=run_id,
-                since=since,
+                arguments=arguments,
+                request=f"{run_id}:{account.account}",
             )
             if outcome is None:
                 continue
-            messages = _read_messages(
-                probe, outcome, toolkit=entry.toolkit, since=since
-            )
-            if messages:
-                _record_messages(
-                    db_path=db_path,
-                    busy_timeout_ms=busy_timeout_ms,
-                    user_id=user_id,
-                    service=entry.display_name,
-                    account=account.account,
-                    messages=messages,
+            page = _read_page(probe, outcome, toolkit=entry.toolkit)
+            # The run sees its own period of the first page, as before any
+            # hook listened, kept before more pages are read.
+            if probe.messages is None:
+                data = outcome.data
+            elif page is not None:
+                data = result_since(probe.messages, outcome, since)
+            else:
+                # Not readable as messages: whole, where it holds the run's
+                # period alone.
+                data = (
+                    outcome.data
+                    if probe.query_bounds_window and start == since
+                    else None
                 )
-            data = (
-                outcome.data
-                if probe.query_bounds_window
-                else [_message_data(message) for message in messages or ()]
-            )
             if _has_content(data):
                 sections.append(
                     f"### {entry.display_name} ({account.label})\n{_compact(data)}"
                 )
+            if page is None or probe.messages is None or not listening:
+                continue
+            messages, whole = await _read_period(
+                gateway,
+                db_path=db_path,
+                busy_timeout_ms=busy_timeout_ms,
+                user_id=user_id,
+                format=probe.messages,
+                toolkit=entry.toolkit,
+                slug=probe.tool_slug,
+                account=account.account,
+                arguments=arguments,
+                first=page,
+                request=f"{run_id}:{account.account}",
+                since=start,
+                deadline=pages_deadline,
+            )
+            _record_messages(
+                db_path=db_path,
+                busy_timeout_ms=busy_timeout_ms,
+                user_id=user_id,
+                service=entry.display_name,
+                account=account.account,
+                messages=messages,
+                read_through=read_at if whole else None,
+            )
+
+
+def _read_start(
+    read_from: datetime | None, *, since: datetime, read_at: datetime
+) -> datetime:
+    """Where the read starts: the run's period, or earlier where the hooks'
+    reading of the account left off; never past the reach back."""
+
+    start = since if read_from is None else min(since, read_from)
+    return max(start, read_at - MESSAGE_READ_MAX_LOOKBACK)
+
+
+def _may_probe(
+    gateway: IntegrationGateway,
+    *,
+    toolkit: str,
+    slug: str,
+    account: str,
+    db_path: Path,
+    busy_timeout_ms: int,
+    user_id: str,
+) -> bool:
+    """Whether the probe may read the account now: connected and healthy,
+    granted the tool's scopes, and allowed to run it without asking. Asked
+    right before each call, so a change the user makes meanwhile holds."""
+
+    return (
+        gateway.health(account) == "ok"
+        and gateway.api_denied_reason(slug=slug, account=account) is None
+        and resolve_integration_tool(
+            db_path=db_path,
+            busy_timeout_ms=busy_timeout_ms,
+            user_id=user_id,
+            toolkit=toolkit,
+            account=account,
+            slug=slug,
+            tool_class="read",
+        )
+        == "allow"
+    )
 
 
 async def _probe(
     gateway: IntegrationGateway,
     *,
     toolkit: str,
-    probe: ChangeProbe,
+    slug: str,
     account: str,
-    run_id: str,
-    since: datetime,
+    arguments: dict[str, JSONValue],
+    request: str,
 ) -> ToolSucceeded | None:
     """Return the probe's result; a failure is logged and reads as nothing new."""
     try:
         outcome = await gateway.execute(
-            slug=probe.tool_slug,
+            slug=slug,
             account=account,
-            arguments=substitute_window(probe.arguments, since),
-            tool_request_id=str(
-                uuid.uuid5(_NAMESPACE_PROBE_REQUEST, f"{run_id}:{account}")
-            ),
+            arguments=arguments,
+            tool_request_id=str(uuid.uuid5(_NAMESPACE_PROBE_REQUEST, request)),
         )
     # The probe only enriches the run that is the only Suggestion trigger: an
     # outage or a bug in the connection method must not stop Suggestions, so
@@ -187,20 +299,90 @@ async def _probe(
     return outcome
 
 
-def _read_messages(
-    probe: ChangeProbe, outcome: ToolSucceeded, *, toolkit: str, since: datetime
-) -> tuple[ProbedMessage, ...] | None:
-    """The messages the result holds since ``since``; None for a probe that
-    reads none, or a result that is not of its format."""
+def _read_page(
+    probe: ChangeProbe, outcome: ToolSucceeded, *, toolkit: str
+) -> MessagePage | None:
+    """The result as a page of messages; None for a probe that reads none, or
+    a result that is not of its format."""
 
     if probe.messages is None:
         return None
     try:
-        messages = read_messages(probe.messages, outcome)
+        return read_messages(probe.messages, outcome)
     except ValueError:
         _warn(toolkit=toolkit, reason="unreadable_result")
         return None
-    return tuple(message for message in messages if message.at >= since)
+
+
+async def _read_period(
+    gateway: IntegrationGateway,
+    *,
+    db_path: Path,
+    busy_timeout_ms: int,
+    user_id: str,
+    format: MessageFormat,
+    toolkit: str,
+    slug: str,
+    account: str,
+    arguments: dict[str, JSONValue],
+    first: MessagePage,
+    request: str,
+    since: datetime,
+    deadline: float,
+) -> tuple[tuple[ProbedMessage, ...], bool]:
+    """The messages since ``since`` over as many pages as reach back to it, up
+    to ``MESSAGE_PAGES_MAX``, after ``first``, and whether they are all of
+    the period's. A page not read in time, failed or
+    unreadable ends the read with what came before it.
+
+    A page holding an earlier message is the last one needed: the services
+    return their newest first, or only what the query's period holds.
+    """
+
+    pages = [first]
+    next_page = first.next_page
+    while next_page is not None and all(
+        message.at >= since for message in pages[-1].messages
+    ):
+        if len(pages) == MESSAGE_PAGES_MAX or not _may_probe(
+            gateway,
+            toolkit=toolkit,
+            slug=slug,
+            account=account,
+            db_path=db_path,
+            busy_timeout_ms=busy_timeout_ms,
+            user_id=user_id,
+        ):
+            return _since(pages, since), False
+        try:
+            async with asyncio.timeout_at(deadline):
+                outcome = await _probe(
+                    gateway,
+                    toolkit=toolkit,
+                    slug=slug,
+                    account=account,
+                    arguments={**arguments, **next_page},
+                    request=f"{request}:{len(pages) + 1}",
+                )
+        except TimeoutError:
+            _warn(toolkit=toolkit, reason="out_of_time")
+            return _since(pages, since), False
+        if outcome is None:
+            return _since(pages, since), False
+        try:
+            page = read_messages(format, outcome)
+        except ValueError:
+            _warn(toolkit=toolkit, reason="unreadable_result")
+            return _since(pages, since), False
+        pages.append(page)
+        next_page = page.next_page
+    return _since(pages, since), True
+
+
+def _since(pages: Sequence[MessagePage], since: datetime) -> tuple[ProbedMessage, ...]:
+    return tuple(
+        message for page in pages for message in page.messages if message.at >= since
+    )
 
 
 def _record_messages(
@@ -211,6 +393,7 @@ def _record_messages(
     service: str,
     account: str,
     messages: tuple[ProbedMessage, ...],
+    read_through: datetime | None,
 ) -> None:
     try:
         record_messages(
@@ -220,6 +403,7 @@ def _record_messages(
             service=service,
             account=account,
             messages=messages,
+            read_through=read_through,
             now=datetime.now(UTC),
         )
     # Firing the message hooks rides on the probe, which must not stop the run
@@ -227,20 +411,6 @@ def _record_messages(
     # messages again.
     except sqlite3.Error:
         logger.exception("Message hooks were not recorded", extra={"toolkit": service})
-
-
-def _message_data(message: ProbedMessage) -> JSONValue:
-    fields: dict[str, JSONValue] = {
-        "at": iso_z(message.at),
-        "sender": message.sender,
-        # Who a direct message is with, so the user's own one says to whom.
-        "direct_message_with" if message.direct else "channel": message.channel,
-        "subject": message.subject,
-        "text": message.text,
-    }
-    if message.by_user is True:
-        fields["sent_by_user"] = True
-    return {key: value for key, value in fields.items() if value is not None}
 
 
 def _warn(*, toolkit: str, reason: str) -> None:

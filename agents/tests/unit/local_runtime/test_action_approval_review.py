@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import astuple
+from dataclasses import astuple, replace
 from pathlib import Path
 
 from pantaray_agents.local_runtime.runtime.action_approval_review import (
@@ -18,6 +18,7 @@ from pantaray_agents.local_runtime.runtime.action_approval_review import (
 )
 from pantaray_agents.local_runtime.runtime.action_message_models import (
     ACTION_HOOK_STEP_NAME,
+    ACTION_LOOK_BACK_STEP_NAME,
     ACTION_RESUME_REQUEST_TEXT,
     ACTION_RESUME_STEP_NAME,
     ACTION_TODO_PICKUP_REQUEST_TEXT,
@@ -526,3 +527,51 @@ def test_a_command_left_running_reaches_the_review_as_such() -> None:
 
     assert background == {**foreground, "run_in_background": True}
     assert "run_in_background" not in foreground
+
+
+def _at(row: ActionRequestRow, at: str) -> ActionRequestRow:
+    return replace(row, created_at=f"2026-12-06T{at}:00.000Z")
+
+
+def _chat(item_id: str, at: str, text: str) -> ChatMessage:
+    return ChatMessage(item_id, f"2026-12-06T{at}:00.000Z", text)
+
+
+def test_a_look_back_step_stands_until_the_user_speaks_after_it() -> None:
+    # Catches the chat's own instruction, or a relay of what the user said
+    # before the step, read as the user answering it: the review would then
+    # let the user's old words authorize what only Pantaray asked for.
+    request = _at(_user("Prepare the renewal quote."), "08:00")
+    step = _at(_user("Draft the memo.", step_name=ACTION_LOOK_BACK_STEP_NAME), "10:00")
+    chat_note = _at(
+        _user(
+            "Write it in English.", chat_handoff=ChatHandoffInput(relayed_item_ids=())
+        ),
+        "11:00",
+    )
+    relay = _at(
+        _user("Send it.", chat_handoff=ChatHandoffInput(relayed_item_ids=("c-1",))),
+        "11:05",
+    )
+    before = (_chat("c-0", "09:00", "Use the new deck."),)
+
+    def relayed_from(at: str) -> object:
+        return lambda _ids: (_chat("c-1", at, "Send it."),)
+
+    _words, standing = action_request_words(
+        (request, step, chat_note, relay), lambda _row: before, relayed_from("09:30")
+    )
+    assert standing is not None and standing.source == "look_back"
+
+    # The user's own chat message after the step, relayed or behind the
+    # chat's instruction, or the user's message in the task, answers it.
+    for rows, chat_words, relayed in (
+        ((request, step, relay), _no_chat, relayed_from("10:30")),
+        (
+            (request, step, chat_note),
+            lambda _row: (_chat("c-3", "10:45", "Write it in English."),),
+            relayed_from("09:30"),
+        ),
+        ((request, step, _at(_user("Send it."), "11:10")), _no_chat, _no_chat),
+    ):
+        assert action_request_words(rows, chat_words, relayed)[1] is None

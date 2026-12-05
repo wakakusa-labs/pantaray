@@ -51,7 +51,11 @@ from pantaray_agents.schema.agent.action_message_codec import (
 )
 from pantaray_agents.schema.agent.base import JSONValue
 
-from .action_message_models import ACTION_HOOK_STEP_NAME, ACTION_HOST_STEP_NAMES
+from .action_message_models import (
+    ACTION_HOOK_STEP_NAME,
+    ACTION_HOST_STEP_NAMES,
+    ACTION_LOOK_BACK_STEP_NAME,
+)
 from .action_stop_signal import action_stop_requested_in_connection
 from .utc_timestamps import now_utc_iso
 
@@ -167,6 +171,10 @@ def action_request_words(
                 user_messages.append((chat.at, UserMessage(chat.text)))
 
     not_by_user: RequestTextNotByUser | None = None
+    # A look-back step stands until the user speaks after it, in the task or in
+    # the chat: what the chat wrote, or relayed from before, does not answer it.
+    before_look_back: RequestTextNotByUser | None = None
+    look_back_at: datetime | None = None
     for row in rows:
         if row.step_type == "assistant_message":
             if row.llm_response_text:
@@ -189,41 +197,90 @@ def action_request_words(
                 source="hook", text=row.user_request_text, declined=False
             )
             continue
+        if row.step_name == ACTION_LOOK_BACK_STEP_NAME and row.user_request_text:
+            # Pantaray sent this on its own; the user asked for none of it.
+            if look_back_at is None:
+                before_look_back = not_by_user
+            look_back_at = datetime.fromisoformat(row.created_at)
+            not_by_user = RequestTextNotByUser(
+                source="look_back", text=row.user_request_text, declined=False
+            )
+            continue
         if row.step_name in ACTION_HOST_STEP_NAMES or row.user_request_text is None:
             continue
-        message = parse_stored_action_user_message(
-            message_id=row.user_message_id,
-            message_json=row.user_message_json,
-            user_request_text=row.user_request_text,
+        spoken = len(user_messages)
+        not_by_user = _take_user_row(
+            row, not_by_user, user_messages, add_chat, chat_words, relayed_words
         )
-        # A row with no envelope cannot say who wrote it.
-        if message is None:
-            continue
-        # A chat instruction is the chat's words; the user's are in the chat.
-        if message.is_chat_instruction:
-            add_chat(chat_words(row))
-            continue
-        # Relayed words (the content, or a suggestion's supplement) are the
-        # user's chat messages, which may be older than the hand-off.
-        relayed = (
-            message.chat_handoff.relayed_item_ids
-            if message.chat_handoff is not None
-            else ()
-        )
-        if message.suggestion_approval is not None:
-            not_by_user = RequestTextNotByUser(
-                source="suggestion_accepted", text=message.content, declined=False
-            )
-            if relayed:
-                add_chat(relayed_words(relayed))
-            elif message.supplement is not None:
-                user_messages.append((row.created_at, UserMessage(message.supplement)))
-            continue
+        if look_back_at is not None and any(
+            datetime.fromisoformat(at) > look_back_at
+            for at, _ in user_messages[spoken:]
+        ):
+            not_by_user, look_back_at = before_look_back, None
+    return tuple(user_messages), not_by_user
+
+
+def _take_user_row(
+    row: ActionRequestRow,
+    not_by_user: RequestTextNotByUser | None,
+    user_messages: list[Timed[UserMessage]],
+    add_chat: Callable[[tuple[ChatMessage, ...]], None],
+    chat_words: Callable[[ActionRequestRow], tuple[ChatMessage, ...]],
+    relayed_words: Callable[[tuple[str, ...]], tuple[ChatMessage, ...]],
+) -> RequestTextNotByUser | None:
+    """Add the user's words a non-host USER row carries; returns the task text
+    the user did not write, as it stands after the row."""
+
+    message = parse_stored_action_user_message(
+        message_id=row.user_message_id,
+        message_json=row.user_message_json,
+        user_request_text=row.user_request_text,
+    )
+    # A row with no envelope cannot say who wrote it.
+    if message is None:
+        return not_by_user
+    # A chat instruction is the chat's words; the user's are in the chat.
+    if message.is_chat_instruction:
+        add_chat(chat_words(row))
+        return not_by_user
+    # Relayed words (the content, or a suggestion's supplement) are the
+    # user's chat messages, which may be older than the hand-off.
+    relayed = (
+        message.chat_handoff.relayed_item_ids
+        if message.chat_handoff is not None
+        else ()
+    )
+    if message.suggestion_approval is not None:
         if relayed:
             add_chat(relayed_words(relayed))
-            continue
+        elif message.supplement is not None:
+            user_messages.append((row.created_at, UserMessage(message.supplement)))
+        return RequestTextNotByUser(
+            source="suggestion_accepted", text=message.content, declined=False
+        )
+    if relayed:
+        add_chat(relayed_words(relayed))
+    else:
         user_messages.append((row.created_at, UserMessage(message.content)))
-    return tuple(user_messages), not_by_user
+    return not_by_user
+
+
+def reviewable(
+    operation: PendingOperation, not_by_user: RequestTextNotByUser | None
+) -> bool:
+    """Whether the review may decide the operation instead of the user.
+
+    A write through the user's accounts or from a browser during a turn
+    Pantaray started on its own always asks the user: the user's earlier words
+    never cover sending, publishing or acting as them in a turn they did not
+    ask for.
+    """
+
+    return not (
+        not_by_user is not None
+        and not_by_user.source == "look_back"
+        and isinstance(operation, PendingIntegrationWrite | PendingBrowserWrite)
+    )
 
 
 def ordered_conversation(
@@ -457,6 +514,8 @@ def _load_review_request(
             connection, user_id=user_id, item_ids=item_ids
         ),
     )
+    if not reviewable(operation, not_by_user):
+        return None
     roots = load_ready_manifest_roots_in_connection(
         connection=connection,
         user_id=user_id,
@@ -486,4 +545,5 @@ __all__ = [
     "read_chat_words",
     "read_relayed_words",
     "review_pending_approval",
+    "reviewable",
 ]

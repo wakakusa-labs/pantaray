@@ -258,7 +258,9 @@ beforeEach(() => {
     },
     agentOverlay: { showHistory: vi.fn() },
     // No schedules, so deleting a TODO asks nothing.
-    hooks: { list: vi.fn(async () => ({ hooks: [], recording_ready: true })) },
+    hooks: {
+      list: vi.fn(async () => ({ hooks: [], recording_ready: true, watched_message_services: [] })),
+    },
     todos: {
       list: async (query: TodoListQuery) => ({ page: await list(query), unreadTodoIds }),
       listDeleted,

@@ -16,7 +16,10 @@ from pantaray_agents.hooks.definitions import FieldMatch
 from pantaray_agents.local_runtime.hooks import message_watch
 from pantaray_agents.local_runtime.hooks.agent_tasks import new_task_id, save_task
 from pantaray_agents.local_runtime.hooks.controls import TaskRow
-from pantaray_agents.local_runtime.hooks.message_watch import PARTLY_READ_NOTE
+from pantaray_agents.local_runtime.hooks.message_watch import (
+    PARTLY_READ_NOTE,
+    watched_message_services,
+)
 from pantaray_agents.local_runtime.hooks.tasks import TaskSchedule, build_task
 from pantaray_agents.local_runtime.integrations import change_probe, registry
 from pantaray_agents.local_runtime.integrations.change_probe import (
@@ -27,6 +30,7 @@ from pantaray_agents.local_runtime.integrations.composio.toolkits import (
     TOOLKITS_BY_SLUG,
 )
 from pantaray_agents.local_runtime.integrations.contracts import (
+    IntegrationAccount,
     IntegrationError,
     ToolFailed,
     ToolOutcome,
@@ -625,4 +629,99 @@ def test_a_hook_saved_while_the_hooks_are_read_does_not_stop_the_read(
             now=now,
         )
         is not None
+    )
+
+
+def test_the_schedules_read_what_the_checks_noted_without_asking_a_service(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Catches the schedules list asking the connection method for accounts,
+    # which held it past the screens' refresh and cancelled the shared read,
+    # and an account the last check could not read reported as heard.
+    world.save(QUOTE_REPLY, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _gateway(world)
+
+    def watched() -> tuple[str, ...] | None:
+        return watched_message_services(
+            db_path=world.db, busy_timeout_ms=1_000, user_id=USER
+        )
+
+    assert watched() is None
+    gateway.unhealthy.add("work")
+    _probe(world, saved - timedelta(minutes=15))
+    gateway.unhealthy.clear()
+    _probe(world, saved - timedelta(minutes=15))
+    heard = watched()
+    gateway.unhealthy.add("work")
+    _probe(world, saved - timedelta(minutes=15))
+
+    async def never(toolkit: str) -> list[IntegrationAccount]:
+        raise AssertionError("the schedules list asked for accounts")
+
+    monkeypatch.setattr(gateway, "list_accounts", never)
+    assert heard == ("Gmail",)
+    assert watched() == ()
+
+
+def test_a_check_out_of_time_still_notes_what_it_could_not_read(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Catches a check cancelled by the probe's budget leaving the previous
+    # check's success standing, so the schedules say nothing.
+    monkeypatch.setattr(change_probe, "PROBE_BUDGET_SECONDS", 0.6)
+    monkeypatch.setattr(change_probe, "PAGES_MARGIN_SECONDS", 0.3)
+    world.save(QUOTE_REPLY, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _PagedGateway({"": _page([], "")})
+    _allow(world.db, "work")
+    registry.set_integration_gateway(gateway)
+
+    def watched() -> tuple[str, ...] | None:
+        return watched_message_services(
+            db_path=world.db, busy_timeout_ms=1_000, user_id=USER
+        )
+
+    _probe(world, saved - timedelta(minutes=15))
+    assert watched() == ("Gmail",)
+
+    gateway.hang = frozenset({""})
+    _probe(world, saved)
+    assert watched() == ()
+
+
+def test_a_service_time_ran_out_before_is_noted_unread_too(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Catches a service the check never reached keeping its last success
+    # when an earlier service ran out the probe's time.
+    monkeypatch.setattr(change_probe, "PROBE_BUDGET_SECONDS", 0.6)
+    monkeypatch.setattr(change_probe, "PAGES_MARGIN_SECONDS", 0.3)
+    world.save(QUOTE_REPLY, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _FakeGateway(
+        entries=[TOOLKITS_BY_SLUG["gmail"], TOOLKITS_BY_SLUG["slack"]],
+        accounts={"gmail": [_account("work")], "slack": [_account("team", "slack")]},
+        results={
+            "work": _page([], ""),
+            "team": ToolSucceeded(
+                data={"messages": {"matches": []}}, account_user_id="U1"
+            ),
+        },
+    )
+    _allow(world.db, "work")
+    _allow(world.db, "team", toolkit="slack")
+    registry.set_integration_gateway(gateway)
+    _probe(world, saved - timedelta(minutes=15))
+    assert watched_message_services(
+        db_path=world.db, busy_timeout_ms=1_000, user_id=USER
+    ) == ("Gmail", "Slack")
+
+    gateway.hung.add("work")
+    _probe(world, saved)
+
+    assert gateway.executed["team"] == 1
+    assert (
+        watched_message_services(db_path=world.db, busy_timeout_ms=1_000, user_id=USER)
+        == ()
     )

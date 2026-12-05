@@ -44,6 +44,9 @@ const HookSchema = z.strictObject({
 const HookListSchema = z.strictObject({
   hooks: z.array(HookSchema),
   recording_ready: z.boolean(),
+  // The services a `message` schedule hears now, as its `service` match names them, from
+  // the last checks; null before any check.
+  watched_message_services: z.array(z.string()).nullable(),
 });
 
 export const HookEnabledUpdateSchema = z.strictObject({

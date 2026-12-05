@@ -422,7 +422,9 @@ test('The schedules list and switch reach the backend through the allowlist', as
   globalThis.fetch = async (url, options) => {
     requested.push({ url: String(url), method: options.method, body: options.body });
     if (options.method === 'PUT') return new Response(null, { status: 204 });
-    return new Response(JSON.stringify({ hooks: [], recording_ready: true }));
+    return new Response(
+      JSON.stringify({ hooks: [], recording_ready: true, watched_message_services: [] })
+    );
   };
   const fetcher = createHooksFetcher({
     requestJson: readyClient.requestJson,
@@ -430,7 +432,11 @@ test('The schedules list and switch reach the backend through the allowlist', as
   });
 
   try {
-    assert.deepEqual(await fetcher.list(), { hooks: [], recording_ready: true });
+    assert.deepEqual(await fetcher.list(), {
+      hooks: [],
+      recording_ready: true,
+      watched_message_services: [],
+    });
     await fetcher.setEnabled({ hook_id: 'hook-1', enabled: false });
     assert.deepEqual(
       requested.map(({ url, method }) => [method, new URL(url).pathname]),

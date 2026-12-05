@@ -24,6 +24,7 @@ from typing import Final
 
 from pantaray_agents.hooks.definitions import FieldMatch, fields_match, hook_has_ended
 from pantaray_agents.local_runtime.integrations.probe_messages import ProbedMessage
+from pantaray_agents.local_runtime.integrations.registry import get_integration_gateway
 from pantaray_agents.local_runtime.runtime.utc_timestamps import (
     format_utc_iso,
     parse_utc_iso,
@@ -128,6 +129,53 @@ def message_read_from(
             return parse_utc_iso(str(row[0]))
         hooks = _listening(connection, user_id=user_id, now=now)
     return min((hook.listening_since for hook in hooks), default=None)
+
+
+def record_message_service(
+    *,
+    db_path: Path,
+    busy_timeout_ms: int,
+    user_id: str,
+    service: str,
+    readable: bool,
+    now: datetime,
+) -> None:
+    """Note whether the check just made read any account of ``service``."""
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        configure_connection(connection, busy_timeout_ms)
+        with immediate_transaction(connection):
+            ensure_user_row(connection, user_id=user_id)
+            connection.execute(
+                """INSERT INTO message_watch_services(user_id, service, readable,
+                     checked_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(user_id, service) DO UPDATE SET
+                     readable = excluded.readable, checked_at = excluded.checked_at""",
+                (user_id, service, int(readable), format_utc_iso(now)),
+            )
+
+
+def watched_message_services(
+    *, db_path: Path, busy_timeout_ms: int, user_id: str
+) -> tuple[str, ...] | None:
+    """The services the message hooks hear now, from what the checks noted:
+    none without a connection method that can run tools, else those whose
+    last check read an account; None before any check."""
+
+    gateway = get_integration_gateway()
+    if gateway is None or not gateway.limits().can_execute:
+        return ()
+    with closing(sqlite3.connect(db_path)) as connection:
+        configure_connection(connection, busy_timeout_ms)
+        rows = connection.execute(
+            """SELECT service, readable FROM message_watch_services
+               WHERE user_id = ? ORDER BY service""",
+            (user_id,),
+        ).fetchall()
+    if not rows:
+        return None
+    return tuple(str(service) for service, readable in rows if readable)
 
 
 def message_hooks_listening(

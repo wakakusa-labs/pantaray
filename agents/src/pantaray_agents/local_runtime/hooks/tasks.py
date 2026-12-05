@@ -37,6 +37,7 @@ from pantaray_agents.schema.agent.action_message import (
 from pantaray_agents.utils.timestamps import iso_z, parse_iso_z
 
 from .events import (
+    USER_HOOK_EVENT_CHOICE_FIELDS,
     USER_HOOK_EVENT_FIELDS,
     USER_HOOK_EVENTS_HANDED_WHOLE,
     USER_HOOK_EVENTS_MATCHING_ALL,
@@ -216,6 +217,12 @@ def _checked_match(event: str, match: tuple[FieldMatch, ...]) -> tuple[FieldMatc
         if field_match.field not in fields:
             raise HookDefinitionError(
                 f"{event} has no field {field_match.field}; it has {sorted(fields)}"
+            )
+        if field_match.op != "equals" and field_match.field in (
+            USER_HOOK_EVENT_CHOICE_FIELDS.get(event, ())
+        ):
+            raise HookDefinitionError(
+                f"{field_match.field} names one of a fixed set; match it with equals"
             )
         if not field_match.values or not all(
             value.strip() for value in field_match.values

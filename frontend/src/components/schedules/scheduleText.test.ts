@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { formatInstant } from './scheduleText';
+import { t as translate } from '@/i18n/translate';
+import type { MessageKey, UiLanguage } from '@/i18n/types';
+
+import { hook } from './scheduleFixtures';
+import {
+  describeTrigger,
+  formatInstant,
+  notWatchingKey,
+  type ScheduleFieldMatch,
+} from './scheduleText';
 
 describe('formatInstant', () => {
   afterEach(() => vi.useRealTimers());
@@ -15,5 +24,188 @@ describe('formatInstant', () => {
     expect(formatInstant(thisYear, 'ja')).toBe('11月30日(月) 9:00');
     expect(formatInstant(nextYear, 'ja')).toBe('2027年11月30日(火) 9:00');
     expect(formatInstant(thisYear, 'en')).toBe('Mon, Nov 30, 9:00 AM');
+  });
+});
+
+describe('notWatchingKey', () => {
+  const fromVenue = hook({
+    on: 'message',
+    every: null,
+    match: [{ field: 'service', op: 'equals', values: ['Slack'] }],
+  });
+
+  // Catches a message schedule called not watching before any check has said so, or watching
+  // once the last check could not read its service.
+  it('says nothing until a check has, then follows the last check', () => {
+    expect(
+      notWatchingKey(fromVenue, { recording_ready: true, watched_message_services: null })
+    ).toBeNull();
+    expect(
+      notWatchingKey(fromVenue, { recording_ready: true, watched_message_services: ['Gmail'] })
+    ).toBe('schedules.notWatchingService');
+    expect(
+      notWatchingKey(fromVenue, { recording_ready: true, watched_message_services: ['Slack'] })
+    ).toBeNull();
+  });
+});
+
+describe('describeTrigger for a message', () => {
+  const services: Record<string, ScheduleFieldMatch[]> = {
+    none: [],
+    gmail: [{ field: 'service', op: 'equals', values: ['Gmail'] }],
+    slack: [{ field: 'service', op: 'equals', values: ['Slack'] }],
+    both: [{ field: 'service', op: 'equals', values: ['Gmail', 'Slack'] }],
+  };
+  const others: Record<string, ScheduleFieldMatch[]> = {
+    none: [],
+    sender: [{ field: 'sender', op: 'contains', values: ['tanaka@example.co.jp'] }],
+    subject: [{ field: 'subject', op: 'contains', values: ['見積', 'quote'] }],
+    text: [{ field: 'text', op: 'contains', values: ['至急'] }],
+    channel: [{ field: 'channel', op: 'equals', values: ['sales'] }],
+    two: [
+      { field: 'sender', op: 'contains', values: ['tanaka'] },
+      { field: 'subject', op: 'contains', values: ['見積'] },
+    ],
+  };
+
+  // Catches the service worded as one more condition, mail called a message or a chat message
+  // called mail, and a condition left out, in every combination a message trigger can have.
+  it.each([
+    ['ja', 'none', 'sender', '送り主に『tanaka@example.co.jp』を含むメッセージが届いたとき'],
+    ['ja', 'none', 'subject', '件名に『見積』か『quote』を含むメッセージが届いたとき'],
+    ['ja', 'none', 'text', '本文に『至急』を含むメッセージが届いたとき'],
+    ['ja', 'none', 'channel', 'チャンネルが『sales』のメッセージが届いたとき'],
+    ['ja', 'none', 'two', '送り主に『tanaka』を含み、件名に『見積』を含むメッセージが届いたとき'],
+    ['ja', 'gmail', 'none', 'Gmailでメールが届いたとき'],
+    ['ja', 'gmail', 'sender', 'Gmailで、送り主に『tanaka@example.co.jp』を含むメールが届いたとき'],
+    ['ja', 'gmail', 'subject', 'Gmailで、件名に『見積』か『quote』を含むメールが届いたとき'],
+    ['ja', 'gmail', 'text', 'Gmailで、本文に『至急』を含むメールが届いたとき'],
+    ['ja', 'gmail', 'channel', 'Gmailで、チャンネルが『sales』のメールが届いたとき'],
+    [
+      'ja',
+      'gmail',
+      'two',
+      'Gmailで、送り主に『tanaka』を含み、件名に『見積』を含むメールが届いたとき',
+    ],
+    ['ja', 'slack', 'none', 'Slackでメッセージが届いたとき'],
+    [
+      'ja',
+      'slack',
+      'sender',
+      'Slackで、送り主に『tanaka@example.co.jp』を含むメッセージが届いたとき',
+    ],
+    ['ja', 'slack', 'subject', 'Slackで、件名に『見積』か『quote』を含むメッセージが届いたとき'],
+    ['ja', 'slack', 'text', 'Slackで、本文に『至急』を含むメッセージが届いたとき'],
+    ['ja', 'slack', 'channel', 'Slackで、チャンネルが『sales』のメッセージが届いたとき'],
+    [
+      'ja',
+      'slack',
+      'two',
+      'Slackで、送り主に『tanaka』を含み、件名に『見積』を含むメッセージが届いたとき',
+    ],
+    ['ja', 'both', 'none', 'GmailかSlackでメッセージが届いたとき'],
+    [
+      'ja',
+      'both',
+      'sender',
+      'GmailかSlackで、送り主に『tanaka@example.co.jp』を含むメッセージが届いたとき',
+    ],
+    [
+      'ja',
+      'both',
+      'subject',
+      'GmailかSlackで、件名に『見積』か『quote』を含むメッセージが届いたとき',
+    ],
+    ['ja', 'both', 'text', 'GmailかSlackで、本文に『至急』を含むメッセージが届いたとき'],
+    ['ja', 'both', 'channel', 'GmailかSlackで、チャンネルが『sales』のメッセージが届いたとき'],
+    [
+      'ja',
+      'both',
+      'two',
+      'GmailかSlackで、送り主に『tanaka』を含み、件名に『見積』を含むメッセージが届いたとき',
+    ],
+    ['en', 'none', 'sender', 'When a message arrives where sender contains “tanaka@example.co.jp”'],
+    ['en', 'none', 'subject', 'When a message arrives where subject contains “見積” or “quote”'],
+    ['en', 'none', 'text', 'When a message arrives where text contains “至急”'],
+    ['en', 'none', 'channel', 'When a message arrives where channel is “sales”'],
+    [
+      'en',
+      'none',
+      'two',
+      'When a message arrives where sender contains “tanaka”, and subject contains “見積”',
+    ],
+    ['en', 'gmail', 'none', 'When an email arrives in Gmail'],
+    [
+      'en',
+      'gmail',
+      'sender',
+      'When an email arrives in Gmail where sender contains “tanaka@example.co.jp”',
+    ],
+    [
+      'en',
+      'gmail',
+      'subject',
+      'When an email arrives in Gmail where subject contains “見積” or “quote”',
+    ],
+    ['en', 'gmail', 'text', 'When an email arrives in Gmail where text contains “至急”'],
+    ['en', 'gmail', 'channel', 'When an email arrives in Gmail where channel is “sales”'],
+    [
+      'en',
+      'gmail',
+      'two',
+      'When an email arrives in Gmail where sender contains “tanaka”, and subject contains “見積”',
+    ],
+    ['en', 'slack', 'none', 'When a message arrives in Slack'],
+    [
+      'en',
+      'slack',
+      'sender',
+      'When a message arrives in Slack where sender contains “tanaka@example.co.jp”',
+    ],
+    [
+      'en',
+      'slack',
+      'subject',
+      'When a message arrives in Slack where subject contains “見積” or “quote”',
+    ],
+    ['en', 'slack', 'text', 'When a message arrives in Slack where text contains “至急”'],
+    ['en', 'slack', 'channel', 'When a message arrives in Slack where channel is “sales”'],
+    [
+      'en',
+      'slack',
+      'two',
+      'When a message arrives in Slack where sender contains “tanaka”, and subject contains “見積”',
+    ],
+    ['en', 'both', 'none', 'When a message arrives in Gmail or Slack'],
+    [
+      'en',
+      'both',
+      'sender',
+      'When a message arrives in Gmail or Slack where sender contains “tanaka@example.co.jp”',
+    ],
+    [
+      'en',
+      'both',
+      'subject',
+      'When a message arrives in Gmail or Slack where subject contains “見積” or “quote”',
+    ],
+    ['en', 'both', 'text', 'When a message arrives in Gmail or Slack where text contains “至急”'],
+    ['en', 'both', 'channel', 'When a message arrives in Gmail or Slack where channel is “sales”'],
+    [
+      'en',
+      'both',
+      'two',
+      'When a message arrives in Gmail or Slack where sender contains “tanaka”, and subject contains “見積”',
+    ],
+  ])('%s, service %s, conditions %s', (language, service, conditions, expected) => {
+    const t = (key: MessageKey, vars?: Record<string, string | number>) =>
+      translate(language as UiLanguage, key, vars);
+    expect(
+      describeTrigger(
+        { kind: 'on', on: 'message', match: [...services[service], ...others[conditions]] },
+        t,
+        language as UiLanguage
+      )
+    ).toBe(expected);
   });
 });

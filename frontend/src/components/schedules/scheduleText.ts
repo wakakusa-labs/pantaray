@@ -1,7 +1,7 @@
 import { getLocaleForUiLanguage } from '@/i18n/translate';
 import type { MessageKey, UiLanguage } from '@/i18n/types';
 
-import type { HookView } from '../../../electron/src/settings/hooksFetch';
+import type { HookList, HookView } from '../../../electron/src/settings/hooksFetch';
 
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
@@ -106,8 +106,8 @@ const MICROPHONE_FIELD_KEYS: Record<string, MessageKey> = {
   window_title: 'overlay.approvalRequired.hook.field.windowTitleAtStart',
 };
 
+// A message's service is named before its other conditions, not as one of them.
 const MESSAGE_FIELD_KEYS: Record<string, MessageKey> = {
-  service: 'overlay.approvalRequired.hook.field.service',
   sender: 'overlay.approvalRequired.hook.field.sender',
   subject: 'overlay.approvalRequired.hook.field.subject',
   text: 'overlay.approvalRequired.hook.field.text',
@@ -150,10 +150,29 @@ function describeEvent(trigger: Extract<ScheduleTrigger, { kind: 'on' }>, t: Tra
             conditions: describeConditions(trigger.match, MICROPHONE_FIELD_KEYS, t),
           });
     case 'message':
-      return t('overlay.approvalRequired.hook.messageArrives', {
-        conditions: describeConditions(trigger.match, MESSAGE_FIELD_KEYS, t),
-      });
+      return describeMessage(trigger.match, t);
   }
+}
+
+// The services whose messages are mail; a message from any other is a chat message.
+const MAIL_SERVICES = new Set(['gmail', 'outlook']);
+
+// 「Gmailで、送り主に『…』を含むメールが届いたとき」: the service first, as where the message
+// arrives, and what arrives named as mail only when every service the match names is a mail one.
+function describeMessage(matches: readonly ScheduleFieldMatch[], t: Translate): string {
+  const service = matches.find((match) => match.field === 'service');
+  const others = matches.filter((match) => match !== service);
+  const item = t(
+    service?.values.every((value) => MAIL_SERVICES.has(value.toLowerCase()))
+      ? 'overlay.approvalRequired.hook.item.mail'
+      : 'overlay.approvalRequired.hook.item.message'
+  );
+  const conditions = describeConditions(others, MESSAGE_FIELD_KEYS, t);
+  if (!service) return t('overlay.approvalRequired.hook.messageArrives', { item, conditions });
+  const services = service.values.join(t('overlay.approvalRequired.hook.valueOr'));
+  return others.length === 0
+    ? t('overlay.approvalRequired.hook.messageInAny', { item, service: services })
+    : t('overlay.approvalRequired.hook.messageIn', { item, service: services, conditions });
 }
 
 /** When a schedule sends: a time, or the event it waits for. */
@@ -175,6 +194,35 @@ export function describeTrigger(
 /** Whether it may run now: on, not stopped. */
 export const isRunning = (hook: HookView) => hook.enabled && hook.stopped_reason === null;
 
-/** An event schedule that is on but hears nothing while recording is off. */
-export const isNotWatching = (hook: HookView, recordingReady: boolean) =>
-  isRunning(hook) && hook.on !== null && !recordingReady;
+/** What the schedules that wait on an event can hear now. */
+export type ScheduleWatching = Pick<HookList, 'recording_ready' | 'watched_message_services'>;
+
+/** Before the list loads, nothing is known. */
+export const NOT_WATCHING: ScheduleWatching = {
+  recording_ready: false,
+  watched_message_services: null,
+};
+
+// As the runtime matches: ignoring case, equal to or containing one of the values.
+function holds(match: ScheduleFieldMatch, value: string): boolean {
+  const text = value.toLowerCase();
+  return match.values.some((expected) =>
+    match.op === 'equals' ? text === expected.toLowerCase() : text.includes(expected.toLowerCase())
+  );
+}
+
+/**
+ * Why an event schedule that is on hears nothing now, or null when it can or it is not known
+ * yet: recording is off, or the last checks read no service it would hear a message from.
+ */
+export function notWatchingKey(hook: HookView, watching: ScheduleWatching): MessageKey | null {
+  if (!isRunning(hook) || hook.on === null) return null;
+  if (!watching.recording_ready) return 'schedules.notWatching';
+  if (hook.on !== 'message' || watching.watched_message_services === null) return null;
+  const serviceMatches = hook.match.filter((match) => match.field === 'service');
+  return watching.watched_message_services.some((service) =>
+    serviceMatches.every((match) => holds(match, service))
+  )
+    ? null
+    : 'schedules.notWatchingService';
+}

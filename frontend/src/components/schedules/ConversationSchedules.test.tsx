@@ -63,6 +63,7 @@ describe('ConversationSchedules', () => {
           }),
         ],
         recording_ready: false,
+        watched_message_services: [],
       },
     ]);
     renderStrip('action-1');
@@ -89,6 +90,7 @@ describe('ConversationSchedules', () => {
           hook({ hook_id: 'task.mic', every: null, on: 'microphone', match: [] }),
         ],
         recording_ready: false,
+        watched_message_services: [],
       },
     ]);
     renderStrip('action-1');
@@ -104,12 +106,47 @@ describe('ConversationSchedules', () => {
     expect(lines[0]).not.toHaveTextContent(ja('schedules.notWatching'));
   });
 
+  // Catches a message schedule shown as watching while the service it waits on cannot be read,
+  // or shown as not watching while it can.
+  it('says a message schedule is not watching while its service cannot be read', async () => {
+    const fromVenue = (hookId: string, service: string) =>
+      hook({
+        hook_id: hookId,
+        every: null,
+        on: 'message',
+        match: [
+          { field: 'service', op: 'equals', values: [service] },
+          { field: 'sender', op: 'contains', values: ['hall@example.com'] },
+        ],
+      });
+    installBridge([
+      {
+        hooks: [fromVenue('task.mail', 'gmail'), fromVenue('task.chat', 'Slack')],
+        recording_ready: true,
+        watched_message_services: ['Gmail'],
+      },
+    ]);
+    renderStrip('action-1');
+
+    const strip = await screen.findByRole('list', { name: ja('schedules.strip.label') });
+    const lines = within(strip).getAllByRole('listitem');
+    expect(lines[0]).toHaveTextContent(
+      'gmailで、送り主に『hall@example.com』を含むメールが届いたとき'
+    );
+    expect(lines[0]).not.toHaveTextContent(ja('schedules.notWatchingService'));
+    expect(lines[1]).toHaveTextContent(ja('schedules.notWatchingService'));
+  });
+
   // Catches 「オンに戻す」 that switches another schedule, or a strip still showing it turned off.
   it('turns a schedule that failures turned off back on', async () => {
     const stopped = hook({ stopped_reason: 'turn_failed', offset: '450m' });
     const bridge = installBridge([
-      { hooks: [stopped], recording_ready: true },
-      { hooks: [{ ...stopped, stopped_reason: null }], recording_ready: true },
+      { hooks: [stopped], recording_ready: true, watched_message_services: [] },
+      {
+        hooks: [{ ...stopped, stopped_reason: null }],
+        recording_ready: true,
+        watched_message_services: [],
+      },
     ]);
     renderStrip('action-1');
 
@@ -131,8 +168,12 @@ describe('ConversationSchedules', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const daily = hook({ offset: '450m' });
     installBridge([
-      { hooks: [daily], recording_ready: true },
-      { hooks: [{ ...daily, stopped_reason: 'turn_failed' }], recording_ready: true },
+      { hooks: [daily], recording_ready: true, watched_message_services: [] },
+      {
+        hooks: [{ ...daily, stopped_reason: 'turn_failed' }],
+        recording_ready: true,
+        watched_message_services: [],
+      },
     ]);
     renderStrip('action-1');
     expect(await screen.findByRole('switch', { name: ja('schedules.switch') })).toBeChecked();

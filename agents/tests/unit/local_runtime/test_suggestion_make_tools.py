@@ -25,6 +25,9 @@ from pantaray_agents.local_runtime.tooling.suggestion_research import (
 from pantaray_agents.local_runtime.tooling.suggestion_research.artifact_patch import (
     SuggestionArtifactPatch,
 )
+from pantaray_agents.local_runtime.tooling.suggestion_research.runtime import (
+    suggestion_tool_results_root,
+)
 from pantaray_agents.tools.contract import (
     ReactToolCall,
     ReactToolRegistry,
@@ -121,7 +124,9 @@ async def test_make_stage_commands_write_only_into_the_folder_offline(
     )
 
     research = await tools.build_tool_definitions(user_id="user-1", run_id="sug-1")
-    make = await tools.build_make_tools(user_id="user-1", run_id="sug-1")
+    make = await tools.build_make_tools(
+        user_id="user-1", run_id="sug-1", suggestion_id="sug-1"
+    )
     await ReactToolRegistry(make.definitions).execute(_command("pandoc -o a.docx"), 1)
 
     assert "apply_patch" not in {tool.name for tool in research}
@@ -170,7 +175,7 @@ async def test_the_make_stage_reads_its_own_folder_and_no_other(
     other.mkdir(parents=True)
     (other / "theirs.md").write_text("another Suggestion's file\n")
     make = await _tools(suggestion_db, scope=scope).build_make_tools(
-        user_id="user-1", run_id="sug-1"
+        user_id="user-1", run_id="sug-1", suggestion_id="sug-1"
     )
     (make.folder / "draft.md").write_text("my draft\n")
     registry = ReactToolRegistry(make.definitions)
@@ -181,6 +186,35 @@ async def test_the_make_stage_reads_its_own_folder_and_no_other(
     assert own.status == "success", own.output
     assert "my draft" in own.output["content"]
     assert theirs.status == "error"
+
+
+@pytest.mark.asyncio
+async def test_another_goal_reads_the_runs_research_and_writes_its_own_folder(
+    suggestion_db: Path,
+) -> None:
+    # A run's other goals continue its research conversation: what it spilled
+    # stays readable, while their files go to their own Suggestion's folder.
+    spilled = suggestion_tool_results_root(db_path=suggestion_db, run_id="sug-1")
+    spilled.mkdir(parents=True)
+    (spilled / "listing.txt").write_text("a long tool result\n")
+    make = await _tools(suggestion_db).build_make_tools(
+        user_id="user-1", run_id="sug-1", suggestion_id="goal-2"
+    )
+    registry = ReactToolRegistry(make.definitions)
+
+    read = await registry.execute(_read(spilled.resolve() / "listing.txt"), 1)
+    written = await registry.execute(_add("draft.md"), 2)
+
+    assert read.status == "success", read.output
+    assert "a long tool result" in read.output["content"]
+    assert written.status == "success", written.output
+    assert (
+        make.folder
+        == resolve_suggestion_artifacts_root(
+            db_path=suggestion_db, user_id="user-1", suggestion_id="goal-2"
+        ).resolve()
+    )
+    assert (make.folder / "draft.md").read_text() == "hi\n"
 
 
 @pytest.mark.skipif(
@@ -197,7 +231,7 @@ async def test_a_command_cannot_swap_the_folder_for_a_way_outside(
     temp_dir.mkdir()
     requests = _capture_request(monkeypatch, temp_dir, _EXITED)
     make = await _tools(suggestion_db).build_make_tools(
-        user_id="user-1", run_id="sug-1"
+        user_id="user-1", run_id="sug-1", suggestion_id="sug-1"
     )
     registry = ReactToolRegistry(make.definitions)
     folder = make.folder
@@ -252,7 +286,9 @@ async def test_run_python_is_offered_to_the_make_stage_only(
     )
 
     research = await tools.build_tool_definitions(user_id="user-1", run_id="sug-1")
-    make = await tools.build_make_tools(user_id="user-1", run_id="sug-1")
+    make = await tools.build_make_tools(
+        user_id="user-1", run_id="sug-1", suggestion_id="sug-1"
+    )
 
     made = {tool.name for tool in make.definitions}
     assert {"bash", "run_python"} <= made
@@ -283,7 +319,7 @@ async def test_run_python_writes_only_into_the_folder_offline(
     temp_dir.mkdir()
     requests = _capture_request(monkeypatch, temp_dir, _EXITED)
     make = await _tools(suggestion_db).build_make_tools(
-        user_id="user-1", run_id="sug-1"
+        user_id="user-1", run_id="sug-1", suggestion_id="sug-1"
     )
     code = f"""
 import pathlib, socket

@@ -255,20 +255,23 @@ async def test_the_selector_checks_memory_then_its_choice_maps_to_that_candidate
 
 
 class _MakeRunIds:
-    """Mock tools that note the Suggestion id each make stage builds its folder for."""
+    """Mock tools that note which run each make stage reads and which
+    Suggestion's folder it writes into."""
 
     def __init__(self, folder: Path) -> None:
         self.tools = build_mock_suggestion_research_tools(folder)
-        self.run_ids: list[str] = []
+        self.made: list[tuple[str, str]] = []
 
     async def build_tool_definitions(self, **kwargs: str):
         return await self.tools.build_tool_definitions(**kwargs)
 
     async def build_make_tools(
-        self, *, user_id: str, run_id: str
+        self, *, user_id: str, run_id: str, suggestion_id: str
     ) -> SuggestionMakeTools:
-        self.run_ids.append(run_id)
-        return await self.tools.build_make_tools(user_id=user_id, run_id=run_id)
+        self.made.append((run_id, suggestion_id))
+        return await self.tools.build_make_tools(
+            user_id=user_id, run_id=run_id, suggestion_id=suggestion_id
+        )
 
 
 @pytest.mark.asyncio
@@ -296,8 +299,8 @@ async def test_each_chosen_goal_is_made_as_its_own_suggestion_in_the_chosen_orde
         "take_over",
     )
     assert other.extraction["decided"]["key_point"] == "first idea"
-    # Each makes its files in its own folder.
-    assert sorted(tools.run_ids) == sorted(["sug", other.suggestion_id])
+    # Each reads the run's research and makes its files in its own folder.
+    assert sorted(tools.made) == sorted([("sug", "sug"), ("sug", other.suggestion_id)])
     # No two steps of the run share a number.
     numbers = [s.step_number for s in steps if s.status != "processing"]
     assert len(numbers) == len(set(numbers))

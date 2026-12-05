@@ -406,6 +406,7 @@ async def decide_with_lenses(
 
         return await make_suggestion_artifacts(
             user_id=user_id,
+            run_id=suggestion_id,
             suggestion_id=suggestion_ids[index],
             extraction=candidate.extraction,
             conversation=candidate.conversation,

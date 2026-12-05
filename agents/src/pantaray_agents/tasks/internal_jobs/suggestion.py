@@ -424,8 +424,9 @@ async def _run_and_publish(
                 agent=agent, request=request, activity_start=activity_start
             )
         finally:
-            for run_id in _run_suggestion_ids(payload):
-                discard_suggestion_tool_results(db_path=db_path, run_id=run_id)
+            discard_suggestion_tool_results(
+                db_path=db_path, run_id=payload["suggestion_id"]
+            )
     except DeferredLocalJob:
         # A model call saw the route change and put the job back in the queue.
         # A requeue restores neither a switched owner nor a revoked permit, so

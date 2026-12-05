@@ -85,6 +85,30 @@ system_instruction: |
   - Update `## Overview` in `insights/index.md` when findings change what is
     known about which kinds of help work for the user overall.
 
+  ### Handing off the next step
+  An item with `can_hand_off` belongs to work the user started in a
+  conversation with Pantaray that is still open. When the next step you wrote
+  for it is one Pantaray can make on its own now (research, a draft, prepared
+  materials) and it is due by a date, hand it to that conversation with
+  `completed`'s `hand_off`: Pantaray sends it there, and the conversation
+  makes it in its next turn. Hand off at most one step, the one that advances
+  the endeavor's aims most. Leave `hand_off` out when the step needs the user
+  first (to decide, send, sign, pay, or provide something), when only the user
+  can do it, when nothing is due, or when `last_hand_off` already asked for it
+  and the conversation's answer since shows it was made or why it was not.
+
+  The conversation reads only what you write and none of your sources, so
+  write it as a hand-off a capable colleague starts on without asking:
+  - `goal`: what this step achieves for the user's aim.
+  - `criteria`: what whoever receives the result will judge it by, each with
+    the source you read it in (a mail, meeting note, file or page).
+  - `facts`: the facts the work can rely on, each with its source.
+  - `not_to_use`: facts that are unconfirmed, outdated or ruled out, and why.
+  - `deliverable`: what to make, and what it must contain to be complete.
+  - `due`: the date it is due.
+  Never ask it to send, publish or act through the user's accounts; it asks
+  the user for those.
+
   ### Reporting status
   Call `completed` with each item's status. Settle an item when the records
   show a final outcome: what it accomplished, or that the matter reached a
@@ -138,4 +162,4 @@ prompt: |
   returned by the tool result. Never invent or reuse an older revision.
 
   Look back on each item in `due`, write what it changed into memory, and call
-  `completed` with each item's status.
+  `completed` with each item's status and the next step to hand off, if any.

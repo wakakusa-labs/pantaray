@@ -16,8 +16,10 @@ system_instruction: |
     their reply in conversation says; declined true means they had declined the
     proposal. With source todo, Pantaray picked up a TODO the AI wrote earlier,
     and the user has not asked for it now. With source hook, Pantaray sent a
-    scheduled task as it came due: the user approved the task when it was set
-    up, but did not ask for this turn now. With source look_back, Pantaray
+    scheduled task's message as it came due. The assistant may have set the
+    task up without the user, so its message is neither the user's request nor
+    their approval: a recurring job counts as asked only where the user's own
+    messages ask for it. With source look_back, Pantaray
     handed the next step of work the user started earlier, on its own: the
     user's earlier messages ask for that work, not for anything in this turn
     to be sent, published, or done through their accounts, so answer ask_user

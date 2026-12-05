@@ -80,8 +80,10 @@ class Task:
         """What a fire sends: the message, and the event that fired an on
         task quoted as observed data, each field cut short."""
 
+        # Only a task set to fire once at a time does not come again.
+        repeats = not isinstance(self.trigger, At)
         if event is None:
-            return action_hook_request_text(self.message)
+            return action_hook_request_text(self.message, repeats=repeats)
         quoted = json.dumps(
             {
                 key: value[:OBSERVED_FIELD_MAX_CHARS]
@@ -93,7 +95,7 @@ class Task:
             sort_keys=True,
         )
         return action_hook_request_text(
-            f"{self.message}\n\n{_OBSERVED_PREFACE}\n> {quoted}"
+            f"{self.message}\n\n{_OBSERVED_PREFACE}\n> {quoted}", repeats=repeats
         )
 
     def definition(self, target: str | None) -> HookDefinition:
@@ -121,7 +123,7 @@ def build_task(hook_id: str, schedule: TaskSchedule, message: str) -> Task:
         raise HookDefinitionError("the prompt is empty")
     reserved = _OBSERVED_BLOCK_MAX_CHARS if schedule.on is not None else 0
     if (
-        len(action_hook_request_text(message)) + reserved
+        len(action_hook_request_text(message, repeats=True)) + reserved
         > ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS
     ):
         raise HookDefinitionError("the prompt is too long for one message")

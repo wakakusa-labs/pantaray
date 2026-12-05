@@ -30,8 +30,7 @@ prompt: |
     with a remaining step that needs approval is `action_offer`, saying what
     Pantaray would do once approved.
   - `key_point`: describe the artifact from what you actually made, in the
-    same language and voice as before, opening with the same goal unless
-    what you made changes it.
+    same language and voice as before.
   - `artifacts`: the files to show, relative to the folder, or empty.
   {todo_fields}
   If making it shows the premise is wrong, call it with `has_suggestion=false`.

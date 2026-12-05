@@ -1,8 +1,9 @@
 """Write the user-facing Suggestion text and its TODO from what the decision run decided.
 
 The writer is one separate LLM call in a clean context. It sees only the decided
-content and the answer language, never the run's research, memory or
-suggestion_summary, so the text is written from the point alone.
+content, the goal the summary opens with and the answer language, never the
+run's research, memory or the rest of suggestion_summary, so the text is written
+from the point alone and the TODO line names the goal the completion judge reads.
 """
 
 from __future__ import annotations
@@ -96,6 +97,7 @@ def build_writer_request(
     config: PromptConfig,
     decided: SuggestionDecidedContent,
     *,
+    goal: str,
     answer_language: str,
     todo_due: date | None,
 ) -> WriterRequest:
@@ -112,6 +114,7 @@ def build_writer_request(
     prompt = config.prompt.format(
         answer_language=answer_language,
         kind=_KIND_LABELS[decided["interaction_contract"]],
+        goal=goal,
         key_point=decided["key_point"],
     )
     system = config.system_instruction
@@ -235,6 +238,7 @@ async def write_suggestion_answer(
     run_id: str,
     step_number: int,
     decided: SuggestionDecidedContent,
+    goal: str,
     answer_language: str,
     todo_due: date | None,
     config: PromptConfig,
@@ -248,7 +252,11 @@ async def write_suggestion_answer(
     """
 
     request = build_writer_request(
-        config, decided, answer_language=answer_language, todo_due=todo_due
+        config,
+        decided,
+        goal=goal,
+        answer_language=answer_language,
+        todo_due=todo_due,
     )
     prompt = request.prompt
     await record_step(

@@ -1,6 +1,7 @@
 """Validate and normalize the Suggestion decision run's submitted output."""
 
 import json
+import re
 
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionDecidedContent,
@@ -25,6 +26,26 @@ def normalize_target_context(
         if isinstance(project_name, str)
         else None,
     )
+
+
+# The summary opens with this section, which states the goal the Suggestion
+# serves: the TODO line is written from it and the completion judge reads it.
+_GOAL_SECTION = re.compile(
+    r"\A### Target[ \t]*\n(?P<goal>.*?)(?=^### |\Z)", re.S | re.M
+)
+
+
+def suggestion_goal(suggestion_summary: str) -> str:
+    """The goal the summary's opening Target section states."""
+
+    match = _GOAL_SECTION.match(suggestion_summary.strip())
+    goal = "" if match is None else match["goal"].strip()
+    if not goal:
+        raise ValueError(
+            "suggestion_summary must open with `### Target` stating the goal "
+            "and what shows it is reached"
+        )
+    return goal
 
 
 def parse_suggestion_output(
@@ -60,6 +81,7 @@ def parse_suggestion_output(
             raise ValueError(
                 "suggestion_summary must be non-empty when has_suggestion=true"
             )
+        suggestion_goal(suggestion_summary)
         if target_context is None:
             raise ValueError(
                 "target_context must be an object when has_suggestion=true"

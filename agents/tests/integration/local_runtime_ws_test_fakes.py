@@ -42,6 +42,7 @@ def load_test_prompt_config(prompt_name: str) -> PromptConfig:
         )
     if prompt_name in (
         "suggestion/suggestion_lenses",
+        "suggestion/suggestion_scopes",
         "suggestion/suggestion_selector",
         "suggestion/suggestion_nudges",
         "suggestion/suggestion_make",

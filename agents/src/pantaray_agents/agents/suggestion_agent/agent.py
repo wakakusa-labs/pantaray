@@ -37,6 +37,7 @@ from pantaray_agents.agents.suggestion_agent.context_types import (
 )
 from pantaray_agents.agents.suggestion_agent.lenses import (
     SUGGESTION_LENS_PROMPT_NAME,
+    SUGGESTION_SCOPE_PROMPT_NAME,
     SUGGESTION_SELECTOR_PROMPT_NAME,
     decide_with_lenses,
     sample_lenses,
@@ -155,6 +156,9 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             SUGGESTION_WRITER_PROMPT_NAME
         )
         self._lens_prompt_config = self._load_prompt_config(SUGGESTION_LENS_PROMPT_NAME)
+        self._scope_prompt_config = self._load_prompt_config(
+            SUGGESTION_SCOPE_PROMPT_NAME
+        )
         self._selector_prompt_config = self._load_prompt_config(
             SUGGESTION_SELECTOR_PROMPT_NAME
         )
@@ -391,6 +395,7 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             past=self._past_suggestions,
             lenses=sample_lenses(self._lens_rng),
             lens_config=self._lens_prompt_config,
+            scope_config=self._scope_prompt_config,
             selector_config=self._selector_prompt_config,
             nudge_config=self._nudge_prompt_config,
             make_config=self._make_prompt_config,

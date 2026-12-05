@@ -1,10 +1,12 @@
 """Look at the user's aims and needs from sampled angles in parallel, then pick one.
 
 Each Suggestion samples three distinct angles ("lenses") by weight from one
-pool. Every lens gets its own decision run on the shared prompt plus that lens,
-shown with a few examples drawn from the lens's pool; a selector run then
-checks the candidates against the user's memory and picks the single best one,
-or none, and only the chosen run goes on to make what it suggests.
+pool, and for each lens run, independently, the outcome it looks for (its
+"scope"). Every lens gets its own decision run on the shared prompt plus that
+lens and scope, the lens shown with a few examples drawn from its pool; a
+selector run then checks the candidates against the user's memory and picks the
+single best one, or none, and only the chosen run goes on to make what it
+suggests.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import random
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from typing import Literal
 
 from pantaray_agents.agents.artifact_react import ReactLoopStep
 from pantaray_agents.conversation.loop import Continue, Finish, IdleTurn
@@ -38,6 +41,7 @@ from .react import (
 from .research import SuggestionResearchTools
 
 SUGGESTION_LENS_PROMPT_NAME = "suggestion/suggestion_lenses"
+SUGGESTION_SCOPE_PROMPT_NAME = "suggestion/suggestion_scopes"
 SUGGESTION_SELECTOR_PROMPT_NAME = "suggestion/suggestion_selector"
 SELECT_SUGGESTION_TOOL_NAME = "select_suggestion"
 # The selector reads the user's memory, and only that, to check the candidates.
@@ -66,14 +70,16 @@ LENS_WEIGHTS = {
     "easier_way": 1,
     "worth_building": 2,
     "step_toward_aim": 2,
-    "seize_opportunity": 1,
     "reuse_asset": 1,
-    "connect_people": 1,
     "decision_material": 1,
     "perspective": 1,
     "new_approach": 1,
+    "new_opportunity": 1,
 }
 LENSES_PER_SUGGESTION = 3
+type Scope = Literal["near", "large", "compounding"]
+# Each lens run's scope is drawn from these with equal probability.
+SCOPES: tuple[Scope, ...] = ("near", "large", "compounding")
 # A lens's text lists its example pool after this line, one "- " item each.
 LENS_EXAMPLES_HEADING = "Examples:"
 # Two cases from different people show the range of a lens without one anchoring it.
@@ -90,11 +96,14 @@ class SampledLens:
     name: str
     # Draws this run's examples from the lens's pool.
     example_seed: int
+    # The outcome this run looks for.
+    scope: Scope
 
 
 @dataclass(frozen=True, slots=True)
 class LensCandidate:
     lens: str
+    scope: Scope
     extraction: SuggestionExtraction
     conversation: SuggestionConversation
 
@@ -120,11 +129,17 @@ def sample_lenses(rng: random.Random) -> tuple[SampledLens, ...]:
         (name,) = rng.choices(tuple(remaining), weights=tuple(remaining.values()))
         del remaining[name]
         names.append(name)
-    return tuple(SampledLens(name, rng.getrandbits(32)) for name in names)
+    seeds = [rng.getrandbits(32) for _ in names]
+    return tuple(
+        SampledLens(name, seed, rng.choice(SCOPES))
+        for name, seed in zip(names, seeds, strict=True)
+    )
 
 
-def lens_section(lens_config: PromptConfig, lens: SampledLens) -> str:
-    """The lens's definition with a seeded draw of its examples."""
+def lens_section(
+    lens_config: PromptConfig, scope_config: PromptConfig, lens: SampledLens
+) -> str:
+    """The lens's definition with a seeded draw of its examples, then its scope."""
     definition, _, pool_text = lens_config.require_role_rule(lens.name).partition(
         f"\n{LENS_EXAMPLES_HEADING}\n"
     )
@@ -136,7 +151,11 @@ def lens_section(lens_config: PromptConfig, lens: SampledLens) -> str:
     )
     examples = "".join(f"\n- {example}" for example in chosen)
     text = f"{definition}\n{LENS_EXAMPLES_HEADING}{examples}" if chosen else definition
-    return lens_config.prompt.format(lens=text)
+    scope = scope_config.require_role_rule(lens.scope).strip()
+    return (
+        f"{lens_config.prompt.format(lens=text).rstrip()}\n\n"
+        f"{scope_config.prompt.format(scope=scope)}"
+    )
 
 
 def _selector_tool(count: int) -> LlmToolDefinition:
@@ -254,8 +273,12 @@ async def _select(
             step_kind="llm",
             status="success",
             response_text=f"choice={choice}; {reason}",
-            # The recent-Suggestion history reads the shown Suggestion's lens here.
-            tool_output={"selected_lens": None if chosen is None else chosen.lens},
+            # The recent-Suggestion history reads the shown Suggestion's lens
+            # here; its scope is recorded beside it.
+            tool_output={
+                "selected_lens": None if chosen is None else chosen.lens,
+                "selected_scope": None if chosen is None else chosen.scope,
+            },
         )
     )
     return _Selection(chosen, step_number)
@@ -273,6 +296,7 @@ async def decide_with_lenses(
     past: PastSuggestions,
     lenses: Sequence[SampledLens],
     lens_config: PromptConfig,
+    scope_config: PromptConfig,
     selector_config: PromptConfig,
     nudge_config: PromptConfig,
     make_config: PromptConfig,
@@ -298,7 +322,7 @@ async def decide_with_lenses(
             user_id=user_id,
             suggestion_id=suggestion_id,
             context=initial_prompt,
-            lens=lens_section(lens_config, lens),
+            lens=lens_section(lens_config, scope_config, lens),
             system_instruction=system_instruction,
             research_tools=research_tools,
             nudge_config=nudge_config,
@@ -322,7 +346,7 @@ async def decide_with_lenses(
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
     candidates = tuple(
-        LensCandidate(lens.name, result.extraction, result.conversation)
+        LensCandidate(lens.name, lens.scope, result.extraction, result.conversation)
         for lens, result in zip(lenses, results, strict=True)
         if result.extraction["decided"] is not None
     )
@@ -394,6 +418,8 @@ __all__ = [
     "SELECTOR_MAX_LLM_TURNS",
     "SELECTOR_MAX_TOOL_CALLS",
     "SELECTOR_TOOL_IDS",
+    "SCOPES",
+    "SUGGESTION_SCOPE_PROMPT_NAME",
     "SUGGESTION_SELECTOR_PROMPT_NAME",
     "SampledLens",
     "decide_with_lenses",

@@ -12,6 +12,7 @@ from tests.unit.agents.suggestion_agent.prompt_support import (
     MAKE_CONFIG,
     NUDGE_CONFIG,
     OPEN_TODO_ID,
+    SCOPE_CONFIG,
     TODO_DUE,
     serve_lens_runs,
     writer_call,
@@ -144,8 +145,9 @@ async def _decide(model: _Model, folder: Path, steps: list[ReactLoopStep]):
         stable_memory_context="",
         recent_suggestions="",
         past=PastSuggestions((), datetime(2026, 10, 24, tzinfo=UTC)),
-        lenses=(SampledLens(CHOSEN, 0), SampledLens(OTHER, 0)),
+        lenses=(SampledLens(CHOSEN, 0, "large"), SampledLens(OTHER, 0, "near")),
         lens_config=lens_config,
+        scope_config=SCOPE_CONFIG,
         selector_config=loader.load_config(SUGGESTION_SELECTOR_PROMPT_NAME),
         nudge_config=NUDGE_CONFIG,
         make_config=MAKE_CONFIG,
@@ -192,7 +194,7 @@ async def test_the_selected_run_continues_its_research_to_make_a_file(
     # The history reads the lens from the latest llm step with a tool_output.
     recorded = [s for s in steps if s.step_kind == "llm" and s.tool_output]
     latest = max(recorded, key=lambda step: step.step_number)
-    assert latest.tool_output == {"selected_lens": CHOSEN}
+    assert latest.tool_output == {"selected_lens": CHOSEN, "selected_scope": "large"}
     assert max(step.step_number for step in steps) > latest.step_number
 
 

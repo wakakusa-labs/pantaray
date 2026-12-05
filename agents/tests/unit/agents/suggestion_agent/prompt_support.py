@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from pantaray_agents.agents.suggestion_agent.lenses import (
     LENS_WEIGHTS,
     SUGGESTION_LENS_PROMPT_NAME,
+    SUGGESTION_SCOPE_PROMPT_NAME,
     SUGGESTION_SELECTOR_PROMPT_NAME,
 )
 from pantaray_agents.agents.suggestion_agent.make import SUGGESTION_MAKE_PROMPT_NAME
@@ -24,6 +25,7 @@ SELECTOR_CONFIG = PromptConfig(
     system_instruction="Choose one.",
 )
 
+SCOPE_CONFIG = PromptLoader().load_config(SUGGESTION_SCOPE_PROMPT_NAME)
 NUDGE_CONFIG = PromptLoader().load_config(SUGGESTION_NUDGES_PROMPT_NAME)
 MAKE_CONFIG = PromptLoader().load_config(SUGGESTION_MAKE_PROMPT_NAME)
 
@@ -35,6 +37,7 @@ def prompt_configs(
 
     configs = {
         SUGGESTION_LENS_PROMPT_NAME: LENS_CONFIG,
+        SUGGESTION_SCOPE_PROMPT_NAME: SCOPE_CONFIG,
         SUGGESTION_SELECTOR_PROMPT_NAME: SELECTOR_CONFIG,
         SUGGESTION_NUDGES_PROMPT_NAME: NUDGE_CONFIG,
         SUGGESTION_MAKE_PROMPT_NAME: MAKE_CONFIG,

@@ -11,6 +11,7 @@ from tests.unit.agents.suggestion_agent.prompt_support import (
     MAKE_CONFIG,
     NO_SUGGESTION,
     NUDGE_CONFIG,
+    SCOPE_CONFIG,
     TODO_DUE,
 )
 
@@ -21,6 +22,7 @@ from pantaray_agents.agents.suggestion_agent.lenses import (
     LENS_STEP_STRIDE,
     LENS_WEIGHTS,
     LENSES_PER_SUGGESTION,
+    SCOPES,
     SELECTOR_MAX_LLM_TURNS,
     SELECTOR_TOOL_IDS,
     SUGGESTION_LENS_PROMPT_NAME,
@@ -147,8 +149,12 @@ async def _decide(send, steps: list[ReactLoopStep], research_tools=None):
         stable_memory_context="lessons index",
         recent_suggestions="earlier ideas",
         past=PastSuggestions((), datetime(2026, 10, 12, tzinfo=UTC)),
-        lenses=tuple(SampledLens(lens, 0) for lens in LENSES),
+        lenses=tuple(
+            SampledLens(lens, 0, scope)
+            for lens, scope in zip(LENSES, SCOPES, strict=True)
+        ),
         lens_config=lens_config,
+        scope_config=SCOPE_CONFIG,
         selector_config=loader.load_config(SUGGESTION_SELECTOR_PROMPT_NAME),
         nudge_config=NUDGE_CONFIG,
         make_config=MAKE_CONFIG,
@@ -163,23 +169,34 @@ async def _decide(send, steps: list[ReactLoopStep], research_tools=None):
 def test_each_suggestion_samples_three_distinct_lenses_from_the_whole_pool() -> None:
     rng = random.Random(1)
     seen: set[str] = set()
+    scopes: set[str] = set()
     for _ in range(200):
-        names = {lens.name for lens in sample_lenses(rng)}
+        sampled = sample_lenses(rng)
+        names = {lens.name for lens in sampled}
         assert len(names) == LENSES_PER_SUGGESTION
         seen.update(names)
+        scopes.update(lens.scope for lens in sampled)
     assert seen == set(LENS_WEIGHTS)
+    assert scopes == set(SCOPES)
 
 
 def _shown_examples(section: str) -> list[str]:
     return [line[2:] for line in section.splitlines() if line.startswith("- ")]
 
 
-def test_every_sampled_lens_has_a_text_and_examples_to_draw() -> None:
+def test_every_sampled_lens_and_scope_has_a_text_and_examples_to_draw() -> None:
     config = PromptLoader().load_config(SUGGESTION_LENS_PROMPT_NAME)
     assert set(config.role_rules) == set(LENS_WEIGHTS)
-    for name in LENS_WEIGHTS:
-        section = lens_section(config, SampledLens(name, 0))
+    assert set(SCOPE_CONFIG.role_rules) == set(SCOPES)
+    for name, scope in itertools.product(LENS_WEIGHTS, SCOPES):
+        section = lens_section(config, SCOPE_CONFIG, SampledLens(name, 0, scope))
         assert len(_shown_examples(section)) == EXAMPLES_PER_LENS_RUN, name
+        # The run's scope follows its lens.
+        assert section.endswith(
+            SCOPE_CONFIG.prompt.format(
+                scope=SCOPE_CONFIG.require_role_rule(scope).strip()
+            )
+        ), scope
 
 
 def test_a_lens_run_shows_a_seeded_draw_from_the_lens_examples() -> None:
@@ -191,15 +208,18 @@ def test_a_lens_run_shows_a_seeded_draw_from_the_lens_examples() -> None:
         prompt="Kind:\n{lens}",
         role_rules={"lens": f"### Lens\nLook for it.\nExamples:{wrapped}"},
     )
+    scopes = PromptConfig(prompt="Gain:\n{scope}", role_rules={"near": "### Near"})
     draws: set[tuple[str, ...]] = set()
     for seed in range(30):
-        section = lens_section(config, SampledLens("lens", seed))
+        section = lens_section(config, scopes, SampledLens("lens", seed, "near"))
         shown = _shown_examples(section)
 
         assert section.startswith("Kind:\n### Lens\nLook for it.\nExamples:\n")
         assert len(shown) == len(set(shown)) == EXAMPLES_PER_LENS_RUN
         assert set(shown) <= set(pool)
-        assert section == lens_section(config, SampledLens("lens", seed))
+        assert section == lens_section(
+            config, scopes, SampledLens("lens", seed, "near")
+        )
         draws.add(tuple(shown))
     # Different seeds show different examples, so no one case anchors every run.
     assert len(draws) > 1
@@ -243,7 +263,10 @@ async def test_the_selector_checks_memory_then_its_choice_maps_to_that_candidate
     # the chosen run's make stage.
     recorded = [s for s in steps if s.step_kind == "llm" and s.tool_output]
     assert len(recorded) == 1
-    assert recorded[0].tool_output == {"selected_lens": "perspective"}
+    assert recorded[0].tool_output == {
+        "selected_lens": "perspective",
+        "selected_scope": SCOPES[LENSES.index("perspective")],
+    }
     selector_steps = [s.step_number for s in steps if 30_000 < s.step_number]
     assert min(selector_steps) == 30_001
     assert recorded[0].step_number > max(
@@ -267,7 +290,7 @@ async def test_the_selector_can_decline_every_candidate() -> None:
     decision = await _decide(send, steps)
 
     assert decision.selected_lens is None
-    assert steps[-1].tool_output == {"selected_lens": None}
+    assert steps[-1].tool_output == {"selected_lens": None, "selected_scope": None}
     assert decision.extraction["has_suggestion"] is False
     assert decision.extraction["decided"] is None
 

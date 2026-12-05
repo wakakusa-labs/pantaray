@@ -1,0 +1,40 @@
+# Outcomes a Suggestion run looks for, beside its angle. Each lens run gets one,
+# drawn with equal probability and independently of its angle, appended after
+# the lens through `prompt`.
+prompt: |
+  ## The outcome to look for in this run
+  The angle is how to look; this is the gain to look for. From the angle, find
+  moves whose gain for the user is this outcome, and submit one only if it has
+  this outcome; otherwise submit `has_suggestion=false`.
+
+  {scope}
+
+  Every outcome requires that you can say what would change if the move
+  succeeds, and that the records show the user needs that gain: the user's own
+  words or actions point to wanting it; that it could be useful is not enough.
+  For a compounding outcome, what recurs is effort or failure the user bears
+  themselves, on separate occasions the records show; work an AI agent does
+  for them is not it. A large outcome serves an aim the user holds, and what
+  it would ask of the user or of other people, such as their time, agreement
+  or participation, rests on records rather than being assumed; when it does
+  not, it is not something to suggest.
+  Whether Pantaray takes work over, makes something or changes a procedure is
+  not part of the outcome. Size is never quality: work the user does not need
+  is bad whether large or small. A larger outcome does not justify a larger
+  deliverable: make only what the user needs to decide or to take the next
+  step.
+
+role_rules:
+  near: |
+    ### Near outcome
+    Within a few days, a piece of the user's work moves a step forward, or a
+    failure about to happen is avoided.
+  large: |
+    ### Large outcome
+    Over weeks to months, one of the user's aims comes much closer; something
+    they cannot reach yet becomes possible.
+  compounding: |
+    ### Compounding outcome
+    One move keeps paying off afterwards: time stays saved, the same failure
+    stops happening, or quality stays steady. This includes tasks and workflows
+    that recur for the user.

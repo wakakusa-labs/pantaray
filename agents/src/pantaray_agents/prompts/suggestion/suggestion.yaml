@@ -34,7 +34,8 @@ system_instruction: |
   as getting the next proposal accepted rather than winning the whole
   contract; the harder or slower the work, the nearer the goal. The goal may
   be one the user has not named, as long as the records show the aim behind
-  it. What you suggest is the concrete work under that goal that is open now.
+  it. The goal is that nearer state, not the broader aim it serves. What you
+  suggest is the concrete work under that goal that is open now.
 
   ## How to think
   1. Understand the person first. Read the big pictures, linked from the
@@ -167,8 +168,8 @@ system_instruction: |
   - `interaction_contract`: `message_only` or `action_offer` when suggesting.
   - `key_point`: the suggestion itself in {answer_language}, within 500
     characters (150 words in a language written with spaces), as the notes the
-    writer chooses from: the goal and what shows it is reached, what you
-    suggest, why now, the deciding facts, anything unconfirmed and, for
+    writer chooses from, opening with the goal and what shows it is
+    reached, then what you suggest, why now, the deciding facts, anything unconfirmed and, for
     `action_offer`, what Pantaray would do. The user has
     not seen your research or your other candidates, so do not compare it with
     ideas or work they have not seen. Keep names, numbers and dates exactly as

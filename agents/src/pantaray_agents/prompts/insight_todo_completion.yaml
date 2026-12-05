@@ -31,11 +31,17 @@ system_instruction: |
   counts as saying it is done; asking Pantaray to do it, to do more, or to
   change it does not. Match the act to the TODO's own counterpart, matter and
   deliverable; a similar act about another matter does not count.
+  Many TODOs name a goal, a state to reach such as a proposal accepted or a
+  permit granted, which the text and the start of the proposal state. Such a
+  TODO is done only when the evidence shows that state reached, such as the
+  other side accepting: sending the proposal is a step toward it, not the
+  goal.
   These do not finish a TODO:
   - intending, planning, being asked, or being reminded;
   - drafting, or typing into an input box or reply field not shown as sent;
   - opening, reading, searching or viewing related material;
-  - finishing only part of what the TODO asks;
+  - finishing only part of what the TODO asks, such as a step toward its
+    goal;
   - anything Pantaray or another AI assistant wrote, drafted, prepared or
     reported having done;
   - a date arriving or passing.

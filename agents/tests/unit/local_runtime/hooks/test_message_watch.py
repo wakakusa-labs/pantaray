@@ -19,7 +19,9 @@ from pantaray_agents.local_runtime.integrations.change_probe import (
 from pantaray_agents.local_runtime.integrations.composio.toolkits import (
     TOOLKITS_BY_SLUG,
 )
-from pantaray_agents.local_runtime.integrations.contracts import ToolSucceeded
+from pantaray_agents.local_runtime.integrations.contracts import (
+    ToolSucceeded,
+)
 from pantaray_agents.local_runtime.runtime.action_approval_review import (
     action_request_rows,
     action_request_words,
@@ -286,3 +288,49 @@ def test_a_message_held_before_the_task_listens_afresh_does_not_fire(
     world.tick(saved + timedelta(minutes=5))
 
     assert world.turns() == []
+
+
+def test_the_newest_messages_are_quoted_whatever_order_a_service_returns(
+    world: _World,
+) -> None:
+    # Catches Slack's newest-first order taken as oldest-first, which drops
+    # the newest messages when not all fit.
+    world.save(
+        TaskSchedule(
+            at=None,
+            every=None,
+            offset=None,
+            until=None,
+            on="message",
+            match=(FieldMatch(field="text", op="contains", values=("quote",)),),
+        ),
+        PROMPT,
+        now=datetime.now(UTC),
+    )
+    saved = datetime.now(UTC)
+    matches = [
+        _slack_match(
+            saved + timedelta(minutes=1, seconds=i),
+            user="U2",
+            text=f"Quote note #{i:02d} " + "x" * 300,
+        )
+        for i in reversed(range(30))
+    ]
+    gateway = _FakeGateway(
+        entries=[TOOLKITS_BY_SLUG["slack"]],
+        accounts={"slack": [_account("team", "slack")]},
+        results={
+            "team": ToolSucceeded(
+                data={"messages": {"matches": matches}}, account_user_id="U1"
+            )
+        },
+    )
+    _allow(world.db, "team", toolkit="slack")
+    registry.set_integration_gateway(gateway)
+
+    _probe(world, saved - timedelta(minutes=15))
+    world.tick(saved + timedelta(minutes=5))
+
+    (text,) = _turn_texts(world)
+    assert "note #29" in text and "note #00" not in text
+    assert text.index("note #28") < text.index("note #29")

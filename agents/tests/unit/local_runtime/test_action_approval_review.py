@@ -121,7 +121,9 @@ def test_only_the_users_own_words_are_the_users_messages() -> None:
 def test_a_tasks_prompt_is_never_the_users_words() -> None:
     # Catches a scheduled prompt read as the user asking for this turn now,
     # which would let the review allow what only the old approval covered.
-    prompt = action_hook_request_text("Post the weekly numbers to the team.")
+    prompt = action_hook_request_text(
+        "Post the weekly numbers to the team.", repeats=True
+    )
     rows = (
         _user("Every Monday, prepare the weekly numbers."),
         _user(prompt, step_name=ACTION_HOOK_STEP_NAME),
@@ -131,6 +133,14 @@ def test_a_tasks_prompt_is_never_the_users_words() -> None:
         (("t", UserMessage("Every Monday, prepare the weekly numbers.")),),
         RequestTextNotByUser(source="hook", text=prompt, declined=False),
     )
+
+
+def test_a_tasks_turn_claims_no_approval_from_the_user() -> None:
+    # Catches a task's turn telling the model, and the review reading it, that
+    # the user approved a task the assistant may have set up on its own.
+    for repeats in (True, False):
+        text = action_hook_request_text("Post the weekly numbers.", repeats=repeats)
+        assert "approv" not in text.lower()
 
 
 def test_an_accepted_suggestion_stays_accepted() -> None:

@@ -16,4 +16,5 @@ role_rules:
     fact, or work made from one. Say in key_point what is new. Work that
     continues an open TODO is added to that TODO. Rewording, another document
     made from the same facts, or a deadline that is only closer brings nothing
-    new; then submit has_suggestion=false rather than a weaker candidate.
+    new. If nothing is new, submit has_suggestion=false rather than a weaker
+    candidate.

@@ -2,11 +2,13 @@ import { Repeat, Trash2 } from 'lucide-react';
 
 import { useI18n } from '@/context/useI18n';
 import type { MessageKey } from '@/i18n/types';
-import type { TodoPlaceName } from '@/todos/groupTodosByProject';
+import type { TodoPlace } from '@/todos/groupTodosByProject';
 import type { TodoDatesChange } from '@/todos/useTodoMutations';
 
 import type { TodoView } from '../../../electron/src/todos/todoContracts';
 import { TodoDateRangePicker } from './TodoDateRangePicker';
+import { TodoPlaceChip } from './TodoPlace';
+import type { TodoPlaceChoice } from './todoPlaceChoices';
 import { dueDay, type TodoDates } from './todoDates';
 
 import './todo.css';
@@ -51,8 +53,8 @@ function stateWord(todo: TodoView): { key: MessageKey; tone: StateTone; startsOn
 }
 
 /**
- * One TODO on one line: its check, a button that opens its conversation (its text, repeat mark,
- * unread dot and, in a list of every place, its organization and project), its state in a word,
+ * One TODO on one line: its check, a button that opens its conversation (its text, repeat mark and
+ * unread dot), in a list of every place the chip of its place, its state in a word,
  * its due day, then its delete button. The due day, and the state of a TODO not started yet, open
  * its start and due day on one calendar. A start moved past today on
  * work Pantaray started stops that work until the day comes, when it continues in the same
@@ -61,7 +63,7 @@ function stateWord(todo: TodoView): { key: MessageKey; tone: StateTone; startsOn
  */
 export function TodoRow({
   todo,
-  place,
+  placeChoices,
   today,
   selected,
   unread,
@@ -70,10 +72,11 @@ export function TodoRow({
   onSelect,
   onDelete,
   onSetDates,
+  onSetPlace,
 }: {
   todo: TodoView;
-  /** Where the TODO sits, named after its text in one list of every place; absent in a group. */
-  place?: TodoPlaceName;
+  /** In one list of every place, the places the chip after the text moves it to; absent in a group. */
+  placeChoices?: readonly TodoPlaceChoice[];
   /** The backend's today, which decides whether the due day has passed. */
   today: string;
   selected: boolean;
@@ -88,13 +91,10 @@ export function TodoRow({
   onSelect: () => void;
   onDelete: () => void;
   onSetDates: (change: TodoDatesChange) => void;
+  onSetPlace: (place: TodoPlace) => void;
 }) {
   const { t, language } = useI18n();
   const done = todo.state.kind === 'done';
-  const placeText =
-    place?.organization && place.project
-      ? t('todo.place', { organization: place.organization, project: place.project })
-      : (place?.organization ?? place?.project);
   const state = stateWord(todo);
   const stateText =
     state === null
@@ -132,29 +132,45 @@ export function TodoRow({
         disabled={pending}
         onChange={onToggleCheck}
       />
-      <button
-        type="button"
-        className="todo-row__body"
-        aria-current={selected ? 'true' : undefined}
-        onClick={onSelect}
+      {/* The chip is a button of its own beside the body, so the blank after them still opens the
+          conversation for the pointer; the keyboard has the body. */}
+      <div
+        className="todo-row__main"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) onSelect();
+        }}
       >
-        <span className="todo-row__title">
-          <span className="todo-row__text">{todo.text}</span>
-          {todo.due?.repeat === 'weekly' ? (
-            <Repeat
-              className="todo-row__repeat"
-              size={13}
-              role="img"
-              aria-label={t('todo.due.weekly')}
-            />
-          ) : null}
-          {unread ? (
-            <span className="todo-row__unread" role="img" aria-label={t('todo.row.unread')} />
-          ) : null}
-          {/* Read with the text as the button's name; a TODO in no place has none. */}
-          {placeText ? <span className="todo-row__chip">{placeText}</span> : null}
-        </span>
-      </button>
+        <button
+          type="button"
+          className="todo-row__body"
+          aria-current={selected ? 'true' : undefined}
+          onClick={onSelect}
+        >
+          <span className="todo-row__title">
+            <span className="todo-row__text">{todo.text}</span>
+            {todo.due?.repeat === 'weekly' ? (
+              <Repeat
+                className="todo-row__repeat"
+                size={13}
+                role="img"
+                aria-label={t('todo.due.weekly')}
+              />
+            ) : null}
+            {unread ? (
+              <span className="todo-row__unread" role="img" aria-label={t('todo.row.unread')} />
+            ) : null}
+          </span>
+        </button>
+        {placeChoices ? (
+          <TodoPlaceChip
+            choices={placeChoices}
+            place={{ projectId: todo.project_id, organizationId: todo.organization_id }}
+            text={todo.text}
+            pending={pending}
+            onChange={onSetPlace}
+          />
+        ) : null}
+      </div>
       {/* Until Pantaray starts, the state word names the start, so it opens the calendar too. */}
       {notStarted ? (
         <TodoDateRangePicker

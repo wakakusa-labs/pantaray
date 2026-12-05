@@ -167,6 +167,18 @@ export function useTodoMutations({ reloadList, reloadDeleted }: TodoReloads) {
         },
         reloadList
       ),
+    // A project puts the TODO in the project's organization; without one, in its own or none.
+    setPlace: (todoId: string, { projectId, organizationId }: TodoPlace) =>
+      writeRow(
+        todoId,
+        (todos) =>
+          todos.setPlace({
+            todo_id: todoId,
+            project_id: projectId,
+            organization_id: organizationId,
+          }),
+        reloadList
+      ),
     // Deleting and restoring move the TODO between the list and the deleted list.
     deleteTodo: (todoId: string) =>
       writeRow(todoId, (todos) => todos.delete({ todo_id: todoId }), reloadBoth),

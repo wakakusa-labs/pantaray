@@ -2,11 +2,14 @@ import { useRef, useState } from 'react';
 
 import { isImeKey } from '@/components/ui/imeKey';
 import { useI18n } from '@/context/useI18n';
+import type { TodoPlace } from '@/todos/groupTodosByProject';
 import { oneLine } from '@/todos/todoText';
 
 import type { TodoDue } from '../../../electron/src/todos/todoContracts';
 import { TodoDateRangePicker } from './TodoDateRangePicker';
 import { dueDay } from './todoDates';
+import { TodoPlaceChip } from './TodoPlace';
+import type { TodoPlaceChoice } from './todoPlaceChoices';
 
 import './todo.css';
 
@@ -21,6 +24,7 @@ export function TodoNewLine({
   id,
   placeName,
   today,
+  placePicker,
   onCreate,
 }: {
   /** The field's id, by which the list moves the focus here. */
@@ -29,6 +33,12 @@ export function TodoNewLine({
   placeName: string;
   /** The backend's today: the line's TODO starts on it, so its due day is not before it. */
   today: string;
+  /** In a list of every place, the places the line's TODO can go in and the one picked. */
+  placePicker?: {
+    choices: readonly TodoPlaceChoice[];
+    place: TodoPlace;
+    onChange: (place: TodoPlace) => void;
+  };
   /** Resolves true once the TODO has been read into the list. */
   onCreate: (text: string, due: TodoDue | null) => Promise<boolean>;
 }) {
@@ -77,42 +87,45 @@ export function TodoNewLine({
   return (
     <li className="todo-row todo-new-line">
       <span className="todo-new-line__check" aria-hidden="true" />
-      <input
-        id={id}
-        type="text"
-        className="todo-new-line__field"
-        aria-label={lineName}
-        placeholder={t('todo.add.placeholder')}
-        value={text}
-        onChange={(event) => changeText(event.target.value)}
-        onKeyDown={(event) => {
-          // Keys an IME takes while composing, its Escape among them, are the IME's.
-          if (isImeKey(event)) return;
-          if (event.key === 'Escape') {
-            changeText('');
-            changeDue(null);
-            event.currentTarget.blur();
-            return;
-          }
-          if (event.key !== 'Enter' || event.shiftKey) return;
-          event.preventDefault();
-          void send();
-        }}
-        onPaste={(event) => {
-          // A text field drops line breaks with nothing between the lines, so they are joined here.
-          const pasted = event.clipboardData.getData('text');
-          if (!pasted.includes('\n')) return;
-          event.preventDefault();
-          const field = event.currentTarget;
-          field.setRangeText(
-            oneLine(pasted),
-            field.selectionStart ?? field.value.length,
-            field.selectionEnd ?? field.value.length,
-            'end'
-          );
-          changeText(field.value);
-        }}
-      />
+      <span className="todo-new-line__main">
+        <input
+          id={id}
+          type="text"
+          className="todo-new-line__field"
+          aria-label={lineName}
+          placeholder={t('todo.add.placeholder')}
+          value={text}
+          onChange={(event) => changeText(event.target.value)}
+          onKeyDown={(event) => {
+            // Keys an IME takes while composing, its Escape among them, are the IME's.
+            if (isImeKey(event)) return;
+            if (event.key === 'Escape') {
+              changeText('');
+              changeDue(null);
+              event.currentTarget.blur();
+              return;
+            }
+            if (event.key !== 'Enter' || event.shiftKey) return;
+            event.preventDefault();
+            void send();
+          }}
+          onPaste={(event) => {
+            // A text field drops line breaks with nothing between the lines, so they are joined here.
+            const pasted = event.clipboardData.getData('text');
+            if (!pasted.includes('\n')) return;
+            event.preventDefault();
+            const field = event.currentTarget;
+            field.setRangeText(
+              oneLine(pasted),
+              field.selectionStart ?? field.value.length,
+              field.selectionEnd ?? field.value.length,
+              'end'
+            );
+            changeText(field.value);
+          }}
+        />
+        {placePicker ? <TodoPlaceChip {...placePicker} text={lineName} /> : null}
+      </span>
       {/* As a row's due day, but the line's TODO starts today, so only the due day is picked. */}
       <TodoDateRangePicker
         triggerLabel={

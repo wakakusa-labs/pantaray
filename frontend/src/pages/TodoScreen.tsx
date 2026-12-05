@@ -12,6 +12,11 @@ import { TodoImportBar } from '@/components/todo/TodoImportBar';
 import { TodoImportPane } from '@/components/todo/TodoImportPane';
 import { TodoListHeader } from '@/components/todo/TodoListHeader';
 import { TodoNewLine } from '@/components/todo/TodoNewLine';
+import {
+  placeChoiceId,
+  todoPlaceChoices,
+  type TodoPlaceChoice,
+} from '@/components/todo/todoPlaceChoices';
 import { TodoProjectGroup } from '@/components/todo/TodoProjectGroup';
 import { TodoProjectLine } from '@/components/todo/TodoProjectLine';
 import { TodoRow } from '@/components/todo/TodoRow';
@@ -28,7 +33,6 @@ import {
   placedTodos,
   todoProjectSlots,
   type TodoPlace,
-  type TodoPlaceName,
   type TodoProjectGroupView,
   type TodoProjectSlot,
 } from '@/todos/groupTodosByProject';
@@ -139,6 +143,8 @@ export function TodoScreen({
   const [registered, setRegistered] = useState<number | null>(null);
   // The place of the last add, under whose new line its failure is told.
   const [addedTo, setAddedTo] = useState<string | null>(null);
+  // Where the list of every place's new line puts its next TODO: none until a place is picked.
+  const [newLinePlace, setNewLinePlace] = useState<TodoPlace>(NO_PLACE);
   const deleted = useDeletedTodos(selection.scope);
   const mutations = useTodoMutations({
     reloadList: todoList.reload,
@@ -256,8 +262,13 @@ export function TodoScreen({
               : t('todo.rail.none'),
         }));
 
-  const todoRows = (items: readonly { todo: TodoView; place?: TodoPlaceName }[], today: string) =>
-    items.flatMap(({ todo, place }) => {
+  /** The rows, each with its place's chip when `choices` are the places to move it to. */
+  const todoRows = (
+    items: readonly TodoView[],
+    today: string,
+    choices?: readonly TodoPlaceChoice[]
+  ) =>
+    items.flatMap((todo) => {
       const rowFailure = failureFor(
         (target) => target.kind === 'todo' && target.todoId === todo.todo_id
       );
@@ -265,7 +276,7 @@ export function TodoScreen({
         <TodoRow
           key={todo.todo_id}
           todo={todo}
-          place={place}
+          placeChoices={choices}
           today={today}
           selected={todo.todo_id === selectedTodo?.todo_id}
           unread={todoList.unreadTodoIds.has(todo.todo_id)}
@@ -274,6 +285,7 @@ export function TodoScreen({
           onSelect={() => onSelect({ ...selection, todoId: todo.todo_id, importId: null })}
           onDelete={() => void deletion.requestDelete(todo)}
           onSetDates={(change) => void mutations.setDates(todo.todo_id, change)}
+          onSetPlace={(place) => void mutations.setPlace(todo.todo_id, place)}
         />,
         rowFailure ? (
           <li key={`${todo.todo_id}:failure`} className="todo-screen__failure-row">
@@ -283,8 +295,16 @@ export function TodoScreen({
       ];
     });
 
-  /** The line the next TODO in a place is written on, and its add's failure. */
-  const newLine = (place: TodoPlace, name: string, today: string) => {
+  /**
+   * The line the next TODO in a place is written on, and its add's failure; in the list of every
+   * place, `choices` are the places it can pick.
+   */
+  const newLine = (
+    place: TodoPlace,
+    name: string,
+    today: string,
+    choices?: readonly TodoPlaceChoice[]
+  ) => {
     const key = placeKey(place);
     const addFailure = addedTo === key ? failureFor((target) => target.kind === 'add') : null;
     return [
@@ -293,9 +313,14 @@ export function TodoScreen({
         id={newLineId(place)}
         placeName={name}
         today={today}
-        onCreate={(text, due) => {
+        placePicker={choices && { choices, place, onChange: setNewLinePlace }}
+        onCreate={async (text, due) => {
           setAddedTo(key);
-          return mutations.create(place, today, text, due);
+          const added = await mutations.create(place, today, text, due);
+          // The place picked on the list of every place's line was for this TODO alone, unless
+          // another was picked while it was being added.
+          if (added) setNewLinePlace((current) => (current === place ? NO_PLACE : current));
+          return added;
         }}
       />,
       addFailure ? (
@@ -308,15 +333,16 @@ export function TodoScreen({
   /** A group's new line, then its rows, so a TODO added shows right under the line. */
   const renderRows = (group: TodoProjectGroupView, today: string) => [
     ...newLine(group, placeName(group), today),
-    ...todoRows(
-      group.items.map((todo) => ({ todo })),
-      today
-    ),
+    ...todoRows(group.items, today),
   ];
 
   const renderList = (): ReactNode => {
     if (!page || !settings)
       return (todoList.error && !page) || settingsFailed ? loadFailed : loading;
+    const choices = everyPlace ? todoPlaceChoices(settings, t) : [];
+    const newLineName =
+      choices.find((choice) => choice.id === placeChoiceId(newLinePlace))?.name ??
+      t('todo.noProject');
     return (
       <>
         {/* What was read before the failure stays; the next change reads again. */}
@@ -342,8 +368,8 @@ export function TodoScreen({
           ) : null}
           {everyPlace ? (
             <ul className="todo-list" aria-label={listName}>
-              {newLine(NO_PLACE, t('todo.noProject'), page.today)}
-              {todoRows(placedTodos(settings, page, selection.sort), page.today)}
+              {newLine(newLinePlace, newLineName, page.today, choices)}
+              {todoRows(placedTodos(settings, page, selection.sort), page.today, choices)}
             </ul>
           ) : oneProject && groups.length === 1 ? (
             <ul className="todo-list" aria-label={listName}>

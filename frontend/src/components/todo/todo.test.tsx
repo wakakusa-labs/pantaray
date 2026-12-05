@@ -45,6 +45,7 @@ function renderRow(overrides: Partial<TodoView> = {}, selected = false, pending 
     onSelect: vi.fn(),
     onDelete: vi.fn(),
     onSetDates: vi.fn(),
+    onSetPlace: vi.fn(),
   };
   const row = (
     <ul>

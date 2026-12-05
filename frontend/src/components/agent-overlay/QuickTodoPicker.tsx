@@ -25,6 +25,9 @@ export function QuickTodoPicker({
   choices,
   selected,
   onSelect,
+  triggerClassName = 'quick-todo__picker',
+  triggerLabel,
+  children,
 }: {
   /** What is picked, such as 組織. */
   label: string;
@@ -35,6 +38,12 @@ export function QuickTodoPicker({
   choices: readonly QuickTodoChoice[];
   selected: string | null;
   onSelect: (id: string | null) => void;
+  /** The button's look where it is not the Overlay's framed picker, such as a TODO row's chip. */
+  triggerClassName?: string;
+  /** The button's name, when `label: value` does not say what it is for. */
+  triggerLabel?: string;
+  /** Drawn in the button in place of the mark, the name and the caret. */
+  children?: ReactNode;
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -78,15 +87,19 @@ export function QuickTodoPicker({
       <button
         ref={triggerRef}
         type="button"
-        className="quick-todo__picker"
-        aria-label={`${label}: ${value}`}
+        className={triggerClassName}
+        aria-label={triggerLabel ?? `${label}: ${value}`}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
       >
-        {mark}
-        <span className="quick-todo__name">{value}</span>
-        <ChevronDown className="quick-todo__caret" strokeWidth={2} aria-hidden="true" />
+        {children ?? (
+          <>
+            {mark}
+            <span className="quick-todo__name">{value}</span>
+            <ChevronDown className="quick-todo__caret" strokeWidth={2} aria-hidden="true" />
+          </>
+        )}
       </button>
       <div
         ref={menuRef}

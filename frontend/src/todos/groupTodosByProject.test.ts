@@ -179,7 +179,5 @@ it('names a TODO’s place as the list groups it', () => {
 
 it('leaves out of the list of every place a TODO whose place the settings do not know yet', () => {
   const items = [todo('t1', 'p-alpha'), todo('t2', 'p-new'), todo('t3', null, false, 'org-new')];
-  expect(placedTodos(settings, page(items), 'added')).toEqual([
-    { todo: items[0], place: { organization: 'Alpha', project: 'Alpha only' } },
-  ]);
+  expect(placedTodos(settings, page(items), 'added')).toEqual([items[0]]);
 });

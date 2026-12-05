@@ -9,7 +9,9 @@ import {
   describeTrigger,
   formatInstant,
   hookTrigger,
-  isNotWatching,
+  NOT_WATCHING,
+  notWatchingKey,
+  type ScheduleWatching,
   isRunning,
 } from './scheduleText';
 import { useSchedules } from './useSchedules';
@@ -34,7 +36,7 @@ export function ConversationSchedules({ actionId }: { actionId: string }) {
         <ScheduleLine
           key={hook.hook_id}
           hook={hook}
-          recordingReady={list?.recording_ready ?? false}
+          watching={list ?? NOT_WATCHING}
           setEnabled={setEnabled}
         />
       ))}
@@ -44,11 +46,11 @@ export function ConversationSchedules({ actionId }: { actionId: string }) {
 
 function ScheduleLine({
   hook,
-  recordingReady,
+  watching,
   setEnabled,
 }: {
   hook: HookView;
-  recordingReady: boolean;
+  watching: ScheduleWatching;
   setEnabled: (hookId: string, enabled: boolean) => Promise<boolean>;
 }) {
   const { t, language } = useI18n();
@@ -91,7 +93,8 @@ function ScheduleLine({
             time: formatInstant(hook.next_fire_at, language),
           })
         : sentence;
-    if (isNotWatching(hook, recordingReady)) note = t('schedules.notWatching');
+    const notWatching = notWatchingKey(hook, watching);
+    if (notWatching) note = t(notWatching);
   }
 
   return (

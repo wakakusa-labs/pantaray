@@ -110,6 +110,7 @@ const LIST: HookList = {
     }),
   ],
   recording_ready: true,
+  watched_message_services: [],
 };
 
 // Catches a line that names another conversation, or opens the wrong one.
@@ -123,7 +124,11 @@ it('names the conversation a schedule was asked for in, and opens that conversat
 
 // Catches a name or a dead link once the asking conversation, and its schedules, are gone.
 it('says only that a schedule started it once the asking conversation is gone', async () => {
-  renderPane(scheduled(), { hooks: [LIST.hooks[0]], recording_ready: true });
+  renderPane(scheduled(), {
+    hooks: [LIST.hooks[0]],
+    recording_ready: true,
+    watched_message_services: [],
+  });
   expect(await screen.findByText('会話で頼んだ予定で始まりました')).toBeInTheDocument();
   expect(screen.queryByRole('button')).toBeNull();
 });

@@ -940,6 +940,7 @@ function installDeleteBridge(result: { ok: true } | { ok: false; errorCode: stri
       { hook_id: 'task.other', created_from_action_id: 'A9', target_action_id: null },
     ],
     recording_ready: true,
+    watched_message_services: [],
   });
   window.electron = { history: { deleteItem }, hooks: { list } } as unknown as Window['electron'];
   mocks.error = null;

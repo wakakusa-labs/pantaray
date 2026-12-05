@@ -7,8 +7,10 @@ import {
   describeTrigger,
   formatInstant,
   hookTrigger,
-  isNotWatching,
   isRunning,
+  NOT_WATCHING,
+  notWatchingKey,
+  type ScheduleWatching,
 } from '@/components/schedules/scheduleText';
 import { useSchedules } from '@/components/schedules/useSchedules';
 import { useI18n } from '@/context/useI18n';
@@ -52,7 +54,7 @@ export function SchedulesSection() {
             <ScheduleRow
               key={hook.hook_id}
               hook={hook}
-              recordingReady={list?.recording_ready ?? false}
+              watching={list ?? NOT_WATCHING}
               setEnabled={setEnabled}
             />
           ))}
@@ -64,11 +66,11 @@ export function SchedulesSection() {
 
 function ScheduleRow({
   hook,
-  recordingReady,
+  watching,
   setEnabled,
 }: {
   hook: HookView;
-  recordingReady: boolean;
+  watching: ScheduleWatching;
   setEnabled: (hookId: string, enabled: boolean) => Promise<boolean>;
 }) {
   const { t, language } = useI18n();
@@ -93,14 +95,15 @@ function ScheduleRow({
   const asked = hook.created_from_title
     ? t('schedules.askedIn', { title: hook.created_from_title })
     : t('schedules.askedInUntitled');
+  const notWatching = notWatchingKey(hook, watching);
   const reason = hook.stopped_reason
     ? t(
         hook.stopped_reason === 'turn_failed'
           ? 'schedules.stopped.turnFailed'
           : 'schedules.stopped.startFailed'
       )
-    : isNotWatching(hook, recordingReady)
-      ? t('schedules.notWatching')
+    : notWatching
+      ? t(notWatching)
       : null;
 
   return (

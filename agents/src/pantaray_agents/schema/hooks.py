@@ -63,8 +63,11 @@ class TaskHookResponse(_View):
 
 class HookListResponse(_View):
     hooks: tuple[TaskHookResponse, ...]
-    # Whether recording runs, so the tasks that fire on activity see it now.
+    # Whether recording runs, so the tasks that fire on an event see it now.
     recording_ready: bool
+    # The mail and chat services whose new messages the last checks read, by
+    # the name a task's service match uses; None before any check.
+    watched_message_services: tuple[str, ...] | None
 
 
 class HookEnabledRequest(_Request):

@@ -12,6 +12,9 @@ from pantaray_agents.agents.core import PublicAgentHTTPError
 from pantaray_agents.auth_http import get_current_user_id_from_token
 from pantaray_agents.local_runtime.hooks.gates import recording_is_ready
 from pantaray_agents.local_runtime.hooks.listing import list_hooks, set_hook_enabled
+from pantaray_agents.local_runtime.hooks.message_watch import (
+    watched_message_services,
+)
 from pantaray_agents.local_runtime.runtime.runtime_env import (
     read_local_runtime_db_config,
 )
@@ -36,8 +39,9 @@ def _require_path_user(user_id: str, resolved_user_id: str) -> None:
     "/{user_id}/hooks",
     response_model=HookListResponse,
     description=(
-        "Every task an Action scheduled, with its state, and whether recording "
-        "runs for the tasks that fire on activity."
+        "Every task an Action scheduled, with its state, whether recording "
+        "runs for the tasks that fire on an event, and which services' messages "
+        "are read for the tasks that fire on a message."
     ),
 )
 def get_hooks(
@@ -45,14 +49,16 @@ def get_hooks(
 ) -> HookListResponse:
     _require_path_user(user_id, resolved_user_id)
     db_path, busy_timeout_ms = read_local_runtime_db_config()
+    hooks = list_hooks(
+        db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
+    )
     return HookListResponse(
-        hooks=tuple(
-            TaskHookResponse.model_validate(view)
-            for view in list_hooks(
-                db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
-            )
-        ),
+        hooks=tuple(TaskHookResponse.model_validate(view) for view in hooks),
         recording_ready=recording_is_ready(
+            db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
+        ),
+        # From what the checks noted: the list asks no service.
+        watched_message_services=watched_message_services(
             db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
         ),
     )

@@ -43,10 +43,15 @@ describe('SchedulesSection', () => {
   it('says why a schedule stopped and runs it again', async () => {
     const stopped = hook({ hook_id: 'task.orders', stopped_reason: 'turn_failed' });
     const bridge = installBridge([
-      { hooks: [hook({ hook_id: 'task.weekly' }), stopped], recording_ready: true },
+      {
+        hooks: [hook({ hook_id: 'task.weekly' }), stopped],
+        recording_ready: true,
+        watched_message_services: [],
+      },
       {
         hooks: [hook({ hook_id: 'task.weekly' }), { ...stopped, stopped_reason: null }],
         recording_ready: true,
+        watched_message_services: [],
       },
     ]);
     renderSection();
@@ -75,6 +80,7 @@ describe('SchedulesSection', () => {
           }),
         ],
         recording_ready: false,
+        watched_message_services: [],
       },
     ]);
     renderSection();
@@ -98,6 +104,7 @@ describe('SchedulesSection', () => {
           }),
         ],
         recording_ready: false,
+        watched_message_services: [],
       },
     ]);
     renderSection();

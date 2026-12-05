@@ -26,6 +26,7 @@ from typing import Final
 from pantaray_agents.local_runtime.hooks.message_watch import (
     message_hooks_listening,
     message_read_from,
+    record_message_service,
     record_messages,
 )
 from pantaray_agents.local_runtime.tooling.repository.integration_permissions import (
@@ -89,6 +90,9 @@ async def collect_external_changes(
     if gateway is None or not gateway.limits().can_execute:
         return None
     sections: list[str] = []
+    # Per mail or chat service checked for the message hooks: whether an
+    # account of it was read. Noted below, so a check out of time counts too.
+    read_services: dict[str, bool] = {}
     deadline = asyncio.get_running_loop().time() + PROBE_BUDGET_SECONDS
     try:
         async with asyncio.timeout_at(deadline):
@@ -101,11 +105,20 @@ async def collect_external_changes(
                 run_id=run_id,
                 since=since,
                 pages_deadline=deadline - PAGES_MARGIN_SECONDS,
+                read_services=read_services,
             )
     except TimeoutError:
         logger.warning(
             "External change probes ran out of time",
             extra={"budget_seconds": PROBE_BUDGET_SECONDS, "sections": len(sections)},
+        )
+    for service, readable in read_services.items():
+        _note_service(
+            db_path=db_path,
+            busy_timeout_ms=busy_timeout_ms,
+            user_id=user_id,
+            service=service,
+            readable=readable,
         )
     if not sections:
         return None
@@ -122,6 +135,7 @@ async def _collect_sections(
     run_id: str,
     since: datetime,
     pages_deadline: float,
+    read_services: dict[str, bool],
 ) -> None:
     # Only while a hook waits on a message are further pages worth reading.
     listening = message_hooks_listening(
@@ -130,6 +144,14 @@ async def _collect_sections(
         user_id=user_id,
         now=datetime.now(UTC),
     )
+    # Every service to check starts unread, before any wait, so one that time
+    # runs out before is noted as unread, not left at its last note.
+    if listening:
+        read_services.update(
+            (entry.display_name, False)
+            for entry in gateway.toolkits()
+            if entry.probe is not None and entry.probe.messages is not None
+        )
     # Appends as each probe finishes, so a timeout keeps what already arrived.
     for entry in gateway.toolkits():
         probe = entry.probe
@@ -140,7 +162,7 @@ async def _collect_sections(
         # See `_probe`: listing the accounts is a call to the same service.
         except Exception as error:
             _warn(toolkit=entry.toolkit, reason=type(error).__name__)
-            continue
+            accounts = []
         for account in accounts:
             if not _may_probe(
                 gateway,
@@ -183,6 +205,8 @@ async def _collect_sections(
             if outcome is None:
                 continue
             page = _read_page(probe, outcome, toolkit=entry.toolkit)
+            if page is not None and entry.display_name in read_services:
+                read_services[entry.display_name] = True
             # The run sees its own period of the first page, as before any
             # hook listened, kept before more pages are read.
             if probe.messages is None:
@@ -227,6 +251,23 @@ async def _collect_sections(
                 messages=messages,
                 read_through=read_at if whole else None,
             )
+
+
+def _note_service(
+    *, db_path: Path, busy_timeout_ms: int, user_id: str, service: str, readable: bool
+) -> None:
+    try:
+        record_message_service(
+            db_path=db_path,
+            busy_timeout_ms=busy_timeout_ms,
+            user_id=user_id,
+            service=service,
+            readable=readable,
+            now=datetime.now(UTC),
+        )
+    # As for the deliveries: the probe must not stop the run it enriches.
+    except sqlite3.Error:
+        logger.exception("Message service was not noted", extra={"toolkit": service})
 
 
 def _read_start(

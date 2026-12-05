@@ -299,6 +299,7 @@ it('answers Pantaray’s deletion request in the conversation, and waits while p
         onReply={vi.fn(async () => true)}
         onAnswerDeletion={onAnswerDeletion}
         onAddProject={vi.fn()}
+        onPreviewOpenChange={vi.fn()}
         requestedFile={null}
         handedPreview={null}
         pageControls={null}

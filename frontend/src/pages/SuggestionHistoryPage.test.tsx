@@ -58,18 +58,26 @@ vi.mock('@/components/task/TaskWorkspace', () => ({
     title,
     initialPreview,
     onAddProject,
+    onPreviewOpenChange,
     pageControls,
   }: {
     actionId: string;
     title: string;
     initialPreview: TaskPreview | null;
     onAddProject: () => void;
+    onPreviewOpenChange?: (open: boolean) => void;
     pageControls?: ReactNode;
   }) => (
     <section aria-label={`action ${actionId}`}>
       <h1>{title}</h1>
       {pageControls}
       {initialPreview ? <p>preview {initialPreview.file.path}</p> : null}
+      <button type="button" onClick={() => onPreviewOpenChange?.(true)}>
+        open file
+      </button>
+      <button type="button" onClick={() => onPreviewOpenChange?.(false)}>
+        close file
+      </button>
       <UserItem item={SENT_NAMING_SUGGESTION} />
       <button type="button" onClick={onAddProject}>
         add project
@@ -645,77 +653,73 @@ it('marks the rows main reads as unread, a done one too, and drops the mark once
   expect(screen.queryByRole('img', { name: '未読' })).not.toBeInTheDocument();
 });
 
-it("opens a TODO's conversation beside the list: its Action, its suggestion, or a note", async () => {
+it("opens a TODO's conversation in the list's place: its Action, its suggestion, or a note", async () => {
   renderPage(['/history']);
+  const todoList = await screen.findByRole('region', { name: 'すべての TODO' });
   await userEvent.click(await screen.findByRole('button', { name: /^TODO T1/ }));
-  expect(location()).toHaveTextContent('/history?todo=T1');
-  expect(screen.getByRole('region', { name: 'action A5' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /^TODO T1/ })).toHaveAttribute('aria-current', 'true');
-  // The sidebar folds away beside the conversation; its toggle shows it there without saving.
-  expect(screen.queryByRole('complementary', SIDEBAR)).toBeNull();
-  await userEvent.click(screen.getByRole('button', { name: 'サイドバーを表示' }));
+  expect(location()).toHaveTextContent(/^\/history\?todo=T1$/);
+  const action = screen.getByRole('region', { name: 'action A5' });
+  // The list it hid held the focus, which the conversation takes.
+  expect(todoList).not.toBeVisible();
+  expect(action.parentElement).toHaveFocus();
+  // The sidebar stays as the user left it.
   expect(screen.getByRole('complementary', SIDEBAR)).toBeVisible();
-  expect(stored.has('pantaray.history.sidebarHidden')).toBe(false);
+
+  await userEvent.click(screen.getByRole('button', { name: '会話を閉じる' }));
+  expect(location()).toHaveTextContent(/^\/history$/);
+  expect(todoList).toHaveFocus();
 
   await userEvent.click(screen.getByRole('button', { name: /^TODO T3/ }));
   const suggestion = screen.getByRole('region', { name: 'suggestion S5' });
   // Accepting shows its Action at once, before the list names it.
   await userEvent.click(within(suggestion).getByRole('button', { name: 'accept' }));
   expect(screen.getByRole('region', { name: 'action A9' })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '会話を閉じる' }));
 
   await userEvent.click(screen.getByRole('button', { name: /^TODO T4/ }));
   expect(
     screen.getByText('まだ会話はありません。Pantaray が始めると、ここに出ます。')
   ).toBeVisible();
+});
 
-  await userEvent.click(screen.getByRole('button', { name: '会話を閉じる' }));
-  expect(location()).toHaveTextContent(/^\/history$/);
-  expect(screen.getByRole('region', { name: 'すべての TODO' })).toHaveFocus();
+it("folds the sidebar while a file is open beside a TODO's conversation, until it closes", async () => {
+  renderPage(['/history?todo=T1']);
+  await userEvent.click(await screen.findByRole('button', { name: 'open file' }));
+  expect(screen.queryByRole('complementary', SIDEBAR)).toBeNull();
+  // The toggle shows it beside the file without saving.
+  await userEvent.click(screen.getByRole('button', { name: 'サイドバーを表示' }));
   expect(screen.getByRole('complementary', SIDEBAR)).toBeVisible();
+  expect(stored.has('pantaray.history.sidebarHidden')).toBe(false);
+  await userEvent.click(screen.getByRole('button', { name: 'サイドバーを隠す' }));
+
+  await userEvent.click(screen.getByRole('button', { name: 'close file' }));
+  expect(screen.getByRole('complementary', SIDEBAR)).toBeVisible();
+  // Hidden by the user with the conversation alone, it stays hidden beside the file and after.
+  await userEvent.click(screen.getByRole('button', { name: 'サイドバーを隠す' }));
+  expect(stored.get('pantaray.history.sidebarHidden')).toBe('1');
+  await userEvent.click(screen.getByRole('button', { name: 'open file' }));
+  await userEvent.click(screen.getByRole('button', { name: 'close file' }));
+  expect(screen.queryByRole('complementary', SIDEBAR)).toBeNull();
 });
 
-it("expands a TODO's conversation into the list's place, shrinks it back, and closes it", async () => {
-  renderPage(['/history?scope=organization:O1']);
-  await userEvent.click(await screen.findByRole('button', { name: /^TODO T1/ }));
-  const todoList = screen.getByRole('region', { name: 'すべての TODO' });
-  await userEvent.click(screen.getByRole('button', { name: '拡大' }));
-  expect(location()).toHaveTextContent('/history?scope=organization:O1&todo=T1&expanded=1');
-  expect(screen.getByRole('region', { name: 'action A5' })).toBeInTheDocument();
-  expect(todoList).not.toBeVisible();
-  // The same button turns over, so the focus stays on it.
-  expect(screen.getByRole('button', { name: '縮小' })).toHaveFocus();
-
-  await userEvent.click(screen.getByRole('button', { name: '縮小' }));
-  expect(location()).toHaveTextContent(/^\/history\?scope=organization:O1&todo=T1$/);
-  expect(todoList).toBeVisible();
-  expect(screen.getByRole('button', { name: /^TODO T1/ })).toHaveAttribute('aria-current', 'true');
-
-  await userEvent.click(screen.getByRole('button', { name: '拡大' }));
-  await userEvent.click(screen.getByRole('button', { name: '会話を閉じる' }));
-  expect(location()).toHaveTextContent(/^\/history\?scope=organization:O1$/);
-  expect(screen.queryByRole('region', { name: 'action A5' })).toBeNull();
-  expect(screen.getByRole('region', { name: 'すべての TODO' })).toHaveFocus();
-});
-
-it("shows a TODO's work, however it is named, as that TODO's conversation expanded", async () => {
+it("shows a TODO's work, however it is named, as that TODO's conversation", async () => {
   // An Overlay's 「メイン画面で開く」 names the work, which is T1's.
   renderPage(['/history?item=action:A5']);
-  expect(await screen.findByRole('button', { name: '縮小' })).toBeInTheDocument();
-  // The address is replaced after the expanded conversation first shows.
-  await waitFor(() => expect(location()).toHaveTextContent(/^\/history\?todo=T1&expanded=1$/));
+  // The address is replaced after the TODO's conversation first shows.
+  await waitFor(() => expect(location()).toHaveTextContent(/^\/history\?todo=T1$/));
   expect(
     within(screen.getByRole('region', { name: 'action A5' })).getByRole('heading', {
       name: 'TODO T1',
     })
   ).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: '縮小' }));
-  expect(screen.getByRole('button', { name: /^TODO T1/ })).toHaveAttribute('aria-current', 'true');
+  await userEvent.click(screen.getByRole('button', { name: '会話を閉じる' }));
+  expect(screen.getByRole('region', { name: 'すべての TODO' })).toHaveFocus();
   cleanup();
 
   // A file an Overlay chip asked for opens in the TODO's pane, then leaves the address.
   renderPage(['/history?item=suggestion:S5&file=drafts%2Freply.md']);
   const suggestion = await screen.findByRole('region', { name: 'suggestion S5' });
-  await waitFor(() => expect(location()).toHaveTextContent(/^\/history\?todo=T3&expanded=1$/));
+  await waitFor(() => expect(location()).toHaveTextContent(/^\/history\?todo=T3$/));
   expect(suggestion).toHaveTextContent('requested drafts/reply.md');
 });
 
@@ -734,7 +738,7 @@ it("keeps a file a started suggestion had open in its Action, shown as its TODO'
   renderPage(['/history?item=suggestion:S1&file=drafts%2Freply.md']);
   await screen.findByRole('button', { name: '見積もり' });
   await userEvent.click(screen.getByRole('button', { name: 'reply with a file open' }));
-  await waitFor(() => expect(location()).toHaveTextContent(/^\/history\?todo=T5&expanded=1$/));
+  await waitFor(() => expect(location()).toHaveTextContent(/^\/history\?todo=T5$/));
   expect(screen.getByRole('region', { name: 'action A9' })).toHaveTextContent(
     'preview drafts/reply.md'
   );
@@ -748,9 +752,7 @@ it("keeps a file a started suggestion had open in its Action, shown as its TODO'
 it('closes a conversation that is no TODO’s to the TODO list, keeping the scope', async () => {
   renderPage(['/history?item=action:OLD&scope=organization:O1']);
   const pane = screen.getByRole('region', { name: 'action OLD' });
-  // Being no TODO's, it has no list to shrink beside.
   await screen.findByRole('button', { name: '見積もり' });
-  expect(within(pane).queryByRole('button', { name: '縮小' })).toBeNull();
   await userEvent.click(within(pane).getByRole('button', { name: '会話を閉じる' }));
   expect(location()).toHaveTextContent(/^\/history\?scope=organization:O1$/);
   expect(screen.getByRole('region', { name: 'すべての TODO' })).toHaveFocus();
@@ -1019,7 +1021,7 @@ it('the sidebar’s title renames the organization in view, and all organization
   expect(screen.getByRole('button', { name: 'Xer Inc を編集' })).toHaveFocus();
 });
 
-it('lists the scope’s open imports over the TODOs, and one reopens its draft beside the list', async () => {
+it('lists the scope’s open imports over the TODOs, and one reopens its draft in the list’s place', async () => {
   const listOpen = vi.fn(
     async (_query: TodoScopeQuery): Promise<OpenTodoImport[]> => [
       { import_id: 'I1', request: '見積書を再提出する', started_at: '2026-11-04T03:00:00.000Z' },
@@ -1052,6 +1054,9 @@ it('lists the scope’s open imports over the TODOs, and one reopens its draft b
   expect(await screen.findByRole('heading', { level: 1, name: 'TODO の取り込み' })).toBeVisible();
   expect(read).toHaveBeenCalledWith({ import_id: 'I1' });
   expect(row).toHaveAttribute('aria-current', 'true');
+  expect(row).not.toBeVisible();
+  // The sidebar stays as the user left it.
+  expect(screen.getByRole('complementary', SIDEBAR)).toBeVisible();
 
   // Registered or canceled elsewhere: the change after it reads the import gone.
   listOpen.mockResolvedValue([]);

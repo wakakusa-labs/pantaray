@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 
 import { OpenFileLinkContext } from '@/components/agent-overlay/openFileLinkContext';
 import type { TodoPlaceName } from '@/todos/groupTodosByProject';
@@ -26,7 +26,9 @@ type TaskWorkspaceProps = {
   /** The file the suggestion this Action started from had open, which stays open. */
   initialPreview?: TaskPreview | null;
   onAddProject: () => void;
-  /** The page's controls for the pane (expand, shrink, close), last in its header. */
+  /** Told while a file or page is open beside the conversation, and once it closes. */
+  onPreviewOpenChange?: (open: boolean) => void;
+  /** The page's controls for the pane (close), last in its header. */
   pageControls?: ReactNode;
   /** What the conversation opens with, above its messages. */
   conversationStart?: ReactNode;
@@ -55,6 +57,7 @@ export function TaskWorkspace({
   place,
   initialPreview = null,
   onAddProject,
+  onPreviewOpenChange,
   pageControls,
   conversationStart,
   conversationEnd,
@@ -63,6 +66,13 @@ export function TaskWorkspace({
   const [preview, setPreview] = useState<WorkspacePreview | null>(
     initialPreview && { kind: 'file', ...initialPreview }
   );
+  // Before paint, so the page's layout changes with the preview, not a frame after it.
+  const previewOpen = preview !== null;
+  useLayoutEffect(() => {
+    if (!previewOpen || !onPreviewOpenChange) return;
+    onPreviewOpenChange(true);
+    return () => onPreviewOpenChange(false);
+  }, [previewOpen, onPreviewOpenChange]);
   const open = (file: TaskFile) =>
     setPreview({ kind: 'file', target: { kind: 'action', id: actionId }, file });
   const watchBrowser = () =>

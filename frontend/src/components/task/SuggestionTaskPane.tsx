@@ -1,5 +1,5 @@
 import { Check, CircleAlert, Clipboard, PictureInPicture2 } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import { DismissalReason } from '@/components/agent-overlay/DismissalReason';
 import { MarkdownBlock } from '@/components/agent-overlay/MarkdownRenderer';
@@ -60,7 +60,9 @@ type SuggestionTaskPaneProps = {
   onStarted: (actionId: string, preview: TaskPreview | null) => void;
   /** The composer's @-mention "Add project" option. */
   onAddProject: () => void;
-  /** The page's controls for the pane (expand, shrink, close), last in its header. */
+  /** Told while a file is open beside the suggestion, and once it closes. */
+  onPreviewOpenChange?: (open: boolean) => void;
+  /** The page's controls for the pane (close), last in its header. */
   pageControls?: ReactNode;
   /** What follows the suggestion, such as Pantaray's comment on its TODO. */
   conversationEnd?: ReactNode;
@@ -78,6 +80,7 @@ export function SuggestionTaskPane({
   requestedFile,
   onStarted,
   onAddProject,
+  onPreviewOpenChange,
   pageControls,
   conversationEnd,
 }: SuggestionTaskPaneProps) {
@@ -102,6 +105,13 @@ export function SuggestionTaskPane({
     setTakenRequest(requestedFile);
     if (requestedFile !== null) setPreviewFile(taskFileAt(requestedFile));
   }
+  // Before paint, so the page's layout changes with the preview, not a frame after it.
+  const previewOpen = previewFile !== null;
+  useLayoutEffect(() => {
+    if (!previewOpen || !onPreviewOpenChange) return;
+    onPreviewOpenChange(true);
+    return () => onPreviewOpenChange(false);
+  }, [previewOpen, onPreviewOpenChange]);
   const files = (snapshot?.artifacts ?? []).map(taskFileAt);
   // The small window shows it as when it arrived; this pane stays.
   const openSmall = () => {

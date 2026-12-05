@@ -1198,3 +1198,52 @@ async def test_on_a_shown_suggestion_without_its_todo_is_not_saved(
 
     assert saved.error == "a shown Suggestion needs its TODO"
     assert _todo_rows(db_path) == []
+
+
+@pytest.mark.asyncio
+async def test_another_goal_is_saved_with_its_todo_and_delivered_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pantaray_agents.orchestration.ws.suggestion_relay import (
+        read_relayable_suggestion_processes,
+    )
+    from pantaray_agents.repositories.runtime_ports import SuggestionDelivery
+
+    db_path, repo = await _save_with_todo(
+        tmp_path, monkeypatch, _message_only_response(answer="First goal")
+    )
+    other = _message_only_response(answer="Second goal").model_copy(
+        update={"suggestion_id": "sug-2"}
+    )
+    delivery = SuggestionDelivery(process_id="process-sug-2", lens="take_over")
+
+    for _ in range(2):
+        # A retried save finds the row finished and delivers nothing again.
+        saved = await repo.save_suggestion(
+            other,
+            prompt_name="suggestion",
+            prompt_version="1.0",
+            delivery=delivery,
+        )
+        assert saved.error is None
+
+    assert saved.data is not None and saved.data["answer"] == "Second goal"
+    assert sorted(str(row["suggestion_id"]) for row in _todo_rows(db_path)) == [
+        SUGGESTION_ID,
+        "sug-2",
+    ]
+    # The relay delivers it to a session that started before it was saved.
+    assert read_relayable_suggestion_processes(
+        db_path=db_path,
+        busy_timeout_ms=BUSY_TIMEOUT_MS,
+        user_id=USER_ID,
+        since="2000-01-01T00:00:00.000Z",
+    ) == [("process-sug-2", "sug-2")]
+    # Later runs see which angle found it.
+    recent = await repo.get_recent_suggestions(USER_ID)
+    assert recent.data is not None
+    assert [
+        (row["answer"], row["lens"])
+        for row in recent.data
+        if row["answer"] == "Second goal"
+    ] == [("Second goal", "take_over")]

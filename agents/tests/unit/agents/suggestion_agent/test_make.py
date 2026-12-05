@@ -100,7 +100,7 @@ class _Model:
     async def send(self, request: ConversationRequest, _sink: object):
         tools = {t.name for t in request.tools}
         if "select_suggestion" in tools:
-            name, arguments = "select_suggestion", {"choice": 1, "reason": "r"}
+            name, arguments = "select_suggestion", {"choices": [1], "reason": "r"}
         else:
             lens = CHOSEN if f"### {CHOSEN}" in str(request.conversation[0]) else OTHER
             key = (lens, FINISH_SUGGESTION_TOOL_NAME in tools)

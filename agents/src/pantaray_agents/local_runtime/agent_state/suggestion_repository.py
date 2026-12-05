@@ -37,6 +37,7 @@ from pantaray_agents.repositories.runtime_ports import (
     ActivityRepositoryPort,
     PatchRunStepKind,
     PatchRunStepStatus,
+    SuggestionDelivery,
     SuggestionRepositoryPort,
 )
 from pantaray_agents.schema.agent.base import JSONValue
@@ -134,11 +135,13 @@ class LocalSuggestionRepository(
         request_images_count: int = 0,
         used_images_count: int = 0,
         on_committed: Callable[[], None] | None = None,
+        delivery: SuggestionDelivery | None = None,
     ) -> RepositoryResult[DBRow]:
         """``on_committed`` runs once the row is committed, before it is read back.
 
         A shown Suggestion is saved together with its TODO, or added to the
-        open TODO whose work it continues, or not at all.
+        open TODO whose work it continues, or not at all. With ``delivery``, the
+        row is created and delivered in the same transaction.
 
         Raises:
             TodoNotOpenError: the TODO it continues was checked or deleted
@@ -175,8 +178,19 @@ class LocalSuggestionRepository(
                     return RepositoryResult(
                         error=f"the Suggestion's TODO is {todo.reason}"
                     )
+        now = now_utc_iso()
         with self._connect() as connection:
             with immediate_transaction(connection):
+                if delivery is not None:
+                    connection.execute(
+                        """
+                        INSERT INTO agent_suggestions(
+                            suggestion_id, user_id, status, created_at, updated_at
+                        ) VALUES (?, ?, 'processing', ?, ?)
+                        ON CONFLICT(suggestion_id) DO NOTHING
+                        """,
+                        (suggestion.suggestion_id, suggestion.user_id, now, now),
+                    )
                 updated = connection.execute(
                     """
                     UPDATE agent_suggestions
@@ -218,7 +232,7 @@ class LocalSuggestionRepository(
                         request_images_count,
                         used_images_count,
                         suggestion.interaction_contract,
-                        now_utc_iso(),
+                        now,
                         suggestion.user_id,
                         suggestion.suggestion_id,
                     ),
@@ -239,7 +253,7 @@ class LocalSuggestionRepository(
                         todo_id=append.todo_id,
                         suggestion_id=str(suggestion.suggestion_id),
                         notify=append.notify,
-                        now=now_utc_iso(),
+                        now=now,
                     )
                 if updated.rowcount == 1 and todo is not None:
                     target = suggestion.target_context
@@ -248,6 +262,14 @@ class LocalSuggestionRepository(
                         user_id=str(suggestion.user_id),
                         todo=todo,
                         project_name=None if target is None else target.project_name,
+                    )
+                if updated.rowcount == 1 and delivery is not None:
+                    _deliver(
+                        connection,
+                        user_id=str(suggestion.user_id),
+                        suggestion_id=str(suggestion.suggestion_id),
+                        delivery=delivery,
+                        now=now,
                     )
         if updated.rowcount == 1 and on_committed is not None:
             on_committed()
@@ -453,6 +475,38 @@ class LocalSuggestionRepository(
                     (*params, user_id, suggestion_id),
                 )
         return await self.get_suggestion(user_id=user_id, suggestion_id=suggestion_id)
+
+
+def _deliver(
+    connection: sqlite3.Connection,
+    *,
+    user_id: str,
+    suggestion_id: str,
+    delivery: SuggestionDelivery,
+    now: str,
+) -> None:
+    """Record the lens that found the Suggestion, where the recent-Suggestion
+    history reads it, and the finished process the relay delivers it by and
+    the help look-back dates it by."""
+
+    connection.execute(
+        """
+        INSERT INTO agent_suggestion_run_steps(
+            suggestion_id, step_number, step_kind, status, tool_output_json,
+            created_at
+        ) VALUES (?, 1, 'llm', 'success', ?, ?)
+        """,
+        (suggestion_id, encode_json_column({"selected_lens": delivery.lens}), now),
+    )
+    connection.execute(
+        """
+        INSERT INTO processes(
+            process_id, user_id, kind, status, suggestion_id, started_at,
+            updated_at, completed_at, heartbeat_at, next_event_seq
+        ) VALUES (?, ?, 'suggestion', 'success', ?, ?, ?, ?, ?, 1)
+        """,
+        (delivery.process_id, user_id, suggestion_id, now, now, now, now),
+    )
 
 
 def _reject_message_only_action_lane_mutation(

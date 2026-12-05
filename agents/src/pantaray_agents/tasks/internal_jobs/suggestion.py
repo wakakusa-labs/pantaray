@@ -3,11 +3,12 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pantaray_agents.dependencies as deps
+from pantaray_agents.agents.suggestion_agent.lenses import goal_suggestion_ids
 from pantaray_agents.local_runtime.context.source_control import context_source_control
 from pantaray_agents.local_runtime.context.source_gate import SourceInvalidated
 from pantaray_agents.local_runtime.context.source_transport import source_scope
@@ -25,6 +26,7 @@ from pantaray_agents.local_runtime.runtime.runtime_env import (
 )
 from pantaray_agents.local_runtime.runtime.suggestion_from_insight import (
     capture_paused_for_user,
+    process_id_for_goal,
     read_reconsidered_insight,
     reserve_suggestion_start,
 )
@@ -46,8 +48,12 @@ from pantaray_agents.local_runtime.tooling.suggestion_research import (
 from pantaray_agents.local_runtime.tooling.tool_result_storage import (
     discard_run_tool_results,
 )
+from pantaray_agents.repositories.runtime_ports import SuggestionDelivery
 from pantaray_agents.schema.agent.base import StatusType
-from pantaray_agents.schema.agent.suggestion import SuggestionAgentRequest
+from pantaray_agents.schema.agent.suggestion import (
+    SuggestionAgentRequest,
+    SuggestionAgentResponse,
+)
 from pantaray_agents.schema.repository_errors import repository_data_or_raise
 from pantaray_agents.tasks.job_retry import (
     defer_local_job_if_retryable,
@@ -81,15 +87,24 @@ async def _finalize_suggestion_start_error(
         raise RuntimeError(result.error)
 
 
-def _discard_suggestion_artifacts(payload: SuggestionJobRuntimePayload) -> None:
+def _run_suggestion_ids(payload: SuggestionJobRuntimePayload) -> tuple[str, ...]:
+    """The job's own Suggestion and every other goal its run may make."""
+    return (payload["suggestion_id"], *goal_suggestion_ids(payload["suggestion_id"]))
+
+
+def _discard_suggestion_artifacts(
+    payload: SuggestionJobRuntimePayload, *, keep: frozenset[str] = frozenset()
+) -> None:
     db_path, _ = read_local_runtime_db_config()
-    discard_run_tool_results(
-        resolve_suggestion_artifacts_root(
-            db_path=db_path,
-            user_id=payload["user_id"],
-            suggestion_id=payload["suggestion_id"],
-        )
-    )
+    for suggestion_id in _run_suggestion_ids(payload):
+        if suggestion_id not in keep:
+            discard_run_tool_results(
+                resolve_suggestion_artifacts_root(
+                    db_path=db_path,
+                    user_id=payload["user_id"],
+                    suggestion_id=suggestion_id,
+                )
+            )
 
 
 async def _discard_suggestion(*, repository, payload, reason: str) -> None:
@@ -138,7 +153,12 @@ async def _drop_if_capture_paused(
 
 
 async def _persist_terminal_response(
-    *, repository, agent, response, on_committed: Callable[[], None]
+    *,
+    repository,
+    agent,
+    response,
+    on_committed: Callable[[], None],
+    delivery: SuggestionDelivery | None = None,
 ) -> None:
     payload = agent.build_persistence_payload(response)
     result = await repository.save_suggestion(
@@ -150,9 +170,39 @@ async def _persist_terminal_response(
         request_images_count=payload["request_images_count"],
         used_images_count=payload["used_images_count"],
         on_committed=on_committed,
+        delivery=delivery,
     )
     if result.error:
         raise RuntimeError(result.error)
+
+
+async def _persist_run(*, repository, agent, response, folder: _ArtifactFolder) -> None:
+    """Save the job's own Suggestion, then each other goal its run made.
+
+    Each save is one transaction. A failure leaves the goals saved before it,
+    and the job's retry returns once its own row has finished, so it never
+    saves one twice.
+    """
+
+    await _persist_terminal_response(
+        repository=repository,
+        agent=agent,
+        response=response,
+        on_committed=lambda: folder.keep(response),
+    )
+    if response.status != StatusType.SUCCESS:
+        return
+    for goal in agent.other_goals():
+        await _persist_terminal_response(
+            repository=repository,
+            agent=agent,
+            response=goal.response,
+            on_committed=lambda made=goal.response: folder.keep(made),
+            delivery=SuggestionDelivery(
+                process_id=process_id_for_goal(goal.response.suggestion_id),
+                lens=goal.lens,
+            ),
+        )
 
 
 async def _insight_activity_start(
@@ -211,13 +261,13 @@ async def _process_while_readable(
 async def _publish_while_readable(
     *, activity_start: InsightActivityStart | None, **save
 ) -> bool:
-    """Persist the response; False when the permit the run read under is gone."""
+    """Persist the run; False when the permit the run read under is gone."""
     if activity_start is None:
-        await _persist_terminal_response(**save)
+        await _persist_run(**save)
         return True
     try:
         async with context_source_control.gate.guard(activity_start.source):
-            await _persist_terminal_response(**save)
+            await _persist_run(**save)
     except SourceInvalidated:
         return False
     return True
@@ -249,11 +299,21 @@ async def _resolve_ui_language(user_id: str) -> str | None:
 
 @dataclass(slots=True)
 class _ArtifactFolder:
-    """The job owns the artifact folder from its agent run's start to the
-    terminal save, and keeps it once a Suggestion listing its files commits."""
+    """The job owns its run's artifact folders from its agent run's start to
+    the terminal save, and keeps each once a Suggestion listing its files
+    commits."""
 
     owned: bool = False
-    kept: bool = False
+    kept: set[str] = field(default_factory=set)
+
+    def keep(self, response: SuggestionAgentResponse) -> None:
+        # Decided by the commit: a later read-back failure leaves the files.
+        if (
+            response.status == StatusType.SUCCESS
+            and response.has_suggestion
+            and response.artifacts
+        ):
+            self.kept.add(response.suggestion_id)
 
 
 async def _run_suggestion_job(payload: SuggestionJobRuntimePayload) -> None:
@@ -263,8 +323,8 @@ async def _run_suggestion_job(payload: SuggestionJobRuntimePayload) -> None:
     finally:
         # An error, a timeout, a dropped or empty Suggestion, a requeue: no
         # saved row will ever show these files, and nothing else removes them.
-        if folder.owned and not folder.kept:
-            _discard_suggestion_artifacts(payload)
+        if folder.owned:
+            _discard_suggestion_artifacts(payload, keep=frozenset(folder.kept))
 
 
 async def _run_and_publish(
@@ -378,9 +438,8 @@ async def _run_and_publish(
                 agent=agent, request=request, activity_start=activity_start
             )
         finally:
-            discard_suggestion_tool_results(
-                db_path=db_path, run_id=payload["suggestion_id"]
-            )
+            for run_id in _run_suggestion_ids(payload):
+                discard_suggestion_tool_results(db_path=db_path, run_id=run_id)
     except DeferredLocalJob:
         # A model call saw the route change and put the job back in the queue.
         # A requeue restores neither a switched owner nor a revoked permit, so
@@ -454,20 +513,12 @@ async def _run_and_publish(
             )
             return
 
-        def keep_files() -> None:
-            # Decided by the commit: a later read-back failure leaves the files.
-            folder.kept = (
-                response.status == StatusType.SUCCESS
-                and response.has_suggestion
-                and bool(response.artifacts)
-            )
-
         if await _publish_while_readable(
             repository=repository,
             agent=agent,
             response=response,
             activity_start=activity_start,
-            on_committed=keep_files,
+            folder=folder,
         ):
             return
         await _discard_suggestion(

@@ -9,6 +9,7 @@ from pantaray_agents.agents.action_agent.support.world_state import (
     WORLD_STATE_SECTIONS,
 )
 from pantaray_agents.agents.action_agent.tools import (
+    CREATE_HOOK_TOOL_ID,
     SUPERVISOR_SINGLE_REACT_TOOL_IDS,
     TOOL_CONCURRENCY,
     WRITE_SESSION_MEMORY_TOOL_ID,
@@ -72,6 +73,11 @@ def test_executing_prompt_defines_one_parent_tool_use_rule() -> None:
 def test_executing_prompt_names_the_session_memory_tool_the_supervisor_has() -> None:
     assert f"`{WRITE_SESSION_MEMORY_TOOL_ID}`" in _supervisor_rules()
     assert WRITE_SESSION_MEMORY_TOOL_ID in SUPERVISOR_SINGLE_REACT_TOOL_IDS
+
+
+def test_executing_prompt_names_the_hook_tool_the_supervisor_has() -> None:
+    assert f"`{CREATE_HOOK_TOOL_ID}`" in _supervisor_rules()
+    assert CREATE_HOOK_TOOL_ID in SUPERVISOR_SINGLE_REACT_TOOL_IDS
 
 
 def test_executing_prompt_states_the_tool_batch_rules() -> None:

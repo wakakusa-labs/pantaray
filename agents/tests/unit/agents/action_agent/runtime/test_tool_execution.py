@@ -337,7 +337,7 @@ async def test_thinking_budget_exceeded_finalizes_invocation_before_propagating(
         await run_tool(
             agent,
             THINKING_TOOL,
-            args={"query": "inspect the image"},
+            args={"viewpoints": ["a reviewer"], "question": "inspect the image"},
             state=state,  # type: ignore[arg-type]
             sink=sink,
             runtime=runtime,
@@ -399,7 +399,7 @@ async def test_run_tool_finalizes_invocation_when_cancelled(
         run_tool(
             agent,
             THINKING_TOOL,
-            args={"query": "inspect the state"},
+            args={"viewpoints": ["a reviewer"], "question": "inspect the state"},
             state=state,  # type: ignore[arg-type]
             sink=sink,
             runtime=_runtime(),

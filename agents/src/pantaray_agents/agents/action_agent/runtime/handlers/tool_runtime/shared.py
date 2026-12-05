@@ -275,10 +275,21 @@ def _first_non_empty_string(values: Mapping[str, object], keys: tuple[str, ...])
     return ""
 
 
+class ThinkingReading(TypedDict):
+    viewpoint: str
+    text: str
+
+
+class ThinkingFile(TypedDict):
+    path: str
+    truncated: bool
+
+
 class ThinkingPayload(TypedDict):
     """thinking ツールの出力。"""
 
-    text: str
+    readings: list[ThinkingReading]
+    files: list[ThinkingFile]
 
 
 class MemorySearchPayload(TypedDict):

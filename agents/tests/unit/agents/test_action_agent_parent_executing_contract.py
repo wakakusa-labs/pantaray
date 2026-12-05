@@ -236,7 +236,10 @@ async def test_execution_think_accounts_repair_usage_and_stops_at_budget(
     )
     client = _install_usage_recording_calls(
         agent,
-        responses=[repair_error, native_tool_turn("thinking", {"query": "x"})],
+        responses=[
+            repair_error,
+            native_tool_turn("thinking", {"viewpoints": ["a"], "question": "x"}),
+        ],
         usages=[LlmUsage(7, 3), LlmUsage(11, 4)],
     )
     emit_error = AsyncMock()

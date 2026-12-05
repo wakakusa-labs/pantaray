@@ -36,6 +36,7 @@ from pantaray_agents.local_runtime.runtime.action_approval_review import (
     action_request_words,
 )
 from pantaray_agents.local_runtime.runtime.action_message_models import (
+    ACTION_HOOK_REPEATS_NOTE,
     ACTION_HOOK_STEP_NAME,
     ActionMessageConflictError,
     NewActionTarget,
@@ -940,3 +941,14 @@ def test_the_list_says_which_event_a_task_fires_on(world: _World) -> None:
         None,
     )
     assert TaskHookResponse.model_validate(world.view()).model_dump()["on"] is None
+
+
+def test_a_turn_of_a_task_that_fires_again_says_so() -> None:
+    # Catches a repeating task's turn in a new conversation, which does not
+    # list the task among its hooks, proposing the same watch again.
+    once = build_task(
+        HOOK, TaskSchedule(at=NINE, every=None, offset=None, until=None), PROMPT
+    )
+
+    assert ACTION_HOOK_REPEATS_NOTE in build_task(HOOK, HOURLY, PROMPT).text(None)
+    assert ACTION_HOOK_REPEATS_NOTE not in once.text(None)

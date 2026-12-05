@@ -18,10 +18,8 @@ from pantaray_agents.local_runtime.agent_state.recent_suggestion_history import 
     load_recent_suggestion_history,
 )
 from pantaray_agents.local_runtime.runtime.action_message_models import (
+    ExistingActionTarget,
     NewActionTarget,
-)
-from pantaray_agents.local_runtime.runtime.action_suggestion_reply import (
-    insert_opening_assistant_message,
 )
 from pantaray_agents.local_runtime.todos import core
 from pantaray_agents.local_runtime.todos.model import ActionConversation, Todo
@@ -33,7 +31,15 @@ from pantaray_agents.local_runtime.todos.writes import (
     update_todo,
 )
 
-from .store_support import NOW, USER, T, execute, seed_action, seed_suggestion
+from .store_support import (
+    NOW,
+    USER,
+    T,
+    execute,
+    seed_action,
+    seed_suggestion,
+    send_message,
+)
 
 LATER = "2026-11-05T03:00:00.000Z"
 
@@ -224,23 +230,6 @@ def test_a_message_only_suggestion_still_never_carries_acceptance_or_action_stat
             )
 
 
-def _reply_through_the_store(db: Path) -> None:
-    """The user's reply opens an Action the way the message route does."""
-
-    seed_action(db, "replied", message_id="m-1", status="processing", run="running")
-    with closing(sqlite3.connect(db)) as connection:
-        connection.row_factory = sqlite3.Row
-        with connection:
-            insert_opening_assistant_message(
-                connection=connection,
-                user_id=USER,
-                action_id="replied",
-                process_id="run-replied",
-                target=NewActionTarget(reply_to_suggestion_id="s-1"),
-                created_at=T,
-            )
-
-
 @pytest.mark.parametrize("opened_first", [True, False])
 def test_a_reply_leaves_a_todo_that_opening_completes_open_while_it_works(
     db: Path, opened_first: bool
@@ -253,10 +242,23 @@ def test_a_reply_leaves_a_todo_that_opening_completes_open_while_it_works(
     )
     if opened_first:
         open_suggestion_todo(user_id=USER, suggestion_id="s-1", clock=NOW)
-    _reply_through_the_store(db)
+    send_message(NewActionTarget(reply_to_suggestion_id="s-1"), message_id="m-1")
     open_suggestion_todo(user_id=USER, suggestion_id="s-1", clock=NOW)
 
     entry = read_todo(user_id=USER, todo_id=todo_id)
     assert entry is not None
     assert entry.todo.check is None
-    assert isinstance(entry.conversation, ActionConversation)
+    conversation = entry.conversation
+    assert isinstance(conversation, ActionConversation)
+
+    # Only that reply reopens it: the user's own check stays as they write on.
+    set_todo_check(user_id=USER, todo_id=todo_id, by="user", checked=True, clock=NOW)
+    send_message(
+        ExistingActionTarget(
+            action_id=conversation.action_id,
+            expected_process_id=conversation.latest_run.run_id,
+        ),
+        message_id="m-2",
+    )
+    entry = read_todo(user_id=USER, todo_id=todo_id)
+    assert entry is not None and entry.todo.check is not None

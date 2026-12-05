@@ -29,7 +29,16 @@ from pantaray_agents.local_runtime.todos.writes import (
 )
 from pantaray_agents.schema.todos import TodoView, todo_view
 
-from .store_support import NOW, TOKYO, USER, T, execute, seed_action, seed_suggestion
+from .store_support import (
+    NOW,
+    TOKYO,
+    USER,
+    T,
+    execute,
+    seed_action,
+    seed_suggestion,
+    send_message,
+)
 
 SENT = "見積書を送付しました。"
 BEFORE = "2026-11-04T02:00:00.000Z"
@@ -215,8 +224,7 @@ def test_a_reply_that_reopens_the_todo_undoes_its_completion(db: Path) -> None:
     _complete(todo_id)
     # Opening keeps Pantaray's check, and the reply then takes it back.
     open_suggestion_todo(user_id=USER, suggestion_id="s-1", clock=NOW)
-    seed_action(db, "replied", message_id="m-1", status="processing", run="running")
-    _reply(db, "replied", "s-1")
+    send_message(NewActionTarget(reply_to_suggestion_id="s-1"), message_id="m-1")
 
     entry = read_todo(user_id=USER, todo_id=todo_id)
     assert entry is not None and entry.todo.check is None

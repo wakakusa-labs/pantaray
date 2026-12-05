@@ -25,7 +25,7 @@ from pantaray_agents.tasks.action_user_message import (
     serialize_action_user_message,
 )
 
-from ..todos.db import count_todo_change
+from ..todos.message_effects import record_todo_message
 from .action_file_attachments import ActionFileAttachmentLinks
 from .action_invalidation_events import append_action_invalidation_event
 from .action_message_approvals import set_aside_pending_approvals_in_connection
@@ -256,13 +256,7 @@ def submit_action_message(
                         message=command.message,
                         created_at=created_at,
                     )
-            # The TODO now shows its Action: counted with the Action, so the open
-            # windows read again exactly when it exists.
-            if (
-                isinstance(command.target, NewActionTarget)
-                and command.message.todo_handoff is not None
-            ):
-                count_todo_change(connection, user_id=command.user_id)
+            record_todo_message(connection, command=command, action_id=action_id)
             if command.message.files:
                 attachment_links.link(
                     connection=connection,

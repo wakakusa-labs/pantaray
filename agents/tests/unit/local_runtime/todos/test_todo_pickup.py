@@ -19,7 +19,6 @@ from pantaray_agents.local_runtime.agent_state import LocalSuggestionRepository
 from pantaray_agents.local_runtime.agent_state import (
     suggestion_repository as suggestion_repository_module,
 )
-from pantaray_agents.local_runtime.runtime import action_messages
 from pantaray_agents.local_runtime.runtime.action_message_models import (
     ACTION_TODO_CONTINUE_REQUEST_TEXT,
     ACTION_TODO_PICKUP_REQUEST_TEXT,
@@ -29,7 +28,7 @@ from pantaray_agents.local_runtime.runtime.suggestion_acceptance import (
     SuggestionAccepted,
     accept_suggestion,
 )
-from pantaray_agents.local_runtime.todos import core, pickup
+from pantaray_agents.local_runtime.todos import core, message_effects, pickup
 from pantaray_agents.local_runtime.todos.conversation import todo_message_id
 from pantaray_agents.local_runtime.todos.db import count_todo_change
 from pantaray_agents.local_runtime.todos.display import (
@@ -508,14 +507,14 @@ def test_a_failed_change_count_leaves_no_action_and_the_next_pass_recovers(
     def failing_count(connection, *, user_id):  # type: ignore[no-untyped-def]
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(action_messages, "count_todo_change", failing_count)
+    monkeypatch.setattr(message_effects, "count_todo_change", failing_count)
     pickup.pick_up_todos(user_id=USER)
 
     # Counted with the Action or not at all: nothing was started, nothing announced.
     assert _actions(db) == []
     assert read_todo_revision(user_id=USER) == revision
 
-    monkeypatch.setattr(action_messages, "count_todo_change", count_todo_change)
+    monkeypatch.setattr(message_effects, "count_todo_change", count_todo_change)
     pickup.pick_up_todos(user_id=USER)
 
     assert len(_actions(db)) == 1

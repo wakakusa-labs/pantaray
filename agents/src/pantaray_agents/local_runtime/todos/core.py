@@ -331,18 +331,20 @@ def open_suggestion(
     return checked
 
 
-def reopen_on_reply(todo: Todo) -> Todo:
-    """A reply takes the TODO's Suggestion up as a new request, so a TODO that
-    opening checked off is open again while that work goes on."""
+def reopen_on_user_message(todo: Todo, *, takes_up_suggestion: bool) -> Todo:
+    """The user wrote in the TODO's conversation, which is their say on the
+    work: a check the AI set comes off, and the turn the message starts
+    records where the work stands. A check the user set stays, except the one
+    opening the Suggestion set when the message is the reply that takes the
+    Suggestion up (`takes_up_suggestion`) as a new request."""
 
-    origin = todo.origin
-    if (
-        not isinstance(origin, SuggestionOrigin)
-        or origin.completion != "opened"
-        or todo.deletion is not None
-    ):
+    if todo.check is None or todo.deletion is not None:
         return todo
-    return replace(todo, check=None)
+    origin = todo.origin
+    opened = isinstance(origin, SuggestionOrigin) and origin.completion == "opened"
+    if todo.check.by == "ai" or (takes_up_suggestion and opened):
+        return replace(todo, check=None)
+    return todo
 
 
 def report_progress(todo: Todo, report: AiReport) -> Todo | Rejected[ReportRejection]:

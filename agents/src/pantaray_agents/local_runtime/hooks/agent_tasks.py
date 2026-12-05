@@ -2,9 +2,10 @@
 
 The Action's hook tools are the one writer of ``user_hooks``. A task they save
 continues the conversation that saved it, or starts a new TODO's conversation
-on each fire, and is saved only once the user said yes to it in that
-conversation: one yes saves exactly what the user saw. Deleting the
-conversation deletes its tasks through the table's references.
+on each fire, and is saved only once it was approved in that conversation: one
+approval saves exactly what was approved. A conversation holds one task per
+definition. Deleting the conversation deletes its tasks through the table's
+references.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import sqlite3
 import uuid
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Final, Literal
@@ -32,6 +34,15 @@ TaskChange = Literal["create", "update"]
 # already ran; ended: its first run would come at or after its until, so it
 # would never run.
 TaskRefusal = Literal["not_found", "exists", "ended"]
+
+
+@dataclass(frozen=True, slots=True)
+class SameTask:
+    """Another task of the conversation with the definition a save asked for."""
+
+    hook_id: str
+
+
 # paused: switched off, or stopped by failures in a row.
 TaskState = Literal["on", "paused"]
 
@@ -84,13 +95,18 @@ def save_task(
     task: Task,
     new_conversation: NewConversation | None,
     now: datetime,
-) -> TaskRefusal | None:
-    """Save the task the user said yes to, asked for by the conversation
-    ``action_id``, which each fire continues, or which starts
-    ``new_conversation`` on each fire; an update replaces one of its own tasks.
+    resume: bool,
+) -> TaskRefusal | SameTask | None:
+    """Save the approved task, asked for by the conversation ``action_id``,
+    which each fire continues, or which starts ``new_conversation`` on each
+    fire; an update replaces one of its own tasks.
 
-    The user's yes means they want it to run, so a paused task is switched
-    back on, its failures cleared. A changed definition starts its schedule
+    With ``resume`` (the user's own yes) a paused task is switched back on, its
+    failures cleared; without it, an update keeps the task as it is at the
+    moment of saving, so a pause the user or failures made meanwhile stays. A
+    create, or an update, whose definition another of the conversation's tasks
+    already has, on or paused, saves nothing and names that task. A changed definition starts its
+    schedule
     afresh at its first occurrence after ``now``, so a spent at moved later
     fires on its new time and an every saved mid-period waits for its next
     occurrence; saving the same definition again keeps the schedule.
@@ -115,9 +131,20 @@ def save_task(
         if new_conversation is None
         else new_conversation.organization_id,
         "project_id": None if new_conversation is None else new_conversation.project_id,
+        "resume": int(resume),
     }
     with _connect(db_path, busy_timeout_ms) as connection:
         with immediate_transaction(connection):
+            # Another of the conversation's tasks with this definition: an
+            # update counts every task but the one it replaces.
+            same = connection.execute(
+                f"""SELECT hook_id FROM user_hooks
+                    WHERE user_id = :user_id AND origin_action_id = :action_id
+                      AND hook_id != :hook_id AND NOT {_CHANGED}""",  # noqa: S608
+                values,
+            ).fetchone()
+            if same is not None:
+                return SameTask(hook_id=str(same[0]))
             if change == "create":
                 ensure_user_row(connection, user_id=user_id)
                 inserted = connection.execute(
@@ -140,8 +167,11 @@ def save_task(
                      trigger_json = :trigger_json, until = :until,
                      message = :message, target_action_id = :target_action_id,
                      title = :title, organization_id = :organization_id,
-                     project_id = :project_id, enabled = 1, failure_count = 0,
-                     stopped_reason = NULL
+                     project_id = :project_id,
+                     enabled = CASE WHEN :resume THEN 1 ELSE enabled END,
+                     failure_count = CASE WHEN :resume THEN 0 ELSE failure_count END,
+                     stopped_reason = CASE WHEN :resume THEN NULL
+                       ELSE stopped_reason END
                    WHERE user_id = :user_id AND hook_id = :hook_id
                      AND origin_action_id = :action_id""",  # noqa: S608
                 values,
@@ -173,6 +203,7 @@ def delete_task(
 
 
 __all__ = [
+    "SameTask",
     "TaskChange",
     "TaskRefusal",
     "TaskState",

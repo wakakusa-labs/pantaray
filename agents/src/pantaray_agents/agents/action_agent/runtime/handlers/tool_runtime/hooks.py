@@ -1,8 +1,9 @@
 """The hook tools: create, list and delete this conversation's hooks.
 
 A create is consent-gated like ``capture_screen``: the preflight checks the
-hook and asks the user every time, never the approval review, and the call
-spends that approval and saves exactly the hook the user saw, approved.
+hook and asks for approval every time, which the approval review gives or the
+user, and the call spends that approval and saves exactly the hook approved.
+A replace that would switch a paused hook back on always asks the user.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from pantaray_agents.local_runtime.tooling.brokering.broker_common import (
 from pantaray_agents.local_runtime.tooling.brokering.execution_start import (
     claim_approved_execution_start,
 )
+from pantaray_agents.local_runtime.tooling.models import ApprovalSource
 from pantaray_agents.local_runtime.tooling.repository import list_workspace_settings
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.tool_result import build_runtime_tool_error_output
@@ -80,7 +82,7 @@ _SAVE_REFUSALS: dict[TaskRefusal, str] = {
     "not_found": _NOT_FOUND_MESSAGE,
     "exists": "This hook was already saved.",
     "ended": (
-        "While the user was being asked, the time passed when the first run "
+        "While approval was pending, the time passed when the first run "
         "could still come before until, so it would never run. Nothing was "
         "saved; propose a later until or an earlier first run."
     ),
@@ -170,11 +172,11 @@ async def run_create_hook_tool(
     tool_invocation_id: str,
     requested_at: str,
 ) -> UnprojectedToolExecutionResult:
-    """Spend the user's yes, then save the hook it approved."""
+    """Spend the approval, then save the hook it approved."""
 
     identity = _resolve_identity(state)
     try:
-        # The preflight checked the same arguments before the user was asked;
+        # The preflight checked the same arguments before approval was asked;
         # only a place renamed or removed meanwhile fails here.
         request = _resolve(identity, args, tool_request_id)
     except HookRequestError as exc:
@@ -182,7 +184,9 @@ async def run_create_hook_tool(
             step_id, tool_def, requested_at, error_type=INVALID_HOOK, message=str(exc)
         )
     try:
-        _claim(identity, request, tool_request_id, tool_invocation_id, requested_at)
+        source = _claim(
+            identity, request, tool_request_id, tool_invocation_id, requested_at
+        )
     except (
         BrokerApprovalRequiredError,
         BrokerApprovalDeniedError,
@@ -199,7 +203,7 @@ async def run_create_hook_tool(
             ),
         )
     db_path, busy_timeout_ms = read_local_runtime_db_config()
-    refusal = save_task(
+    saved = save_task(
         db_path=db_path,
         busy_timeout_ms=busy_timeout_ms,
         user_id=identity.user_id,
@@ -208,15 +212,19 @@ async def run_create_hook_tool(
         task=request.task,
         new_conversation=request.new_conversation,
         now=datetime.now(UTC),
+        # Only the user's own yes turns a paused hook back on; the review never
+        # answers for one that resumes, and one paused after it was asked stays.
+        resume=source == "prompt",
     )
-    if refusal is not None:
+    if isinstance(saved, str):
         return _error_result(
             step_id,
             tool_def,
             requested_at,
-            error_type=INVALID_HOOK if refusal == "ended" else HOOK_NOT_FOUND,
-            message=_SAVE_REFUSALS[refusal],
+            error_type=INVALID_HOOK if saved == "ended" else HOOK_NOT_FOUND,
+            message=_SAVE_REFUSALS[saved],
         )
+    hook_id = request.task.hook_id if saved is None else saved.hook_id
     (row,) = (
         row
         for row in list_conversation_tasks(
@@ -225,16 +233,20 @@ async def run_create_hook_tool(
             user_id=identity.user_id,
             action_id=identity.action_id,
         )
-        if row.task.hook_id == request.task.hook_id
+        if row.task.hook_id == hook_id
     )
     return _success(
         step_id,
         tool_def,
         requested_at,
         {
-            "status": "created",
-            "hook_id": request.task.hook_id,
+            # exists: this conversation already had the same hook; nothing new
+            # was saved and its state is as it was.
+            "status": "created" if saved is None else "exists",
+            "hook_id": hook_id,
             "next_run_at": _describe(row.next_fire_at),
+            "enabled": row.enabled,
+            "stopped_reason": row.run.stopped_reason,
         },
     )
 
@@ -388,12 +400,12 @@ def _authorize(
         ),
         tool_invocation_id=None,
         tool_request_id=tool_request_id,
-        # A hook paused while the user was asked no longer matches, so the
+        # A hook paused while approval was pending no longer matches, so the
         # call is asked again with the resume said.
         command_summary=request.summary(resumes=_resumes(identity, request) is True),
         requested_at=requested_at,
-        # A hook sends turns with no one watching: the user says yes to each
-        # one, and the approval review never answers for them.
+        # A hook sends turns with no one watching, so each one is approved:
+        # by the approval review, or by the user when it asks them.
         require_user_prompt=True,
     )
 
@@ -404,8 +416,8 @@ def _claim(
     tool_request_id: str,
     tool_invocation_id: str,
     requested_at: str,
-) -> None:
-    """Spend the user's approval so that one yes saves one hook."""
+) -> ApprovalSource:
+    """Spend the approval so that one yes saves one hook; who gave it."""
 
     session_id, source = _authorize(identity, request, tool_request_id, requested_at)
     if source is None:
@@ -424,6 +436,7 @@ def _claim(
         invocation=None,
         started_at=requested_at,
     )
+    return source
 
 
 def _describe(instant: datetime | None) -> str | None:

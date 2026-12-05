@@ -173,6 +173,7 @@ def _hook(
             task=build_task(hook_id, schedule, message),
             new_conversation=None,
             now=T0,
+            resume=False,
         )
         is None
     )

@@ -85,6 +85,7 @@ class HookRequest:
         return {
             "summary_kind": "hook",
             "replaces": self.replaces is not None,
+            "replaced_hook_id": self.replaces,
             "resumes": resumes,
             "trigger": stored_trigger(self.task),
             "until": None if until is None else iso_z(until),

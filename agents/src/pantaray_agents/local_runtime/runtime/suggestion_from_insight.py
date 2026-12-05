@@ -3,7 +3,6 @@ from the request the update recorded, and started by its job."""
 
 from __future__ import annotations
 
-import random
 import sqlite3
 import uuid
 from collections.abc import Sequence
@@ -36,11 +35,10 @@ NAMESPACE_SUGGESTION_FROM_INSIGHT: Final[uuid.UUID] = uuid.uuid5(
     uuid.NAMESPACE_URL, "pantaray:suggestion_from_insight:v1"
 )
 
-# The gap from one generation start to the earliest next one, drawn anew for
-# each start from Beta(4, 3) over this range: most often about 54 minutes,
-# about 52 on average.
-SUGGESTION_GAP_MIN: Final = timedelta(minutes=15)
-SUGGESTION_GAP_MAX: Final = timedelta(minutes=80)
+# The gap from one generation start to the earliest next one. A generation
+# proposes every goal it finds at once, so twice a day keeps up with the user's
+# work without a stream of interruptions.
+SUGGESTION_GAP: Final = timedelta(hours=12)
 _GENERATION_STARTED: Final = "suggestion_generation_started"
 
 
@@ -202,15 +200,9 @@ def read_reconsidered_insight(
     )
 
 
-def draw_suggestion_gap() -> timedelta:
-    return SUGGESTION_GAP_MIN + random.betavariate(4, 3) * (
-        SUGGESTION_GAP_MAX - SUGGESTION_GAP_MIN
-    )
-
-
 def _next_start_at(connection: sqlite3.Connection, user_id: str) -> datetime | None:
-    """The earliest next generation start, drawn when the latest one was
-    recorded; None before any start, or after one recorded before the draw."""
+    """The earliest next generation start, stored when the latest one was
+    recorded; None before any start, or after one recorded without it."""
     row = connection.execute(
         """
         SELECT json_extract(events.payload_json, '$.next_start_at')
@@ -245,7 +237,7 @@ def reserve_suggestion_start(
     now: datetime,
 ) -> Literal["start", "superseded"] | datetime:
     """Give way to a newer request, or reserve a generation start once the gap
-    drawn at the previous one has passed, and draw the next gap.
+    after the previous one has passed, and store when the next may start.
 
     A claim is not a generation: preflight can fail or drop the job. Record the
     start only when the worker is about to enter the agent, and count retries
@@ -270,7 +262,7 @@ def reserve_suggestion_start(
                 connection=connection,
                 process_id=process_id,
                 event_name=_GENERATION_STARTED,
-                payload={"next_start_at": format_utc_iso(now + draw_suggestion_gap())},
+                payload={"next_start_at": format_utc_iso(now + SUGGESTION_GAP)},
                 created_at=format_utc_iso(now),
             )
     return "start"

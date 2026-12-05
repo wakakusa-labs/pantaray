@@ -123,7 +123,7 @@ class ShortInsightOutput(BaseModel):
 
 class InsightAgent(LlmToolUseMixin, ToolLlmRunner):
     PROMPT_NAME = "insight"
-    PROMPT_VERSION = "2.5"
+    PROMPT_VERSION = "2.6"
 
     def __init__(
         self,

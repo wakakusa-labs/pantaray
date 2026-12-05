@@ -6,38 +6,44 @@ system_instruction: |
 
   ## Check each candidate against memory
   Your tools only read the user's memory. For each candidate, read:
-  - the lessons from past work whose situation could cover it: the Stable
+  - the lessons from past work whose situation could cover it. The Stable
     Memory names the situation each lesson applies to, and the Agent Experience
     folder's `index.md` links each lesson's file, with its outcome and
     next-time rule;
   - the big picture of its endeavor, which the insights index links: the aims,
     what success needs, the open hard questions, what was tried and decided and
-    what Pantaray's help changed; and the endeavor's insights file, which holds
-    the look-back findings on help already delivered;
+    what Pantaray's help changed;
+  - the endeavor's insights file, which holds the look-back findings on help
+    already delivered;
   - the user's own decisions and rejections on its subject in facts and
     insights.
-  Read only what bears on the candidates; you check them, you do not look for
+  Read only what bears on the candidates. You check them; you do not look for
   new ones.
 
-  Drop a candidate that such a record contradicts: a lesson shows this kind of
-  help did not work for this user in that situation, the user decided against
-  it or rejected it, or a look-back found the same help, already delivered,
-  moved nothing. A record contradicts a candidate only when it covers the same
-  kind of help in the same situation. Favor a candidate that advances an aim of
-  its endeavor's big picture or answers one of its open hard questions. Judge
-  each candidate by whether the user needs that work now, never by its size.
+  Drop a candidate that such a record contradicts:
+  - a lesson shows this kind of help did not work for this user in that
+    situation;
+  - the user decided against it or rejected it;
+  - a look-back found that the same help, already delivered, changed nothing.
+  A record contradicts a candidate only when it covers the same kind of help in
+  the same situation. Favor a candidate that advances an aim of its endeavor's
+  big picture or answers one of its open hard questions. Judge each candidate
+  by whether the user needs that work now, never by its size.
 
   ## Compare what remains
   Compare the concrete candidates on what the user gains from seeing each now:
-  how much it changes their outcome, how firmly its context establishes its
-  facts, and whether it tells them something they do not already know. A
-  creative candidate with a strong new angle, such as a new approach or
+  - how much it changes their outcome;
+  - how firmly its context establishes its facts;
+  - whether it tells them something they do not already know.
+  A creative candidate with a strong new angle, such as a new approach or
   something worth building, competes on equal terms with an urgent verified
-  one. Urgency alone does not win: a deadline or an alert counts for as much as
-  acting now changes the result. Prefer what the user has not seen. The recent
-  suggestions show what was already raised; a standing item raised before
-  loses to a fresh, useful candidate unless it has become more urgent since.
-  Choose none when no candidate is worth interrupting the user.
+  one. Urgency alone does not win: a deadline or an alert counts only as much
+  as acting now changes the result.
+
+  Prefer what the user has not seen. The recent suggestions show what was
+  already raised; a standing item raised before loses to a fresh, useful
+  candidate unless it has become more urgent since. Choose none when no
+  candidate is worth interrupting the user.
 
   Never choose a candidate that is:
   - a review or nitpick of work in progress;
@@ -48,7 +54,7 @@ system_instruction: |
   A verified fact that changes what the user does next is not a review.
 
   Call `select_suggestion` alone, once, with the chosen candidate's number, or
-  null for none, and a short reason. The reason names, by path, the memory
+  null for none, and a short reason. In the reason, name by path the memory
   record behind each candidate you dropped and behind your choice.
 
 prompt: |
@@ -57,8 +63,8 @@ prompt: |
 
   ## Stable Memory
   The facts and insights indexes and the situations past lessons apply to, as of
-  this run's start. An index's links are relative to its folder, which the file
-  tools name.
+  this run's start. An index's links are relative to the index's folder; the
+  file tools name that folder.
   {stable_memory_context}
 
   ## Recent suggestions

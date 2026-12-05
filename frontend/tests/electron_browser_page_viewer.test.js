@@ -393,3 +393,73 @@ test('only the main window watches, by a well-formed Action id', async () => {
     );
   }
 });
+
+const PRINTED = {
+  kind: 'printed_pages',
+  pages: [
+    { number: 1, storage_path: 'user-1/2026-12-05/00000000-0000-4000-8000-000000000001.jpeg' },
+    { number: 2, storage_path: 'user-1/2026-12-05/00000000-0000-4000-8000-000000000002.jpeg' },
+  ],
+};
+const WHOLE = {
+  kind: 'full_page',
+  storage_path: 'user-1/2026-12-05/00000000-0000-4000-8000-000000000003.png',
+};
+
+/** Runs `operation` in `session` for `action`, doing nothing to the page. */
+const operate = (h, session, action, operation) =>
+  h.sessions.run(
+    { session_id: session, action_id: action, operation, policy: POLICY },
+    10_000,
+    () => Promise.resolve(null)
+  );
+
+// Catches: a check never shown, a check left in place of the screen after the Action changed the
+// page, a read that leaves the page as it is putting the screen back, and the images of a check
+// whose page changed before they arrived (a parallel call) shown over the changed page.
+test("the page's latest check shows until an operation may change the page", async () => {
+  const h = harness();
+  await h.navigate('s1', 'action-a');
+  const main = viewerWindow(1);
+  const { watchId } = h.viewer.watch('action-a', main);
+  await settle();
+  assert.deepEqual(main.of('check'), [{ kind: 'check', watchId, check: null }]);
+
+  await operate(h, 's1', 'action-a', { action: 'print' });
+  h.viewer.checked({ session_id: 's1', check: PRINTED });
+  await operate(h, 's1', 'action-a', { action: 'screenshot', full_page: true });
+  h.viewer.checked({ session_id: 's1', check: WHOLE });
+  await operate(h, 's1', 'action-a', { action: 'snapshot' });
+  await operate(h, 's1', 'action-a', { action: 'scroll', direction: 'down' });
+  assert.deepEqual(
+    main.of('check').slice(1),
+    [PRINTED, WHOLE, null].map((check) => ({ kind: 'check', watchId, check }))
+  );
+
+  await operate(h, 's1', 'action-a', { action: 'print' });
+  await operate(h, 's1', 'action-a', { action: 'click', ref: 'e1' });
+  h.viewer.checked({ session_id: 's1', check: PRINTED });
+  assert.equal(main.of('check').length, 4);
+});
+
+// Catches: a view opened after a check showing the cover the page still shows instead of what the
+// Action was given, and another page's check carried over when the Action moves to a page.
+test('a watch opened after a check shows it, and each page shows its own', async () => {
+  const h = harness();
+  await h.navigate('s1', 'action-a');
+  await operate(h, 's1', 'action-a', { action: 'print' });
+  h.viewer.checked({ session_id: 's1', check: PRINTED });
+  const main = viewerWindow(1);
+  const { watchId } = h.viewer.watch('action-a', main);
+  await settle();
+  assert.deepEqual(main.of('check'), [{ kind: 'check', watchId, check: PRINTED }]);
+
+  await h.navigate('s2', 'action-a');
+  await settle();
+  await operate(h, 's1', 'action-a', { action: 'console' });
+  await settle();
+  assert.deepEqual(
+    main.of('check').slice(1),
+    [null, PRINTED].map((check) => ({ kind: 'check', watchId, check }))
+  );
+});

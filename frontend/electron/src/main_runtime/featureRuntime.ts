@@ -231,6 +231,7 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
     }),
     respondToBrowserOperation: browsers.respond,
     closeBrowserSession: browsers.close,
+    showBrowserPageCheck: browsers.pageViewer.checked,
     logger: params.logger,
   });
   const localBackendClient = createLocalBackendClient({

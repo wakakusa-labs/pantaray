@@ -356,20 +356,27 @@ async def test_a_path_read_may_not_open_is_refused_before_electron(
 
 
 # Catches: a screenshot whose bytes are not stored, or whose outcome
-# attachment and output entry name different images.
+# attachment and output entry name different images; the user not shown the
+# whole page the run was given, or a viewport shot (the screen the user already
+# sees) shown in place of the live screen.
+@pytest.mark.parametrize("full_page", [True, None])
 async def test_a_screenshot_is_stored_and_attached_through_the_assembler(
-    runtime: Runtime,
+    runtime: Runtime, full_page: bool | None
 ) -> None:
     outcome, payload = await _with_electron(
         runtime,
-        _call(runtime, {"action": "screenshot", "full_page": True}),
+        _call(runtime, {"action": "screenshot", "full_page": full_page}),
         _succeeded(png=_PNG),
         png=_PNG,
     )
 
-    assert payload["operation"]["full_page"] is True  # type: ignore[index]
+    assert payload["operation"]["full_page"] is full_page  # type: ignore[index]
     parsed = BrowserToolOutput.model_validate(outcome.output).root  # type: ignore[attr-defined]
     [entry] = parsed.attachments  # type: ignore[union-attr]
+    check = {"kind": "full_page", "storage_path": entry.storage_path}
+    assert runtime[2].requests == (
+        [{"session_id": payload["session_id"], "check": check}] if full_page else []
+    )
     [attachment] = outcome.attachments  # type: ignore[attr-defined]
     assert attachment["ref"] == entry.ref
     assert attachment["storage_path"] == entry.storage_path

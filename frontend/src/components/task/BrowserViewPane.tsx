@@ -1,10 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import { X } from 'lucide-react';
 
+import type { BrowserPageCheck } from '../../../electron/src/browser/browserContract';
 import type {
   BrowserViewEndReason,
   BrowserViewUpdate,
 } from '../../../electron/src/browser/pageViewer';
+import { buildActionImageUrl } from '../../../electron/src/protocol/imageStoragePath';
 import { useI18n } from '@/context/useI18n';
 
 import './taskFiles.css';
@@ -55,10 +57,59 @@ function FrameImage({
   );
 }
 
+/** Page numbers as runs, as in "1–5, 8". */
+function pageRuns(numbers: readonly number[]): string {
+  const runs: [number, number][] = [];
+  for (const number of numbers) {
+    const last = runs[runs.length - 1];
+    if (last !== undefined && number === last[1] + 1) last[1] = number;
+    else runs.push([number, number]);
+  }
+  return runs.map(([from, to]) => (from === to ? `${from}` : `${from}–${to}`)).join(', ');
+}
+
+/** What a check gave the Action, one image under another, to scroll through. */
+function CheckImages({ check, ended }: { check: BrowserPageCheck; ended: boolean }) {
+  const { t } = useI18n();
+  const images =
+    check.kind === 'full_page'
+      ? [{ storagePath: check.storage_path, alt: t('overlay.browserView.fullPage') }]
+      : check.pages.map((page) => ({
+          storagePath: page.storage_path,
+          alt: t('overlay.browserView.printedPage', { page: page.number }),
+        }));
+  const label =
+    check.kind === 'full_page'
+      ? t('overlay.browserView.fullPage')
+      : check.pages.length === 1
+        ? t('overlay.browserView.printedPage', { page: check.pages[0].number })
+        : t('overlay.browserView.printedPages', {
+            pages: pageRuns(check.pages.map((page) => page.number)),
+          });
+  return (
+    <figure
+      className={ended ? 'browser-view__check browser-view__frame--ended' : 'browser-view__check'}
+    >
+      <figcaption className="browser-view__check-label">{label}</figcaption>
+      {images.map((image) => (
+        <img
+          key={image.storagePath}
+          className="browser-view__check-image"
+          src={buildActionImageUrl(image.storagePath)}
+          alt={image.alt}
+          decoding="async"
+        />
+      ))}
+    </figure>
+  );
+}
+
 /**
  * The app's page an Action works on, view only: main shows the page the Action touched last and
- * follows it. Frames stay in memory. The page's title and URL are the page's own text, so they
- * are shown as text only, never as markup or a link.
+ * follows it. Where the Action's latest check of the page gave it more than the screen shows
+ * (its printed pages, or the whole page), those images are shown instead, until the Action
+ * changes the page. Frames stay in memory. The page's title and URL are the page's own text, so
+ * they are shown as text only, never as markup or a link.
  */
 export function BrowserViewPane({ actionId, onClose }: { actionId: string; onClose: () => void }) {
   const { t } = useI18n();
@@ -67,6 +118,7 @@ export function BrowserViewPane({ actionId, onClose }: { actionId: string; onClo
   if (!browserView) throw new Error('Missing browser view bridge.');
   const [phase, setPhase] = useState<Phase>('connecting');
   const [page, setPage] = useState<Page | null>(null);
+  const [check, setCheck] = useState<BrowserPageCheck | null>(null);
   const showFrame = useRef<((frame: Frame) => void) | null>(null);
 
   useEffect(() => {
@@ -84,6 +136,8 @@ export function BrowserViewPane({ actionId, onClose }: { actionId: string; onClo
         }
       } else if (update.kind === 'page') {
         setPage({ url: update.url, title: update.title });
+      } else if (update.kind === 'check') {
+        setCheck(update.check);
       } else {
         setPhase(update.reason);
       }
@@ -116,6 +170,7 @@ export function BrowserViewPane({ actionId, onClose }: { actionId: string; onClo
 
   const name = page?.title || page?.url || '';
   const statusKey = STATUS_KEYS[phase];
+  const ended = phase === 'work_ended' || phase === 'page_crashed';
   return (
     <section className="task-file-preview browser-view" aria-labelledby={headingId}>
       <header className="task-file-preview__header">
@@ -139,17 +194,21 @@ export function BrowserViewPane({ actionId, onClose }: { actionId: string; onClo
           {statusKey === null ? '' : t(statusKey)}
         </p>
         {phase === 'not_live' || phase === 'failed' ? null : (
-          <div className="browser-view__screen">
-            <FrameImage
-              sinkRef={showFrame}
-              alt={
-                name
-                  ? t('overlay.browserView.screen', { page: name })
-                  : t('overlay.browserView.untitledScreen')
-              }
-              ended={phase === 'work_ended' || phase === 'page_crashed'}
-            />
-          </div>
+          <>
+            {check === null ? null : <CheckImages check={check} ended={ended} />}
+            {/* Kept while a check is shown: a still page sends no new frame to return to. */}
+            <div className="browser-view__screen" hidden={check !== null}>
+              <FrameImage
+                sinkRef={showFrame}
+                alt={
+                  name
+                    ? t('overlay.browserView.screen', { page: name })
+                    : t('overlay.browserView.untitledScreen')
+                }
+                ended={ended}
+              />
+            </div>
+          </>
         )}
       </div>
     </section>

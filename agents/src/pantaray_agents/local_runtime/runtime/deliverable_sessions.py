@@ -9,8 +9,8 @@ relay runs, leaves when it closes, and counts only while it can still send.
 The runtime consults this registry and the WebSocket layer fills it, so it sits
 with the runtime.
 
-A desktop request (a screen capture, a browser operation or a browser session
-close) is handed to the newest of these sessions, whichever Action asked and
+A desktop request (a screen capture, a browser operation, a browser session
+close or what a browser page check showed) is handed to the newest of these sessions, whichever Action asked and
 whether or not a session follows that Action. The asking tool runs on a worker thread with its own event loop, so each
 session is recorded with the loop that serves it and the send runs there.
 """
@@ -25,6 +25,7 @@ from typing import Protocol
 from pantaray_agents.schema.events import OutboundEvent
 from pantaray_agents.schema.websocket.server_messages import (
     BrowserOperationRequestedMessage,
+    BrowserPageCheckedMessage,
     BrowserSessionCloseRequestedMessage,
     ScreenCaptureRequestedMessage,
 )
@@ -35,6 +36,7 @@ type DesktopRequestMessage = (
     ScreenCaptureRequestedMessage
     | BrowserOperationRequestedMessage
     | BrowserSessionCloseRequestedMessage
+    | BrowserPageCheckedMessage
 )
 
 _DESKTOP_REQUEST_EVENTS: dict[type[DesktopRequestMessage], OutboundEvent] = {
@@ -43,6 +45,7 @@ _DESKTOP_REQUEST_EVENTS: dict[type[DesktopRequestMessage], OutboundEvent] = {
     BrowserSessionCloseRequestedMessage: (
         OutboundEvent.BROWSER_SESSION_CLOSE_REQUESTED
     ),
+    BrowserPageCheckedMessage: OutboundEvent.BROWSER_PAGE_CHECKED,
 }
 
 

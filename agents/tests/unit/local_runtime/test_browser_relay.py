@@ -252,7 +252,11 @@ async def test_a_screenshot_is_verified_returned_and_removed(
 ) -> None:
     outcome, payload = await _run(runtime, SCREENSHOT_ANSWER, data=PNG_BYTES)
 
-    assert outcome == BrowserOperationDone(result=SCREENSHOT_ANSWER, artifact=PNG_BYTES)
+    assert outcome == BrowserOperationDone(
+        result=SCREENSHOT_ANSWER,
+        artifact=PNG_BYTES,
+        session_id=str(payload["session_id"]),
+    )
     assert runtime.desktop.events == [OutboundEvent.BROWSER_OPERATION_REQUESTED]
     assert payload == {
         "operation_request_id": payload["operation_request_id"],

@@ -12,12 +12,18 @@
  *
  * A cross-process navigation needs no restart: Chromium's DevTools page handler moves a running
  * screencast to the new renderer's frames.
+ *
+ * A check that gives the Action more than the page's screen shows (its printed pages, or the
+ * whole page) is shown in place of the screen: the runtime names the images it gave, which the
+ * window loads from the image store. The page's latest check stays shown until an operation that
+ * may change what is on the page arrives; one arriving before the images drops them.
  */
 
 import { randomUUID } from 'node:crypto';
 
 import type { Debugger, WebContents } from 'electron';
 
+import type { BrowserOperation, BrowserPageCheck, BrowserPageChecked } from './browserContract';
 import { childSession } from './cdpSession';
 import { PAGE_VIEWPORT } from './pageWindowOptions';
 
@@ -27,6 +33,8 @@ export type BrowserViewUpdate =
   // `jpeg` is base64; width and height are the page's viewport in CSS pixels.
   | { kind: 'frame'; watchId: string; jpeg: string; width: number; height: number }
   | { kind: 'page'; watchId: string; url: string; title: string }
+  // Shown in place of the screen; null shows the screen again.
+  | { kind: 'check'; watchId: string; check: BrowserPageCheck | null }
   | { kind: 'ended'; watchId: string; reason: BrowserViewEndReason };
 
 export type BrowserViewWatchResult = { kind: 'watching'; watchId: string } | { kind: 'not_live' };
@@ -39,7 +47,7 @@ export type AppPageEvents = {
   /** `actionId` is null for a run with no Action, whose page is never shown. */
   opened(sessionId: string, actionId: string | null, page: ViewedPage): void;
   /** An operation for the session arrived. */
-  touched(sessionId: string): void;
+  touched(sessionId: string, operation: BrowserOperation): void;
   closed(sessionId: string, crashed: boolean): void;
 };
 
@@ -58,6 +66,10 @@ type TrackedPage = {
   touched: number;
   /** Takes the page out of the Action's live state; null for a page of no Action. */
   endLive: (() => void) | null;
+  /** What the page's latest check gave the Action, until an operation may change the page. */
+  check: BrowserPageCheck | null;
+  /** A check's operation arrived, and no operation that may change the page since. */
+  checking: boolean;
 };
 
 type Watch = {
@@ -86,6 +98,17 @@ const SCREENCAST = {
 /** A log names an error only by its class: its message can carry page text or a private URL. */
 const errorName = (error: unknown) => (error instanceof Error ? error.name : typeof error);
 
+/**
+ * A print or a full-page shot is a check, whose images the runtime sends after its answer; a
+ * snapshot or the console only reads the page. Anything else may change the page, or shows its
+ * screen, as a viewport or element shot does.
+ */
+function checkEffect(operation: BrowserOperation): 'starts' | 'keeps' | 'ends' {
+  if (operation.action === 'print') return 'starts';
+  if (operation.action === 'screenshot') return operation.full_page === true ? 'starts' : 'ends';
+  return operation.action === 'snapshot' || operation.action === 'console' ? 'keeps' : 'ends';
+}
+
 export type AppPageViewer = ReturnType<typeof createAppPageViewer>;
 
 export function createAppPageViewer(params: {
@@ -111,6 +134,15 @@ export function createAppPageViewer(params: {
 
   function send(watch: Watch, update: BrowserViewUpdate): void {
     if (!watch.viewer.isDestroyed()) watch.viewer.send(UPDATE_CHANNEL, update);
+  }
+
+  function setCheck(sessionId: string, tracked: TrackedPage, check: BrowserPageCheck | null) {
+    if (tracked.check === check) return;
+    tracked.check = check;
+    for (const watch of watches.values()) {
+      if (watch.target?.sessionId === sessionId)
+        send(watch, { kind: 'check', watchId: watch.id, check });
+    }
   }
 
   function end(watch: Watch, reason: BrowserViewEndReason | null, stopCast: boolean): void {
@@ -173,7 +205,9 @@ export function createAppPageViewer(params: {
         if (!isShown()) return;
         await cdp.sendCommand('Page.startScreencast', SCREENCAST);
         // After the window has the watch id: the start is a round trip to the page's renderer.
-        if (isShown()) showPage();
+        if (!isShown()) return;
+        showPage();
+        send(watch, { kind: 'check', watchId: watch.id, check: tracked.check });
       })
       .catch(failed);
   }
@@ -197,12 +231,20 @@ export function createAppPageViewer(params: {
         page,
         touched: 0,
         endLive: actionId === null ? null : params.beginLivePage(actionId),
+        check: null,
+        checking: false,
       });
     },
-    touched(sessionId) {
+    touched(sessionId, operation) {
       const tracked = pages.get(sessionId);
       if (tracked === undefined) return;
       tracked.touched = ++arrivals;
+      const effect = checkEffect(operation);
+      if (effect === 'starts') tracked.checking = true;
+      if (effect === 'ends') {
+        tracked.checking = false;
+        setCheck(sessionId, tracked, null);
+      }
       for (const watch of watches.values()) {
         if (watch.actionId === tracked.actionId) retarget(watch, true);
       }
@@ -223,6 +265,11 @@ export function createAppPageViewer(params: {
 
   return {
     pageEvents: events,
+    /** What a check of a session's page gave the Action, from the runtime. */
+    checked({ session_id: sessionId, check }: BrowserPageChecked): void {
+      const tracked = pages.get(sessionId);
+      if (tracked?.checking === true) setCheck(sessionId, tracked, check);
+    },
     /** Starts showing the Action's page in `viewer`, in place of what it watched before. */
     watch(actionId: string, viewer: BrowserViewer): BrowserViewWatchResult {
       // The window asked for another view, whether or not this Action has a page to show.

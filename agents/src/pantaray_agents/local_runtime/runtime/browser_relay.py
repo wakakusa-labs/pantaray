@@ -107,10 +107,12 @@ WHERE status IN ('enqueued', 'running', 'paused') AND process_id IN ({placeholde
 @dataclass(frozen=True, slots=True)
 class BrowserOperationDone:
     """Electron's answer, verified. ``artifact`` is the PNG or PDF ``result.artifact``
-    describes, already removed from disk, for ``screenshot`` and ``print`` only."""
+    describes, already removed from disk, for ``screenshot`` and ``print`` only.
+    ``session_id`` is the session the operation ran in."""
 
     result: BrowserOperationSucceeded
     artifact: bytes | None
+    session_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,7 +342,9 @@ async def request_browser_operation(
                 # The page reached these hosts whether or not its output holds up.
                 network=tuple(answer.network),
             )
-        return BrowserOperationDone(result=answer, artifact=artifact)
+        return BrowserOperationDone(
+            result=answer, artifact=artifact, session_id=session.session_id
+        )
     finally:
         # Closing is idempotent; it matters when the delivery itself failed.
         broker.close(request_id=operation_request_id)

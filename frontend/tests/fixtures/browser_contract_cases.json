@@ -1,5 +1,5 @@
 {
-  "events": {"operation_requested": "browser_operation_requested", "session_close_requested": "browser_session_close_requested"},
+  "events": {"operation_requested": "browser_operation_requested", "session_close_requested": "browser_session_close_requested", "page_checked": "browser_page_checked"},
   "operation_requested": {
     "valid": [
       {"name": "navigate to a web page", "data": {"operation_request_id": "op-1", "session_id": "session-1", "action_id": "action-1", "operation": {"action": "navigate", "target": {"kind": "web", "url": "http://localhost:5173/"}}, "policy": {"allow_network": true, "file_roots": ["/work/site"], "private_roots": ["/data/pantaray"], "private_root_exceptions": [], "secret_paths": [{"withheld": "/\\.env$", "excepted": null}], "write_hosts": ["api.example.com"]}, "user_browser": null}},
@@ -62,6 +62,18 @@
     "invalid": [
       {"name": "extra field", "data": {"session_id": "session-1", "reason": "x"}},
       {"name": "blank id", "data": {"session_id": ""}}
+    ]
+  },
+  "page_checked": {
+    "valid": [
+      {"name": "printed pages", "data": {"session_id": "session-1", "check": {"kind": "printed_pages", "pages": [{"number": 6, "storage_path": "user-1/2026-12-05/00000000-0000-4000-8000-000000000006.jpeg"}, {"number": 7, "storage_path": "user-1/2026-12-05/00000000-0000-4000-8000-000000000007.jpeg"}]}}},
+      {"name": "the whole page", "data": {"session_id": "session-1", "check": {"kind": "full_page", "storage_path": "user-1/2026-12-05/00000000-0000-4000-8000-000000000001.png"}}}
+    ],
+    "invalid": [
+      {"name": "no printed page", "data": {"session_id": "session-1", "check": {"kind": "printed_pages", "pages": []}}},
+      {"name": "page zero", "data": {"session_id": "session-1", "check": {"kind": "printed_pages", "pages": [{"number": 0, "storage_path": "user-1/2026-12-05/00000000-0000-4000-8000-000000000006.jpeg"}]}}},
+      {"name": "a viewport screenshot", "data": {"session_id": "session-1", "check": {"kind": "viewport", "storage_path": "user-1/2026-12-05/00000000-0000-4000-8000-000000000001.png"}}},
+      {"name": "extra field", "data": {"session_id": "session-1", "check": {"kind": "full_page", "storage_path": "user-1/2026-12-05/00000000-0000-4000-8000-000000000001.png", "url": "https://x.test/"}}}
     ]
   },
   "operation_answer": {

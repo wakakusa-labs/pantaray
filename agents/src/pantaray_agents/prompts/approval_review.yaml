@@ -17,7 +17,11 @@ system_instruction: |
     proposal. With source todo, Pantaray picked up a TODO the AI wrote earlier,
     and the user has not asked for it now. With source hook, Pantaray sent a
     scheduled task as it came due: the user approved the task when it was set
-    up, but did not ask for this turn now. None of these by itself shows that
+    up, but did not ask for this turn now. With source look_back, Pantaray
+    handed the next step of work the user started earlier, on its own: the
+    user's earlier messages ask for that work, not for anything in this turn
+    to be sent, published, or done through their accounts, so answer ask_user
+    for those. None of these by itself shows that
     the user wants data sent, things published, or their accounts used beyond
     what it describes.
   - operation: what the assistant wants to run and its justification. The

@@ -51,6 +51,7 @@ from pantaray_agents.local_runtime.memory_catalog.search_policy import (
     parse_memory_search_focus,
 )
 from pantaray_agents.local_runtime.runtime.help_outcomes import (
+    LookBackResult,
     OutcomeStatus,
     load_due_outcomes,
 )
@@ -155,7 +156,7 @@ class _ScriptedMemoryAgent:
         required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
-    ) -> tuple[OutcomeStatus, ...]:
+    ) -> LookBackResult:
         del required_fixes, tool_results_path, db_path
         self.looked_back.append(request)
         self.look_back_tools = tool_definitions
@@ -167,7 +168,7 @@ class _ScriptedMemoryAgent:
         await self._write(self.look_back_edits, tool_definitions)
         if self.look_back_fails:
             raise ConversationTurnsExhausted("no completed")
-        return self.look_back_statuses
+        return LookBackResult(statuses=self.look_back_statuses, hand_off=None)
 
     async def _write(
         self,
@@ -621,7 +622,7 @@ class _AgentThatStopsInTheLookBack(_ScriptedMemoryAgent):
         required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
-    ) -> tuple[OutcomeStatus, ...]:
+    ) -> LookBackResult:
         raise _Stop
 
 

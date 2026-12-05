@@ -192,12 +192,14 @@ async def test_the_look_back_is_a_conversation_of_its_own_ending_on_its_statuses
         source_suggestion_id="s-1",
         # The end of 2026-03-01 in Tokyo.
         expected_by="2026-03-01T15:00:00.000Z",
+        due_at="2026-02-27T09:00:00.000Z",
     )
 
-    statuses = await agent.look_back_on_outcomes(
+    result = await agent.look_back_on_outcomes(
         OutcomesLookBackRequest(
             run_id="run-1",
             due=(due,),
+            continuable={},
             now=datetime(2026, 3, 1, 12, 0, tzinfo=UTC),
             memory_file_manifest="- insights/acme/checkout.md (120 chars)",
             new_experience_ids=("experience-1",),
@@ -253,9 +255,12 @@ async def test_the_look_back_is_a_conversation_of_its_own_ending_on_its_statuses
     assert names.count("read") == 1
     # It ended on the accepted `completed`, with no turn left unsent.
     assert len(requests) == 3
-    assert statuses == (
+    assert result.statuses == (
         OutcomeStatus(kind="action", item_id="action-1", expected_by=None),
     )
+    # With no conversation to take a step, none is offered.
+    (completed,) = (tool for tool in first.tools if tool.name == "completed")
+    assert "hand_off" not in completed.parameters["properties"]
 
 
 class _RecordingModels:
@@ -312,8 +317,10 @@ async def test_a_page_the_look_back_reads_as_an_image_reaches_the_model(
                     expectation="Prepare the meeting notes.",
                     source_suggestion_id=None,
                     expected_by=None,
+                    due_at="2026-02-21T09:00:00.000Z",
                 ),
             ),
+            continuable={},
             now=datetime(2026, 3, 1, 12, 0, tzinfo=UTC),
             memory_file_manifest="- insights/acme/checkout.md (120 chars)",
             new_experience_ids=(),

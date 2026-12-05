@@ -19,7 +19,7 @@ from pantaray_agents.local_runtime.memory_catalog.models import MemorySource
 from pantaray_agents.local_runtime.memory_catalog.run_workspace import (
     MemoryRunWorkspaceScope,
 )
-from pantaray_agents.local_runtime.runtime.help_outcomes import OutcomeStatus
+from pantaray_agents.local_runtime.runtime.help_outcomes import LookBackResult
 from pantaray_agents.local_runtime.runtime.job_route_identity import (
     require_current_route_identity,
 )
@@ -83,7 +83,7 @@ class MemoryUpdateWorkerAgent(Protocol):
         required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
-    ) -> tuple[OutcomeStatus, ...]: ...
+    ) -> LookBackResult: ...
 
 
 type MemoryUpdateAgentBuilder = Callable[[], Awaitable[MemoryUpdateWorkerAgent]]

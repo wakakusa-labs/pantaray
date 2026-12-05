@@ -1,5 +1,5 @@
 /**
- * The browser wire contract: the backend's operation and close requests
+ * The browser wire contract: the backend's operation, close and page-checked messages
  * (`schema/websocket/server_messages.py`) and Electron's answer to `POST /local/action-browser`
  * (`local_runtime/runtime/browser_contract.py`). Both sides validate
  * `tests/fixtures/browser_contract_cases.json`. Only `page_data` carries page text.
@@ -138,6 +138,18 @@ const BrowserOperationRequestSchema = z.union([
 
 const BrowserSessionCloseRequestSchema = strict({ session_id: NonBlankSchema });
 
+/** What the run was just given of its app page, which the page's own screen does not show. */
+const BrowserPageCheckedSchema = strict({
+  session_id: NonBlankSchema,
+  check: z.discriminatedUnion('kind', [
+    strict({
+      kind: z.literal('printed_pages'),
+      pages: z.array(strict({ number: PositiveIntSchema, storage_path: NonBlankSchema })).min(1),
+    }),
+    strict({ kind: z.literal('full_page'), storage_path: NonBlankSchema }),
+  ]),
+});
+
 const ContactedHostsSchema = z
   .array(
     strict({
@@ -233,6 +245,8 @@ export type BrowserOperation = z.infer<typeof BrowserOperationSchema>;
 export type BrowserPagePolicy = z.infer<typeof BrowserPagePolicySchema>;
 export type BrowserOperationRequest = z.infer<typeof BrowserOperationRequestSchema>;
 export type BrowserSessionCloseRequest = z.infer<typeof BrowserSessionCloseRequestSchema>;
+export type BrowserPageChecked = z.infer<typeof BrowserPageCheckedSchema>;
+export type BrowserPageCheck = BrowserPageChecked['check'];
 export type BrowserPageData = z.infer<typeof BrowserPageDataSchema>;
 export type BrowserArtifactClaim = z.infer<typeof BrowserArtifactClaimSchema>;
 export type BrowserOperationAnswer = z.infer<typeof BrowserOperationAnswerSchema>;
@@ -246,5 +260,11 @@ export function parseBrowserOperationRequest(payload: unknown): BrowserOperation
 export function parseBrowserSessionCloseRequest(payload: unknown): BrowserSessionCloseRequest {
   const result = BrowserSessionCloseRequestSchema.safeParse(payload);
   if (!result.success) throw new ActionWireContractError('browser session close request');
+  return result.data;
+}
+
+export function parseBrowserPageChecked(payload: unknown): BrowserPageChecked {
+  const result = BrowserPageCheckedSchema.safeParse(payload);
+  if (!result.success) throw new ActionWireContractError('browser page checked');
   return result.data;
 }

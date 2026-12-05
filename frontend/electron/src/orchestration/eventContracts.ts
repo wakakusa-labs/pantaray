@@ -390,6 +390,8 @@ export type BrowserSessionCloseRequestedEvent = OrchestrationEventEnvelope<
   unknown
 >;
 
+export type BrowserPageCheckedEvent = OrchestrationEventEnvelope<'browser_page_checked', unknown>;
+
 /**
  * An item appended to the owner's chat. Only the main window shows the chat, so main parses
  * the item and hands it to that window alone; it never reaches an Overlay.
@@ -420,6 +422,7 @@ export type OrchestrationServerEvent =
   | ScreenCaptureRequestedEvent
   | BrowserOperationRequestedEvent
   | BrowserSessionCloseRequestedEvent
+  | BrowserPageCheckedEvent
   | ChatItemAppendedEvent
   | ChatTurnStateEvent
   | TodoChangedEvent
@@ -493,6 +496,12 @@ export function isBrowserSessionCloseRequestedEvent(
   event: OrchestrationServerEvent
 ): event is BrowserSessionCloseRequestedEvent {
   return event.event === 'browser_session_close_requested';
+}
+
+export function isBrowserPageCheckedEvent(
+  event: OrchestrationServerEvent
+): event is BrowserPageCheckedEvent {
+  return event.event === 'browser_page_checked';
 }
 
 export function isChatItemAppendedEvent(

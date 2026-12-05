@@ -20,6 +20,7 @@ from pantaray_agents.local_runtime.tooling.brokering.browser_protocol import (
 from pantaray_agents.schema.events import OutboundEvent
 from pantaray_agents.schema.websocket.server_messages import (
     BrowserOperationRequestedMessage,
+    BrowserPageCheckedMessage,
     BrowserSessionCloseRequestedMessage,
 )
 
@@ -33,6 +34,7 @@ _CASES: dict[str, Any] = json.loads(
 _MODELS: dict[str, type[BaseModel]] = {
     "operation_requested": BrowserOperationRequestedMessage,
     "session_close_requested": BrowserSessionCloseRequestedMessage,
+    "page_checked": BrowserPageCheckedMessage,
     "operation_answer": BrowserOperationAnswer,
 }
 
@@ -62,6 +64,7 @@ def test_event_names_match_the_fixture() -> None:
     assert _CASES["events"] == {
         "operation_requested": OutboundEvent.BROWSER_OPERATION_REQUESTED.value,
         "session_close_requested": OutboundEvent.BROWSER_SESSION_CLOSE_REQUESTED.value,
+        "page_checked": OutboundEvent.BROWSER_PAGE_CHECKED.value,
     }
 
 

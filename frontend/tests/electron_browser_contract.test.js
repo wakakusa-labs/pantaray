@@ -8,6 +8,7 @@ const { test } = require('node:test');
 const {
   BrowserOperationAnswerSchema,
   parseBrowserOperationRequest,
+  parseBrowserPageChecked,
   parseBrowserSessionCloseRequest,
 } = require('../electron/dist/browser/browserContract.js');
 const { OutboundEvent } = require('../shared/events');
@@ -19,6 +20,7 @@ const CASES = JSON.parse(
 const PARSERS = {
   operation_requested: parseBrowserOperationRequest,
   session_close_requested: parseBrowserSessionCloseRequest,
+  page_checked: parseBrowserPageChecked,
   operation_answer: (payload) => {
     if (!BrowserOperationAnswerSchema.safeParse(payload).success) throw new Error('invalid');
   },
@@ -28,6 +30,7 @@ test('event names match the fixture', () => {
   assert.deepEqual(CASES.events, {
     operation_requested: OutboundEvent.BROWSER_OPERATION_REQUESTED,
     session_close_requested: OutboundEvent.BROWSER_SESSION_CLOSE_REQUESTED,
+    page_checked: OutboundEvent.BROWSER_PAGE_CHECKED,
   });
 });
 

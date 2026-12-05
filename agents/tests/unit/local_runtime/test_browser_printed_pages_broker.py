@@ -101,6 +101,19 @@ async def test_printed_pages_are_drawn_and_attached(
     for page in parsed.attachments:
         assert (stored / page.storage_path).stat().st_size == page.byte_size
         assert page.ref in str(parsed.message)
+    # The user is shown the same drawn pages, in the order given.
+    assert runtime[2].requests == [
+        {
+            "session_id": payload["session_id"],
+            "check": {
+                "kind": "printed_pages",
+                "pages": [
+                    {"number": page.page_number, "storage_path": page.storage_path}
+                    for page in parsed.attachments
+                ],
+            },
+        }
+    ]
     assert outcome.output["network"] == _NETWORK  # type: ignore[attr-defined]
     if past_the_end is None:
         assert "past the end" not in str(parsed.message)
@@ -126,6 +139,7 @@ async def test_only_pages_past_the_end_draw_nothing(
 
     parsed = _parsed(outcome)
     assert (parsed.page_count, parsed.attachments) == (3, [])
+    assert runtime[2].requests == []  # Nothing drawn, nothing to show
     assert "past the end, not drawn: 4, 5." in str(parsed.message)
 
 

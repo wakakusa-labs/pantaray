@@ -17,8 +17,10 @@ import type { LocalRuntimeState } from '../auth/localRuntimeState';
 import type { ScreenCaptureRequest } from '../capture/screenCapture';
 import {
   parseBrowserOperationRequest,
+  parseBrowserPageChecked,
   parseBrowserSessionCloseRequest,
   type BrowserOperationRequest,
+  type BrowserPageChecked,
 } from '../browser/browserContract';
 import { parseTodoChanged } from '../todos/todoContracts';
 import type {
@@ -35,6 +37,7 @@ import {
   isChatTurnStateEvent,
   isScreenCaptureRequestedEvent,
   isBrowserOperationRequestedEvent,
+  isBrowserPageCheckedEvent,
   isBrowserSessionCloseRequestedEvent,
   isTodoChangedEvent,
 } from './eventContracts';
@@ -148,6 +151,8 @@ export function createOrchestrationManager(params: {
   /** Runs a browser operation for the runtime; absent means no desktop browser. */
   respondToBrowserOperation?: (request: BrowserOperationRequest) => Promise<void>;
   closeBrowserSession?: (sessionId: string) => void;
+  /** Shows the user what a check of a session's page gave the run. */
+  showBrowserPageCheck?: (checked: BrowserPageChecked) => void;
   onStatus?: (payload: OrchestrationStatusPayload) => void;
   logger?: LoggerLike | null;
   timers?: TimerApi;
@@ -406,6 +411,10 @@ export function createOrchestrationManager(params: {
     }
     if (isBrowserSessionCloseRequestedEvent(message)) {
       params.closeBrowserSession?.(parseBrowserSessionCloseRequest(message.data).session_id);
+      return;
+    }
+    if (isBrowserPageCheckedEvent(message)) {
+      params.showBrowserPageCheck?.(parseBrowserPageChecked(message.data));
       return;
     }
     // The chat is the main window's alone. Off the wire contract throws to the WS message

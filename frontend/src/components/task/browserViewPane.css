@@ -31,3 +31,28 @@
 .browser-view__frame--ended {
   opacity: 0.35;
 }
+
+/* A shown check takes the screen's place; the screen stays mounted under it. */
+.browser-view__screen[hidden] {
+  display: none;
+}
+
+/* What a check gave the Action: its images one under another, scrolled with the pane. */
+.browser-view__check {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.browser-view__check-label {
+  color: var(--fog-text-2);
+  font-size: var(--text-meta-size);
+}
+
+.browser-view__check-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--fog-line);
+}

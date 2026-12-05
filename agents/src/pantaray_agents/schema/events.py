@@ -24,6 +24,7 @@ class OutboundEvent(StrEnum):
     SCREEN_CAPTURE_REQUESTED = "screen_capture_requested"
     BROWSER_OPERATION_REQUESTED = "browser_operation_requested"
     BROWSER_SESSION_CLOSE_REQUESTED = "browser_session_close_requested"
+    BROWSER_PAGE_CHECKED = "browser_page_checked"
     PROCESS_COMPLETED = "process_completed"
     SESSION_RESUMED = "session_resumed"
     SESSION_EXPIRED = "session_expired"

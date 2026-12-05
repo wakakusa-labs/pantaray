@@ -135,6 +135,30 @@ describe('BrowserViewPane', () => {
     await waitFor(() => expect(status().textContent).toBe('ページを表示できませんでした。'));
   });
 
+  it('shows what a check gave the Action in place of the screen, then the screen again', async () => {
+    await renderWatching();
+    emit(frame('w-1', 'Rk9P'));
+    const pages = [1, 2, 3, 5].map((number) => ({
+      number,
+      storage_path: `user-1/2026-12-05/00000000-0000-4000-8000-00000000000${number}.jpeg`,
+    }));
+    emit({ kind: 'check', watchId: 'w-1', check: { kind: 'printed_pages', pages } });
+    expect(screen.getByText('印刷プレビュー（1–3, 5 ページ）')).toBeTruthy();
+    const shown = screen.getAllByRole('img');
+    expect(shown.map((image) => image.getAttribute('alt'))).toEqual(
+      [1, 2, 3, 5].map((number) => `印刷プレビュー（${number} ページ）`)
+    );
+    expect(shown[3].getAttribute('src')).toBe(
+      'pantaray-image://local/user-1/2026-12-05/00000000-0000-4000-8000-000000000005.jpeg'
+    );
+
+    emit({ kind: 'check', watchId: 'w-1', check: null });
+    const live = screen.getByRole('img', { name: 'ページの画面' });
+    // The frame from before the check: a still page sends no new one.
+    expect(live.getAttribute('src')).toBe('data:image/jpeg;base64,Rk9P');
+    expect(screen.queryByText(/印刷プレビュー/)).toBeNull();
+  });
+
   it("shows the page's title and URL as plain text, never as markup or a link", async () => {
     await renderWatching();
     const title = '<img src=x onerror=alert(1)><b>Sign in</b>';

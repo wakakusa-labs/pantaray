@@ -554,7 +554,7 @@ export function createBrowserSessions(params: {
         }
         page = open(id, request);
       }
-      params.pages.touched(id);
+      params.pages.touched(id, request.operation);
       const opened = page;
       const settled = opened.queue.then(() => execute(opened, request, budgetMs, work));
       // Waits for the turn only; holding the result would keep it as long as the session.

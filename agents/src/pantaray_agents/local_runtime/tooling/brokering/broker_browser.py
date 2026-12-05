@@ -13,7 +13,9 @@ The pages belong to the calling run (its ``actor_process_id``), which the run's
 end closes.
 
 ``screenshot {printed_pages}`` prints the page as ``print`` does and attaches
-the pages drawn, as ``render_pdf_page`` draws a PDF.
+the pages drawn, as ``render_pdf_page`` draws a PDF. The desktop app is told the
+images those and ``screenshot {full_page}`` gave the run of its app page, which
+the page's own screen does not show, so the user sees them too.
 
 External hosts get reads only until ``allow_writes`` names one: the approval
 review, or the user, decides from the user's words, the host, the host the run
@@ -48,6 +50,9 @@ from pantaray_agents.local_runtime.runtime.browser_relay import (
     close_browser_session,
     request_browser_operation,
 )
+from pantaray_agents.local_runtime.runtime.deliverable_sessions import (
+    deliver_desktop_request,
+)
 from pantaray_agents.local_runtime.runtime.local_image_store import (
     write_local_image_blob,
 )
@@ -67,10 +72,14 @@ from pantaray_agents.schema.user_browser import (
     UserBrowserId,
 )
 from pantaray_agents.schema.websocket.server_messages import (
+    BrowserCheckedPage,
     BrowserFileTarget,
+    BrowserFullPageCheck,
     BrowserNavigateOperation,
     BrowserOperation,
+    BrowserPageCheckedMessage,
     BrowserPagePolicy,
+    BrowserPrintedPagesCheck,
     BrowserPrintOperation,
     BrowserScreenshotOperation,
     BrowserWebTarget,
@@ -347,13 +356,26 @@ async def run_browser_executor(
         mime_type="image/png",
         prefix="browser",
     )
+    entry = BrowserImageAttachment.model_validate(image.output_entry)
+    if args.full_page and user_browser is None:
+        # Sent before the outcome returns, so it is ahead of the run's next
+        # operation; an undelivered one only leaves the live screen in view.
+        await deliver_desktop_request(
+            user_id,
+            BrowserPageCheckedMessage(
+                session_id=outcome.session_id,
+                check=BrowserFullPageCheck(
+                    kind="full_page", storage_path=entry.storage_path
+                ),
+            ),
+        )
     return UnprojectedBrokerToolOutcome(
         status="success",
         output=_dump(
             BrowserScreenshotOutput(
                 **_page_fields(outcome.result),
                 action="screenshot",
-                attachments=[BrowserImageAttachment.model_validate(image.output_entry)],
+                attachments=[entry],
             )
         ),
         attachments=(image.attachment,),
@@ -395,16 +417,31 @@ async def _printed_pages(
         )
         for page in drawn.pages
     ]
+    entries = [BrowserImageAttachment.model_validate(i.output_entry) for i in images]
+    if drawn.pages:
+        # As for a full-page screenshot.
+        await deliver_desktop_request(
+            context.execution_session.user_id,
+            BrowserPageCheckedMessage(
+                session_id=printed.session_id,
+                check=BrowserPrintedPagesCheck(
+                    kind="printed_pages",
+                    pages=[
+                        BrowserCheckedPage(
+                            number=page.number, storage_path=e.storage_path
+                        )
+                        for page, e in zip(drawn.pages, entries, strict=True)
+                    ],
+                ),
+            ),
+        )
     return UnprojectedBrokerToolOutcome(
         status="success",
         output=_dump(
             BrowserScreenshotOutput(
                 **_page_fields(printed.result),
                 action="screenshot",
-                attachments=[
-                    BrowserImageAttachment.model_validate(image.output_entry)
-                    for image in images
-                ],
+                attachments=entries,
                 page_count=drawn.page_count,
                 # The refs are in the message as well: on the string prompt
                 # path, the prompt text says where each image goes.

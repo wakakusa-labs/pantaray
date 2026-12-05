@@ -406,6 +406,33 @@ class BrowserSessionCloseRequestedMessage(_BrowserModel):
     session_id: _BrowserId = Field(description="Browser session to close")
 
 
+class BrowserCheckedPage(_BrowserModel):
+    number: int = Field(ge=1, description="The page's number in the print")
+    storage_path: _BrowserId = Field(description="The drawn page in the image store")
+
+
+class BrowserPrintedPagesCheck(_BrowserModel):
+    kind: Literal["printed_pages"]
+    pages: list[BrowserCheckedPage] = Field(min_length=1)
+
+
+class BrowserFullPageCheck(_BrowserModel):
+    kind: Literal["full_page"]
+    storage_path: _BrowserId = Field(description="The capture in the image store")
+
+
+class BrowserPageCheckedMessage(_BrowserModel):
+    """WebSocket event "browser_page_checked", unanswered: the run was just given
+    these images of its app page, which the page's own screen does not show (its
+    printed pages, or the whole page). Electron shows them in the Action's
+    browser view until the next operation that changes the page."""
+
+    session_id: _BrowserId = Field(description="Browser session that was checked")
+    check: Annotated[
+        BrowserPrintedPagesCheck | BrowserFullPageCheck, Field(discriminator="kind")
+    ]
+
+
 class ProcessCompletedMessage(BaseModel):
     """処理完了の通知メッセージ
 

@@ -107,7 +107,7 @@ def _superseded_by_cancel(
     )
 
 
-def _checked_read_scope(context: BrokerContext) -> ReadScope:
+def checked_read_scope(context: BrokerContext) -> ReadScope:
     """The scope a read/search call runs in, once the Action's own checks pass."""
 
     ensure_session_capabilities(context=context)
@@ -192,7 +192,7 @@ async def execute_broker_tool(
         elif isinstance(validated, ValidatedReadRequest):
             outcome = await asyncio.to_thread(
                 run_read_executor,
-                scope=_checked_read_scope(context),
+                scope=checked_read_scope(context),
                 request=validated.args,
                 user_id=context.execution_session.user_id,
             )
@@ -208,7 +208,7 @@ async def execute_broker_tool(
             outcome = read_tool_outcome(
                 await asyncio.to_thread(
                     run_list,
-                    scope=_checked_read_scope(context),
+                    scope=checked_read_scope(context),
                     request=validated.args,
                 )
             )
@@ -216,7 +216,7 @@ async def execute_broker_tool(
             outcome = read_tool_outcome(
                 await asyncio.to_thread(
                     run_glob,
-                    scope=_checked_read_scope(context),
+                    scope=checked_read_scope(context),
                     request=validated.args,
                 )
             )
@@ -224,7 +224,7 @@ async def execute_broker_tool(
             outcome = read_tool_outcome(
                 await asyncio.to_thread(
                     run_grep,
-                    scope=_checked_read_scope(context),
+                    scope=checked_read_scope(context),
                     request=validated.args,
                 )
             )
@@ -346,5 +346,6 @@ __all__ = [
     "BrokerToolOutcome",
     "FinalizedBrokerPolicyError",
     "apply_approval_decision",
+    "checked_read_scope",
     "execute_broker_tool",
 ]

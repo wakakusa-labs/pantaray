@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
+from pantaray_agents.agents.core.llm_file_inputs import LlmFileInput
 from pantaray_agents.agents.core.mixins.llm_generation_mixin import LLMGenerationMixin
 from pantaray_agents.agents.core.mixins.llm_usage import TokenSink
 
@@ -43,12 +44,14 @@ class ToolLlmRunner(LLMGenerationMixin):
         sink: TokenSink,
         prompt: str,
         system_instruction: str | None = None,
+        file_inputs: list[LlmFileInput] | None = None,
         stage: str | None = None,
     ) -> str:
         response = await self._generate_llm_response(
             prompt=prompt,
             sink=sink,
             system_instruction=system_instruction,
+            file_inputs=file_inputs,
             stage=stage,
         )
         if not isinstance(response, str):

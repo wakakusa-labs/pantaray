@@ -107,7 +107,10 @@ async def test_parent_execution_surface_offers_children_without_legacy_tools() -
         captured.profile_id = agent._resolve_inference_profile_id(  # noqa: SLF001
             stage=stage
         )
-        return native_tool_turn("thinking", {"query": "Decide the next step"})
+        return native_tool_turn(
+            "thinking",
+            {"viewpoints": ["a reviewer"], "question": "Decide the next step"},
+        )
 
     agent._generate_llm_action_turn = AsyncMock(  # type: ignore[method-assign]
         side_effect=capture_parent_llm_call

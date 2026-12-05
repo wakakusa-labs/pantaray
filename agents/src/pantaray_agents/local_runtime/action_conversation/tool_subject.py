@@ -41,9 +41,9 @@ _NETWORK_REPORTING_TOOLS = frozenset(
 )
 # A host is named without the port its scheme reaches by default.
 _DEFAULT_PORTS = frozenset({80, 443})
-# Hidden internal reasoning never reaches a row. `thinking` returns "detailed thinking and a
-# concise answer (not shown to the user)" by its own definition, so its result is withheld
-# here rather than left to depend on the shape its output happens to take.
+# `thinking` returns other readers' objections for the Action to weigh, not something said
+# to the user, so its result is withheld here rather than left to depend on the shape its
+# output happens to take.
 _UNPREVIEWED_TOOLS = frozenset({"thinking"})
 
 type _ArgsSubject = Callable[[dict[str, JSONValue]], str | None]

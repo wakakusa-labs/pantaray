@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 from pantaray_agents.agents.action_agent.runtime.agents_md import (
     claim_repository_context,
     unclaimed_checkouts,
@@ -53,6 +55,34 @@ from .shared import (
     UnprojectedToolExecutionResult,
     tool_failure_identity_from_exception,
 )
+
+
+class BrokerCaller(NamedTuple):
+    """Whom a brokered call runs as: the Action's session, from this process."""
+
+    manifest_id: str
+    execution_session_id: str
+    user_id: str
+    actor_process_id: str
+
+
+def broker_caller(state) -> BrokerCaller:
+    """The identity every brokered call of this Action is checked against."""
+
+    manifest_id = state.get("manifest_id")
+    execution_session_id = state.get("execution_session_id")
+    user_id = state.get("user_id")
+    trace = get_trace_context()
+    actor_process_id = trace.extra.get("process_id") if trace is not None else None
+    if not isinstance(manifest_id, str) or not manifest_id:
+        raise BrokerPolicyError("manifest_id is required for brokered tools")
+    if not isinstance(execution_session_id, str) or not execution_session_id:
+        raise BrokerPolicyError("execution_session_id is required for brokered tools")
+    if not isinstance(user_id, str) or not user_id:
+        raise BrokerPolicyError("user_id is required for brokered tools")
+    if not isinstance(actor_process_id, str) or not actor_process_id:
+        raise BrokerPolicyError("actor process identity is required for brokered tools")
+    return BrokerCaller(manifest_id, execution_session_id, user_id, actor_process_id)
 
 
 def _build_error_preparation(
@@ -111,38 +141,13 @@ async def run_broker_tool_wrapper(
     requested_at: str,
     preflight_only: bool,
 ) -> ToolExecutionPreparation:
-    manifest_id = state.get("manifest_id")
-    execution_session_id = state.get("execution_session_id")
-    user_id = state.get("user_id")
-    trace = get_trace_context()
-    actor_process_id = trace.extra.get("process_id") if trace is not None else None
-    if not isinstance(manifest_id, str) or not manifest_id:
-        return _build_error_preparation(
-            step_id=step_id,
-            tool_def=tool_def,
-            error=BrokerPolicyError("manifest_id is required for brokered tools"),
+    try:
+        manifest_id, execution_session_id, user_id, actor_process_id = broker_caller(
+            state
         )
-    if not isinstance(execution_session_id, str) or not execution_session_id:
+    except BrokerPolicyError as missing:
         return _build_error_preparation(
-            step_id=step_id,
-            tool_def=tool_def,
-            error=BrokerPolicyError(
-                "execution_session_id is required for brokered tools"
-            ),
-        )
-    if not isinstance(user_id, str) or not user_id:
-        return _build_error_preparation(
-            step_id=step_id,
-            tool_def=tool_def,
-            error=BrokerPolicyError("user_id is required for brokered tools"),
-        )
-    if not isinstance(actor_process_id, str) or not actor_process_id:
-        return _build_error_preparation(
-            step_id=step_id,
-            tool_def=tool_def,
-            error=BrokerPolicyError(
-                "actor process identity is required for brokered tools"
-            ),
+            step_id=step_id, tool_def=tool_def, error=missing
         )
 
     db_path, busy_timeout_ms = read_local_runtime_db_config()

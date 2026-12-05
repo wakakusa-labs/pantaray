@@ -25,6 +25,7 @@ from pantaray_agents.tasks.action_user_message import (
     serialize_action_user_message,
 )
 
+from ..todos.clock import read_todo_clock
 from ..todos.message_effects import record_todo_message
 from .action_file_attachments import ActionFileAttachmentLinks
 from .action_invalidation_events import append_action_invalidation_event
@@ -37,6 +38,7 @@ from .action_message_models import (
     DeferredActionMessageResult,
     ExistingActionTarget,
     ExpectedProcessConflictError,
+    LookBackTargetClosedError,
     MessageIdentityConflictError,
     MessageWithdrawnError,
     NewActionTarget,
@@ -67,6 +69,7 @@ from .action_suggestion_reply import insert_opening_assistant_message
 from .identity import verify_current_owner
 from .job_enqueue import enqueue_local_job
 from .job_payload_builder import build_action_job_payload
+from .look_back_target import takes_look_back_turn
 from .runtime_env import (
     read_local_runtime_artifact_root,
     read_local_runtime_db_config,
@@ -366,6 +369,15 @@ def _resolve_action_target(
         raise MigrationError("Action status does not match its canonical process leaf")
     if command.origin == "resume" and action_status != "canceled":
         raise ActionMessageConflictError("Only a stopped Action can be resumed")
+    # Read in the transaction that stores the turn: work the user closed or set
+    # aside since the look-back chose it never takes the step.
+    if command.origin == "look_back" and not takes_look_back_turn(
+        connection,
+        user_id=command.user_id,
+        action_id=target.action_id,
+        today=read_todo_clock().today,
+    ):
+        raise LookBackTargetClosedError("The work no longer takes a look-back step")
     if (
         process_disposition.disposition in {"idle", "normal_terminal"}
         and action_status in {"success", "error", "canceled"}

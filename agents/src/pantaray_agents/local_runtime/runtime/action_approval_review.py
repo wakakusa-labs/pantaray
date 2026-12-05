@@ -51,7 +51,11 @@ from pantaray_agents.schema.agent.action_message_codec import (
 )
 from pantaray_agents.schema.agent.base import JSONValue
 
-from .action_message_models import ACTION_HOOK_STEP_NAME, ACTION_HOST_STEP_NAMES
+from .action_message_models import (
+    ACTION_HOOK_STEP_NAME,
+    ACTION_HOST_STEP_NAMES,
+    ACTION_LOOK_BACK_STEP_NAME,
+)
 from .action_stop_signal import action_stop_requested_in_connection
 from .utc_timestamps import now_utc_iso
 
@@ -167,6 +171,9 @@ def action_request_words(
                 user_messages.append((chat.at, UserMessage(chat.text)))
 
     not_by_user: RequestTextNotByUser | None = None
+    # What stood before a look-back step: the user's own message after the
+    # step answers it, and the task is theirs again.
+    before_look_back: RequestTextNotByUser | None = None
     for row in rows:
         if row.step_type == "assistant_message":
             if row.llm_response_text:
@@ -189,8 +196,18 @@ def action_request_words(
                 source="hook", text=row.user_request_text, declined=False
             )
             continue
+        if row.step_name == ACTION_LOOK_BACK_STEP_NAME and row.user_request_text:
+            # Pantaray sent this on its own; the user asked for none of it.
+            if not_by_user is None or not_by_user.source != "look_back":
+                before_look_back = not_by_user
+            not_by_user = RequestTextNotByUser(
+                source="look_back", text=row.user_request_text, declined=False
+            )
+            continue
         if row.step_name in ACTION_HOST_STEP_NAMES or row.user_request_text is None:
             continue
+        if not_by_user is not None and not_by_user.source == "look_back":
+            not_by_user = before_look_back
         message = parse_stored_action_user_message(
             message_id=row.user_message_id,
             message_json=row.user_message_json,
@@ -224,6 +241,24 @@ def action_request_words(
             continue
         user_messages.append((row.created_at, UserMessage(message.content)))
     return tuple(user_messages), not_by_user
+
+
+def reviewable(
+    operation: PendingOperation, not_by_user: RequestTextNotByUser | None
+) -> bool:
+    """Whether the review may decide the operation instead of the user.
+
+    A write through the user's accounts or from a browser during a turn
+    Pantaray started on its own always asks the user: the user's earlier words
+    never cover sending, publishing or acting as them in a turn they did not
+    ask for.
+    """
+
+    return not (
+        not_by_user is not None
+        and not_by_user.source == "look_back"
+        and isinstance(operation, PendingIntegrationWrite | PendingBrowserWrite)
+    )
 
 
 def ordered_conversation(
@@ -457,6 +492,8 @@ def _load_review_request(
             connection, user_id=user_id, item_ids=item_ids
         ),
     )
+    if not reviewable(operation, not_by_user):
+        return None
     roots = load_ready_manifest_roots_in_connection(
         connection=connection,
         user_id=user_id,
@@ -486,4 +523,5 @@ __all__ = [
     "read_chat_words",
     "read_relayed_words",
     "review_pending_approval",
+    "reviewable",
 ]

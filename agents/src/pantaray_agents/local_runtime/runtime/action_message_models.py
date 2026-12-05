@@ -27,29 +27,37 @@ from pantaray_agents.schema.agent.action_message import (
 # Every USER row carries ``step_type = 'user_request'``, so the run it opens is
 # found the same way whoever sent it. ``step_name`` is what separates the
 # origins: a resume is a button press with no message to show, a TODO pickup
-# is Pantaray starting work the AI wrote down, and a hook request is Pantaray
-# sending a task's prompt as it comes due, so the conversation projection drops
-# these rows while the run itself stays ordinary.
+# is Pantaray starting work the AI wrote down, a hook request is Pantaray
+# sending a task's prompt as it comes due, and a look-back request is Pantaray
+# handing the work the next step its look-back found, so the conversation
+# projection drops these rows while the run itself stays ordinary.
 ACTION_USER_STEP_NAME = "user_request"
 ACTION_RESUME_STEP_NAME = "resume_request"
 ACTION_TODO_PICKUP_STEP_NAME = "todo_pickup_request"
 ACTION_HOOK_STEP_NAME = "hook_request"
+ACTION_LOOK_BACK_STEP_NAME = "look_back_request"
 # The USER rows Pantaray writes, never the user: nothing shows or reads them as
 # the user's words.
 ACTION_HOST_STEP_NAMES: Final = frozenset(
-    {ACTION_RESUME_STEP_NAME, ACTION_TODO_PICKUP_STEP_NAME, ACTION_HOOK_STEP_NAME}
+    {
+        ACTION_RESUME_STEP_NAME,
+        ACTION_TODO_PICKUP_STEP_NAME,
+        ACTION_HOOK_STEP_NAME,
+        ACTION_LOOK_BACK_STEP_NAME,
+    }
 )
 # The same names as an SQL list for ``step_name IN ...``; they are constants.
 ACTION_HOST_STEP_NAMES_SQL: Final = (
     f"({','.join(f"'{name}'" for name in sorted(ACTION_HOST_STEP_NAMES))})"
 )
 
-type ActionMessageOrigin = Literal["user", "resume", "todo_pickup", "hook"]
+type ActionMessageOrigin = Literal["user", "resume", "todo_pickup", "hook", "look_back"]
 ACTION_STEP_NAME_BY_ORIGIN: Final[Mapping[ActionMessageOrigin, str]] = {
     "user": ACTION_USER_STEP_NAME,
     "resume": ACTION_RESUME_STEP_NAME,
     "todo_pickup": ACTION_TODO_PICKUP_STEP_NAME,
     "hook": ACTION_HOOK_STEP_NAME,
+    "look_back": ACTION_LOOK_BACK_STEP_NAME,
 }
 
 # What the model reads at the top of a resumed turn. It is the whole message the
@@ -97,6 +105,17 @@ def action_hook_request_text(prompt: str) -> str:
     """The content of a ``hook`` turn's USER row for a task's prompt."""
 
     return f"{prompt}\n\n{ACTION_HOOK_REQUEST_NOTE}"
+
+
+# What the model reads after the next step a ``look_back`` turn hands over. Only
+# the reply shows in the conversation, so the reply has to say what was done.
+ACTION_LOOK_BACK_REQUEST_NOTE = (
+    "Pantaray started this turn, not the user: looking back on this work, it "
+    "found the next step above, which is due and which you can make without "
+    "the user. The user has not asked for it in their own words, so ask them "
+    "before sending, publishing or acting through their accounts. The user sees "
+    "only your reply, so say there what you made and why now."
+)
 
 
 class NewActionTarget(BaseModel):
@@ -151,6 +170,9 @@ class SubmitActionMessageCommand(BaseModel):
     # opens with ``todo_text`` and carries the fixed request as its USER row; or
     # continuing a TODO's existing Action, with the fixed continuation.
     # ``hook`` is Pantaray sending a task's prompt (``action_hook_request_text``).
+    # ``look_back`` is Pantaray handing work the user started its next step; it
+    # never starts a conversation, so a suggestion the user has not taken up
+    # stays unstarted.
     origin: ActionMessageOrigin = "user"
 
     _validate_message = field_validator("message")(
@@ -160,6 +182,8 @@ class SubmitActionMessageCommand(BaseModel):
     @model_validator(mode="after")
     def _require_todo_pickup_shape(self) -> Self:
         target = self.target
+        if self.origin == "look_back" and not isinstance(target, ExistingActionTarget):
+            raise ValueError("A look-back hand-off continues an existing Action")
         if self.origin != "todo_pickup":
             # The user's reply to an AI-written TODO nothing has started opens
             # with that TODO too.
@@ -252,6 +276,11 @@ class ExpectedProcessConflictError(ActionMessageConflictError):
     failure_type: ActionMessageFailureType = "ExpectedProcessConflict"
 
 
+class LookBackTargetClosedError(ActionMessageConflictError):
+    """The work no longer takes a look-back's step: the user closed, stopped or
+    set it aside (``takes_look_back_turn``)."""
+
+
 class MessageWithdrawnError(ActionMessageConflictError):
     """The user withdrew this message before any run took it; it never runs."""
 
@@ -263,6 +292,8 @@ __all__ = [
     "ACTION_HOOK_STEP_NAME",
     "ACTION_HOST_STEP_NAMES",
     "ACTION_HOST_STEP_NAMES_SQL",
+    "ACTION_LOOK_BACK_REQUEST_NOTE",
+    "ACTION_LOOK_BACK_STEP_NAME",
     "ACTION_RESUME_REQUEST_TEXT",
     "ACTION_RESUME_STEP_NAME",
     "ACTION_STEP_NAME_BY_ORIGIN",
@@ -280,6 +311,7 @@ __all__ = [
     "ExistingActionTarget",
     "ExpectedProcessConflictError",
     "MessageIdentityConflictError",
+    "LookBackTargetClosedError",
     "MessageWithdrawnError",
     "NewActionTarget",
     "StartedActionMessageResult",

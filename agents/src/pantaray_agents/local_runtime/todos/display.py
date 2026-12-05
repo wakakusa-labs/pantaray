@@ -177,15 +177,31 @@ def _not_started(todo: Todo, today: LocalDate) -> NotStarted:
     return NotStarted(reason="starting")
 
 
+def _due_to_start(todo: Todo, today: LocalDate) -> bool:
+    """Open, and its start has come: the user did not set it aside."""
+
+    return (
+        todo.check is None
+        and todo.deletion is None
+        and todo.starts_on is not None
+        and todo.starts_on <= today
+    )
+
+
+def takes_unasked_turn(
+    todo: Todo, conversation: ActionConversation, today: LocalDate
+) -> bool:
+    """Whether Pantaray may send the TODO's started conversation a turn the
+    user did not ask for now: the pickup's own rule for when the work goes
+    on, except that work put back to its start goes on through the pickup."""
+
+    return _due_to_start(todo, today) and not _deferred(todo, conversation)
+
+
 def pickup_target(
     todo: Todo, conversation: TodoConversation, today: LocalDate
 ) -> PickupTarget | None:
-    if (
-        todo.check is not None
-        or todo.deletion is not None
-        or todo.starts_on is None
-        or todo.starts_on > today
-    ):
+    if not _due_to_start(todo, today):
         return None
     if isinstance(conversation, ActionConversation):
         if not _deferred(todo, conversation):

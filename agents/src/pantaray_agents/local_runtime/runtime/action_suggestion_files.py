@@ -32,6 +32,7 @@ from pantaray_agents.local_runtime.descriptor_access import (
 )
 from pantaray_agents.local_runtime.todos.action_link import served_todo_id
 from pantaray_agents.local_runtime.todos.model import TodoId
+from pantaray_agents.local_runtime.todos.project_change import tell_todo_project
 from pantaray_agents.local_runtime.todos.suggestion_appends import (
     hand_appended_suggestions,
 )
@@ -98,7 +99,9 @@ class ActionSuggestionFiles:
         A new Action started from a Suggestion gets that Suggestion's files
         (`suggestion_files`); a message of a TODO's conversation gets the
         Suggestions added to the TODO that no earlier message carried
-        (`added_suggestions`), each one handed over in this transaction. A
+        (`added_suggestions`), each one handed over in this transaction, and
+        the TODO's project when it is not the one last told
+        (`tell_todo_project`). A
         listed path that is not a regular file inside the Suggestion's folder,
         such as a symlink, is left out.
         """
@@ -107,6 +110,7 @@ class ActionSuggestionFiles:
         todo_id = _conversation_todo(connection, command)
         if todo_id is None:
             return command
+        command = tell_todo_project(connection, command, todo_id=todo_id)
         handed = hand_appended_suggestions(
             connection,
             user_id=command.user_id,

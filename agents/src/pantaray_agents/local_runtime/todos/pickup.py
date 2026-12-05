@@ -50,6 +50,7 @@ from pantaray_agents.local_runtime.todos.model import (
     Todo,
     WrittenOrigin,
 )
+from pantaray_agents.local_runtime.todos.project_change import todo_project
 from pantaray_agents.local_runtime.todos.reads import (
     TodoEntry,
     read_pickup_candidates,
@@ -64,7 +65,6 @@ from pantaray_agents.local_runtime.tooling.repository.workspace_settings_models 
 from pantaray_agents.schema.agent.action_message import (
     ActionUserMessageInput,
     TodoHandoffInput,
-    TodoHandoffProject,
 )
 
 logger = logging.getLogger(__name__)
@@ -232,24 +232,9 @@ def _command(
 
 
 def todo_handoff(todo: Todo, settings: WorkspaceSettings) -> TodoHandoffInput:
-    """The TODO's project with the folders the Action composer would send for it."""
+    """The TODO with the project its conversation opens with."""
 
-    project = next(
-        (p for p in settings.projects if p.project_id == todo.project_id), None
-    )
-    return TodoHandoffInput(
-        todo_id=todo.todo_id,
-        project=None
-        if project is None
-        else TodoHandoffProject(
-            display_name=project.display_name,
-            paths=tuple(
-                folder.real_path
-                for folder in settings.folders
-                if project.project_id in folder.project_ids
-            ),
-        ),
-    )
+    return TodoHandoffInput(todo_id=todo.todo_id, project=todo_project(todo, settings))
 
 
 __all__ = ["pick_up_todos", "start_with_reply", "todo_handoff"]

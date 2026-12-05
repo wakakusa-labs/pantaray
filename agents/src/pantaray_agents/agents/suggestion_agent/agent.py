@@ -48,6 +48,7 @@ from pantaray_agents.agents.suggestion_agent.nudges import (
     PastSuggestions,
     load_past_suggestions,
 )
+from pantaray_agents.agents.suggestion_agent.output import suggestion_goal
 from pantaray_agents.agents.suggestion_agent.research import SuggestionResearchTools
 from pantaray_agents.agents.suggestion_agent.writer import (
     SUGGESTION_WRITER_PROMPT_NAME,
@@ -405,10 +406,13 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         extracted = decision.extraction
         decided = extracted["decided"]
         if decided is not None:
+            summary = extracted["suggestion_summary"]
+            assert summary is not None  # A decided Suggestion has its summary.
             written = await write_suggestion_answer(
                 run_id=self._current_suggestion_id,
                 step_number=self._last_step_number + 1,
                 decided=decided,
+                goal=suggestion_goal(summary),
                 answer_language=self._answer_language_label(),
                 todo_due=extracted["todo_due"],
                 config=self._writer_prompt_config,
@@ -489,7 +493,7 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         """Runtime/service 側での terminal persistence に必要な監査値を返す。"""
         return {
             "prompt_name": "suggestion",
-            "prompt_version": "react_v3",
+            "prompt_version": "react_v4",
             "prompt_text": self._last_prompt_text,
             "response_text": self._last_response_text or response.answer,
             "request_images_count": 0,

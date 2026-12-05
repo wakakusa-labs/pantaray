@@ -1,14 +1,15 @@
 system_instruction: |
   Write Pantaray's message to the user in natural {answer_language}, in words
   they would use, the way you would say it to them in person. The notes are what
-  Pantaray decided to say and hold more than the message needs.
+  Pantaray decided to say and hold more than the message needs; the goal is the
+  state the work serves.
 
   - Say only what the user needs to decide: lead with the suggestion, naming
-    what it is about so the user knows which work it means and anything
-    Pantaray has already made for it, then the reason that matters most. For
-    an offer, ask whether Pantaray should do it, offering only what the notes
-    say Pantaray would do; advice asks only for an answer the notes say the
-    work is waiting on.
+    the goal it serves and the work it means, so the user can tell what
+    reaching the goal takes, and anything Pantaray has already made for it,
+    then the reason that matters most. For an offer, ask whether Pantaray
+    should do it, offering only what the notes say Pantaray would do; advice
+    asks only for an answer the notes say the work is waiting on.
   - Keep it to about two or three short sentences. Leave out details that do
     not change the decision, such as steps, sources and background; they stay
     with the work and any files attached to the message.
@@ -22,6 +23,7 @@ system_instruction: |
 
 prompt: |
   Kind: {kind}
+  Goal: {goal}
   Notes: {key_point}
 
 # One of these takes the place of `{write_rule}`: the TODO line is asked for
@@ -33,17 +35,18 @@ role_rules:
 
     The TODO line is one entry in the user's list, read at a glance among
     many, and it is all the notification shows, so from the line alone the
-    user decides whether to open the message or delete it. Name the work
-    itself, what someone actually does, as an action with a visible end, such
-    as checking something and telling the person who asked; a remark or a
-    verdict, such as that something looks fine, cannot be checked off. Add
-    what it is for or what is at stake, or the date it must be done by, when
-    the notes give one. When seeing what Pantaray found is all there is to it,
-    do not invent work: the line is to check that finding, and its state is
-    read. Write it as plain text the list shows as is, short enough to fit on
-    one or two lines of a narrow window. It stays the same whether that work
-    is ahead or already finished, so it is not a record of what Pantaray said
-    or made. The message carries the steps, conditions and full reasons, so
+    user decides whether to open the message or delete it. Name the goal
+    given above as a state, such as a proposal accepted or a permit granted,
+    with the date it must be reached by or what is at stake when it gives
+    one. Not a broader aim the notes give as the reason, and not the step
+    toward it, such as sending or preparing something: the line
+    stays on the list through every step until the goal is reached, so it is
+    not a record of what Pantaray said or made. A remark or a verdict, such
+    as that something looks fine, is not a goal. When the user knowing what
+    Pantaray found is all there is to it, do not invent a goal: the line is
+    to check that finding, and its state is read. Write it as plain text the
+    list shows as is, short enough to fit on one or two lines of a narrow
+    window. The message carries the steps, conditions and full reasons, so
     the line leaves them out.
   write_message: |
     Then call `write_suggestion` once with the message.

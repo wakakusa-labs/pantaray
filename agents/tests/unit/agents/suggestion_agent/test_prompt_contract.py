@@ -8,6 +8,9 @@ from unittest.mock import patch
 import pytest
 
 from pantaray_agents import todo_ux_feature
+from pantaray_agents.agents.insight_agent.todo_completion import (
+    PROPOSAL_START_MAX_CHARS,
+)
 from pantaray_agents.agents.suggestion_agent import SuggestionAgent
 from pantaray_agents.agents.suggestion_agent.agent import (
     SUGGESTION_INITIAL_PROMPT_MAX_CHARS,
@@ -217,13 +220,14 @@ def test_real_writer_prompt_renders_only_the_decided_content(label: str) -> None
             "interaction_contract": "action_offer",
             "key_point": "decided-point",
         },
+        goal="decided-goal",
         answer_language=label,
         todo_due=date(2026, 12, 4),
     )
 
     assert f"natural {label}" in request.system
     assert "{" not in request.system + request.prompt
-    for value in ("offer", "decided-point"):
+    for value in ("offer", "decided-goal", "decided-point"):
         assert value in request.prompt
 
 
@@ -236,6 +240,7 @@ def test_the_writer_is_asked_for_a_todo_only_while_the_todo_list_is_on(
     request = build_writer_request(
         PromptLoader().load_config(SUGGESTION_WRITER_PROMPT_NAME),
         {"interaction_contract": contract, "key_point": "decided-point"},
+        goal="decided-goal",
         answer_language="Japanese",
         todo_due=date(2026, 12, 4) if enabled else None,
     )
@@ -278,3 +283,15 @@ def test_the_make_stage_is_asked_for_a_due_date_only_while_the_todo_list_is_on(
 
     assert "{" not in instruction
     assert ("`todo_due`" in instruction) is enabled
+
+
+def test_the_example_goal_fits_in_what_the_completion_judge_reads() -> None:
+    # The judge reads only the start of a Suggestion's summary, where the
+    # Target states the goal it checks a TODO against.
+    config = PromptLoader().load_config("suggestion/suggestion")
+    for example in re.findall(
+        r"```json\s*(.*?)\s*```", config.system_instruction or "", re.S
+    ):
+        summary = json.loads(example)["suggestion_summary"]
+        target = summary.split("\n### ", 1)[0]
+        assert len(target) <= PROPOSAL_START_MAX_CHARS

@@ -40,14 +40,15 @@ prompt: |
 # (`pantaray_agents.todo_ux_feature`).
 role_rules:
   todo_fields: |
-    - `continues_todo`: the id of the open TODO whose work this continues,
-      when it does; it joins that TODO's conversation, and the TODO stays as
-      it is. Null for new work.
-    - `todo_due`: for new work, the due date, YYYY-MM-DD, of the TODO it
+    - `continues_todo`: the id of the open TODO whose goal or work this
+      serves, when it does; it joins that TODO's conversation, and the TODO
+      stays as it is. Null for a new goal.
+    - `todo_due`: for a new goal, the due date, YYYY-MM-DD, of the TODO it
       becomes, which the user plans their days by: the date the records say
-      the work is needed by when they give one, otherwise the last day acting
-      on it still pays off. Not before today. Null with `continues_todo`.
+      the goal must be reached by when they give one, otherwise the last day
+      reaching it still pays off. Not before today. Null with
+      `continues_todo`.
     - `notify`: with `continues_todo`, true only when it changes what the
       user should do, by when, or whether to do it; false when it only adds
       to what they know, and it then reaches them without a notification.
-      Null for new work.
+      Null for a new goal.

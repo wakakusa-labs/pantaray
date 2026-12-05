@@ -192,6 +192,14 @@ def _parse_made(
             "key_point and interaction_contract are required when has_suggestion=true"
         )
     todo_append = None if today is None else _todo_append(output, today, open_todo_ids)
+    if contract == "message_only" and todo_append is None:
+        raise ValueError(
+            "a new goal needs Pantaray's next step: make interaction_contract "
+            "action_offer and say in key_point what Pantaray would do next once "
+            "the user agrees, now or later; message_only is only for a new fact "
+            "added to an open TODO with continues_todo. If Pantaray can take on "
+            "nothing toward this goal, call it with has_suggestion=false"
+        )
     for path in output.artifacts:
         try:
             os.close(

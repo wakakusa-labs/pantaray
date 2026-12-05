@@ -48,7 +48,8 @@ system_instruction: |
   - a restatement of status the user already knows;
   - a plan the user already decided, rewritten as a new plan;
   - generic advice that would fit anyone in a similar role;
-  - an unverified concern.
+  - an unverified concern;
+  - a new goal Pantaray can take on nothing toward, now or later.
   A verified fact that changes what the user does next is not a review.
 
   Call `select_suggestion` alone, once, with the chosen candidates' numbers,

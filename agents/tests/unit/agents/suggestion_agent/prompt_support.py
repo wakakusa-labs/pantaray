@@ -63,20 +63,17 @@ SELECT_FIRST = {
 }
 
 
-def writer_call(
-    message: str, contract: str = "action_offer", **todo: object
-) -> dict[str, object]:
-    """The writer's tool call; an offer's TODO continues and a notice's is open,
-    unless `todo` says otherwise."""
+def writer_call(message: str, **todo: object) -> dict[str, object]:
+    """The writer's tool call with its TODO line, unless `todo` says otherwise."""
 
-    state = (
-        {"todo_state": "continue", "todo_note": "Waiting for approval."}
-        if contract == "action_offer"
-        else {"todo_state": "open", "todo_note": None}
-    )
     return {
         "tool_id": "write_suggestion",
-        "args": {"message": message, "todo": "Send the reply", **state, **todo},
+        "args": {
+            "message": message,
+            "todo": "Send the reply",
+            "todo_note": "Waiting for the go-ahead.",
+            **todo,
+        },
     }
 
 
@@ -112,7 +109,7 @@ def serve_lens_runs(
             [
                 SELECT_FIRST,
                 kept,
-                written or writer_call("Try it?", first["interaction_contract"]),
+                written or writer_call("Try it?"),
             ]
             if suggested
             else []

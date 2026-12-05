@@ -19,7 +19,6 @@ from pantaray_agents.mock.mock_llm_client import MockLLMClient
 from pantaray_agents.schema.agent.base import StatusType
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionAgentRequest,
-    SuggestionInteractionContract,
     SuggestionTodo,
 )
 
@@ -34,9 +33,7 @@ SUMMARY = (
 INSIGHT = "RUN-ONLY insight: the user reviewed the billing sheet."
 WRITTEN = "3月の請求書、先方から2回催促が来ています。添付して返信文を書きましょうか？"
 TODO_LINE = "3月の請求書を添付して返信する"
-WRITER_CALL = writer_call(
-    WRITTEN, todo=TODO_LINE, todo_state="continue", todo_note="返信文を書く前です"
-)
+WRITER_CALL = writer_call(WRITTEN, todo=TODO_LINE, todo_note="返信文を書く前です")
 
 
 def _request() -> SuggestionAgentRequest:
@@ -128,33 +125,6 @@ async def test_the_published_answer_comes_from_the_writer(
 
 
 @pytest.mark.asyncio
-async def test_advice_that_asks_the_user_waits_on_their_answer(
-    suggestion_agent: SuggestionAgent,
-    mock_llm_client: MockLLMClient,
-) -> None:
-    advice = {**_decision(), "interaction_contract": "message_only"}
-    asked = writer_call(
-        WRITTEN,
-        "message_only",
-        todo=TODO_LINE,
-        todo_state="needs_user",
-        todo_note="返信日が金曜でよいか",
-    )
-    serve_lens_runs(mock_llm_client, advice, asked)
-
-    response = await suggestion_agent.process(_request())
-
-    assert response.status == StatusType.SUCCESS
-    assert response.todo == SuggestionTodo(
-        text=TODO_LINE,
-        outcome="needs_user",
-        note="返信日が金曜でよいか",
-        due_on=TODO_DUE,
-        completion="work",
-    )
-
-
-@pytest.mark.asyncio
 async def test_off_the_writer_writes_the_message_alone_and_no_todo(
     suggestion_agent: SuggestionAgent,
     mock_llm_client: MockLLMClient,
@@ -176,78 +146,34 @@ async def test_off_the_writer_writes_the_message_alone_and_no_todo(
 DUE = date(2026, 12, 4)
 
 
-def _todo(**fields: object) -> SuggestionTodo:
-    return SuggestionTodo.model_validate(
-        {"text": "t", "note": None, "due_on": DUE, "completion": "work", **fields}
-    )
-
-
 @pytest.mark.parametrize(
-    ("contract", "state", "note", "expected"),
+    ("note", "expected"),
     [
-        # An open TODO carries no report, so a note the model added is dropped.
-        ("action_offer", "open", "送りました", _todo(outcome="open")),
         (
-            "action_offer",
-            "partial",
-            " 下書きまで ",
-            _todo(outcome="partial", note="下書きまで"),
+            " 下書きまで、続きは返事待ち ",
+            SuggestionTodo(
+                text="t",
+                outcome="continue",
+                note="下書きまで、続きは返事待ち",
+                due_on=DUE,
+                completion="work",
+            ),
         ),
-        ("action_offer", "partial", None, ValueError),
-        ("action_offer", "continue", "  ", ValueError),
-        # Seeing the finding is the whole notice, so opening it completes the TODO.
-        ("message_only", "read", "n", _todo(outcome="open", completion="opening")),
-        ("message_only", "open", None, _todo(outcome="open")),
+        (None, ValueError),
+        ("  ", ValueError),
     ],
 )
-def test_a_todo_state_needs_a_note_unless_open_and_read_completes_by_opening(
-    contract: SuggestionInteractionContract,
-    state: str,
-    note: str | None,
-    expected: object,
+def test_a_new_goals_todo_waits_for_the_go_ahead_with_a_note(
+    note: str | None, expected: object
 ) -> None:
-    arguments = {"message": "m", "todo": "t", "todo_state": state, "todo_note": note}
+    # Every new goal carries Pantaray's next step, so its TODO waits on the
+    # user's reply and says where the work stands.
+    arguments = {"message": "m", "todo": "t", "todo_note": note}
     if expected is ValueError:
         with pytest.raises(ValueError, match="todo_note"):
-            parse_written_suggestion(arguments, contract, todo_due=DUE)
+            parse_written_suggestion(arguments, todo_due=DUE)
         return
-    written = parse_written_suggestion(arguments, contract, todo_due=DUE)
-    assert written.todo == expected
-
-
-@pytest.mark.parametrize(
-    ("contract", "state"),
-    [
-        # An offer's own question is the offer; it never waits on a reply.
-        ("action_offer", "needs_user"),
-        # An offer waits on approval, so opening it cannot complete it.
-        ("action_offer", "read"),
-        # A notice hands nothing over for Pantaray to carry on.
-        ("message_only", "continue"),
-        ("message_only", "partial"),
-        ("message_only", None),
-        # A Suggestion's TODO never starts checked: the user checks it off.
-        ("action_offer", "done"),
-        ("message_only", "done"),
-    ],
-)
-def test_a_todo_state_outside_the_contracts_choices_is_refused(
-    contract: SuggestionInteractionContract, state: str | None
-) -> None:
-    arguments = {"message": "m", "todo": "t", "todo_state": state, "todo_note": "n"}
-    with pytest.raises(ValueError, match="todo_state"):
-        parse_written_suggestion(arguments, contract, todo_due=DUE)
-
-
-def test_advice_waiting_on_the_user_needs_a_note() -> None:
-    arguments = {
-        "message": "m",
-        "todo": "t",
-        "todo_state": "needs_user",
-        "todo_note": " ",
-    }
-    with pytest.raises(ValueError, match="todo_note"):
-        parse_written_suggestion(arguments, "message_only", todo_due=DUE)
+    assert parse_written_suggestion(arguments, todo_due=DUE).todo == expected
 
 
 @pytest.mark.asyncio

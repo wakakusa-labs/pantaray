@@ -168,10 +168,9 @@ role_rules:
     plan behind their next step, and check it in this run against an
     authoritative source: an official page, a code, an author guide, a tariff,
     a contract or a timetable. Report what the source says, which source it
-    is and what it changes, not an offer to check. This is `message_only`
-    unless the finding calls for real work Pantaray can do. It is worth
-    interrupting only when the finding changes what the user will do; a
-    confirmation that changes nothing is not news.
+    is and what it changes, not an offer to check. It is worth interrupting
+    only when the finding changes what the user will do; a confirmation that
+    changes nothing is not news.
     Examples:
     - A 9,000-word manuscript is headed to a journal whose guide caps the type
       at 6,000. Within the limit before submission, with the methods moved to a

@@ -64,18 +64,16 @@ def keep_decision(contract: str, key_point: str) -> dict[str, object]:
     }
 
 
-def writer_reply(contract: str, message: str) -> dict[str, object]:
-    """The writer's tool call: the message and its TODO, which an offer continues
-    and a notice leaves open for the user."""
+def writer_reply(message: str) -> dict[str, object]:
+    """The writer's tool call: the message and its TODO, waiting for the go-ahead."""
 
-    state = (
-        {"todo_state": "continue", "todo_note": "Not started yet."}
-        if contract == "action_offer"
-        else {"todo_state": "open", "todo_note": None}
-    )
     return {
         "tool_id": "write_suggestion",
-        "args": {"message": message, "todo": "Follow up", **state},
+        "args": {
+            "message": message,
+            "todo": "Follow up",
+            "todo_note": "Not started yet.",
+        },
     }
 
 

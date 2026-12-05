@@ -69,12 +69,16 @@ WRITE = {
 }
 
 
-def _finish(point: str | None = MADE, artifacts: tuple[str, ...] = ("reply.md",)):
+def _finish(
+    point: str | None = MADE,
+    artifacts: tuple[str, ...] = ("reply.md",),
+    contract: str = "action_offer",
+):
     return (
         FINISH_SUGGESTION_TOOL_NAME,
         {
             "has_suggestion": point is not None,
-            "interaction_contract": None if point is None else "message_only",
+            "interaction_contract": None if point is None else contract,
             "key_point": point or "",
             "artifacts": list(artifacts),
             "todo_due": None if point is None else TODO_DUE.isoformat(),
@@ -181,7 +185,7 @@ async def test_the_selected_run_continues_its_research_to_make_a_file(
     assert [o["status"] for o in answered.values()].count("selected") == 1
     assert decision.extraction["artifacts"] == ["reply.md"]
     assert decision.extraction["decided"] == {
-        "interaction_contract": "message_only",
+        "interaction_contract": "action_offer",
         "key_point": MADE,
     }
     assert (tmp_path / "made" / "reply.md").read_text() == "Hi\n"
@@ -233,11 +237,28 @@ async def test_a_due_date_missing_or_before_today_is_sent_back(
 
 
 @pytest.mark.asyncio
+async def test_a_new_goal_without_pantarays_next_step_is_sent_back(
+    tmp_path: Path,
+) -> None:
+    # Advice the user carries out alone does not go on the list as a goal.
+    model = _Model(
+        research=[],
+        make=[_finish(POINT, (), contract="message_only"), _finish(POINT, ())],
+    )
+
+    decision = await _decide(model, tmp_path / "made", [])
+
+    assert len(model.requests[(CHOSEN, True)]) == 2
+    assert decision.extraction["interaction_contract"] == "action_offer"
+
+
+@pytest.mark.asyncio
 async def test_a_suggestion_continuing_an_open_todo_is_added_to_it(
     tmp_path: Path,
 ) -> None:
     # An id that is not an open TODO's is sent back rather than saved and lost.
-    name, arguments = _finish(POINT, ())
+    # A new fact for a goal already listed needs no next step of its own.
+    name, arguments = _finish(POINT, (), contract="message_only")
     continuing = {**arguments, "todo_due": None, "notify": False}
     model = _Model(
         research=[],
@@ -260,8 +281,7 @@ async def test_a_suggestion_continuing_an_open_todo_is_added_to_it(
 async def test_the_files_made_reach_the_agent_response(
     suggestion_agent, mock_llm_client, tmp_path: Path
 ) -> None:
-    # The make stage turns the offer into a notice, which the writer then writes.
-    serve_lens_runs(mock_llm_client, SUBMIT, writer_call("Hi", "message_only"))
+    serve_lens_runs(mock_llm_client, SUBMIT, writer_call("Hi"))
     name, arguments = _finish()
     mock_llm_client.queued_responses[-2] = {"tool_id": name, "args": arguments}
     # The fixture's artifact folder, as the make stage left it.
@@ -277,7 +297,7 @@ async def test_the_files_made_reach_the_agent_response(
         )
     )
 
-    assert response.interaction_contract == "message_only"
+    assert response.interaction_contract == "action_offer"
     assert response.artifacts == ["reply.md"]
 
 

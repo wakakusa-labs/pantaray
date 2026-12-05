@@ -12,7 +12,6 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -22,10 +21,7 @@ from pantaray_agents.schema.agent.action_message import (
 )
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionDecidedContent,
-    SuggestionInteractionContract,
     SuggestionTodo,
-    SuggestionTodoCompletion,
-    SuggestionTodoOutcome,
 )
 from pantaray_agents.utils.prompt_loader import PromptConfig
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
@@ -38,34 +34,6 @@ SUGGESTION_WRITER_PROMPT_NAME = "suggestion/suggestion_writer"
 SUGGESTION_WRITER_STAGE = "suggestion_writer"
 WRITE_SUGGESTION_TOOL_NAME = "write_suggestion"
 _KIND_LABELS = {"action_offer": "offer", "message_only": "advice"}
-# The TODO states the writer chooses from: an outcome, or `read`, an open
-# TODO whose whole content is the message, done once the user opens it.
-type _TodoState = SuggestionTodoOutcome | Literal["read"]
-# Per contract: the TODO states the writer may choose, then the descriptions of
-# `todo_state` and `todo_note`. An offer's question is the offer itself, so only
-# a notice can wait on the user's answer, and only a notice can be all there is.
-_TODO_STATE_FIELDS: Mapping[
-    SuggestionInteractionContract, tuple[tuple[_TodoState, ...], str, str]
-] = {
-    "action_offer": (
-        ("open", "partial", "continue"),
-        "Where that work stands once the user has the message: open when "
-        "Pantaray has nothing left to do and the user takes it from here, "
-        "partial when Pantaray made part of it and the rest is the user's, "
-        "continue when Pantaray would carry on with the rest.",
-        "For partial or continue, one short line on where the work stands; null "
-        "when open.",
-    ),
-    "message_only": (
-        ("open", "needs_user", "read"),
-        "needs_user when the message asks the user for an answer the work is "
-        "waiting on; open when the user acts on it themselves, such as a "
-        "recommendation to follow; read when seeing what Pantaray found is all "
-        "there is to it, so the TODO is done once the user opens the message.",
-        "For needs_user, one short line naming the answer the work waits on; "
-        "null when open.",
-    ),
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +57,6 @@ class _WrittenOutput(BaseModel):
 
     message: str
     todo: str | None = None
-    todo_state: _TodoState | None = None
     todo_note: str | None = None
 
 
@@ -128,33 +95,28 @@ def build_writer_request(
     return WriterRequest(
         system=system,
         prompt=prompt,
-        tool=writer_tool(decided["interaction_contract"], with_todo=with_todo),
+        tool=writer_tool(with_todo=with_todo),
         todo_due=todo_due,
     )
 
 
-def writer_tool(
-    contract: SuggestionInteractionContract, *, with_todo: bool
-) -> LlmToolDefinition:
-    """The writer's one tool; with the TODO list on, it says where the work stands."""
+def writer_tool(*, with_todo: bool) -> LlmToolDefinition:
+    """The writer's one tool; with the TODO list on, it also writes the TODO."""
 
     properties: dict[str, object] = {
         "message": {"type": "string", "description": "The message to the user."},
     }
     if not with_todo:
         return _tool(properties, "Submit the message.")
-    states, state_description, note_description = _TODO_STATE_FIELDS[contract]
     properties |= {
-        "todo": {
+        "todo": {"type": "string", "description": "The TODO line."},
+        "todo_note": {
             "type": "string",
-            "description": "The TODO line.",
+            "description": (
+                "One short line on where the work toward the goal stands, such "
+                "as what Pantaray has made and that it waits for the go-ahead."
+            ),
         },
-        "todo_state": {
-            "type": "string",
-            "enum": list(states),
-            "description": state_description,
-        },
-        "todo_note": {"type": ["string", "null"], "description": note_description},
     }
     return _tool(properties, "Submit the message and its TODO.")
 
@@ -187,45 +149,28 @@ def check_written_answer(text: str) -> str:
 
 
 def parse_written_suggestion(
-    arguments: Mapping[str, object],
-    contract: SuggestionInteractionContract,
-    *,
-    todo_due: date | None,
+    arguments: Mapping[str, object], *, todo_due: date | None
 ) -> WrittenSuggestion:
     """The answer and the TODO, due on `todo_due`, which the make stage chose;
     None while the TODO list is off. The TODO list's own rules check its line
-    on save."""
+    on save.
+
+    A TODO is written only for a new goal, which is an offer: it waits for the
+    user's go-ahead on Pantaray's next step.
+    """
 
     output = _WrittenOutput.model_validate(arguments)
     answer = check_written_answer(output.message)
     if todo_due is None:
         return WrittenSuggestion(answer, None)
-    if output.todo is None:
-        raise ValueError("todo is required")
-    state = output.todo_state
-    if state is None or state not in _TODO_STATE_FIELDS[contract][0]:
-        raise ValueError(f"todo_state {state} is not one for {contract}")
-    if state in ("open", "read"):
-        completion: SuggestionTodoCompletion = "opening" if state == "read" else "work"
-        # An open TODO carries no report, so a note the model added is not kept.
-        return WrittenSuggestion(
-            answer,
-            SuggestionTodo(
-                text=output.todo,
-                outcome="open",
-                note=None,
-                due_on=todo_due,
-                completion=completion,
-            ),
-        )
     note = (output.todo_note or "").strip()
-    if not note:
-        raise ValueError(f"todo_note is required when todo_state is {state}")
+    if output.todo is None or not note:
+        raise ValueError("todo and todo_note are required")
     return WrittenSuggestion(
         answer,
         SuggestionTodo(
             text=output.todo,
-            outcome=state,
+            outcome="continue",
             note=note,
             due_on=todo_due,
             completion="work",
@@ -276,9 +221,7 @@ async def write_suggestion_answer(
             stage=SUGGESTION_WRITER_STAGE,
         )
         arguments = turn.call.arguments
-        written = parse_written_suggestion(
-            arguments, decided["interaction_contract"], todo_due=request.todo_due
-        )
+        written = parse_written_suggestion(arguments, todo_due=request.todo_due)
     except Exception as exc:
         # Recorded for the trace, then raised unchanged to the caller's error path.
         await record_step(

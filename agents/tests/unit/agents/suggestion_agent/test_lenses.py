@@ -56,7 +56,7 @@ LENSES = ("take_over", "likely_forgotten", "perspective")
 def _suggestion(point: str) -> dict[str, object]:
     return {
         "has_suggestion": True,
-        "interaction_contract": "message_only",
+        "interaction_contract": "action_offer",
         "key_point": point,
         "suggestion_summary": f"### Target\n{point}",
         "target_context": {"organization_name": None, "project_name": None},

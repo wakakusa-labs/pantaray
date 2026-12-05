@@ -151,7 +151,7 @@ def _prepare_job(
             SuggestionStructuredOutput.model_validate(
                 {
                     "has_suggestion": True,
-                    "interaction_contract": "message_only",
+                    "interaction_contract": "action_offer",
                     "key_point": answer,
                     "suggestion_summary": "### Target\nThe parser is reviewed.",
                     "target_context": {
@@ -174,8 +174,8 @@ def _prepare_job(
         llm.queued_responses = [
             *[nothing] * (LENSES_PER_SUGGESTION - 1),
             {"tool_id": "select_suggestion", "args": {"choices": [1], "reason": "it"}},
-            keep_decision("message_only", answer),
-            writer_reply("message_only", answer),
+            keep_decision("action_offer", answer),
+            writer_reply(answer),
         ]
         await repository.create_processing_suggestion_row(
             user_id=USER_ID, suggestion_id=suggestion_id

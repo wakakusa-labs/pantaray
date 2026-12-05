@@ -227,9 +227,7 @@ def local_runtime_ws_harness(
         *[nothing] * (LENSES_PER_SUGGESTION - 1),
         {"tool_id": "select_suggestion", "args": {"choices": [1], "reason": "it"}},
         keep_decision("action_offer", "The local runtime verification is half done."),
-        writer_reply(
-            "action_offer", "Continue the focused local runtime verification."
-        ),
+        writer_reply("Continue the focused local runtime verification."),
     ]
     monkeypatch.setattr(deps, "get_llm_client", lambda: activity_llm, raising=False)
     monkeypatch.setattr(

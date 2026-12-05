@@ -68,7 +68,7 @@ const stateWord = () => document.querySelector('.todo-row__state');
 
 it('checks the TODO with a checkbox of its own, apart from opening the TODO', async () => {
   const handlers = renderRow();
-  const check = screen.getByRole('checkbox', { name: '完了: 見積書を送る' });
+  const check = screen.getByRole('checkbox', { name: '見積書を送る' });
   expect(check).not.toBeChecked();
   await userEvent.click(check);
   await userEvent.click(body());
@@ -77,7 +77,7 @@ it('checks the TODO with a checkbox of its own, apart from opening the TODO', as
   expectIconButtonTooltips(screen.getByRole('listitem'));
 
   renderRow({ state: { kind: 'done', by: 'ai', at: '2026-11-06T12:00:00Z' } });
-  expect(screen.getByRole('checkbox', { name: '完了: 見積書を送る' })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '見積書を送る' })).toBeChecked();
   expect(stateWord()).toHaveTextContent(/^完了$/);
 });
 
@@ -101,7 +101,7 @@ it('shows a TODO handed over to the user with no state word, like an ordinary on
     state: { kind: 'handed_over' },
     conversation: { kind: 'suggestion', suggestion_id: 'sug-1' },
   });
-  expect(screen.getByRole('checkbox', { name: '完了: 見積書を送る' })).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '見積書を送る' })).not.toBeChecked();
   expect(stateWord()).toHaveTextContent(/^$/);
   // Nothing will start it, so it has no start date to change.
   expect(screen.queryByRole('button', { name: /^開始日/ })).toBeNull();
@@ -131,7 +131,7 @@ it('draws a due day gone by in the late tone, never a done one, and marks a week
 it('waits on a row while its write is pending', () => {
   renderRow({}, true, true);
   expect(body()).toHaveAttribute('aria-current', 'true');
-  expect(screen.getByRole('checkbox', { name: '完了: 見積書を送る' })).toBeDisabled();
+  expect(screen.getByRole('checkbox', { name: '見積書を送る' })).toBeDisabled();
   expect(screen.getByRole('button', { name: '削除: 見積書を送る' })).toBeDisabled();
 });
 

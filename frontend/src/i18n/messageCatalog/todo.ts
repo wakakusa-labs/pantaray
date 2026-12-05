@@ -2,7 +2,6 @@ import { defineMessages } from './defineMessages';
 
 export const TODO_MESSAGES = defineMessages({
   en: {
-    'todo.check': 'Done: {text}',
     'todo.delete': 'Delete',
     'todo.deleteNamed': 'Delete: {text}',
     'todo.deleteConfirm.title': 'Delete “{text}”?',
@@ -143,7 +142,6 @@ export const TODO_MESSAGES = defineMessages({
     'todo.openImports.open': 'Open the draft: {text}',
   },
   ja: {
-    'todo.check': '完了: {text}',
     'todo.delete': '削除',
     'todo.deleteNamed': '削除: {text}',
     'todo.deleteConfirm.title': '「{text}」を削除しますか？',

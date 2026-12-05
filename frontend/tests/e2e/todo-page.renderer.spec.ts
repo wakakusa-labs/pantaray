@@ -922,9 +922,7 @@ test('the home lists every organization’s TODOs newest first with their places
   await expect(
     page.getByRole('button', { name: /^見積書を再提出する Xer › 見積もり$/ })
   ).toBeVisible();
-  await expect(
-    estimate.getByRole('checkbox', { name: '完了: 名刺 40 枚を入れておく' })
-  ).toBeChecked();
+  await expect(estimate.getByRole('checkbox', { name: '名刺 40 枚を入れておく' })).toBeChecked();
   // Each row says where it stands in a word, and its due day.
   const resubmit = rowOf(estimate, '見積書を再提出する');
   await expect(resubmit.locator('.todo-row__state')).toHaveText('途中まで');
@@ -967,10 +965,10 @@ test('the home lists every organization’s TODOs newest first with their places
   await capture(page, info, 'list-all');
 
   // The keyboard reaches a row's check and shows where it is.
-  await estimate.getByRole('checkbox', { name: '完了: 見積書を再提出する' }).focus();
+  await estimate.getByRole('checkbox', { name: '見積書を再提出する' }).focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
-  await expect(estimate.getByRole('checkbox', { name: '完了: 見積書を再提出する' })).toBeFocused();
+  await expect(estimate.getByRole('checkbox', { name: '見積書を再提出する' })).toBeFocused();
   await capture(page, info, 'list-focus');
   // From the new line, Tab reaches the line's due day, then the first row.
   await newLine.focus();
@@ -980,7 +978,7 @@ test('the home lists every organization’s TODOs newest first with their places
   ).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(
-    estimate.getByRole('checkbox', { name: '完了: ふるさと納税の上限を調べる' })
+    estimate.getByRole('checkbox', { name: 'ふるさと納税の上限を調べる' })
   ).toBeFocused();
 });
 
@@ -1287,11 +1285,11 @@ test('a narrow window stacks the conversation under the list header, with nothin
   const pane = page.getByRole('region', { name: '来週の面接の質問リストを作る' });
   await expect(pane.getByRole('button', { name: '送信' })).toBeVisible();
   // The list makes room; its close button brings it back.
-  await expect(page.getByRole('checkbox', { name: '完了: 名刺 40 枚を入れておく' })).toBeHidden();
+  await expect(page.getByRole('checkbox', { name: '名刺 40 枚を入れておく' })).toBeHidden();
   expect(await hasNoSideScroll(page)).toBe(true);
   await capture(page, info, 'narrow-conversation');
   await page.getByRole('button', { name: '会話を閉じる' }).click();
-  await expect(page.getByRole('checkbox', { name: '完了: 名刺 40 枚を入れておく' })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: '名刺 40 枚を入れておく' })).toBeVisible();
 });
 
 test('a narrow window tells a failed answer to Pantaray’s deletion request in the conversation', async ({
@@ -1663,7 +1661,7 @@ test('lines pasted into the bar open a draft beside the list, which registers wh
 
   // A narrow window gives the draft the list's place.
   await page.setViewportSize({ width: 900, height: 820 });
-  await expect(page.getByRole('checkbox', { name: '完了: 名刺 40 枚を入れておく' })).toBeHidden();
+  await expect(page.getByRole('checkbox', { name: '名刺 40 枚を入れておく' })).toBeHidden();
   expect(await hasNoSideScroll(page)).toBe(true);
   await capture(page, info, 'import-narrow');
   await page.setViewportSize({ width: 1360, height: 900 });

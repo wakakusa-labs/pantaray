@@ -122,11 +122,12 @@ export function TodoRow({
     <li
       className={done ? 'todo-row todo-row--done' : late ? 'todo-row todo-row--late' : 'todo-row'}
     >
-      {/* Named with the text so each row's check is told apart; the backend's answer checks it. */}
+      {/* Named with the TODO's text alone: the box's state says whether it is done, and a name that
+          read as a status would be taken for one in a screen record. The backend's answer checks it. */}
       <input
         type="checkbox"
         className="todo-check"
-        aria-label={t('todo.check', { text: todo.text })}
+        aria-label={todo.text}
         checked={done}
         disabled={pending}
         onChange={onToggleCheck}

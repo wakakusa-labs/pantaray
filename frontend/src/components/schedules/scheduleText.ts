@@ -106,6 +106,14 @@ const MICROPHONE_FIELD_KEYS: Record<string, MessageKey> = {
   window_title: 'overlay.approvalRequired.hook.field.windowTitleAtStart',
 };
 
+const MESSAGE_FIELD_KEYS: Record<string, MessageKey> = {
+  service: 'overlay.approvalRequired.hook.field.service',
+  sender: 'overlay.approvalRequired.hook.field.sender',
+  subject: 'overlay.approvalRequired.hook.field.subject',
+  text: 'overlay.approvalRequired.hook.field.text',
+  channel: 'overlay.approvalRequired.hook.field.channel',
+};
+
 // The condition is worded from the stored match, never from the model's paraphrase:
 // every field must match, and a field matches when any one of its values does.
 function describeConditions(
@@ -141,6 +149,10 @@ function describeEvent(trigger: Extract<ScheduleTrigger, { kind: 'on' }>, t: Tra
         : t('overlay.approvalRequired.hook.microphoneApp', {
             conditions: describeConditions(trigger.match, MICROPHONE_FIELD_KEYS, t),
           });
+    case 'message':
+      return t('overlay.approvalRequired.hook.messageArrives', {
+        conditions: describeConditions(trigger.match, MESSAGE_FIELD_KEYS, t),
+      });
   }
 }
 

@@ -154,7 +154,7 @@ def fire_task(
                     message=ActionUserMessageInput(
                         message_id=message_id,
                         content=task.task.text(
-                            None if handed is None else handed.payload
+                            tuple(event.payload for event in fire.events)
                         ),
                         todo_handoff=None
                         if isinstance(claim.target, str)

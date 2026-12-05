@@ -207,7 +207,7 @@ function readTrigger(trigger: Record<string, unknown>): ScheduleTrigger {
   if (trigger.kind === 'on')
     return {
       kind: 'on',
-      on: trigger.on === 'microphone' ? 'microphone' : 'activity',
+      on: trigger.on === 'microphone' || trigger.on === 'message' ? trigger.on : 'activity',
       match: (Array.isArray(trigger.match) ? trigger.match.filter(isRecord) : []).map((match) => ({
         field: readStringValue(match, 'field') ?? '',
         op: match.op === 'contains' ? 'contains' : 'equals',
@@ -223,6 +223,13 @@ function readTrigger(trigger: Record<string, unknown>): ScheduleTrigger {
         offset: readStringValue(trigger, 'offset'),
       };
 }
+
+// What of the event goes to the model with the message, by the event.
+const MATCHED_KEYS: Record<Extract<ScheduleTrigger, { kind: 'on' }>['on'], MessageKey> = {
+  activity: 'overlay.approvalRequired.hook.matchedWindow',
+  microphone: 'overlay.approvalRequired.hook.matchedMicrophone',
+  message: 'overlay.approvalRequired.hook.matchedMessage',
+};
 
 function describeHook(
   summary: Record<string, unknown>,
@@ -285,11 +292,7 @@ function describeHook(
         ? [
             {
               labelKey: 'overlay.approvalRequired.hook.alsoSent' as MessageKey,
-              value: t(
-                trigger.on === 'microphone'
-                  ? 'overlay.approvalRequired.hook.matchedMicrophone'
-                  : 'overlay.approvalRequired.hook.matchedWindow'
-              ),
+              value: t(MATCHED_KEYS[trigger.on]),
             },
           ]
         : []),

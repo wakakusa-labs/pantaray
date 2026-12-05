@@ -145,6 +145,7 @@ TOOLKITS: Final[tuple[ToolkitEntry, ...]] = (
                 "verbose": False,
             },
         ),
+        messages="gmail_messages",
     ),
     _entry(
         "googledrive",

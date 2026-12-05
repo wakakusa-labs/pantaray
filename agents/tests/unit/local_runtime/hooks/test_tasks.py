@@ -952,5 +952,5 @@ def test_a_turn_of_a_task_that_fires_again_says_so() -> None:
         HOOK, TaskSchedule(at=NINE, every=None, offset=None, until=None), PROMPT
     )
 
-    assert ACTION_HOOK_REPEATS_NOTE in build_task(HOOK, HOURLY, PROMPT).text(None)
-    assert ACTION_HOOK_REPEATS_NOTE not in once.text(None)
+    assert ACTION_HOOK_REPEATS_NOTE in build_task(HOOK, HOURLY, PROMPT).text(())
+    assert ACTION_HOOK_REPEATS_NOTE not in once.text(())

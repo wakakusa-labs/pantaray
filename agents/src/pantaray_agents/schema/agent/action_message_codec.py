@@ -57,6 +57,24 @@ _WORK_REFS_TRAILER = (
     "Read one with memory_sql: a task from agent_actions by action_id, a "
     "suggestion from agent_suggestions by suggestion_id."
 )
+# A line on the user's TODO list may be one task or an outcome they want, and
+# the line stays as they wrote it. Saying the aim lets the user correct it by
+# replying. It names the point `update_todo` reports as done, so the aim the
+# user reads and the check on their list mean the same. It does not wait for an
+# answer.
+_USER_TODO_AIM_NOTE = (
+    "The user wrote this TODO on their list, where a line may be one task or an "
+    "outcome they want, and Pantaray started it now. Open your first message to "
+    "the user with one sentence on what this work aims to reach, as you read it "
+    "from the line and what you know of the work: the outcome the user is "
+    "after, even one you cannot bring about yourself, such as the other side "
+    "accepting a proposal, but no later outcome the line does not imply. Say it "
+    "as the aim of the work, not as when the TODO counts as done, though it is "
+    "the point where you report it done with `update_todo`. When the line "
+    "already names that outcome, such as a message to send, skip that sentence. "
+    "Do not wait for the user to confirm it: go on with the work, and they will "
+    "reply if the aim is off."
+)
 _CHAT_NOTE_HEADING = (
     "Your note from your chat with the user (you wrote this; it is not the "
     "user's own words):"
@@ -172,6 +190,8 @@ def _render_todo_handoff(handoff: TodoHandoffInput) -> str:
             "Its workspace project:",
             _render_project_line(handoff.project.display_name, handoff.project.paths),
         ]
+    if handoff.written_by_user:
+        lines.append(_USER_TODO_AIM_NOTE)
     return "\n".join(lines)
 
 

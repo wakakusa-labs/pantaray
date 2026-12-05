@@ -84,13 +84,16 @@ def save_task(
     task: Task,
     new_conversation: NewConversation | None,
     now: datetime,
+    resume: bool,
 ) -> TaskRefusal | None:
-    """Save the task the user said yes to, asked for by the conversation
-    ``action_id``, which each fire continues, or which starts
-    ``new_conversation`` on each fire; an update replaces one of its own tasks.
+    """Save the approved task, asked for by the conversation ``action_id``,
+    which each fire continues, or which starts ``new_conversation`` on each
+    fire; an update replaces one of its own tasks.
 
-    The user's yes means they want it to run, so a paused task is switched
-    back on, its failures cleared. A changed definition starts its schedule
+    With ``resume`` (the user's own yes) a paused task is switched back on, its
+    failures cleared; without it, an update keeps the task as it is at the
+    moment of saving, so a pause the user or failures made meanwhile stays. A
+    changed definition starts its schedule
     afresh at its first occurrence after ``now``, so a spent at moved later
     fires on its new time and an every saved mid-period waits for its next
     occurrence; saving the same definition again keeps the schedule.
@@ -115,6 +118,7 @@ def save_task(
         if new_conversation is None
         else new_conversation.organization_id,
         "project_id": None if new_conversation is None else new_conversation.project_id,
+        "resume": int(resume),
     }
     with _connect(db_path, busy_timeout_ms) as connection:
         with immediate_transaction(connection):
@@ -140,8 +144,11 @@ def save_task(
                      trigger_json = :trigger_json, until = :until,
                      message = :message, target_action_id = :target_action_id,
                      title = :title, organization_id = :organization_id,
-                     project_id = :project_id, enabled = 1, failure_count = 0,
-                     stopped_reason = NULL
+                     project_id = :project_id,
+                     enabled = CASE WHEN :resume THEN 1 ELSE enabled END,
+                     failure_count = CASE WHEN :resume THEN 0 ELSE failure_count END,
+                     stopped_reason = CASE WHEN :resume THEN NULL
+                       ELSE stopped_reason END
                    WHERE user_id = :user_id AND hook_id = :hook_id
                      AND origin_action_id = :action_id""",  # noqa: S608
                 values,

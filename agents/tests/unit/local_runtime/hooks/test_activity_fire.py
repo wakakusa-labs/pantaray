@@ -56,6 +56,7 @@ def _save(world: _World, message: str = "Take notes for the meeting.") -> str:
             task=build_task(HOOK, _schedule(), message),
             new_conversation=None,
             now=T0,
+            resume=False,
         )
         is None
     )

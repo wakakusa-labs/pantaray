@@ -169,15 +169,22 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
                 "this conversation's hooks."
             ),
             when=(
-                "Use when the user asks for work at a later time, on a repeating "
-                "basis, or whenever something starts, such as each online meeting. "
-                "You may offer it when the work needs a later look, but call it only "
-                "once the user wants it."
+                "When the user asks for work at a later time, on a repeating basis, "
+                "or whenever something starts, such as each online meeting, and to "
+                "set up a later step of the current work."
             ),
             pitfalls=(
                 "Every call asks the user to approve it, and nothing is saved if they "
-                "decline. Write the message so it stands on its own when it arrives "
-                "later. place names existing organizations and "
+                "decline; then do not ask for the same or a similar hook again in "
+                "this conversation unless the user asks. Write the message so it "
+                "stands on its own when it arrives later, and as the work each fire "
+                "does and the result it gives the user, such as drafting the answer "
+                "to a reply that came in or preparing a meeting's material, not a "
+                "reminder or a look that only reports. Triggers can only be a time, "
+                "a repeat, a recorded window, or the microphone: for anything else, "
+                "such as a reply arriving in another service, fire when it is likely "
+                "to have happened and have that turn check and act, or tell the user "
+                "it cannot be set up. place names existing organizations and "
                 "projects exactly. A hook runs one turn at a time, and three failed "
                 "turns in a row stop it; replacing it turns it back on."
             ),

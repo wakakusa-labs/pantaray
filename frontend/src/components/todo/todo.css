@@ -79,7 +79,7 @@
   background: var(--fog-mist);
 }
 
-.todo-row:has(> .todo-row__body[aria-current='true']) {
+.todo-row:has(.todo-row__body[aria-current='true']) {
   background: var(--fog-mist-strong);
 }
 
@@ -157,23 +157,37 @@
   background: var(--fog-light);
 }
 
-/* The place's name after the text, outlined in a hairline. The chip gives up its room before the
-   text does, down to a few characters, and goes once the body is too narrow for the text to keep
-   a readable part beside it. */
-.todo-row__body:has(.todo-row__chip) {
-  container-type: inline-size;
+/* The body and, in a list of every place, the chip after it; the blank after them opens the
+   conversation as the body does. */
+.todo-row__main {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  min-width: 0;
+  cursor: pointer;
 }
 
+.todo-row__main > .todo-row__body {
+  flex: 0 1 auto;
+}
+
+/* The place's name after the text, outlined in a hairline: a button that opens the places. The
+   chip gives up its room before the text does, down to a few characters, however narrow. */
 .todo-row__chip {
   flex: 0 100 auto;
   min-width: 4em;
   max-width: 20em;
   box-sizing: border-box;
-  padding: 1px 7px;
+  height: 22px;
+  padding: 0 7px;
   overflow: hidden;
   border: 1px solid var(--todo-line-strong);
   border-radius: 5px;
+  background: transparent;
   color: var(--fog-text-3);
+  cursor: pointer;
+  font: inherit;
   font-size: var(--text-meta-size);
   line-height: 1.4;
   /* A short name in a chip held at its least width sits in its middle. */
@@ -182,17 +196,28 @@
   white-space: nowrap;
 }
 
-/* Gone from sight only: assistive tech still reads the place with the text. */
-@container (max-width: 240px) {
-  .todo-row__chip {
-    position: absolute;
-    width: 1px;
-    min-width: 0;
-    height: 1px;
-    padding: 0;
-    border: 0;
-    clip-path: inset(50%);
-  }
+.todo-row__chip:is(:hover, [aria-expanded='true']) {
+  background: var(--fog-mist-strong);
+  color: var(--fog-text-2);
+}
+
+/* No place: ＋ プロジェクト, unframed, shown on the row's hover or focus as delete is. */
+.todo-row__chip--empty {
+  border-color: transparent;
+  opacity: 0;
+}
+
+.todo-row:is(:hover, :focus-within) .todo-row__chip--empty,
+.todo-row__chip--empty[aria-expanded='true'] {
+  opacity: 1;
+}
+
+/* A chip's places hang under it, or above it near the window's foot. */
+.todo-row .quick-todo__menu {
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
 }
 
 .todo-row__state,
@@ -327,6 +352,7 @@
 .todo-check:focus-visible,
 .todo-row__body:focus-visible,
 .todo-row__date:focus-visible,
+.todo-row__chip:focus-visible,
 .todo-row__delete:focus-visible,
 .todo-date-picker button:not(.todo-date-picker__day):focus-visible {
   outline: none;
@@ -345,8 +371,17 @@
   opacity: 0.5;
 }
 
-.todo-new-line__field {
+/* The field, then in a list of every place the chip, over the row's text and state columns. */
+.todo-new-line__main {
+  display: flex;
   grid-column: 2 / 4;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.todo-new-line__field {
+  flex: 1 1 auto;
   box-sizing: border-box;
   min-width: 0;
   height: 30px;

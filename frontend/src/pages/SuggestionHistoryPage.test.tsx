@@ -621,9 +621,15 @@ it('lists every TODO newest first with its place, counts open TODOs in the sideb
   // One list, not a group per place: newest first, the done one in its place.
   expect(projectGroups()).toHaveLength(0);
   expect(checksIn('すべての TODO')).toEqual(['TODO T4', 'TODO T3', 'TODO T2', 'TODO T1']);
-  expect(screen.getByRole('button', { name: 'TODO T1 Xer › 見積もり' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'TODO T3 採用' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'TODO T4' })).toBeVisible();
+  // Each row's place is a button of its own after the one that opens the TODO.
+  expect(screen.getByRole('button', { name: 'TODO T1' })).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: '組織・プロジェクト Xer › 見積もり: TODO T1' })
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: '組織・プロジェクト 採用: TODO T3' })).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: '組織・プロジェクトを選ぶ: TODO T4' })
+  ).toBeInTheDocument();
   expect(screen.getByRole('option', { name: '新しい順' })).toBeInTheDocument();
   expect(screen.getByText('1 / 4 完了')).toBeVisible();
   const sidebar = screen.getByRole('complementary', SIDEBAR);
@@ -643,13 +649,13 @@ it('lists every TODO newest first with its place, counts open TODOs in the sideb
 it('marks the rows main reads as unread, a done one too, and drops the mark once it is read', async () => {
   unreadTodoIds = ['T1', 'T2'];
   renderPage(['/history']);
-  expect(await screen.findByRole('button', { name: 'TODO T1 未読 Xer › 見積もり' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'TODO T2 未読 Xer › 見積もり' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'TODO T3 採用' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'TODO T1 未読' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'TODO T2 未読' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'TODO T3' })).toBeVisible();
 
   unreadTodoIds = [];
   act(() => todosChanged());
-  expect(await screen.findByRole('button', { name: 'TODO T1 Xer › 見積もり' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'TODO T1' })).toBeVisible();
   expect(screen.queryByRole('img', { name: '未読' })).not.toBeInTheDocument();
 });
 

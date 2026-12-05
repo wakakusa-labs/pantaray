@@ -143,23 +143,15 @@ function inListOrder(page: TodoListPage, sort: TodoListSort): TodoView[] {
   return sort === 'due' ? [...page.items] : [...page.items].reverse();
 }
 
-/** A TODO with the name of its place, as one list of every place shows it. */
-export type PlacedTodo = { todo: TodoView; place: TodoPlaceName };
-
 /**
- * Every TODO of the page as one list in the list's order, each named with its place. A TODO
- * whose place the settings do not know yet is not shown, as in the groups.
+ * Every TODO of the page as one list in the list's order. A TODO whose place the settings do not
+ * know yet is not shown, as in the groups.
  */
-export function placedTodos(
+export const placedTodos = (
   settings: PlaceSettings,
   page: TodoListPage,
   sort: TodoListSort
-): PlacedTodo[] {
-  return inListOrder(page, sort).flatMap((todo) => {
-    const place = todoPlaceName(settings, todo);
-    return place ? [{ todo, place }] : [];
-  });
-}
+): TodoView[] => inListOrder(page, sort).filter((todo) => todoPlaceName(settings, todo) !== null);
 
 /**
  * The list's TODOs by place in the list's order, one group for every slot, empty or not. A TODO whose place is not in

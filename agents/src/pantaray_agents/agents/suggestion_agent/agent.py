@@ -489,7 +489,7 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         """Runtime/service 側での terminal persistence に必要な監査値を返す。"""
         return {
             "prompt_name": "suggestion",
-            "prompt_version": "react_v3",
+            "prompt_version": "react_v4",
             "prompt_text": self._last_prompt_text,
             "response_text": self._last_response_text or response.answer,
             "request_images_count": 0,

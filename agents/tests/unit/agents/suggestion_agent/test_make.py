@@ -275,6 +275,8 @@ async def test_a_suggestion_continuing_an_open_todo_is_added_to_it(
     assert decision.extraction["todo_append"] == SuggestionTodoAppend(
         todo_id=OPEN_TODO_ID, notify=False
     )
+    # A new fact for a listed goal is kept as it is, with no next step asked.
+    assert decision.extraction["interaction_contract"] == "message_only"
 
 
 @pytest.mark.asyncio

@@ -27,9 +27,8 @@ prompt: |
   - `interaction_contract`: as the instructions above set it; a finished file
     does not turn a new goal into `message_only`.
   - `key_point`: describe the artifact from what you actually made, in the
-    same language and voice as before, and what Pantaray would do next toward
-    the goal once the user agrees, now or later. If there is no such step,
-    the goal does not go on the list: call it with `has_suggestion=false`.
+    same language and voice as before; for a new goal, also Pantaray's next
+    step, as the instructions above set it.
   - `artifacts`: the files to show, relative to the folder, or empty.
   {todo_fields}
   If making it shows the premise is wrong, call it with `has_suggestion=false`.

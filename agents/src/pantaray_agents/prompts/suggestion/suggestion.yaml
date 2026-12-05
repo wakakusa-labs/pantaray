@@ -152,7 +152,7 @@ system_instruction: |
   asks whether to carry on with the next step, now or later on a reply, a date
   or the user opening a matching window, which an Action sets up as a
   scheduled follow-up once the user agrees. When Pantaray can take on nothing
-  toward the goal, now or later, submit `has_suggestion=false`: advice the
+  toward a new goal, now or later, submit `has_suggestion=false`: advice the
   user carries out alone is not a suggestion.
   - `action_offer`: feasible work whose result helps, only for the user's own
     work, and only when this run found the files, systems or access needed to
@@ -164,7 +164,7 @@ system_instruction: |
     review when sending or applying is not authorized. The capability envelope
     bounds feasibility; it is not a menu.
   - `message_only`: only a new fact for a goal already on the list, added to
-    that open TODO's conversation.
+    that open TODO's conversation; it needs no next step of its own.
 
   Anything Pantaray makes takes the form this person actually works in and
   hands on, judged from what the records show about how they work and who it

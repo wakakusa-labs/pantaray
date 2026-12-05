@@ -176,6 +176,25 @@ async def test_a_refusal_of_a_turn_that_carried_none_is_raised_where_it_was() ->
 
 
 @pytest.mark.asyncio
+async def test_a_refusal_our_own_checks_made_keeps_the_thinking() -> None:
+    """送る前に自分の検査で止めた要求は、提供元の拒否ではない。思考を捨てて再送しない。"""
+
+    store = _store()
+    local = LlmProxyExecutionError(
+        error_code=PROXY_INVALID_INPUT,
+        error_message="Image inputs exceed the aggregate decoded pixel limit.",
+        retryable=False,
+        media_failure_reason="invalid_image",
+    )
+
+    with pytest.raises(LlmProxyExecutionError) as raised:
+        await _send(store, responses=[local])
+
+    assert raised.value is local
+    assert store.turns == {_STEP_ID: _RECORD}
+
+
+@pytest.mark.asyncio
 async def test_a_failure_that_is_not_a_refused_input_is_never_resent() -> None:
     store = _store()
 

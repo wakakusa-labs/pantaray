@@ -36,16 +36,25 @@ from pantaray_agents.agents.action_agent.runtime.handlers.tools import (
     _run_history_fetch,
 )
 from pantaray_agents.agents.action_agent.runtime.state import create_initial_state
+from pantaray_agents.agents.action_agent.support.conversation_projection import (
+    project_action_conversation,
+)
 from pantaray_agents.agents.action_agent.support.formatter import ActionAgentFormatter
+from pantaray_agents.agents.action_agent.support.formatter_parts.history import (
+    resolve_image_omission_boundary,
+)
 from pantaray_agents.agents.action_agent.tools import HISTORY_FETCH_TOOL
 from pantaray_agents.agents.core.mixins.llm_usage import LlmUsage
 from pantaray_agents.conversation.budget import ContextBudget
+from pantaray_agents.conversation.window import MAX_WINDOW_IMAGES
 from pantaray_agents.mock.mock_action_agent_repository import MockActionAgentRepository
 from pantaray_agents.mock.mock_llm_client import MockLLMClient
 from pantaray_agents.mock.mock_repository import MockRepository
 from pantaray_agents.schema.agent.action import StepType
 from pantaray_agents.schema.repositories.repository import DBRow, RepositoryResult
 from pantaray_agents.utils.prompt_loader import PromptConfig
+from pantaray_llm.contracts.conversation import LlmTurnAssistantItem
+from pantaray_llm.contracts.input_block import LlmInputImageBlock
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
 
 _FORMATTER = ActionAgentFormatter()
@@ -151,6 +160,86 @@ def test_pruning_drops_whole_batches_and_keeps_latest_even_over_budget() -> None
         _FORMATTER.resolve_history_omission_boundary(
             state, byte_budget=0, omit_before_step_number=boundary
         )
+        == boundary
+    )
+
+
+def _image_result(index: int, *, images: int) -> list[dict[str, Any]]:
+    attachments = [
+        {
+            "type": "file",
+            "ref": f"tool_attachment:page-{index}-{page}",
+            "blob_ref": f"blob-{index}-{page}",
+            "display_path": f"page-{index}-{page}.webp",
+            "mime_type": "image/webp",
+            "byte_size": 200_000,
+            "sha256": "0" * 64,
+            "source_kind": "local_image_blob",
+            "storage_path": f"page-{index}-{page}.webp",
+        }
+        for page in range(images)
+    ]
+    return [
+        _think(index),
+        _tool(
+            index,
+            call_id=f"call-{index}",
+            llm_step_id=f"THINK-{index}",
+            attachments=attachments,
+        ),
+    ]
+
+
+def _sent_images(window: Any) -> list[str]:
+    return [
+        block.image.application_ref
+        for item in window.conversation
+        if not isinstance(item, LlmTurnAssistantItem)
+        for block in item.content
+        if isinstance(block, LlmInputImageBlock)
+    ]
+
+
+def test_images_piling_up_in_the_history_fall_out_of_the_window_oldest_first() -> None:
+    """47 page renders once refused every later turn; the window keeps the cap."""
+
+    entries = [
+        entry for index in range(1, 12) for entry in _image_result(index, images=4)
+    ] + _image_result(12, images=5)
+    state = cast(Any, {"history_by_scope": {"S": entries}, "context": {}})
+    rendering = SimpleNamespace(
+        history_entries=lambda _state: entries,
+        resolve_history_omission_boundary=_FORMATTER.resolve_history_omission_boundary,
+    )
+
+    def assemble(boundary: int) -> Any:
+        projection = project_action_conversation(
+            entries,
+            request_fingerprint="head",
+            omit_before_step_number=boundary,
+            turn_context=None,
+            repair_notice="",
+            provider_turns={},
+        )
+        assert projection is not None
+        return SimpleNamespace(
+            conversation=projection.conversation, history_bytes=0, rendered_bytes=0
+        )
+
+    window = context_budget.prepare_window(
+        state, rendering=cast(Any, rendering), assemble=assemble
+    )
+
+    sent = _sent_images(window)
+    assert len(sent) <= MAX_WINDOW_IMAGES
+    # The latest result keeps every image; the oldest are left to history_fetch.
+    assert {f"tool_attachment:page-12-{page}" for page in range(5)} <= set(sent)
+    assert "tool_attachment:page-1-0" not in sent
+    # Stored, so the next turn starts from it and never shows them again.
+    boundary = state["context"]["context_body_omitted_before_step"]
+    assert boundary > 1
+    assert (
+        resolve_image_omission_boundary(entries, omit_before_step_number=boundary)
         == boundary
     )
 

@@ -156,7 +156,7 @@ def fit_request_media_to_budget[RequestT](
     if min_long_edge_px <= 0:
         raise ValueError("min_long_edge_px must be positive")
 
-    dimensions = _admit_request_media(media)
+    media, dimensions = _admit_request_media(media)
     baseline = tuple(_materialize_request_media(item) for item in media)
     image_indexes = tuple(dimensions)
     baseline_request = render(baseline)
@@ -319,9 +319,16 @@ def _materialize_request_media(item: RequestMedia) -> PreparedMedia:
 
 def _admit_request_media(
     media: tuple[RequestMedia, ...],
-) -> dict[int, tuple[int, int]]:
-    dimensions: dict[int, tuple[int, int]] = {}
-    total_pixels = 0
+) -> tuple[tuple[RequestMedia, ...], dict[int, tuple[int, int]]]:
+    """The media within the request's decoded pixel limit, and the inline
+    images' dimensions.
+
+    Past the limit the oldest history images go by their reference, as they do
+    past the byte budget, so images that pile up in a conversation never decode
+    past it; only images that cannot be referenced are refused.
+    """
+
+    pixels: dict[int, int] = {}
     for index, item in enumerate(media):
         if item.projection.state != "inline":
             continue
@@ -330,12 +337,30 @@ def _admit_request_media(
         source_width_px, source_height_px = _source_image_shape(
             item.source_blob.payload
         )
-        total_pixels += source_width_px * source_height_px
-        if total_pixels > IMAGE_MAX_DECODED_PIXELS_PER_REQUEST:
-            raise _invalid_image_error(
-                "Image inputs exceed the aggregate decoded pixel limit."
+        pixels[index] = source_width_px * source_height_px
+    admitted = list(media)
+    total_pixels = sum(pixels.values())
+    for index in list(pixels):
+        if total_pixels <= IMAGE_MAX_DECODED_PIXELS_PER_REQUEST:
+            break
+        item = media[index]
+        if _can_reference(item):
+            admitted[index] = RequestMedia(
+                position=item.position,
+                projection=LlmMediaProjection(
+                    state="reference", source=item.projection.source
+                ),
+                source_blob=None,
+                is_history=True,
             )
-        materialized = item.projection.materialized
+            total_pixels -= pixels.pop(index)
+    if total_pixels > IMAGE_MAX_DECODED_PIXELS_PER_REQUEST:
+        raise _invalid_image_error(
+            "Image inputs exceed the aggregate decoded pixel limit."
+        )
+    dimensions: dict[int, tuple[int, int]] = {}
+    for index in pixels:
+        materialized = media[index].projection.materialized
         if (
             materialized is None
             or materialized.width_px is None
@@ -343,7 +368,7 @@ def _admit_request_media(
         ):  # pragma: no cover - image projection invariant
             raise AssertionError("inline image projection omitted dimensions")
         dimensions[index] = (materialized.width_px, materialized.height_px)
-    return dimensions
+    return tuple(admitted), dimensions
 
 
 def _resize_request_media(
@@ -383,7 +408,7 @@ def _resize_request_media(
     )
 
 
-def _can_reference(item: PreparedMedia) -> bool:
+def _can_reference(item: RequestMedia | PreparedMedia) -> bool:
     return (
         item.is_history
         and item.projection.state == "inline"

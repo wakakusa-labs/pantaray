@@ -100,7 +100,7 @@ def _step_summary(db: Path, suggestion_id: str) -> dict[str, object]:
     for number, kind, status, tool, response in rows:
         index = (number - 1) // LENS_STEP_STRIDE
         if index >= LENSES_PER_SUGGESTION:  # the selector's step, then the writer's
-            if response and response.startswith("choice="):
+            if response and response.startswith(("choice=", "choices=")):
                 selector = response
             continue
         run = runs[index]

@@ -4,7 +4,8 @@ An allow approves the request once and the call runs with no panel; otherwise
 it waits for the user, with the review's reason when it gave one. The review
 reads only the user's own words, and labels the task text the user did not
 write. For a task the chat started on its own instruction, the user's own words
-are their chat messages that led to it. A screen capture is never reviewed.
+are their chat messages that led to it. A screen capture is never reviewed, nor
+a hook replace that would switch a hook the user or its failures paused back on.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from pantaray_agents.local_runtime.tooling.approval_review import (
     PendingCommand,
     PendingIntegrationWrite,
     PendingOperation,
+    PendingScheduledTask,
     PendingUserBrowserRead,
     RequestTextNotByUser,
     UserMessage,
@@ -66,6 +68,7 @@ _COMMAND_SUMMARY_KINDS = frozenset({"bash", "run_python", "apply_patch"})
 _INTEGRATION_SUMMARY_KIND = "integration_tool"
 _BROWSER_WRITE_SUMMARY_KIND = "browser_write"
 _USER_BROWSER_READ_SUMMARY_KIND = "user_browser_read"
+_HOOK_SUMMARY_KIND = "hook"
 
 # The rows an Action's request is told in: its USER rows, and the assistant
 # message a Suggestion reply or an AI-written TODO opens it with.
@@ -326,6 +329,19 @@ def pending_operation(
             browser=str(summary["browser"]),
             host=str(summary["host"]),
             justification=str(summary["reason"]),
+        )
+    if kind == _HOOK_SUMMARY_KIND:
+        # Only the user turns back on what they or its failures stopped.
+        if summary["resumes"] is True:
+            return None
+        send_to = summary["send_to"]
+        until = summary["until"]
+        return PendingScheduledTask(
+            trigger=summary["trigger"],
+            until=None if until is None else str(until),
+            send_to="new_session" if send_to == "new_session" else "this_session",
+            message=str(summary["message"]),
+            replaces=summary["replaces"] is True,
         )
     if kind not in _COMMAND_SUMMARY_KINDS:
         # A screen capture always asks the user.

@@ -1,8 +1,9 @@
 """The hook tools: create, list and delete this conversation's hooks.
 
 A create is consent-gated like ``capture_screen``: the preflight checks the
-hook and asks the user every time, never the approval review, and the call
-spends that approval and saves exactly the hook the user saw, approved.
+hook and asks for approval every time, which the approval review gives or the
+user, and the call spends that approval and saves exactly the hook approved.
+A replace that would switch a paused hook back on always asks the user.
 """
 
 from __future__ import annotations
@@ -80,7 +81,7 @@ _SAVE_REFUSALS: dict[TaskRefusal, str] = {
     "not_found": _NOT_FOUND_MESSAGE,
     "exists": "This hook was already saved.",
     "ended": (
-        "While the user was being asked, the time passed when the first run "
+        "While approval was pending, the time passed when the first run "
         "could still come before until, so it would never run. Nothing was "
         "saved; propose a later until or an earlier first run."
     ),
@@ -170,11 +171,11 @@ async def run_create_hook_tool(
     tool_invocation_id: str,
     requested_at: str,
 ) -> UnprojectedToolExecutionResult:
-    """Spend the user's yes, then save the hook it approved."""
+    """Spend the approval, then save the hook it approved."""
 
     identity = _resolve_identity(state)
     try:
-        # The preflight checked the same arguments before the user was asked;
+        # The preflight checked the same arguments before approval was asked;
         # only a place renamed or removed meanwhile fails here.
         request = _resolve(identity, args, tool_request_id)
     except HookRequestError as exc:
@@ -388,12 +389,12 @@ def _authorize(
         ),
         tool_invocation_id=None,
         tool_request_id=tool_request_id,
-        # A hook paused while the user was asked no longer matches, so the
+        # A hook paused while approval was pending no longer matches, so the
         # call is asked again with the resume said.
         command_summary=request.summary(resumes=_resumes(identity, request) is True),
         requested_at=requested_at,
-        # A hook sends turns with no one watching: the user says yes to each
-        # one, and the approval review never answers for them.
+        # A hook sends turns with no one watching, so each one is approved:
+        # by the approval review, or by the user when it asks them.
         require_user_prompt=True,
     )
 
@@ -405,7 +406,7 @@ def _claim(
     tool_invocation_id: str,
     requested_at: str,
 ) -> None:
-    """Spend the user's approval so that one yes saves one hook."""
+    """Spend the approval so that one yes saves one hook."""
 
     session_id, source = _authorize(identity, request, tool_request_id, requested_at)
     if source is None:

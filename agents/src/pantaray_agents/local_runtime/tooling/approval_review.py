@@ -123,11 +123,29 @@ class PendingUserBrowserRead:
     justification: str
 
 
+@dataclass(frozen=True, slots=True)
+class PendingScheduledTask:
+    """A hook: a message Pantaray sends later as a turn no one watches.
+
+    It holds the hook's definition as it would be saved, which the agent wrote.
+    """
+
+    # The trigger as create_hook takes it: at, every with offset, or on.
+    trigger: JSONValue
+    until: str | None
+    # Whether each fire continues this conversation or starts a new one.
+    send_to: Literal["this_session", "new_session"]
+    message: str
+    # It replaces one of this conversation's hooks.
+    replaces: bool
+
+
 type PendingOperation = (
     PendingCommand
     | PendingIntegrationWrite
     | PendingBrowserWrite
     | PendingUserBrowserRead
+    | PendingScheduledTask
 )
 
 
@@ -244,6 +262,15 @@ def _render_operation(operation: PendingOperation) -> dict[str, JSONValue]:
                 "host": operation.host,
                 "justification": operation.justification,
             }
+        case PendingScheduledTask():
+            return {
+                "requires": ["scheduled_task"],
+                "trigger": operation.trigger,
+                "until": operation.until,
+                "send_to": operation.send_to,
+                "message": operation.message,
+                "replaces": operation.replaces,
+            }
 
 
 def _parse_verdict(text: str) -> ApprovalReviewVerdict | None:
@@ -318,6 +345,7 @@ __all__ = [
     "PendingCommand",
     "PendingIntegrationWrite",
     "PendingOperation",
+    "PendingScheduledTask",
     "PendingUserBrowserRead",
     "RequestTextNotByUser",
     "UserMessage",

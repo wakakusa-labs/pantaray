@@ -5,8 +5,9 @@ A new row needs a look at its read-classified tools first
 tool that reads but returns a secret's value, costs money or starts another
 authorization is lowered here. A tool that returns only secrets' names or
 metadata, public keys, or values the service masks stays read. A probe is a read tool that returns what arrived
-since the window start; Slack's search dates and Linear's read tools cannot
-express that, so those two have none yet.
+since the window start; Linear's read tools cannot express that, so it has
+none yet. Slack's search takes whole days, so its probe reads messages and
+keeps those since the window start.
 """
 
 from __future__ import annotations
@@ -15,11 +16,12 @@ from typing import Final
 
 from pantaray_agents.schema.agent.base import JSONValue
 
-from ..contracts import ChangeProbe, ClassOverride, ToolkitEntry
+from ..contracts import ChangeProbe, ClassOverride, MessageFormat, ToolkitEntry
 
 _LOGO_BASE: Final = "https://logos.composio.dev/api"
 # Each probe returns at most this many items; change_probe truncates the rest.
 _PROBE_ITEMS: Final = 10
+_SLACK_PROBE_ITEMS: Final = 30
 
 
 def _entry(
@@ -29,6 +31,8 @@ def _entry(
     core_tools: tuple[str, ...],
     class_overrides: dict[str, ClassOverride] | None = None,
     probe: tuple[str, dict[str, JSONValue]] | None = None,
+    messages: MessageFormat | None = None,
+    query_bounds_window: bool = True,
     note: str | None = None,
 ) -> ToolkitEntry:
     return ToolkitEntry(
@@ -42,7 +46,12 @@ def _entry(
         probe=(
             None
             if probe is None
-            else ChangeProbe(tool_slug=probe[0], arguments=probe[1])
+            else ChangeProbe(
+                tool_slug=probe[0],
+                arguments=probe[1],
+                messages=messages,
+                query_bounds_window=query_bounds_window,
+            )
         ),
     )
 
@@ -75,6 +84,21 @@ TOOLKITS: Final[tuple[ToolkitEntry, ...]] = (
             "URL: a file's uploader is the file's user, and who posted or "
             "shared it is the message's user."
         ),
+        probe=(
+            "SLACK_SEARCH_MESSAGES",
+            {
+                "query": "after:{window_start_date_before}",
+                "sort": "timestamp",
+                "sort_dir": "desc",
+                # Newest first over whole days of every channel the user can
+                # read, so more than one window's worth before the cut.
+                # Design limit: a window with more messages than this loses
+                # its oldest; raise it when a window's probe comes back full.
+                "count": _SLACK_PROBE_ITEMS,
+            },
+        ),
+        messages="slack_search",
+        query_bounds_window=False,
     ),
     _entry(
         "gmail",

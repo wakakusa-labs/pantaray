@@ -41,10 +41,25 @@ class IntegrationAccount(InternalStrictModel):
     label: str
 
 
+# The result shapes Pantaray reads as messages (`probe_messages`).
+type MessageFormat = Literal["slack_search"]
+
+
 class ChangeProbe(InternalStrictModel):
     tool_slug: str
     # May hold placeholders such as '{window_start_epoch}'.
     arguments: dict[str, JSONValue]
+    # How a mail or chat service's result reads as messages.
+    messages: MessageFormat | None = None
+    # False when the service's query names whole days only: the run then sees
+    # only the messages read since the window start, so it needs `messages`.
+    query_bounds_window: bool = True
+
+    @model_validator(mode="after")
+    def _unbounded_query_reads_messages(self) -> Self:
+        if not self.query_bounds_window and self.messages is None:
+            raise ValueError("a probe whose query takes whole days reads messages")
+        return self
 
 
 class ToolkitEntry(InternalStrictModel):

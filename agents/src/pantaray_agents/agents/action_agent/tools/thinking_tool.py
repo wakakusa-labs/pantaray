@@ -16,6 +16,11 @@ from .base import (
 THINKING_TOOL_ID = "thinking"
 # Each viewpoint is its own high-effort model call, and they all run at once.
 THINKING_MAX_VIEWPOINTS = 4
+# Every reader is sent every file whole. One file is at most one `read` page
+# (50 KB of text, up to about 20,000 tokens of Japanese), so six keep the
+# material near 120,000 tokens, under the 200,000-272,000 input tokens of the
+# models an Action runs on, with room left for the reader's own reasoning.
+THINKING_MAX_FILES = 6
 
 THINKING_TOOL = ToolDefinition.from_spec(
     ToolSpec(
@@ -52,7 +57,11 @@ THINKING_TOOL = ToolDefinition.from_spec(
                 "the answer tends to agree with it. Files are read as `read` reads "
                 "them, with the same access, one call of it per file: a longer file "
                 "is cut, and the result marks it truncated. Images are seen as "
-                "images; a PDF or Office file as its extracted text."
+                "images; a PDF or Office file as its extracted text. At most "
+                f"{THINKING_MAX_FILES} files per call, since every reader is sent "
+                "every file: pass the work and the sources that bear on the "
+                "question, and put a separate question with its own files in a "
+                "separate call."
             ),
         ),
         concurrency=ToolConcurrency("sequential"),
@@ -93,10 +102,11 @@ THINKING_TOOL = ToolDefinition.from_spec(
                     schema={
                         "type": "array",
                         "items": {"type": "string", "minLength": 1},
+                        "maxItems": THINKING_MAX_FILES,
                     },
                     description=(
                         "Paths of the work and its source material, as `read` takes "
-                        "them."
+                        f"them; at most {THINKING_MAX_FILES}."
                     ),
                 ),
                 field_spec(

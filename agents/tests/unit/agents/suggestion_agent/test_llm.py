@@ -14,11 +14,15 @@ from pantaray_agents.agents.core.llm_file_inputs import (
     tool_image_file_input,
 )
 from pantaray_agents.agents.core.mixins import llm_generation_mixin as mixin_mod
+from pantaray_agents.agents.insight_agent.todo_completion import (
+    PROPOSAL_START_MAX_CHARS,
+)
 from pantaray_agents.agents.suggestion_agent import SuggestionAgent
 from pantaray_agents.agents.suggestion_agent.output import parse_suggestion_output
 from pantaray_agents.conversation.loop import ConversationRequest
 from pantaray_agents.mock.mock_llm_client import MockLLMClient
 from pantaray_agents.schema.agent.suggestion import (
+    SUGGESTION_GOAL_MAX_CHARS,
     SuggestionStructuredOutput,
 )
 from pantaray_agents.tools.contract import ToolImage
@@ -239,6 +243,33 @@ def test_parse_suggestion_output_rejects_a_summary_without_its_goal(
     payload["suggestion_summary"] = summary
 
     with pytest.raises(ValueError, match="must open with `### Target`"):
+        parse_suggestion_output(
+            raw_text=json.dumps(payload, ensure_ascii=False),
+            parsed_output=SuggestionStructuredOutput.model_validate(payload),
+        )
+
+
+def test_a_goal_is_kept_whole_where_the_completion_judge_reads(
+    suggestion_agent: SuggestionAgent,
+) -> None:
+    # A goal whose deciding condition comes last, such as the customer's
+    # order, must not reach the judge cut before that condition.
+    condition = ", reached only when the customer places the order"
+    head = "### Target\n"
+    fits = "x" * (SUGGESTION_GOAL_MAX_CHARS - len(condition)) + condition
+    payload = _suggestion_output("Try task 1?")
+    payload["suggestion_summary"] = f"{head}{fits}\n### Work Surface\nThe sheet"
+
+    parsed = parse_suggestion_output(
+        raw_text=json.dumps(payload, ensure_ascii=False),
+        parsed_output=SuggestionStructuredOutput.model_validate(payload),
+    )
+
+    summary = parsed["suggestion_summary"]
+    assert summary is not None
+    assert condition in summary[:PROPOSAL_START_MAX_CHARS]
+    payload["suggestion_summary"] = f"{head}y{fits}\n### Work Surface\nThe sheet"
+    with pytest.raises(ValueError, match=f"at most {SUGGESTION_GOAL_MAX_CHARS}"):
         parse_suggestion_output(
             raw_text=json.dumps(payload, ensure_ascii=False),
             parsed_output=SuggestionStructuredOutput.model_validate(payload),

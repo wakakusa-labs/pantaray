@@ -4,6 +4,7 @@ import json
 import re
 
 from pantaray_agents.schema.agent.suggestion import (
+    SUGGESTION_GOAL_MAX_CHARS,
     SuggestionDecidedContent,
     SuggestionExtraction,
     SuggestionStructuredOutput,
@@ -44,6 +45,12 @@ def suggestion_goal(suggestion_summary: str) -> str:
         raise ValueError(
             "suggestion_summary must open with `### Target` stating the goal "
             "and what shows it is reached"
+        )
+    if len(goal) > SUGGESTION_GOAL_MAX_CHARS:
+        raise ValueError(
+            f"the goal under `### Target` has {len(goal)} characters; state it "
+            f"and what shows it is reached in at most {SUGGESTION_GOAL_MAX_CHARS}, "
+            "since later checks read no further"
         )
     return goal
 

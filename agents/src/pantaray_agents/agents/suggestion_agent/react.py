@@ -38,6 +38,7 @@ from pantaray_agents.schema.agent.action_message import (
 )
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.agent.suggestion import (
+    SUGGESTION_GOAL_MAX_CHARS,
     SuggestionExtraction,
     SuggestionStructuredOutput,
 )
@@ -206,7 +207,14 @@ def _terminal_tool(project_names: Sequence[str]) -> LlmToolDefinition:
                         "and, for an offer, what Pantaray would do."
                     ),
                 },
-                "suggestion_summary": {"type": ["string", "null"]},
+                "suggestion_summary": {
+                    "type": ["string", "null"],
+                    "description": (
+                        "Markdown for the agent that would do the work. It opens "
+                        "with `### Target`: the goal and what shows it is reached, "
+                        f"in at most {SUGGESTION_GOAL_MAX_CHARS} characters."
+                    ),
+                },
                 "target_context": {
                     "oneOf": [
                         {"type": "null"},

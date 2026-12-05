@@ -124,15 +124,16 @@ class PendingUserBrowserRead:
 
 
 @dataclass(frozen=True, slots=True)
-class PausedHook:
-    """A hook of this conversation that is not running: the user switched it
-    off, or failures stopped it."""
+class HookHere:
+    """A hook this conversation already has, and whether it runs: on, switched
+    off by the user, or stopped by failures."""
 
     trigger: JSONValue
+    until: str | None
     send_to: Literal["this_session", "new_session"]
     title: str | None
     message: str
-    paused_by: Literal["user", "failures"]
+    state: Literal["on", "switched_off", "stopped_by_failures"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,9 +158,9 @@ class PendingScheduledTask:
     replaces: bool
     # Saving it switches a paused hook back on.
     resumes: bool
-    # This conversation's hooks that are not running, so the review can tell a
-    # paused one set up again; empty for a declined operation.
-    paused_hooks: tuple[PausedHook, ...] = ()
+    # This conversation's hooks, so the review can tell one set up again in
+    # other words; empty for a declined operation.
+    hooks_here: tuple[HookHere, ...] = ()
 
 
 type PendingOperation = (
@@ -296,21 +297,22 @@ def _render_operation(operation: PendingOperation) -> dict[str, JSONValue]:
                 "message": operation.message,
                 "replaces": operation.replaces,
                 "resumes": operation.resumes,
-                # Only a pending task with paused hooks beside it carries them.
+                # Only a pending task with hooks beside it carries them.
                 **(
                     {
-                        "paused_hooks_here": [
+                        "hooks_here": [
                             {
                                 "trigger": hook.trigger,
+                                "until": hook.until,
                                 "send_to": hook.send_to,
                                 "title": hook.title,
                                 "message": hook.message,
-                                "paused_by": hook.paused_by,
+                                "state": hook.state,
                             }
-                            for hook in operation.paused_hooks
+                            for hook in operation.hooks_here
                         ]
                     }
-                    if operation.paused_hooks
+                    if operation.hooks_here
                     else {}
                 ),
             }
@@ -384,11 +386,11 @@ __all__ = [
     "CommandReviewKind",
     "ConversationEntry",
     "DeclinedOperation",
+    "HookHere",
     "PendingBrowserWrite",
     "PendingCommand",
     "PendingIntegrationWrite",
     "PendingOperation",
-    "PausedHook",
     "PendingScheduledTask",
     "PendingUserBrowserRead",
     "RequestTextNotByUser",

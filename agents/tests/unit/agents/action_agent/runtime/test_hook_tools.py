@@ -46,7 +46,6 @@ from pantaray_agents.local_runtime.runtime.action_approval_review import (
 )
 from pantaray_agents.local_runtime.tooling.approval_review import (
     ApprovalReviewRequest,
-    PausedHook,
     PendingScheduledTask,
 )
 from pantaray_agents.local_runtime.tooling.brokering.broker_common import (
@@ -397,15 +396,21 @@ def _review_allows(env: SimpleNamespace, request: str, session_id: str) -> None:
         )
 
 
-async def test_the_review_sees_the_hooks_the_user_paused_here(
+async def test_the_review_sees_this_conversations_hooks_and_their_state(
     env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Catches a new hook that sets up again what the user switched off, judged
-    # by a review that cannot see the switched-off one.
+    # Catches a new hook that sets up again, in other words, what is already
+    # running here or what the user switched off, judged by a review that
+    # cannot see those hooks.
     await _create(env, DAILY)
+    await _create(env, MEETINGS)
     with closing(sqlite3.connect(env.db_path)) as connection, connection:
-        connection.execute("UPDATE user_hooks SET enabled = 0")
-    asked = await _preflight(env, DAILY, "request-again")
+        connection.execute(
+            "UPDATE user_hooks SET enabled = 0 WHERE message = ?",
+            (DAILY["message"],),
+        )
+    again = {**DAILY, "message": "Collect the rival's news each morning."}
+    asked = await _preflight(env, again, "request-again")
     assert isinstance(asked.control, ApprovalRequiredToolControl)
     seen: list[ApprovalReviewRequest] = []
 
@@ -423,19 +428,38 @@ async def test_the_review_sees_the_hooks_the_user_paused_here(
         job_id=None,
         approval_session_id=asked.control.approval_session_id,
         tool_request_id="request-again",
-        args=DAILY,
+        args=again,
     )
     (request,) = seen
     assert isinstance(request.operation, PendingScheduledTask)
-    assert request.operation.paused_hooks == (
-        PausedHook(
-            trigger={"kind": "every", "every": "day", "offset": "8h"},
-            send_to="this_session",
-            title=None,
-            message=str(DAILY["message"]),
-            paused_by="user",
-        ),
+    assert sorted(
+        (hook.message, hook.state) for hook in request.operation.hooks_here
+    ) == sorted(
+        [
+            (str(DAILY["message"]), "switched_off"),
+            (str(MEETINGS["message"]), "on"),
+        ]
     )
+
+
+async def test_the_same_hook_again_names_the_one_already_here(
+    env: SimpleNamespace,
+) -> None:
+    # Catches a second, identical hook saved beside one the user switched off,
+    # which would fire the same work again.
+    hook_id = await _create(env, DAILY)
+    with closing(sqlite3.connect(env.db_path)) as connection, connection:
+        connection.execute("UPDATE user_hooks SET enabled = 0")
+    asked = await _preflight(env, DAILY, "request-same")
+    assert isinstance(asked.control, ApprovalRequiredToolControl)
+    _review_allows(env, "request-same", asked.control.approval_session_id)
+    output = await _call(env, DAILY, "request-same")
+    assert (output["status"], output["hook_id"], output["enabled"]) == (
+        "exists",
+        hook_id,
+        False,
+    )
+    assert len(_rows(env)) == 1
 
 
 async def test_only_the_user_turns_a_paused_hook_back_on(

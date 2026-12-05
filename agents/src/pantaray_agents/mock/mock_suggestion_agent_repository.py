@@ -1,16 +1,16 @@
 """MockSuggestionAgentRepository の分離定義。"""
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
 
 from ..repositories.runtime_ports import (
+    OtherGoalSuggestion,
     PatchRunStepKind,
     PatchRunStepStatus,
-    SuggestionDelivery,
 )
 from ..schema.agent.base import JSONValue
 from ..schema.repositories.repository import DBRow, RepositoryResult
@@ -48,11 +48,12 @@ class MockSuggestionAgentRepository(
         request_images_count: int = 0,
         used_images_count: int = 0,
         on_committed: Callable[[], None] | None = None,
-        delivery: SuggestionDelivery | None = None,
+        others: Sequence[OtherGoalSuggestion] = (),
     ) -> RepositoryResult[dict[str, Any]]:
-        """サジェスチョンレスポンスを保存する。The mock keeps no processes, so a
-        delivery only saves the row."""
-        del delivery
+        """サジェスチョンレスポンスを保存する。The mock keeps no processes, so the
+        other goals are saved as rows only."""
+        for other in others:
+            await self.save_data("suggestions", other.suggestion.model_dump())
 
         if self._next_save_suggestion_error:
             error_msg = self._next_save_suggestion_error

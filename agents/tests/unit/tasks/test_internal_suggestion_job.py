@@ -73,7 +73,7 @@ from pantaray_agents.local_runtime.tooling.suggestion_research import (
 from pantaray_agents.local_runtime.tooling.suggestion_research.runtime import (
     suggestion_tool_results_root,
 )
-from pantaray_agents.repositories.runtime_ports import SuggestionDelivery
+from pantaray_agents.repositories.runtime_ports import OtherGoalSuggestion
 from pantaray_agents.schema.agent.base import StatusType
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionAgentResponse,
@@ -682,7 +682,7 @@ async def test_the_files_stay_only_with_a_saved_suggestion_that_lists_them(
 async def test_each_other_goal_is_delivered_with_its_own_files(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The run's other goals are saved after its own, each delivered by its own
+    """The run's other goals are saved with its own, each delivered by its own
     process, and only a saved goal that lists files keeps its folder."""
     db_path = tmp_path / "runtime.db"
     made, unsaved = goal_suggestion_ids("suggestion-1")[:2]
@@ -741,12 +741,17 @@ async def test_each_other_goal_is_delivered_with_its_own_files(
 
     await _run_suggestion_job(_payload())
 
-    own, goal = repository.save_suggestion.await_args_list
-    assert own.args[0] is _SAVED and own.kwargs["delivery"] is None
-    assert goal.args[0] is other
-    assert goal.kwargs["delivery"] == SuggestionDelivery(
-        process_id=process_id_for_goal(made), lens="take_over"
-    )
+    # One save carries the run's own Suggestion and its other goals.
+    [save] = repository.save_suggestion.await_args_list
+    assert save.args[0] is _SAVED
+    assert save.kwargs["others"] == [
+        OtherGoalSuggestion(
+            suggestion=other,
+            response_text="",
+            process_id=process_id_for_goal(made),
+            lens="take_over",
+        )
+    ]
     assert [path.name for path in folder(made).iterdir()] == ["draft.md"]
     assert not folder(unsaved).exists()
 

@@ -187,11 +187,12 @@ def _message_data(message: ProbedMessage) -> JSONValue:
     fields: dict[str, JSONValue] = {
         "at": iso_z(message.at),
         "sender": message.sender,
-        "channel": message.channel,
+        # Who a direct message is with, so the user's own one says to whom.
+        "direct_message_with" if message.direct else "channel": message.channel,
         "subject": message.subject,
         "text": message.text,
     }
-    if message.by_user:
+    if message.by_user is True:
         fields["sent_by_user"] = True
     return {key: value for key, value in fields.items() if value is not None}
 

@@ -350,19 +350,22 @@ def test_placeholders_are_filled_from_the_window_start() -> None:
     }
 
 
-def _slack_match(ts: datetime, *, user: str, text: str, im: bool = False) -> JSONValue:
+def _slack_match(
+    ts: datetime, *, user: str, text: str, im_with: str | None = None
+) -> JSONValue:
     # The fields of a SLACK_SEARCH_MESSAGES match Pantaray reads, among others.
     return {
         "ts": f"{ts.timestamp():.6f}",
         "user": user,
         "username": f"{user.lower()}.name",
         "text": text,
-        "type": "im" if im else "message",
+        "type": "message" if im_with is None else "im",
         "permalink": "https://x.slack.com/archives/C1/p1",
+        # A direct message's channel is named by the other person's ID.
         "channel": {
-            "id": "D1" if im else "C1",
-            "name": "U9" if im else "venue",
-            "is_im": im,
+            "id": "C1" if im_with is None else "D1",
+            "name": "venue" if im_with is None else im_with,
+            "is_im": im_with is not None,
         },
     }
 
@@ -381,7 +384,8 @@ def _slack_entry() -> ToolkitEntry:
 
 
 # Slack's search takes whole days: catches a day's older messages reaching the
-# run as new, and the user's own message read as someone else's.
+# run as new, the user's own message read as someone else's, and a direct
+# message the user sent losing whom it went to.
 async def test_slack_shows_only_messages_since_the_window_start(db_path: Path) -> None:
     gateway = _FakeGateway(
         entries=[_slack_entry()],
@@ -394,13 +398,13 @@ async def test_slack_shows_only_messages_since_the_window_start(db_path: Path) -
                         "matches": [
                             _slack_match(
                                 datetime(2026, 10, 18, 9, 20, tzinfo=UTC),
-                                user="U2",
+                                user="U1",
                                 text="The quote is attached",
-                                im=True,
+                                im_with="U2",
                             ),
                             _slack_match(
                                 datetime(2026, 10, 18, 9, 16, tzinfo=UTC),
-                                user="U1",
+                                user="U2",
                                 text="Thanks, will check",
                             ),
                             _slack_match(
@@ -425,15 +429,16 @@ async def test_slack_shows_only_messages_since_the_window_start(db_path: Path) -
     assert json.loads(body) == [
         {
             "at": "2026-10-18T09:20:00Z",
-            "sender": "u2.name <U2>",
+            "sender": "u1.name <U1>",
+            "direct_message_with": "U2",
             "text": "The quote is attached",
+            "sent_by_user": True,
         },
         {
             "at": "2026-10-18T09:16:00Z",
-            "sender": "u1.name <U1>",
+            "sender": "u2.name <U2>",
             "channel": "venue",
             "text": "Thanks, will check",
-            "sent_by_user": True,
         },
     ]
 

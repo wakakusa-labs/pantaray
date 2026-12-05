@@ -22,13 +22,17 @@ class ProbedMessage:
     # The service's own identity of the message within the account.
     key: str
     at: datetime
-    # Sent by the connected user, not to them.
-    by_user: bool
+    # Sent by the connected user, not to them; None while the service cannot
+    # tell, as Slack before the user's own ID is known.
+    by_user: bool | None
     sender: str | None
     subject: str | None
     text: str | None
-    # The chat channel; None for mail and for a direct message.
+    # The chat channel; for a direct message, the other person as the service
+    # names them (Slack: their user ID). None for mail.
     channel: str | None
+    # A one-to-one conversation rather than a channel.
+    direct: bool
 
 
 class _External(BaseModel):
@@ -80,14 +84,16 @@ def _slack(outcome: ToolSucceeded) -> tuple[ProbedMessage, ...]:
         ProbedMessage(
             key=f"{match.channel.id}:{match.ts}",
             at=datetime.fromtimestamp(float(match.ts), UTC),
-            # Without the user's own ID every message reads as someone else's.
-            by_user=match.user is not None and match.user == outcome.account_user_id,
+            by_user=None
+            if outcome.account_user_id is None
+            else match.user == outcome.account_user_id,
             # Slack names people by ID; the handle beside it, as a mail
             # sender's name stands beside its address.
             sender=_slack_sender(match),
             subject=None,
             text=match.text,
-            channel=None if match.channel.is_im else match.channel.name,
+            channel=match.channel.name,
+            direct=match.channel.is_im,
         )
         for match in search.messages.matches
     )

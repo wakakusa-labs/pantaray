@@ -41,6 +41,9 @@ from pantaray_agents.local_runtime.hooks.controls import NewConversation, active
 from pantaray_agents.local_runtime.runtime.action_approval_review import (
     pending_operation,
 )
+from pantaray_agents.local_runtime.tooling.approval_review import (
+    PendingScheduledTask,
+)
 from pantaray_agents.local_runtime.tooling.brokering.broker_common import (
     apply_approval_decision,
 )
@@ -48,6 +51,9 @@ from pantaray_agents.local_runtime.tooling.models import ToolInvocationStartInpu
 from pantaray_agents.local_runtime.tooling.repository import (
     load_approval_session_by_request,
     record_tool_invocation_start,
+)
+from pantaray_agents.local_runtime.tooling.repository.approval_session_mutations import (
+    record_review_approval_in_connection,
 )
 from pantaray_agents.local_runtime.tooling.repository.workspace_settings import (
     create_workspace_organization,
@@ -328,22 +334,66 @@ async def test_a_microphone_hook_saves_with_or_without_a_match(
     }
 
 
-async def test_the_approval_review_never_answers_for_a_hook(
-    env: SimpleNamespace,
-) -> None:
-    # Catches a hook the AI review could approve with no one asked, which
-    # would let a turn set up its own later turns.
-    asked = await _preflight(env, DAILY, "request-review")
-    assert isinstance(asked.control, ApprovalRequiredToolControl)
+def _reviewed(env: SimpleNamespace, request: str):
     session = load_approval_session_by_request(
         db_path=env.db_path,
         busy_timeout_ms=BUSY_TIMEOUT_MS,
         user_id="user-1",
-        tool_request_id="request-review",
+        tool_request_id=request,
     )
     assert session is not None
     summary = dict(session.command_summary_json)
-    assert pending_operation(tool_id="create_hook", summary=summary, args=DAILY) is None
+    return pending_operation(tool_id="create_hook", summary=summary, args=summary)
+
+
+async def test_the_approval_review_sees_the_hook_as_it_would_be_saved(
+    env: SimpleNamespace,
+) -> None:
+    # Catches a hook the review cannot judge (left to the user every time) or
+    # one it judges from something other than what would be saved.
+    asked = await _preflight(env, DAILY, "request-review")
+    assert isinstance(asked.control, ApprovalRequiredToolControl)
+    assert _reviewed(env, "request-review") == PendingScheduledTask(
+        trigger={"kind": "every", "every": "day", "offset": "8h"},
+        until=None,
+        send_to="this_session",
+        message=str(DAILY["message"]),
+        replaces=False,
+    )
+
+
+async def test_a_hook_the_review_allows_is_saved_without_the_user(
+    env: SimpleNamespace,
+) -> None:
+    # Catches a review allow that the hook's claim refuses, so the hook would
+    # still wait for the user.
+    asked = await _preflight(env, DAILY, "request-allowed")
+    assert isinstance(asked.control, ApprovalRequiredToolControl)
+    with closing(sqlite3.connect(env.db_path)) as connection, connection:
+        assert record_review_approval_in_connection(
+            connection=connection,
+            user_id="user-1",
+            action_id="action-1",
+            tool_request_id="request-allowed",
+            approval_session_id=asked.control.approval_session_id,
+            reason="It continues the user's work.",
+            decided_at=NOW,
+        )
+    assert (await _call(env, DAILY, "request-allowed"))["status"] == "created"
+    (row,) = _rows(env)
+    assert row.enabled
+
+
+async def test_only_the_user_turns_a_paused_hook_back_on(
+    env: SimpleNamespace,
+) -> None:
+    # Catches the review switching back on a hook the user switched off.
+    hook_id = await _create(env, DAILY)
+    with closing(sqlite3.connect(env.db_path)) as connection, connection:
+        connection.execute("UPDATE user_hooks SET enabled = 0")
+    asked = await _preflight(env, {**DAILY, "replaces": hook_id}, "request-resume")
+    assert isinstance(asked.control, ApprovalRequiredToolControl)
+    assert _reviewed(env, "request-resume") is None
 
 
 async def test_a_replace_asks_again_and_keeps_the_old_hook_until_yes(

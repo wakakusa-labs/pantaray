@@ -175,8 +175,7 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
             ),
             pitfalls=(
                 "Every call asks the user to approve it, and nothing is saved if they "
-                "decline; then do not ask for the same or a similar hook again in "
-                "this conversation unless the user asks. Write the message so it "
+                "decline. Write the message so it "
                 "stands on its own when it arrives later, and as the work each fire "
                 "does and the result it gives the user, such as drafting the answer "
                 "to a reply that came in or preparing a meeting's material, not a "
@@ -319,7 +318,8 @@ DELETE_HOOK_TOOL = ToolDefinition.from_spec(
             what="Deletes the hook, so it sends no more messages.",
             when=(
                 "When the user asks to stop it, or the work it repeats is done and "
-                "the user agreed to end it."
+                "the user agreed to end it, including through a hook whose approved "
+                "message says to delete it once its purpose is met."
             ),
             pitfalls=(
                 "It cannot be undone; create it again to restore it, which asks the "

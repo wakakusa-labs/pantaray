@@ -616,6 +616,14 @@ async def test_a_replace_that_only_moves_where_it_goes_is_a_new_definition(
         {**MEETINGS, "place": {"organization": "Acme Inc"}},
         {**MEETINGS, "place": {"project": "Sale"}},
         {**MEETINGS, "place": {"organization": "Acme", "project": "Hiring"}},
+        {
+            **DAILY,
+            "trigger": {
+                "kind": "on",
+                "on": "message",
+                "match": [{"field": "service", "op": "contains", "values": ["mail"]}],
+            },
+        },
     ],
 )
 async def test_a_hook_that_cannot_run_as_meant_is_refused_before_asking(
@@ -624,7 +632,8 @@ async def test_a_hook_that_cannot_run_as_meant_is_refused_before_asking(
     # Catches the user asked to approve a hook that would never fire as meant
     # (a past or zone-less time, a misplaced offset), a title or place that
     # this_session would drop, and a new TODO with no title, a title it could
-    # not have, or a place the workspace does not have.
+    # not have, or a place the workspace does not have, and a service matched
+    # by part of its name, which the screens would show as naming one.
     refused = await _preflight(env, args, f"request-{next(_REQUESTS)}")
     assert isinstance(refused.control, FailedToolControl)
     assert isinstance(refused.result.output, dict)

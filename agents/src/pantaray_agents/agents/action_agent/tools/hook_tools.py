@@ -175,7 +175,8 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
                 'or empty, it matches any app. on "message" fires once for each '
                 "message someone else sends the user in a connected "
                 f"{_MESSAGE_SERVICES} account that matches; its fields are service "
-                f'({_MESSAGE_SERVICES}), sender (a mail\'s "Name <address>"; a '
+                f"({_MESSAGE_SERVICES}, with equals only), sender (a mail's "
+                '"Name <address>"; a '
                 'Slack message\'s "handle <user ID>"), subject (mail only), text '
                 "(the start of the message) and channel (a Slack channel's name; "
                 "none for mail or a direct message). Pantaray checks for new "

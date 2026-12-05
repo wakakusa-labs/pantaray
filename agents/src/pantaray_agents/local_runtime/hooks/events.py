@@ -218,6 +218,11 @@ USER_HOOK_EVENT_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     MicrophoneStarted.NAME: frozenset({"app_name", "bundle_id", "window_title"}),
     MessageArrived.NAME: frozenset({"service", "sender", "subject", "text", "channel"}),
 }
+# The fields whose values are a fixed set of names, matched by equals only:
+# containing part of one would read as naming it.
+USER_HOOK_EVENT_CHOICE_FIELDS: Final[Mapping[str, frozenset[str]]] = {
+    MessageArrived.NAME: frozenset({"service"}),
+}
 # The events a user hook may listen to with no match, hearing every one; the
 # others need at least one field match.
 USER_HOOK_EVENTS_MATCHING_ALL: Final = frozenset({MicrophoneStarted.NAME})

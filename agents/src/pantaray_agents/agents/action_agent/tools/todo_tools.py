@@ -119,9 +119,13 @@ UPDATE_TODO_TOOL = ToolDefinition.from_spec(
             ),
             when=(
                 "Use done when the user says the work is done or good, or when "
-                "its outcome is a fact you checked, such as a message sent, a form "
-                "submitted, a setting changed, a fix confirmed or a value looked "
-                "up. When the outcome is something the user judges, such as a "
+                "what the TODO names is reached as a fact you checked, such as a "
+                "message sent, a form submitted, a setting changed, a fix "
+                "confirmed or a value looked up. When the TODO names a goal, such "
+                "as a proposal accepted, only that goal reached is done: a step "
+                "toward it, such as sending the proposal, is partial, with the "
+                "note on what is left before the goal. When the outcome is "
+                "something the user judges, such as a "
                 "document, proposal, plan, design, analysis or advice you made, "
                 "use needs_user once it is ready, with a note on what they should "
                 "look at: only they can tell whether it meets what they wanted, "

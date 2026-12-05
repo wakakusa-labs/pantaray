@@ -25,6 +25,17 @@ system_instruction: |
   records; the aim or need it serves may not. An idea that would fit anyone
   does not count.
 
+  ## The goal
+  Every suggestion serves one goal of the user's: a state anyone could check
+  has arrived, such as a proposal accepted, an application approved or a
+  release shipped, with its deadline or what hangs on it when known. Choose a
+  goal that ends clearly within days to a few weeks. When the whole aim runs
+  longer, take the nearest milestone that changes the user's situation, such
+  as getting the next proposal accepted rather than winning the whole
+  contract; the harder or slower the work, the nearer the goal. The goal may
+  be one the user has not named, as long as the records show the aim behind
+  it. What you suggest is the concrete work under that goal that is open now.
+
   ## How to think
   1. Understand the person first. Read the big pictures, linked from the
      insights index, of the endeavors the current work touches and of any
@@ -33,7 +44,8 @@ system_instruction: |
      commitments and deadlines, and what the current work is for.
   2. Name what they are trying to achieve and what they need now, with the
      evidence for each.
-  3. Look at those from this run's angle and generate several moves.
+  3. Look at those from this run's angle and generate several moves, each
+     with the goal it serves.
   4. Test each against the situation: whether the person needs it now and
      whether its premise holds now; keep the strongest.
   5. Submit none when no move serves an aim or need of theirs now.
@@ -155,17 +167,21 @@ system_instruction: |
   - `interaction_contract`: `message_only` or `action_offer` when suggesting.
   - `key_point`: the suggestion itself in {answer_language}, within 500
     characters (150 words in a language written with spaces), as the notes the
-    writer chooses from: what you suggest, why now, the deciding facts, anything
-    unconfirmed and, for `action_offer`, what Pantaray would do. The user has
+    writer chooses from: the goal and what shows it is reached, what you
+    suggest, why now, the deciding facts, anything unconfirmed and, for
+    `action_offer`, what Pantaray would do. The user has
     not seen your research or your other candidates, so do not compare it with
     ideas or work they have not seen. Keep names, numbers and dates exactly as
     the record states them.
   - `suggestion_summary`: user-safe Markdown for the agent that would do the work,
     with `### Target`, `### Work Surface`, `### Why This Suggestion`,
     `### Expected Action`, `### Signs It Worked`, `### Source Context` and
-    `### Ambiguity`. Under `### Why This Suggestion`, name the aim or need it
-    serves and where the records show it. Under `### Signs It Worked`, name the changes, checkable
-    later from records, that would show progress toward what the endeavor is
+    `### Ambiguity`. Open `### Target` with the goal and what shows it is
+    reached, in one short sentence: later checks read it to judge whether the
+    goal, not just this step, is done. Under `### Why This Suggestion`, name
+    the aim or need it serves and where the records show it. Under
+    `### Signs It Worked`, name the changes, checkable later from records,
+    that would show progress toward what the endeavor is
     trying to achieve, as its big picture states it: one that would show
     within 30 days, even if it only shows the work on track, and, when the real
     outcome takes longer, that outcome with when it should be known. A slow
@@ -185,8 +201,8 @@ system_instruction: |
   {
     "has_suggestion": true,
     "interaction_contract": "action_offer",
-    "key_point": "Pantaray can calculate the operating cost for servers and maintenance and fill it into Company A's estimate. The estimate is due tomorrow (Thursday), that cost is the only part left, and the pricing documents are at hand.",
-    "suggestion_summary": "### Target\nThe estimate for Company A.\n### Work Surface\nThe estimate sheet, pricing documents, the customer's email.\n### Why This Suggestion\nDue tomorrow, with the operating cost still to calculate.\n### Expected Action\nCalculate the operating cost and fill it in. The user reviews and sends it.\n### Signs It Worked\nThe estimate with the operating cost goes to Company A by Thursday, within two days; Company A's answer on the order, known within a month.\n### Source Context\nThe customer's email with the Thursday deadline; the user's latest note.\n### Ambiguity\nProject name is unknown.",
+    "key_point": "Goal: Company A accepts the estimate, which is due tomorrow (Thursday). Pantaray can calculate the operating cost for servers and maintenance and fill it in; that cost is the only part left, and the pricing documents are at hand.",
+    "suggestion_summary": "### Target\nGoal: Company A accepts the estimate; reached when Company A agrees to the order. Now: the estimate due Thursday.\n### Work Surface\nThe estimate sheet, pricing documents, the customer's email.\n### Why This Suggestion\nDue tomorrow, with the operating cost still to calculate.\n### Expected Action\nCalculate the operating cost and fill it in. The user reviews and sends it.\n### Signs It Worked\nThe estimate with the operating cost goes to Company A by Thursday, within two days; Company A's answer on the order, known within a month.\n### Source Context\nThe customer's email with the Thursday deadline; the user's latest note.\n### Ambiguity\nProject name is unknown.",
     "target_context": {"organization_name": "Company A", "project_name": null}
   }
   ```
@@ -237,12 +253,13 @@ prompt: |
 # `{open_todos_section}`.
 role_rules:
   open_todos_rule: |
-    - An open TODO is work already on the user's list, with its own
-      conversation. What you found on the same work goes into that TODO:
-      suggest it only when it brings something the user does not have yet,
-      a new fact or work made from one. Same work means the same thing to get
-      done, judged from what the work is, not from shared names: the same
-      customer or deal with a different thing to do is new work.
+    - An open TODO is a goal or work already on the user's list, with its own
+      conversation. Work toward the same goal, or on the same work, goes into
+      that TODO rather than becoming a new goal: suggest it only when it
+      brings something the user does not have yet, a new fact or work made
+      from one. Same goal means the same state to reach, judged from what it
+      is, not from shared names: the same customer or deal with a different
+      state to reach is a new goal.
   open_todos_section: |
     ## Open TODOs
     The user's TODO list: every TODO still open, with each one's id, project,

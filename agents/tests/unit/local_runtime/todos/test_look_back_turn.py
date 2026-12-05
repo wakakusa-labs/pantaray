@@ -99,7 +99,8 @@ def _send(action_id: str, message_id: str = "look-back-1") -> str:
 @pytest.mark.parametrize(
     "state",
     [
-        "picked_up_by_pantaray",
+        "ai_todo_without_a_word_from_the_user",
+        "ai_todo_handed_by_the_chat_alone",
         "todo_checked",
         "todo_deleted",
         "todo_deletion_pending",
@@ -122,8 +123,16 @@ def test_no_turn_enters_work_the_user_did_not_start_or_has_put_down(
     execute(
         db,
         {
-            "picked_up_by_pantaray": "UPDATE agent_action_steps "
-            "SET step_name = 'todo_pickup_request' WHERE step_type = 'user_request'",
+            # An AI-written TODO Pantaray picked up, never answered by the user.
+            "ai_todo_without_a_word_from_the_user": "UPDATE todo_items SET author = 'ai'; "
+            "UPDATE agent_action_steps SET step_name = 'todo_pickup_request' "
+            "WHERE step_type = 'user_request'",
+            # The chat's own instruction, relaying none of the user's messages.
+            "ai_todo_handed_by_the_chat_alone": "UPDATE todo_items SET author = 'ai'; "
+            "UPDATE agent_action_steps SET user_message_json = json_set("
+            "user_message_json, '$.chat_handoff', "
+            'json(\'{"relayed_item_ids": [], "note": null}\')) '
+            "WHERE step_type = 'user_request'",
             "todo_checked": f"UPDATE todo_items SET checked_by = 'user', checked_at = '{T}'",
             "todo_deleted": f"UPDATE todo_items SET deleted_by = 'user', deleted_at = '{T}'",
             "todo_deletion_pending": "UPDATE todo_items SET deletion_request_id = 'r', "
@@ -156,6 +165,22 @@ def _request_words(db: Path, action_id: str) -> tuple[list[str], str | None]:
         [message.text for _, message in user_messages],
         None if not_by_user is None else not_by_user.source,
     )
+
+
+def test_a_turn_enters_a_todo_the_user_wrote_though_pantaray_started_it(
+    db: Path,
+) -> None:
+    # Catches a user's own TODO left out because Pantaray, not the user, sent
+    # its first message.
+    _todo_id, action_id = started_work(db)
+    execute(
+        db,
+        "UPDATE agent_action_steps SET step_name = 'todo_pickup_request' "
+        "WHERE step_type = 'user_request'",
+    )
+
+    _send(action_id)
+    assert look_back_steps(db) == 1
 
 
 def test_the_approval_review_reads_the_turn_as_pantarays_own(db: Path) -> None:

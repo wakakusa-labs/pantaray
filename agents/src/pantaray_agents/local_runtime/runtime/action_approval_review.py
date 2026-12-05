@@ -171,9 +171,10 @@ def action_request_words(
                 user_messages.append((chat.at, UserMessage(chat.text)))
 
     not_by_user: RequestTextNotByUser | None = None
-    # What stood before a look-back step: the user's own message after the
-    # step answers it, and the task is theirs again.
+    # A look-back step stands until the user speaks after it, in the task or in
+    # the chat: what the chat wrote, or relayed from before, does not answer it.
     before_look_back: RequestTextNotByUser | None = None
+    look_back_at: datetime | None = None
     for row in rows:
         if row.step_type == "assistant_message":
             if row.llm_response_text:
@@ -198,49 +199,70 @@ def action_request_words(
             continue
         if row.step_name == ACTION_LOOK_BACK_STEP_NAME and row.user_request_text:
             # Pantaray sent this on its own; the user asked for none of it.
-            if not_by_user is None or not_by_user.source != "look_back":
+            if look_back_at is None:
                 before_look_back = not_by_user
+            look_back_at = datetime.fromisoformat(row.created_at)
             not_by_user = RequestTextNotByUser(
                 source="look_back", text=row.user_request_text, declined=False
             )
             continue
         if row.step_name in ACTION_HOST_STEP_NAMES or row.user_request_text is None:
             continue
-        if not_by_user is not None and not_by_user.source == "look_back":
-            not_by_user = before_look_back
-        message = parse_stored_action_user_message(
-            message_id=row.user_message_id,
-            message_json=row.user_message_json,
-            user_request_text=row.user_request_text,
+        spoken = len(user_messages)
+        not_by_user = _take_user_row(
+            row, not_by_user, user_messages, add_chat, chat_words, relayed_words
         )
-        # A row with no envelope cannot say who wrote it.
-        if message is None:
-            continue
-        # A chat instruction is the chat's words; the user's are in the chat.
-        if message.is_chat_instruction:
-            add_chat(chat_words(row))
-            continue
-        # Relayed words (the content, or a suggestion's supplement) are the
-        # user's chat messages, which may be older than the hand-off.
-        relayed = (
-            message.chat_handoff.relayed_item_ids
-            if message.chat_handoff is not None
-            else ()
-        )
-        if message.suggestion_approval is not None:
-            not_by_user = RequestTextNotByUser(
-                source="suggestion_accepted", text=message.content, declined=False
-            )
-            if relayed:
-                add_chat(relayed_words(relayed))
-            elif message.supplement is not None:
-                user_messages.append((row.created_at, UserMessage(message.supplement)))
-            continue
+        if look_back_at is not None and any(
+            datetime.fromisoformat(at) > look_back_at
+            for at, _ in user_messages[spoken:]
+        ):
+            not_by_user, look_back_at = before_look_back, None
+    return tuple(user_messages), not_by_user
+
+
+def _take_user_row(
+    row: ActionRequestRow,
+    not_by_user: RequestTextNotByUser | None,
+    user_messages: list[Timed[UserMessage]],
+    add_chat: Callable[[tuple[ChatMessage, ...]], None],
+    chat_words: Callable[[ActionRequestRow], tuple[ChatMessage, ...]],
+    relayed_words: Callable[[tuple[str, ...]], tuple[ChatMessage, ...]],
+) -> RequestTextNotByUser | None:
+    """Add the user's words a non-host USER row carries; returns the task text
+    the user did not write, as it stands after the row."""
+
+    message = parse_stored_action_user_message(
+        message_id=row.user_message_id,
+        message_json=row.user_message_json,
+        user_request_text=row.user_request_text,
+    )
+    # A row with no envelope cannot say who wrote it.
+    if message is None:
+        return not_by_user
+    # A chat instruction is the chat's words; the user's are in the chat.
+    if message.is_chat_instruction:
+        add_chat(chat_words(row))
+        return not_by_user
+    # Relayed words (the content, or a suggestion's supplement) are the
+    # user's chat messages, which may be older than the hand-off.
+    relayed = (
+        message.chat_handoff.relayed_item_ids
+        if message.chat_handoff is not None
+        else ()
+    )
+    if message.suggestion_approval is not None:
         if relayed:
             add_chat(relayed_words(relayed))
-            continue
+        elif message.supplement is not None:
+            user_messages.append((row.created_at, UserMessage(message.supplement)))
+        return RequestTextNotByUser(
+            source="suggestion_accepted", text=message.content, declined=False
+        )
+    if relayed:
+        add_chat(relayed_words(relayed))
+    else:
         user_messages.append((row.created_at, UserMessage(message.content)))
-    return tuple(user_messages), not_by_user
+    return not_by_user
 
 
 def reviewable(

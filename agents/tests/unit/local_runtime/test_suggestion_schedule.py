@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -22,9 +21,7 @@ from pantaray_agents.local_runtime.runtime.job_claim import (
 )
 from pantaray_agents.local_runtime.runtime.job_types import LOCAL_SUGGESTION_JOB_TYPE
 from pantaray_agents.local_runtime.runtime.suggestion_from_insight import (
-    SUGGESTION_GAP_MAX,
-    SUGGESTION_GAP_MIN,
-    draw_suggestion_gap,
+    SUGGESTION_GAP,
     read_reconsidered_insight,
     request_suggestion_in_connection,
     reserve_suggestion_start,
@@ -38,16 +35,6 @@ from pantaray_agents.local_runtime.storage.transactions import immediate_transac
 from .migrated_db import prepare_test_database
 
 NOW = datetime(2026, 9, 7, tzinfo=UTC)
-# The gap every start draws here unless a test hands its own draws.
-INTERVAL = timedelta(minutes=52)
-
-
-def _hand_gaps(monkeypatch: pytest.MonkeyPatch, *gaps: timedelta) -> None:
-    """Each start takes the next of ``gaps``; a start past them fails the test."""
-    draws: Iterator[timedelta] = iter(gaps)
-    monkeypatch.setattr(
-        suggestion_from_insight, "draw_suggestion_gap", lambda: next(draws)
-    )
 
 
 @pytest.fixture
@@ -55,9 +42,6 @@ def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     hooks = tuple(hook for hook in builtin_hooks() if hook.id == "builtin.suggestion")
     monkeypatch.setattr(runner, "builtin_hooks", lambda: hooks)
     monkeypatch.setattr(gates, "owner_is_settled", lambda: True)
-    monkeypatch.setattr(
-        suggestion_from_insight, "draw_suggestion_gap", lambda: INTERVAL
-    )
     path = tmp_path / "runtime.db"
     prepare_test_database(path, 1_000, load_default_migrations())
     with sqlite3.connect(path) as connection:
@@ -176,11 +160,11 @@ def test_requests_while_one_runs_leave_only_the_newest(db_path: Path) -> None:
     assert _reserve(db_path, running, NOW) == "start"
     _request(db_path, "third", at=NOW + timedelta(minutes=1))
     _request(db_path, "fourth", at=NOW + timedelta(minutes=2))
-    _tick(db_path, NOW + INTERVAL)
+    _tick(db_path, NOW + SUGGESTION_GAP)
     assert _queued(db_path) == ["second"]
 
     _finish(db_path, running)
-    _tick(db_path, NOW + INTERVAL)
+    _tick(db_path, NOW + SUGGESTION_GAP)
     assert _queued(db_path) == ["second", "fourth"]
     assert _pending(db_path) == 0
 
@@ -192,12 +176,12 @@ def test_a_request_inside_the_interval_waits_for_it(db_path: Path) -> None:
 
     _request(db_path, "second", at=NOW + timedelta(minutes=5))
     _tick(db_path, NOW + timedelta(minutes=5))
-    _tick(db_path, NOW + INTERVAL - timedelta(seconds=1))
+    _tick(db_path, NOW + SUGGESTION_GAP - timedelta(seconds=1))
     assert _queued(db_path) == ["first"]
 
-    _tick(db_path, NOW + INTERVAL)
+    _tick(db_path, NOW + SUGGESTION_GAP)
     assert _queued(db_path) == ["first", "second"]
-    assert _reserve(db_path, _claim(db_path), NOW + INTERVAL) == "start"
+    assert _reserve(db_path, _claim(db_path), NOW + SUGGESTION_GAP) == "start"
 
 
 def test_a_retry_counts_toward_the_interval_and_yields_to_a_newer_request(
@@ -210,17 +194,17 @@ def test_a_retry_counts_toward_the_interval_and_yields_to_a_newer_request(
     first = _claim(db_path)
     assert _reserve(db_path, first, NOW) == "start"
     # The run fails after entering the agent and is requeued.
-    assert _reserve(db_path, first, NOW + timedelta(seconds=5)) == NOW + INTERVAL
+    assert _reserve(db_path, first, NOW + timedelta(seconds=5)) == NOW + SUGGESTION_GAP
 
     _request(db_path, "second", at=NOW + timedelta(minutes=3))
     _tick(db_path, NOW + timedelta(minutes=3))
     assert _queued(db_path) == ["first"]
-    assert _reserve(db_path, first, NOW + INTERVAL) == "superseded"
+    assert _reserve(db_path, first, NOW + SUGGESTION_GAP) == "superseded"
 
     _finish(db_path, first)
-    _tick(db_path, NOW + INTERVAL)
+    _tick(db_path, NOW + SUGGESTION_GAP)
     assert _queued(db_path) == ["first", "second"]
-    assert _reserve(db_path, _claim(db_path), NOW + INTERVAL) == "start"
+    assert _reserve(db_path, _claim(db_path), NOW + SUGGESTION_GAP) == "start"
 
 
 def test_a_failed_enqueue_neither_loses_nor_doubles_the_request(
@@ -298,49 +282,45 @@ def test_the_welcome_neither_delays_nor_supersedes_the_first_real_suggestion(
     assert _reserve(db_path, _claim(db_path), later) == "start"
 
 
-def test_the_hook_and_a_retry_wait_for_the_one_moment_drawn_at_the_start(
-    db_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_the_hook_and_a_retry_wait_for_the_one_moment_stored_at_the_start(
+    db_path: Path,
 ) -> None:
     # Catches the hook and the job's reservation holding to different moments,
-    # a gap drawn again on a later tick, a retry or a restart (the hooks run
+    # a moment moved on a later tick, a retry or a restart (the hooks run
     # afresh on every tick, so nothing but the stored start may carry it), and
-    # a start that draws no new gap for the one after it.
-    first_gap, second_gap = timedelta(minutes=71), timedelta(minutes=23)
-    _hand_gaps(monkeypatch, first_gap, second_gap)
+    # a start that stores no moment for the one after it.
     _request(db_path, "first")
     _tick(db_path, NOW)
     first = _claim(db_path)
     assert _reserve(db_path, first, NOW) == "start"
     # The run fails after entering the agent and is requeued.
-    assert _reserve(db_path, first, NOW + timedelta(minutes=1)) == NOW + first_gap
+    assert _reserve(db_path, first, NOW + timedelta(minutes=1)) == NOW + SUGGESTION_GAP
     _finish(db_path, first)
 
     _request(db_path, "second", at=NOW + timedelta(minutes=2))
-    _tick(db_path, NOW + first_gap - timedelta(seconds=1))
+    _tick(db_path, NOW + SUGGESTION_GAP - timedelta(seconds=1))
     assert _queued(db_path) == ["first"]
-    _tick(db_path, NOW + first_gap)
+    _tick(db_path, NOW + SUGGESTION_GAP)
     assert _queued(db_path) == ["first", "second"]
-    second_start = NOW + first_gap
+    second_start = NOW + SUGGESTION_GAP
     second = _claim(db_path)
     assert _reserve(db_path, second, second_start) == "start"
-    assert _reserve(db_path, second, second_start) == second_start + second_gap
+    assert _reserve(db_path, second, second_start) == second_start + SUGGESTION_GAP
 
 
-def test_requests_during_a_long_gap_leave_the_newest_to_start_after_it(
-    db_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_requests_during_the_gap_leave_the_newest_to_start_after_it(
+    db_path: Path,
 ) -> None:
-    # Catches a request held through a long gap and then dropped or never
-    # fired, and an older review run instead of the newest.
-    gap = timedelta(minutes=80)
-    _hand_gaps(monkeypatch, gap, gap)
+    # Catches a request held through the gap and then dropped or never fired,
+    # and an older review run instead of the newest.
     _start_one(db_path, "first", NOW)
-    for minutes, insight_id in ((15, "a"), (30, "b"), (45, "c"), (60, "d")):
-        at = NOW + timedelta(minutes=minutes)
+    for hours, insight_id in ((1, "a"), (4, "b"), (8, "c"), (11, "d")):
+        at = NOW + timedelta(hours=hours)
         _request(db_path, insight_id, at=at)
         _tick(db_path, at)
     assert (_queued(db_path), _pending(db_path)) == (["first"], 4)
 
-    _tick(db_path, NOW + gap)
+    _tick(db_path, NOW + SUGGESTION_GAP)
     assert (_queued(db_path), _pending(db_path)) == (["first", "d"], 0)
 
 
@@ -358,12 +338,3 @@ def test_a_start_recorded_before_the_draw_holds_nothing(db_path: Path) -> None:
     _tick(db_path, later)
     assert _queued(db_path) == ["first", "second"]
     assert _reserve(db_path, _claim(db_path), later) == "start"
-
-
-def test_the_gap_follows_the_chosen_shape() -> None:
-    # Catches a gap outside its range, in the wrong unit, or drawn from
-    # another shape (Beta(3, 4) would centre it near 43 minutes, not 52).
-    gaps = [draw_suggestion_gap() for _ in range(20_000)]
-    assert SUGGESTION_GAP_MIN <= min(gaps) and max(gaps) <= SUGGESTION_GAP_MAX
-    mean = sum(gaps, timedelta()) / len(gaps)
-    assert timedelta(minutes=51) < mean < timedelta(minutes=53)

@@ -59,20 +59,19 @@ _SELECT_REQUIRED = (
     "Respond with tool calls. When your check is done, call "
     f"`{SELECT_SUGGESTION_TOOL_NAME}` alone with your choice."
 )
+# Relative draw weights: unnoticed structural goals and stalled aims come up
+# most, routine friction least, so the easy-to-find kind does not crowd out the
+# rest. A recorded Suggestion may name a lens no longer here; it is only text.
 LENS_WEIGHTS = {
-    "research_and_tell": 1,
-    "external_change": 1,
-    "take_over": 1,
-    "prepare_next_step": 1,
-    "likely_forgotten": 1,
-    "easier_way": 1,
-    "worth_building": 2,
-    "step_toward_aim": 2,
-    "reuse_asset": 1,
-    "decision_material": 1,
-    "perspective": 1,
-    "new_approach": 1,
-    "new_opportunity": 1,
+    "perspective": 18,
+    "step_toward_aim": 14,
+    "external_change": 14,
+    "new_approach": 12,
+    "new_opportunity": 10,
+    "likely_forgotten": 10,
+    "check_premise": 8,
+    "open_decision": 7,
+    "recurring_friction": 7,
 }
 # Each lens run brings at most one candidate, so a generation shows at most this
 # many goals.

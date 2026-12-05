@@ -16,9 +16,12 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
+from pantaray_agents.local_runtime.runtime.action_message_models import (
+    ACTION_LOOK_BACK_REQUEST_NOTE,
+)
 from pantaray_agents.local_runtime.runtime.action_suggestion_reply import (
     action_request_text_sql,
 )
@@ -26,7 +29,10 @@ from pantaray_agents.local_runtime.runtime.job_types import MEMORY_PROCESS_KIND
 from pantaray_agents.local_runtime.runtime.memory_update_progress import (
     MEMORY_OUTCOMES_LOOKED_BACK_EVENT,
 )
-from pantaray_agents.local_runtime.runtime.utc_timestamps import parse_utc_iso
+from pantaray_agents.local_runtime.runtime.utc_timestamps import (
+    format_utc_iso,
+    parse_utc_iso,
+)
 
 # Days after delivery at which an open item's outcome is looked back on.
 OUTCOME_CHECKPOINT_DAYS = (1, 7, 30)
@@ -62,6 +68,9 @@ class DueOutcome:
     # When an earlier look-back expected its outcome to be known by; None
     # before any look-back set one.
     expected_by: str | None
+    # The moment it is due at (``outcome_due_at``): the same in every run that
+    # takes this checkpoint, so it names the checkpoint across runs.
+    due_at: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +81,65 @@ class OutcomeStatus:
     item_id: str
     # When its outcome should become known by; None once it is settled.
     expected_by: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class NextStepHandOff:
+    """The next step a look-back hands to the conversation of one due item's
+    work, written so that conversation can start on it without asking."""
+
+    item_id: str
+    # What the step should achieve for the user's aim.
+    goal: str
+    # What whoever receives the result judges it by, with where that is from.
+    criteria: str
+    # The facts the work may rely on, with their sources.
+    facts: str
+    # Facts that are unconfirmed, outdated or must not be used, and why.
+    not_to_use: str
+    # What to make, and when it is complete.
+    deliverable: str
+    # The user's local date the step is due by.
+    due: date
+
+    def message(self) -> str:
+        """The turn's text: the step first, then that Pantaray sent it."""
+
+        return (
+            f"## Next step\n{self.goal}\n\n"
+            f"## What the result is judged by\n{self.criteria}\n\n"
+            f"## Facts to use\n{self.facts}\n\n"
+            f"## Do not use (unconfirmed or ruled out)\n{self.not_to_use}\n\n"
+            f"## Make\n{self.deliverable}\n\n"
+            f"## Due\n{self.due.isoformat()} (the user's local date)\n\n"
+            f"{ACTION_LOOK_BACK_REQUEST_NOTE}"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class HandedOff:
+    """A next step a look-back handed a conversation: when, and its text."""
+
+    at: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class ContinuableWork:
+    """The conversation a due item's next step can be handed to."""
+
+    action_id: str
+    # The latest step a look-back handed it; None before any.
+    last_hand_off: HandedOff | None
+
+
+@dataclass(frozen=True, slots=True)
+class LookBackResult:
+    """Where a look-back left each due item, and the one next step, if any,
+    it hands on."""
+
+    statuses: tuple[OutcomeStatus, ...]
+    hand_off: NextStepHandOff | None
 
 
 def outcome_due_at(
@@ -175,39 +243,34 @@ def load_due_outcomes(
     # Design limit: every open item is read and checked here, each run. Fine
     # for a few thousand delivered items; select by due time in SQL when this
     # read takes over 100 ms.
-    open_items = [
-        DueOutcome(
-            kind="suggestion",
-            item_id=str(row["suggestion_id"]),
-            delivered_at=str(row["delivered_at"]),
-            expectation=str(row["suggestion_summary"] or "").strip(),
-            source_suggestion_id=None,
-            expected_by=row["expected_by"],
-        )
+    open_items: list[tuple[DueKind, sqlite3.Row, str, str, str | None]] = [
+        ("suggestion", row, "suggestion_id", "suggestion_summary", None)
         for row in connection.execute(_SUGGESTIONS_SQL, (user_id,))
     ] + [
-        DueOutcome(
-            kind="action",
-            item_id=str(row["action_id"]),
-            delivered_at=str(row["delivered_at"]),
-            expectation=str(row["asked"] or "").strip(),
-            source_suggestion_id=row["source_suggestion_id"],
-            expected_by=row["expected_by"],
-        )
+        ("action", row, "action_id", "asked", row["source_suggestion_id"])
         for row in connection.execute(_ACTIONS_SQL, (user_id,))
     ]
     due: list[tuple[datetime, DueOutcome]] = []
-    for item in open_items:
+    for kind, row, id_column, expectation_column, source_suggestion_id in open_items:
+        expected_by = row["expected_by"]
         due_at = outcome_due_at(
-            delivered_at=parse_utc_iso(item.delivered_at),
-            expected_by=(
-                None if item.expected_by is None else parse_utc_iso(item.expected_by)
-            ),
+            delivered_at=parse_utc_iso(str(row["delivered_at"])),
+            expected_by=None if expected_by is None else parse_utc_iso(expected_by),
             after=after,
             through=through,
         )
-        if due_at is not None:
-            due.append((due_at, item))
+        if due_at is None:
+            continue
+        item = DueOutcome(
+            kind=kind,
+            item_id=str(row[id_column]),
+            delivered_at=str(row["delivered_at"]),
+            expectation=str(row[expectation_column] or "").strip(),
+            source_suggestion_id=source_suggestion_id,
+            expected_by=expected_by,
+            due_at=format_utc_iso(due_at),
+        )
+        due.append((due_at, item))
     due.sort(key=lambda entry: (entry[0], entry[1].kind, entry[1].item_id))
     return tuple(item for _, item in due[:MAX_OUTCOMES_PER_RUN])
 
@@ -258,7 +321,11 @@ __all__ = [
     "OUTCOME_CHECKPOINT_DAYS",
     "OUTCOME_RECHECK_DAYS",
     "DueKind",
+    "ContinuableWork",
     "DueOutcome",
+    "HandedOff",
+    "LookBackResult",
+    "NextStepHandOff",
     "OutcomeStatus",
     "load_due_outcomes",
     "outcome_due_at",

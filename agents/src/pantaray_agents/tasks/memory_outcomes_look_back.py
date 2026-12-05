@@ -17,6 +17,9 @@ user's connected apps.
 
 Its end, with the statuses or with nothing due, is recorded on the run's
 process; a run stopped before then leaves its items to the next run's range.
+Before the statuses are recorded it may hand one next step to the conversation
+of a due item's work (``help_outcome_hand_off``), which makes it as its next
+turn.
 """
 
 from __future__ import annotations
@@ -43,8 +46,15 @@ from pantaray_agents.local_runtime.memory_catalog.memory_run_binding import (
 from pantaray_agents.local_runtime.memory_catalog.run_workspace import (
     MemoryRunWorkspaceScope,
 )
+from pantaray_agents.local_runtime.runtime.help_outcome_hand_off import (
+    continuable_work,
+    hand_off_next_step,
+    statuses_after_hand_off,
+)
 from pantaray_agents.local_runtime.runtime.help_outcomes import (
     DueOutcome,
+    LookBackResult,
+    NextStepHandOff,
     OutcomeStatus,
     load_due_outcomes,
     record_outcome_statuses_in_connection,
@@ -57,6 +67,7 @@ from pantaray_agents.local_runtime.runtime.memory_update_progress import (
 )
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso, utc_now
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
+from pantaray_agents.local_runtime.todos.clock import read_todo_clock
 from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     LocalMemoryFileEditorRuntime,
 )
@@ -98,7 +109,7 @@ class OutcomesLookBackAgent(Protocol):
         required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
-    ) -> tuple[OutcomeStatus, ...]: ...
+    ) -> LookBackResult: ...
 
 
 async def look_back_on_due_outcomes(
@@ -119,7 +130,9 @@ async def look_back_on_due_outcomes(
         _record_look_back(runtime=runtime, payload=payload, statuses=())
         return
     try:
-        await _look_back(runtime=runtime, payload=payload, due=due, agent=agent)
+        result = await _look_back(
+            runtime=runtime, payload=payload, due=due, agent=agent
+        )
     # The update this follows is already complete, so its job would end as a
     # success over any error raised here: this is the boundary that reports it.
     # A deferred job is a BaseException and still ends the run.
@@ -136,6 +149,21 @@ async def look_back_on_due_outcomes(
         )
         # Its items are not carried over (see MAX_OUTCOMES_PER_RUN).
         _record_look_back(runtime=runtime, payload=payload, statuses=())
+        return
+    # Sent before the statuses are recorded: a run stopped in between takes its
+    # items again, and the step's message id keeps it from being sent twice.
+    statuses = (
+        result.statuses
+        if result.hand_off is None
+        else _hand_off(
+            runtime=runtime,
+            payload=payload,
+            due=due,
+            hand_off=result.hand_off,
+            statuses=result.statuses,
+        )
+    )
+    _record_look_back(runtime=runtime, payload=payload, statuses=statuses)
 
 
 async def _look_back(
@@ -144,7 +172,7 @@ async def _look_back(
     payload: MemoryUpdateJobPayload,
     due: tuple[DueOutcome, ...],
     agent: OutcomesLookBackAgent,
-) -> None:
+) -> LookBackResult:
     user_id = payload["user_id"]
     run_id = payload["job_id"]
     fact_id = resolve_memory_run_fact_id(runtime=runtime, payload=payload)
@@ -165,15 +193,19 @@ async def _look_back(
                 skipped=frozenset(),
                 read_workspaces=False,
             )
+            continuable = continuable_work(
+                connection, user_id=user_id, due=due, today=read_todo_clock().today
+            )
         tool_results_path = workspace_scope.require_tool_results_path()
         research = await _research_tools(
             runtime=runtime, user_id=user_id, spill_root=tool_results_path
         )
         now = utc_now()
-        statuses = await agent.look_back_on_outcomes(
+        result = await agent.look_back_on_outcomes(
             OutcomesLookBackRequest(
                 run_id=run_id,
                 due=due,
+                continuable=continuable,
                 now=now,
                 memory_file_manifest=render_artifact_manifest(
                     drafts.router.draft.documents
@@ -196,7 +228,36 @@ async def _look_back(
         prompt_name=OUTCOMES_PROMPT_NAME,
         prompt_version=OUTCOMES_PROMPT_VERSION,
     )
-    _record_look_back(runtime=runtime, payload=payload, statuses=statuses)
+    return result
+
+
+def _hand_off(
+    *,
+    runtime: LocalMemoryFileEditorRuntime,
+    payload: MemoryUpdateJobPayload,
+    due: tuple[DueOutcome, ...],
+    hand_off: NextStepHandOff,
+    statuses: tuple[OutcomeStatus, ...],
+) -> tuple[OutcomeStatus, ...]:
+    (item,) = (item for item in due if item.item_id == hand_off.item_id)
+    result = hand_off_next_step(
+        db_path=runtime.db_path,
+        busy_timeout_ms=runtime.busy_timeout_ms,
+        user_id=payload["user_id"],
+        item=item,
+        hand_off=hand_off,
+    )
+    log_structured_event(
+        logger,
+        level="info",
+        evt="MEMORY_OUTCOMES_HAND_OFF",
+        component=_COMPONENT,
+        user_id=payload["user_id"],
+        job_id=payload["job_id"],
+        item_kind=item.kind,
+        result=result,
+    )
+    return statuses_after_hand_off(statuses, item=item, result=result, now=utc_now())
 
 
 async def _research_tools(

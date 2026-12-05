@@ -37,7 +37,10 @@ from pantaray_agents.conversation.loop import (
     SendTurn,
 )
 from pantaray_agents.local_runtime.runtime.help_outcomes import (
+    ContinuableWork,
     DueOutcome,
+    LookBackResult,
+    NextStepHandOff,
     OutcomeStatus,
 )
 from pantaray_agents.local_runtime.runtime.utc_timestamps import (
@@ -51,6 +54,9 @@ from pantaray_agents.local_runtime.tooling.agent_experience import (
 )
 from pantaray_agents.local_runtime.tooling.tool_result_storage import (
     store_run_tool_result,
+)
+from pantaray_agents.schema.agent.action_message import (
+    ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
 )
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.agent.memory_update import MemoryUpdateContext
@@ -90,13 +96,16 @@ MEMORY_UPDATE_MAX_TOOL_CALLS = 96
 # six reads per item (mail, meeting notes, files, the web). Stopping at the
 # limit discards the look-back's edits; widen again when real runs stop at it.
 OUTCOMES_PROMPT_NAME = "memory_update_outcomes"
-OUTCOMES_PROMPT_VERSION = "1.3"
+OUTCOMES_PROMPT_VERSION = "1.4"
 OUTCOMES_MAX_LLM_TURNS = 120
 OUTCOMES_MAX_TOOL_CALLS = 144
 # The research tools' file read, which the look-back reads its saved results by.
 _RESEARCH_READ_TOOL_NAME = "read"
-# The look-back's `completed` argument: where it left each due item.
+# The look-back's `completed` arguments: where it left each due item, and the
+# next step it hands to one item's conversation, if any.
 OUTCOMES_ARG = "outcomes"
+HAND_OFF_ARG = "hand_off"
+_HAND_OFF_TEXT_FIELDS = ("goal", "criteria", "facts", "not_to_use", "deliverable")
 # A consolidation writes its one file whole, then may rewrite it after a refused
 # ref or to shrink it further, and ends with `completed`. Replays of 24-145k
 # character files took 1-6 rewrites and up to 7 turns; widen these if real runs
@@ -131,6 +140,8 @@ class OutcomesLookBackRequest:
 
     run_id: str
     due: tuple[DueOutcome, ...]
+    # The conversation each due item's next step can be handed to, by item id.
+    continuable: Mapping[str, ContinuableWork]
     now: datetime
     memory_file_manifest: str
     new_experience_ids: tuple[str, ...]
@@ -255,16 +266,20 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
         required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
-    ) -> tuple[OutcomeStatus, ...]:
+    ) -> LookBackResult:
         """Write what the due items changed into the memory the tools edit, in
-        a conversation of its own; returns where it left each item."""
+        a conversation of its own; returns where it left each item and the next
+        step it hands on, if any."""
 
         config = prompt_loader.load_config(OUTCOMES_PROMPT_NAME)
         initial_prompt = config.prompt.format(
             local_time_note=local_time_note(local_zone_name()),
             now=describe_local_time(request.now, None),
             due=json.dumps(
-                [_due_item(item) for item in request.due],
+                [
+                    _due_item(item, request.continuable.get(item.item_id))
+                    for item in request.due
+                ],
                 ensure_ascii=False,
                 indent=1,
             ),
@@ -301,9 +316,14 @@ class MemoryUpdateAgent(LlmToolUseMixin, ToolLlmRunner):
                 max_tool_calls=OUTCOMES_MAX_TOOL_CALLS,
                 required_fixes=required_fixes,
             ),
-            ending_tool=_look_back_completed_tool(request.due),
-            judge=lambda arguments: judge_outcome_statuses(
-                arguments, due=request.due, today=today
+            ending_tool=_look_back_completed_tool(
+                request.due, continuable=tuple(request.continuable)
+            ),
+            judge=lambda arguments: judge_look_back(
+                arguments,
+                due=request.due,
+                continuable=frozenset(request.continuable),
+                today=today,
             ),
         )
 
@@ -400,7 +420,7 @@ def _offered(
     return tuple(item for item in tool_ids if item in available)
 
 
-def _due_item(item: DueOutcome) -> JSONValue:
+def _due_item(item: DueOutcome, work: ContinuableWork | None) -> JSONValue:
     shown: dict[str, JSONValue] = {
         "kind": item.kind,
         f"{item.kind}_id": item.item_id,
@@ -413,10 +433,23 @@ def _due_item(item: DueOutcome) -> JSONValue:
         # Stored as the end of the local day it was given as.
         ends = parse_utc_iso(item.expected_by).astimezone() - timedelta(seconds=1)
         shown["expected_by"] = ends.date().isoformat()
+    if work is not None:
+        shown["can_hand_off"] = True
+        if work.last_hand_off is not None:
+            shown["last_hand_off"] = {
+                "sent_at": describe_utc_timestamp(work.last_hand_off.at),
+                "message": work.last_hand_off.message,
+            }
     return shown
 
 
-def _look_back_completed_tool(due: tuple[DueOutcome, ...]) -> LlmToolDefinition:
+def _look_back_completed_tool(
+    due: tuple[DueOutcome, ...], *, continuable: tuple[str, ...]
+) -> LlmToolDefinition:
+    # Offered only when an item has a conversation to take a step.
+    hand_off: dict[str, JSONValue] = (
+        {HAND_OFF_ARG: _hand_off_schema(continuable)} if continuable else {}
+    )
     return LlmToolDefinition(
         name=COMPLETED_TOOL_NAME,
         description=(
@@ -428,6 +461,7 @@ def _look_back_completed_tool(due: tuple[DueOutcome, ...]) -> LlmToolDefinition:
             "additionalProperties": False,
             "required": [OUTCOMES_ARG],
             "properties": {
+                **hand_off,
                 OUTCOMES_ARG: {
                     "type": "array",
                     "description": "One entry for every item in `due`.",
@@ -453,10 +487,101 @@ def _look_back_completed_tool(due: tuple[DueOutcome, ...]) -> LlmToolDefinition:
                             },
                         },
                     },
-                }
+                },
             },
         },
     )
+
+
+def _hand_off_schema(continuable: tuple[str, ...]) -> JSONValue:
+    text: dict[str, JSONValue] = {"type": "string", "minLength": 1}
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "description": (
+            "The one next step to hand to the conversation of an item with "
+            "`can_hand_off`; leave it out when no step should be handed on."
+        ),
+        "required": ["item_id", *_HAND_OFF_TEXT_FIELDS, "due"],
+        "properties": {
+            "item_id": {"type": "string", "enum": list(continuable)},
+            "goal": {**text, "description": "What the step achieves for the aim."},
+            "criteria": {
+                **text,
+                "description": (
+                    "What whoever receives the result judges it by, each with "
+                    "its source."
+                ),
+            },
+            "facts": {
+                **text,
+                "description": "The facts the work can rely on, each with its source.",
+            },
+            "not_to_use": {
+                **text,
+                "description": (
+                    "Facts that are unconfirmed, outdated or must not be used, "
+                    "and why; 'none' when there are none."
+                ),
+            },
+            "deliverable": {
+                **text,
+                "description": "What to make, and when it is complete.",
+            },
+            "due": {
+                "type": "string",
+                "format": "date",
+                "description": "The local date (YYYY-MM-DD), today or later, it is due.",
+            },
+        },
+    }
+
+
+def judge_look_back(
+    arguments: Mapping[str, JSONValue],
+    *,
+    due: tuple[DueOutcome, ...],
+    continuable: frozenset[str],
+    today: date,
+) -> Finish[LookBackResult] | Continue:
+    """The look-back's `completed`: each due item's status, and the next step
+    it hands on, if any."""
+
+    statuses = judge_outcome_statuses(arguments, due=due, today=today)
+    if isinstance(statuses, Continue):
+        return statuses
+    value = arguments.get(HAND_OFF_ARG)
+    if value is None:
+        return Finish(LookBackResult(statuses=statuses.value, hand_off=None))
+    fields: dict[str, JSONValue] = value if isinstance(value, dict) else {}
+    item_id = fields.get("item_id")
+    if not isinstance(item_id, str) or item_id not in continuable:
+        return Continue(
+            f"`{HAND_OFF_ARG}` goes to an item with `can_hand_off`; {item_id!r} "
+            "is not one."
+        )
+    texts = {
+        name: text.strip() if isinstance(text := fields.get(name), str) else ""
+        for name in _HAND_OFF_TEXT_FIELDS
+    }
+    day = _local_date(fields.get("due"))
+    if not all(texts.values()) or day is None or day < today:
+        return Continue(
+            f"`{HAND_OFF_ARG}` needs {', '.join(_HAND_OFF_TEXT_FIELDS)} written "
+            f"out and `due`, a date (YYYY-MM-DD) from today, {today.isoformat()}, on."
+        )
+    hand_off = NextStepHandOff(
+        item_id=item_id,
+        goal=texts["goal"],
+        criteria=texts["criteria"],
+        facts=texts["facts"],
+        not_to_use=texts["not_to_use"],
+        deliverable=texts["deliverable"],
+        due=day,
+    )
+    if len(hand_off.message()) > ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS:
+        return Continue(f"`{HAND_OFF_ARG}` is too long for one message; shorten it.")
+    return Finish(LookBackResult(statuses=statuses.value, hand_off=hand_off))
 
 
 def judge_outcome_statuses(
@@ -550,6 +675,7 @@ __all__ = [
     "MemoryUpdateAgent",
     "MemoryUpdateAgentResult",
     "OutcomesLookBackRequest",
+    "judge_look_back",
     "judge_outcome_statuses",
     "memory_update_sections",
     "saved_results_for_run",

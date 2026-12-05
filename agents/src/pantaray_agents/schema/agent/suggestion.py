@@ -30,6 +30,10 @@ type SuggestionTodoCompletion = Literal["work", "opening"]
 
 # File chips one notice can show; a run that names more is refused, not trimmed.
 SUGGESTION_ARTIFACTS_MAX_COUNT = 20
+# The goal a Suggestion's summary opens with, under `### Target`. The TODO
+# completion judge reads only the start of the summary, so the goal must fit
+# there whole: a condition cut off its end would be judged met.
+SUGGESTION_GOAL_MAX_CHARS = 180
 # macOS PATH_MAX in bytes; a longer relative path could not be opened anyway.
 SUGGESTION_ARTIFACT_PATH_MAX_LENGTH = 1024
 

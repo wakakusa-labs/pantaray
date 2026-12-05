@@ -201,7 +201,7 @@
   color: var(--fog-text-2);
 }
 
-/* No place: ＋ 場所, unframed, shown on the row's hover or focus as delete is. */
+/* No place: ＋ プロジェクト, unframed, shown on the row's hover or focus as delete is. */
 .todo-row__chip--empty {
   border-color: transparent;
   opacity: 0;

@@ -23,7 +23,7 @@ export function TodoPlace({ place, className }: { place: TodoPlaceName; classNam
 
 /**
  * A TODO's place as the chip a list of every place shows after its text, which opens the places
- * to put it in. A TODO in no place shows ＋ 場所 on the row's hover and focus.
+ * to put it in. A TODO in no place shows ＋ プロジェクト on the row's hover and focus.
  */
 export function TodoPlaceChip({
   choices,

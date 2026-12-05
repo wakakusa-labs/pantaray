@@ -305,7 +305,8 @@ export function TodoScreen({
     today: string,
     choices?: readonly TodoPlaceChoice[]
   ) => {
-    const key = placeKey(place);
+    // The list of every place has one line, whose failure stays on it whatever is picked after.
+    const key = choices ? 'every-place' : placeKey(place);
     const addFailure = addedTo === key ? failureFor((target) => target.kind === 'add') : null;
     return [
       <TodoNewLine

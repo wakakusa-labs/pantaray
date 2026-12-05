@@ -928,7 +928,7 @@ test('the home lists every organization’s TODOs newest first with their places
   await expect(chipsOf(rowOf(estimate, '見積書を再提出する'))).toHaveText(['Xer › 見積もり']);
   await expect(chipsOf(rowOf(estimate, '粗大ごみの申し込み'))).toHaveText(['家のこと']);
   await expect(
-    estimate.getByRole('button', { name: '場所 Xer › 見積もり: 見積書を再提出する' })
+    estimate.getByRole('button', { name: '組織・プロジェクト Xer › 見積もり: 見積書を再提出する' })
   ).toBeVisible();
   await expect(
     estimate.getByRole('button', { name: '見積書を再提出する', exact: true })
@@ -985,7 +985,7 @@ test('the home lists every organization’s TODOs newest first with their places
   await newLine.focus();
   await page.keyboard.press('Tab');
   await expect(
-    estimate.getByRole('button', { name: '場所を選ぶ: その他に TODO を追加' })
+    estimate.getByRole('button', { name: '組織・プロジェクトを選ぶ: その他に TODO を追加' })
   ).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(
@@ -1003,17 +1003,21 @@ test('a row’s place chip moves its TODO, and the new line adds to the place pi
   await openHome(page);
   const list = allList(page);
 
-  // A TODO in no place shows ＋ 場所 only on its row's hover or focus.
-  const unplaced = list.getByRole('button', { name: '場所を選ぶ: ふるさと納税の上限を調べる' });
-  await expect(unplaced).toHaveText('＋ 場所');
+  // A TODO in no place shows ＋ プロジェクト only on its row's hover or focus.
+  const unplaced = list.getByRole('button', {
+    name: '組織・プロジェクトを選ぶ: ふるさと納税の上限を調べる',
+  });
+  await expect(unplaced).toHaveText('＋ プロジェクト');
   await expect(unplaced).toHaveCSS('opacity', '0');
   await rowOf(list, 'ふるさと納税の上限を調べる').hover();
   await expect(unplaced).toHaveCSS('opacity', '1');
 
   // A chip opens every place, its own picked, and the keyboard moves the TODO to another.
-  const chip = list.getByRole('button', { name: '場所 Xer › 見積もり: 見積書を再提出する' });
+  const chip = list.getByRole('button', {
+    name: '組織・プロジェクト Xer › 見積もり: 見積書を再提出する',
+  });
   await chip.click();
-  const menu = page.getByRole('menu', { name: '場所' });
+  const menu = page.getByRole('menu', { name: '組織・プロジェクト' });
   await expect(menu.getByRole('menuitemradio')).toHaveText([
     'Xer › 見積もり',
     'Xer › 採用',
@@ -1031,7 +1035,7 @@ test('a row’s place chip moves its TODO, and the new line adds to the place pi
   await page.keyboard.press('Enter');
   await expect(menu).toBeHidden();
   const moved = list.getByRole('button', {
-    name: '場所 Wakakusa › プロダクト: 見積書を再提出する',
+    name: '組織・プロジェクト Wakakusa › プロダクト: 見積書を再提出する',
   });
   await expect(moved).toBeFocused();
   expect(
@@ -1049,7 +1053,9 @@ test('a row’s place chip moves its TODO, and the new line adds to the place pi
   // The new line's TODO goes where its chip says, and the next one to その他 again.
   const line = list.getByRole('textbox', { name: 'その他に TODO を追加' });
   await line.fill('採用ページの文言を見直す');
-  await list.getByRole('button', { name: '場所を選ぶ: その他に TODO を追加' }).click();
+  await list
+    .getByRole('button', { name: '組織・プロジェクトを選ぶ: その他に TODO を追加' })
+    .click();
   await menu.getByRole('menuitemradio', { name: 'Xer › 採用' }).click();
   const placedLine = list.getByRole('textbox', { name: 'Xer › 採用に TODO を追加' });
   await expect(list.locator('.todo-new-line .todo-row__chip')).toHaveText('Xer › 採用');
@@ -1062,7 +1068,41 @@ test('a row’s place chip moves its TODO, and the new line adds to the place pi
     organization_id: null,
   });
   await expect(line).toBeFocused();
-  await expect(list.locator('.todo-new-line .todo-row__chip')).toHaveText('＋ 場所');
+  await expect(list.locator('.todo-new-line .todo-row__chip')).toHaveText('＋ プロジェクト');
+});
+
+test('a failed add stays told under the new line while another organization or project is picked', async ({
+  page,
+}) => {
+  await openHome(page);
+  const list = allList(page);
+  // The add answers only when the test says so, refused.
+  await page.evaluate(() => {
+    const target = window as unknown as {
+      electron: { todos: { create: () => Promise<unknown> } };
+      refuseAdd: () => void;
+    };
+    target.electron.todos.create = () =>
+      new Promise((resolve) => {
+        target.refuseAdd = () => resolve({ kind: 'refused', code: 'PROJECT_NOT_FOUND' });
+      });
+  });
+  const menu = page.getByRole('menu', { name: '組織・プロジェクト' });
+  const chip = list.locator('.todo-new-line .todo-row__chip');
+  const line = list.getByRole('textbox', { name: 'その他に TODO を追加' });
+  await line.fill('採用ページの文言を見直す');
+  await chip.click();
+  await menu.getByRole('menuitemradio', { name: 'Xer › 採用' }).click();
+  await list.getByRole('textbox', { name: 'Xer › 採用に TODO を追加' }).press('Enter');
+  await chip.click();
+  await menu.getByRole('menuitemradio', { name: 'Wakakusa', exact: true }).click();
+  await page.evaluate(() => (window as unknown as { refuseAdd: () => void }).refuseAdd());
+  await expect(list.locator('.todo-screen__failure-row')).toHaveText(
+    'このプロジェクトはもうありません。'
+  );
+  await expect(list.getByRole('textbox', { name: 'Wakakusaに TODO を追加' })).toHaveValue(
+    '採用ページの文言を見直す'
+  );
 });
 
 test('a selected TODO opens its conversation in the list’s place, where a reply accepts the suggestion', async ({

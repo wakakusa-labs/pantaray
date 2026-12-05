@@ -623,9 +623,13 @@ it('lists every TODO newest first with its place, counts open TODOs in the sideb
   expect(checksIn('すべての TODO')).toEqual(['TODO T4', 'TODO T3', 'TODO T2', 'TODO T1']);
   // Each row's place is a button of its own after the one that opens the TODO.
   expect(screen.getByRole('button', { name: 'TODO T1' })).toBeVisible();
-  expect(screen.getByRole('button', { name: '場所 Xer › 見積もり: TODO T1' })).toBeVisible();
-  expect(screen.getByRole('button', { name: '場所 採用: TODO T3' })).toBeVisible();
-  expect(screen.getByRole('button', { name: '場所を選ぶ: TODO T4' })).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: '組織・プロジェクト Xer › 見積もり: TODO T1' })
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: '組織・プロジェクト 採用: TODO T3' })).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: '組織・プロジェクトを選ぶ: TODO T4' })
+  ).toBeInTheDocument();
   expect(screen.getByRole('option', { name: '新しい順' })).toBeInTheDocument();
   expect(screen.getByText('1 / 4 完了')).toBeVisible();
   const sidebar = screen.getByRole('complementary', SIDEBAR);

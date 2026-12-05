@@ -340,7 +340,8 @@ def update_todo[R: str](
     `step` is a core operation with its arguments bound, such as
     ``lambda todo: core.restore(todo, now=clock.now)``.
 
-    A transition that deletes the TODO also deletes the hooks asked for in
+    A transition that takes the check back undoes Pantaray's completion, as
+    the user's uncheck does. A transition that deletes the TODO also deletes the hooks asked for in
     its conversation and those that send to it, as deleting the conversation
     would; restoring the TODO does not bring them back. Deleting a
     Suggestion's TODO may dismiss the Suggestion, and restoring it takes that
@@ -355,6 +356,10 @@ def update_todo[R: str](
         result = step(current)
         if isinstance(result, Todo) and result != current:
             _update(connection, user_id=user_id, todo=result)
+            if current.check is not None and result.check is None:
+                mark_auto_completions_undone(
+                    connection, user_id=user_id, todo_id=todo_id, now=now_utc_iso()
+                )
             if current.deletion is None and result.deletion is not None:
                 conversation = resolve_todo_conversations(
                     connection, user_id=user_id, todos=(result,)

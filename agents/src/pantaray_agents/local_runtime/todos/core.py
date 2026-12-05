@@ -348,9 +348,14 @@ def reopen_on_user_message(todo: Todo, *, takes_up_suggestion: bool) -> Todo:
 
 
 def report_progress(todo: Todo, report: AiReport) -> Todo | Rejected[ReportRejection]:
+    """The AI's word that the work is not finished also takes back a check
+    the AI set before, such as one a turn decided before the user's latest
+    message reached it. A check the user set stays."""
+
     if todo.deletion is not None:
         return Rejected("deleted")
-    return replace(todo, ai_report=report)
+    check = None if todo.check is not None and todo.check.by == "ai" else todo.check
+    return replace(todo, ai_report=report, check=check)
 
 
 def request_deletion(

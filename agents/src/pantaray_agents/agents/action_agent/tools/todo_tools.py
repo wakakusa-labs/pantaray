@@ -132,7 +132,8 @@ UPDATE_TODO_TOOL = ToolDefinition.from_spec(
             pitfalls=(
                 "The note is one short line in the user's language, saying what "
                 "is left or what you need from them; the reply carries the "
-                "details. A check cannot be undone by you, only by the user."
+                "details. Reporting partial or needs_user takes back a check you "
+                "set earlier; a check the user set stays."
             ),
         ),
         concurrency=ToolConcurrency("sequential"),

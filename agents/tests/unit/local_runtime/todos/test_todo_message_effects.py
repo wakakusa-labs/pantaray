@@ -5,9 +5,15 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from typing import cast
 
 import pytest
 
+from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.todo import (
+    run_todo_tool,
+)
+from pantaray_agents.agents.action_agent.runtime.state import ActionAgentState
+from pantaray_agents.agents.action_agent.tools import TOOL_REGISTRY
 from pantaray_agents.local_runtime.runtime.action_message_models import (
     ACTION_TODO_CONTINUE_REQUEST_TEXT,
     ActionMessageOrigin,
@@ -21,6 +27,8 @@ from pantaray_agents.local_runtime.todos.writes import (
     create_todo_item,
     set_todo_check,
 )
+from pantaray_agents.schema.agent.base import JSONValue
+from pantaray_agents.utils.trace_context import TraceContextManager
 
 from .store_support import NOW, USER, send_message
 
@@ -100,3 +108,37 @@ def test_a_turn_pantaray_starts_leaves_the_check(
 
     entry = read_todo(user_id=USER, todo_id=todo_id)
     assert entry is not None and entry.todo.check is not None
+
+
+def _update_todo(todo_id: str, **args: JSONValue) -> None:
+    state = {"user_id": USER, "action_id": "a", "context": {"served_todo_id": todo_id}}
+    with TraceContextManager(extra={"process_id": "run-1"}):
+        run_todo_tool(
+            step_id="step-1",
+            tool_def=TOOL_REGISTRY["update_todo"],
+            args=args,
+            state=cast(ActionAgentState, state),
+        )
+
+
+@pytest.mark.parametrize(
+    ("how", "taken_back"),
+    [("update_todo", True), ("judge", True), ("user", False)],
+)
+def test_reporting_needs_user_takes_back_a_check_the_ai_set_after_the_reply(
+    db: Path, how: str, taken_back: bool
+) -> None:
+    todo_id, conversation = _todo_with_conversation(db)
+    # The user replies while a turn is in flight; that turn decided before the
+    # reply and checks the TODO off after it was reopened.
+    send_message(conversation, message_id="m-2", content="The layout is off.")
+    _check(todo_id, how, conversation.action_id)
+
+    # The turn that answers the reply records where the work stands.
+    _update_todo(todo_id, status="needs_user", note="Check the new layout.")
+
+    entry = read_todo(user_id=USER, todo_id=todo_id)
+    assert entry is not None
+    assert (entry.todo.check is None) is taken_back
+    assert entry.todo.ai_report is not None
+    assert all(c.undone_at is not None for c in entry.auto_completions)

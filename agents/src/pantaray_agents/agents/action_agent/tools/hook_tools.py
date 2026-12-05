@@ -166,7 +166,9 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
                 "that need different matches take one hook each. The app name, "
                 "bundle id and window title that fired are added to the message. "
                 "Nothing fires at or after until. Give replaces to replace one of "
-                "this conversation's hooks."
+                "this conversation's hooks. When this conversation already has a "
+                "hook with the same definition, on or off, nothing new is saved: "
+                "status exists names that hook and its state."
             ),
             when=(
                 "When the user asks for work at a later time, on a repeating basis, "
@@ -253,12 +255,20 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
         output_schema={
             "type": "object",
             "properties": {
-                "status": {"const": "created"},
+                "status": {"enum": ["created", "exists"]},
                 "hook_id": {"type": "string"},
                 # None for an on trigger, which waits for its event.
                 "next_run_at": {"type": ["string", "null"]},
+                "enabled": {"type": "boolean"},
+                "stopped_reason": _NULLABLE_TEXT,
             },
-            "required": ["status", "hook_id", "next_run_at"],
+            "required": [
+                "status",
+                "hook_id",
+                "next_run_at",
+                "enabled",
+                "stopped_reason",
+            ],
             "additionalProperties": False,
         },
     )

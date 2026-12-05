@@ -203,7 +203,7 @@ async def run_create_hook_tool(
             ),
         )
     db_path, busy_timeout_ms = read_local_runtime_db_config()
-    refusal = save_task(
+    saved = save_task(
         db_path=db_path,
         busy_timeout_ms=busy_timeout_ms,
         user_id=identity.user_id,
@@ -216,14 +216,15 @@ async def run_create_hook_tool(
         # answers for one that resumes, and one paused after it was asked stays.
         resume=source == "prompt",
     )
-    if refusal is not None:
+    if isinstance(saved, str):
         return _error_result(
             step_id,
             tool_def,
             requested_at,
-            error_type=INVALID_HOOK if refusal == "ended" else HOOK_NOT_FOUND,
-            message=_SAVE_REFUSALS[refusal],
+            error_type=INVALID_HOOK if saved == "ended" else HOOK_NOT_FOUND,
+            message=_SAVE_REFUSALS[saved],
         )
+    hook_id = request.task.hook_id if saved is None else saved.hook_id
     (row,) = (
         row
         for row in list_conversation_tasks(
@@ -232,16 +233,20 @@ async def run_create_hook_tool(
             user_id=identity.user_id,
             action_id=identity.action_id,
         )
-        if row.task.hook_id == request.task.hook_id
+        if row.task.hook_id == hook_id
     )
     return _success(
         step_id,
         tool_def,
         requested_at,
         {
-            "status": "created",
-            "hook_id": request.task.hook_id,
+            # exists: this conversation already had the same hook; nothing new
+            # was saved and its state is as it was.
+            "status": "created" if saved is None else "exists",
+            "hook_id": hook_id,
             "next_run_at": _describe(row.next_fire_at),
+            "enabled": row.enabled,
+            "stopped_reason": row.run.stopped_reason,
         },
     )
 

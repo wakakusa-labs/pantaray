@@ -6,7 +6,7 @@ reads only the user's own words, and labels the task text the user did not
 write. For a task the chat started on its own instruction, the user's own words
 are their chat messages that led to it. A screen capture is never reviewed, nor
 a hook replace that would switch a hook the user or its failures paused back on;
-the review of a hook sees this conversation's paused hooks.
+the review of a hook sees this conversation's hooks.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from pantaray_agents.local_runtime.tooling.approval_review import (
     CommandReviewKind,
     ConversationEntry,
     DeclinedOperation,
-    PausedHook,
+    HookHere,
     PendingBrowserWrite,
     PendingCommand,
     PendingIntegrationWrite,
@@ -56,6 +56,7 @@ from pantaray_agents.schema.agent.action_message_codec import (
     parse_stored_action_user_message,
 )
 from pantaray_agents.schema.agent.base import JSONValue
+from pantaray_agents.utils.timestamps import iso_z
 
 from .action_message_models import (
     ACTION_HOOK_STEP_NAME,
@@ -307,23 +308,29 @@ def _stored_trigger(schedule: TaskSchedule) -> JSONValue:
     return {"kind": kind, **trigger}
 
 
-def paused_hooks(
+def hooks_here(
     connection: sqlite3.Connection, *, user_id: str, action_id: str
-) -> tuple[PausedHook, ...]:
-    """This conversation's hooks the user switched off or failures stopped."""
+) -> tuple[HookHere, ...]:
+    """This conversation's hooks, running or not."""
 
     return tuple(
-        PausedHook(
+        HookHere(
             trigger=_stored_trigger(row.task.schedule),
+            until=None
+            if row.task.schedule.until is None
+            else iso_z(row.task.schedule.until),
             send_to="new_session"
             if isinstance(row.target, NewConversation)
             else "this_session",
             title=row.target.title if isinstance(row.target, NewConversation) else None,
             message=row.task.message,
-            paused_by="user" if not row.enabled else "failures",
+            state="switched_off"
+            if not row.enabled
+            else "on"
+            if row.run.stopped_reason is None
+            else "stopped_by_failures",
         )
         for row in read_tasks(connection, user_id=user_id, origin=action_id)
-        if not row.enabled or row.run.stopped_reason is not None
     )
 
 
@@ -581,7 +588,7 @@ def _load_review_request(
     if isinstance(operation, PendingScheduledTask):
         operation = replace(
             operation,
-            paused_hooks=paused_hooks(connection, user_id=user_id, action_id=action_id),
+            hooks_here=hooks_here(connection, user_id=user_id, action_id=action_id),
         )
     roots = load_ready_manifest_roots_in_connection(
         connection=connection,
@@ -608,7 +615,7 @@ __all__ = [
     "action_request_words",
     "declined_operations",
     "ordered_conversation",
-    "paused_hooks",
+    "hooks_here",
     "pending_operation",
     "read_chat_words",
     "read_relayed_words",

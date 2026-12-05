@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from tests.unit.agents.action_agent.runtime.test_integration_action_tools import (
+    TOOLS,
+    WORK,
+    FakeGateway,
+)
 
 from pantaray_agents.agents.memory_agent import (
     MemoryUpdateAgentResult,
@@ -20,6 +25,10 @@ from pantaray_agents.local_runtime.action_conversation.history_deletion import (
 )
 from pantaray_agents.local_runtime.hooks.events import InsightRecorded
 from pantaray_agents.local_runtime.hooks.inbox import SqliteHookInbox, record_event
+from pantaray_agents.local_runtime.integrations.registry import (
+    get_integration_tool_index,
+    set_integration_gateway,
+)
 from pantaray_agents.local_runtime.memory_catalog.agent_experience_content import (
     AgentExperienceContent,
     AgentExperienceScope,
@@ -76,6 +85,9 @@ from pantaray_agents.local_runtime.storage.transactions import immediate_transac
 from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     LocalMemoryFileEditorRuntime,
 )
+from pantaray_agents.local_runtime.tooling.repository.integration_permissions import (
+    set_integration_account_access,
+)
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.agent.memory_update import MemoryUpdateContext
 from pantaray_agents.tasks import memory_outcomes_look_back, memory_update_completion
@@ -108,6 +120,11 @@ class _ScriptedMemoryAgent:
         self.applied_memory_request_ids = applied_memory_request_ids
         self.contexts: list[MemoryUpdateContext] = []
         self.looked_back: list[OutcomesLookBackRequest] = []
+        # The slugs the look-back runs with integration_run_tool while its
+        # run's folders exist, and what each answered.
+        self.look_back_runs: tuple[str, ...] = ()
+        self.look_back_tools: tuple[ReactToolDefinition, ...] = ()
+        self.look_back_answers: list[JSONValue] = []
         self.look_back_edits: tuple[tuple[str, str], ...] = ()
         self.look_back_statuses: tuple[OutcomeStatus, ...] = ()
         self.look_back_fails = False
@@ -141,6 +158,11 @@ class _ScriptedMemoryAgent:
     ) -> tuple[OutcomeStatus, ...]:
         del required_fixes, tool_results_path, db_path
         self.looked_back.append(request)
+        self.look_back_tools = tool_definitions
+        for slug in self.look_back_runs:
+            self.look_back_answers.append(
+                await _run_integration(tool_definitions, slug)
+            )
         self._draft_revision = request.draft_revision
         await self._write(self.look_back_edits, tool_definitions)
         if self.look_back_fails:
@@ -447,6 +469,81 @@ async def test_due_items_alone_run_the_look_back_without_the_update(
             format_utc_iso(DISPATCH_AT + timedelta(days=90)),
         )
     ]
+
+
+@pytest.fixture
+def no_integration_gateway() -> Iterator[None]:
+    yield
+    set_integration_gateway(None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_integration_gateway")
+@pytest.mark.parametrize("connected", [False, True])
+async def test_the_look_back_reads_beyond_memory_and_the_apps_only_when_connected(
+    tmp_path: Path, connected: bool
+) -> None:
+    runtime = _bootstrap(tmp_path)
+    _deliver_suggestion(runtime)
+    payload = _claimed_payload(runtime)
+    gateway = FakeGateway(accounts=[WORK])
+    if connected:
+        set_integration_gateway(gateway)
+        get_integration_tool_index().replace("gmail", TOOLS)
+        set_integration_account_access(
+            db_path=runtime.db_path,
+            busy_timeout_ms=BUSY_TIMEOUT_MS,
+            user_id=USER_ID,
+            toolkit="gmail",
+            account=WORK.account,
+            access="read_write",
+            updated_at=TRIGGER_AT,
+        )
+    agent = _ScriptedMemoryAgent(
+        (("insights/patterns.md", "# Patterns\n\n- One run per user.\n"),)
+    )
+    agent.look_back_statuses = (
+        OutcomeStatus(kind="suggestion", item_id="suggestion-1", expected_by=None),
+    )
+    if connected:
+        agent.look_back_runs = ("GMAIL_SEND_EMAIL", "GMAIL_FETCH_EMAILS")
+
+    await execute_memory_update_job(
+        payload=payload, runtime=runtime, build_agent=_builder(agent)
+    )
+
+    names = {tool.name for tool in agent.look_back_tools}
+    assert {"read", "grep", "web_search", "zanei_timeline", "bash"} <= names
+    assert ("integration_run_tool" in names) == connected
+    if connected:
+        # The account may write, yet the look-back only reads.
+        refused, read = agent.look_back_answers
+        assert isinstance(refused, dict) and isinstance(read, dict)
+        assert refused["error_code"] == "permission_denied"
+        assert read["untrusted"] is True
+        assert gateway.executed == [("GMAIL_FETCH_EMAILS", WORK.account, {})]
+
+
+async def _run_integration(
+    tool_definitions: tuple[ReactToolDefinition, ...], slug: str
+) -> JSONValue:
+    args: dict[str, JSONValue] = {
+        "slug": slug,
+        "account": WORK.account,
+        "arguments": json.dumps({}),
+    }
+    run = next(tool for tool in tool_definitions if tool.name == "integration_run_tool")
+    result = await run.execute(
+        ReactToolCall(
+            tool_name=run.name,
+            tool_args=args,
+            tool_call_envelope=ToolCallEnvelope(
+                tool_id=run.name, reason=None, args=args
+            ),
+        ),
+        1,
+    )
+    return result.output
 
 
 class _CrashBeforeCompletion(BaseException):

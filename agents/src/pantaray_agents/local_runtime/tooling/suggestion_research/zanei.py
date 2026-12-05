@@ -6,17 +6,27 @@ what happened after the observations in its prompt even when later Insights have
 moved the shared cursor. It never writes a cursor. The Suggestion job owns the
 read permit: it runs the whole agent under ``SourceGate.track`` and publishes
 under ``SourceGate.guard``, so revocation is handled there, not per read.
+
+A run that holds no permit of its own, such as a chat turn or the look-back
+after a Memory update, reads from the latest short Insight's cursor instead,
+and answers in words when recording stops mid-run (``latest_activity_tools``).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 
+from pantaray_agents.local_runtime.context import store as context_store
+from pantaray_agents.local_runtime.context.source_control import context_source_control
 from pantaray_agents.local_runtime.context.source_gate import (
     ActiveSource,
     SourceInvalidated,
 )
 from pantaray_agents.local_runtime.context.source_reader import SourceReader
+from pantaray_agents.local_runtime.memory_catalog.connection import (
+    open_memory_catalog_connection,
+)
 from pantaray_agents.tools.contract import (
     ReactToolCall,
     ReactToolDefinition,
@@ -139,8 +149,56 @@ class SuggestionZaneiSession:
             )
 
 
+async def latest_activity_tools(
+    *, db_path: Path, busy_timeout_ms: int, user_id: str
+) -> tuple[ReactToolDefinition, ...]:
+    """The two reads, of what the latest short Insight has not summarized yet."""
+
+    return tuple(
+        _recording_may_stop(tool)
+        for tool in SuggestionZaneiSession(
+            reader=SourceReader(context_source_control.gate),
+            start=await _latest_activity_start(db_path, busy_timeout_ms, user_id),
+        ).definitions()
+    )
+
+
+async def _latest_activity_start(
+    db_path: Path, busy_timeout_ms: int, user_id: str
+) -> InsightActivityStart | None:
+    gate = context_source_control.gate
+    async with gate.turn():
+        source = gate.current(user_id)
+    if source is None:
+        return None
+    with open_memory_catalog_connection(
+        db_path=db_path, busy_timeout_ms=busy_timeout_ms
+    ) as connection:
+        cursor = context_store.get_cursor(connection, source.binding)
+    return (
+        None if cursor is None else InsightActivityStart(source=source, cursor=cursor)
+    )
+
+
+def _recording_may_stop(tool: ReactToolDefinition) -> ReactToolDefinition:
+    """``tool``, answering in words when the user stops recording mid-run."""
+
+    async def execute(call: ReactToolCall, step: int) -> ReactToolResult:
+        try:
+            return await tool.execute(call, step)
+        except SourceInvalidated:
+            return tool_error_response(
+                tool_name=call.tool_name,
+                error_code="RECORDING_UNAVAILABLE",
+                message="Computer activity cannot be read right now.",
+            )
+
+    return replace(tool, execute=execute)
+
+
 __all__ = [
     "InsightActivityStart",
     "RECORDING_UNAVAILABLE_STATUS",
     "SuggestionZaneiSession",
+    "latest_activity_tools",
 ]

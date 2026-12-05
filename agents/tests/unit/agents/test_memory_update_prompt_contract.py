@@ -29,6 +29,7 @@ from pantaray_agents.local_runtime.tooling.memory_file_editor.big_picture import
     BIG_PICTURE_FILE_SUFFIX,
 )
 from pantaray_agents.schema.agent.base import JSONValue
+from pantaray_agents.tools.files.read_only_tools import read_only_file_tools
 from pantaray_agents.tools.memory.sql_tool import MemorySqlSession
 from pantaray_agents.utils.prompt_loader import PromptLoader, load_config, prompt_loader
 from pantaray_llm.contracts.conversation import (
@@ -197,6 +198,13 @@ async def test_the_look_back_is_a_conversation_of_its_own_ending_on_its_statuses
                 busy_timeout_ms=1_000,
                 user_id="user-1",
             ).definition(),
+            *read_only_file_tools(
+                db_path=tmp_path / "runtime.sqlite3",
+                folders=(),
+                read_access_scope="workspace",
+                app_storage_roots=(),
+                spill_root=tool_results_path,
+            ).definitions(),
         ),
         required_fixes=lambda: "",
         tool_results_path=tool_results_path,
@@ -228,7 +236,10 @@ async def test_the_look_back_is_a_conversation_of_its_own_ending_on_its_statuses
         sections["{agent_experience_entry_shape}"], ""
     )
     assert "## Memory requests" not in first.system_instruction
-    assert {tool.name for tool in first.tools} >= {"memory_sql", "completed"}
+    # One `read`: the research tools' own, which reads the saved results too.
+    names = [tool.name for tool in first.tools]
+    assert set(names) >= {"memory_sql", "read", "grep", "completed"}
+    assert names.count("read") == 1
     # It ended on the accepted `completed`, with no turn left unsent.
     assert len(requests) == 3
     assert statuses == (

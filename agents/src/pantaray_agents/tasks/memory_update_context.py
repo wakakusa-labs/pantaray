@@ -233,6 +233,7 @@ def prepare_memory_update_run(
             run_id=job_id,
             fact_id=fact_id,
             skipped=published,
+            read_workspaces=True,
         )
     history_tools = (
         AgentExperienceActionHistoryTools(
@@ -306,9 +307,11 @@ def open_memory_drafts(
     run_id: str,
     fact_id: str,
     skipped: frozenset[MemorySource],
+    read_workspaces: bool,
 ) -> OpenMemoryDrafts:
     """Open a draft of every category not in ``skipped``, with the file,
-    retrieval and memory_sql tools over them."""
+    retrieval and memory_sql tools over them; with ``read_workspaces``, the
+    file tools read the registered folders too."""
 
     routes: list[MemoryDraftRoute] = []
     base_drafts: list[tuple[MemorySource, MemoryDraftCheckpoint]] = []
@@ -352,10 +355,14 @@ def open_memory_drafts(
             *build_local_memory_file_tools(
                 editable_policy=router.editable_policy,
                 memory_session=router,
-                readable_roots=build_artifact_readable_roots(
-                    db_path=runtime.db_path,
-                    busy_timeout_ms=runtime.busy_timeout_ms,
-                    user_id=user_id,
+                readable_roots=(
+                    build_artifact_readable_roots(
+                        db_path=runtime.db_path,
+                        busy_timeout_ms=runtime.busy_timeout_ms,
+                        user_id=user_id,
+                    )
+                    if read_workspaces
+                    else ()
                 ),
             ),
             *MemoryRetrievalSession(

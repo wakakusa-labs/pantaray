@@ -131,7 +131,7 @@ describe('ConversationSchedules', () => {
     const strip = await screen.findByRole('list', { name: ja('schedules.strip.label') });
     const lines = within(strip).getAllByRole('listitem');
     expect(lines[0]).toHaveTextContent(
-      'サービスが『gmail』で、送り主に『hall@example.com』を含むメッセージが届いたとき'
+      'gmailで、送り主に『hall@example.com』を含むメールが届いたとき'
     );
     expect(lines[0]).not.toHaveTextContent(ja('schedules.notWatchingService'));
     expect(lines[1]).toHaveTextContent(ja('schedules.notWatchingService'));

@@ -106,8 +106,8 @@ const MICROPHONE_FIELD_KEYS: Record<string, MessageKey> = {
   window_title: 'overlay.approvalRequired.hook.field.windowTitleAtStart',
 };
 
+// A message's service is named before its other conditions, not as one of them.
 const MESSAGE_FIELD_KEYS: Record<string, MessageKey> = {
-  service: 'overlay.approvalRequired.hook.field.service',
   sender: 'overlay.approvalRequired.hook.field.sender',
   subject: 'overlay.approvalRequired.hook.field.subject',
   text: 'overlay.approvalRequired.hook.field.text',
@@ -150,10 +150,29 @@ function describeEvent(trigger: Extract<ScheduleTrigger, { kind: 'on' }>, t: Tra
             conditions: describeConditions(trigger.match, MICROPHONE_FIELD_KEYS, t),
           });
     case 'message':
-      return t('overlay.approvalRequired.hook.messageArrives', {
-        conditions: describeConditions(trigger.match, MESSAGE_FIELD_KEYS, t),
-      });
+      return describeMessage(trigger.match, t);
   }
+}
+
+// The services whose messages are mail; a message from any other is a chat message.
+const MAIL_SERVICES = new Set(['gmail', 'outlook']);
+
+// 「Gmailで、送り主に『…』を含むメールが届いたとき」: the service first, as where the message
+// arrives, and what arrives named as mail only when every service the match names is a mail one.
+function describeMessage(matches: readonly ScheduleFieldMatch[], t: Translate): string {
+  const service = matches.find((match) => match.field === 'service');
+  const others = matches.filter((match) => match !== service);
+  const item = t(
+    service?.values.every((value) => MAIL_SERVICES.has(value.toLowerCase()))
+      ? 'overlay.approvalRequired.hook.item.mail'
+      : 'overlay.approvalRequired.hook.item.message'
+  );
+  const conditions = describeConditions(others, MESSAGE_FIELD_KEYS, t);
+  if (!service) return t('overlay.approvalRequired.hook.messageArrives', { item, conditions });
+  const services = service.values.join(t('overlay.approvalRequired.hook.valueOr'));
+  return others.length === 0
+    ? t('overlay.approvalRequired.hook.messageInAny', { item, service: services })
+    : t('overlay.approvalRequired.hook.messageIn', { item, service: services, conditions });
 }
 
 /** When a schedule sends: a time, or the event it waits for. */

@@ -49,7 +49,8 @@ system_instruction: |
   - a plan the user already decided, rewritten as a new plan;
   - generic advice that would fit anyone in a similar role;
   - an unverified concern;
-  - a new goal Pantaray can take on nothing toward, now or later.
+  - an offer whose next step Pantaray cannot start right after the user's
+    reply, as the run's rules define it.
   A verified fact that changes what the user does next is not a review.
 
   Call `select_suggestion` alone, once, with the chosen candidates' numbers,

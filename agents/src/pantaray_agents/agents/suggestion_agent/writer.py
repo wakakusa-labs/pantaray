@@ -82,6 +82,7 @@ def build_writer_request(
         answer_language=answer_language,
         kind=_KIND_LABELS[decided["interaction_contract"]],
         goal=goal,
+        next_step=decided["next_step"] or "none",
         key_point=decided["key_point"],
     )
     system = config.system_instruction

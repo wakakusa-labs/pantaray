@@ -57,6 +57,7 @@ def _suggestion(point: str) -> dict[str, object]:
     return {
         "has_suggestion": True,
         "interaction_contract": "action_offer",
+        "next_step": "Pantaray drafts it.",
         "key_point": point,
         "suggestion_summary": f"### Target\n{point}",
         "target_context": {"organization_name": None, "project_name": None},
@@ -78,6 +79,7 @@ def _kept(submission: dict[str, object]) -> dict[str, object]:
         "has_suggestion": True,
         "interaction_contract": submission["interaction_contract"],
         "key_point": submission["key_point"],
+        "next_step": submission["next_step"],
         "artifacts": [],
         "todo_due": TODO_DUE.isoformat(),
         "continues_todo": None,

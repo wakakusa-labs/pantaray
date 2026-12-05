@@ -47,6 +47,7 @@ def _suggestion_output(point: str) -> dict[str, object]:
     return {
         "has_suggestion": True,
         "interaction_contract": "action_offer",
+        "next_step": "Pantaray drafts it.",
         "key_point": point,
         "suggestion_summary": "### Target\nThe handoff is accepted.\n### Work Surface\nAction handoff summary",
         "target_context": {
@@ -198,6 +199,7 @@ def test_parse_suggestion_output_with_plain_suggestion(
         "key_point": (
             "I want my schedule to be structured so that I can focus in the morning."
         ),
+        "next_step": "Pantaray drafts it.",
     }
     assert result["has_suggestion"] is True
     assert result["suggestion_summary"] == (

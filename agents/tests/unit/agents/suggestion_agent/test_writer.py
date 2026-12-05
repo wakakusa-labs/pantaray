@@ -49,6 +49,7 @@ def _decision() -> dict[str, object]:
     return {
         "has_suggestion": True,
         "interaction_contract": "action_offer",
+        "next_step": "Pantaray drafts it.",
         "key_point": POINT,
         "suggestion_summary": SUMMARY,
         "target_context": {"organization_name": None, "project_name": None},
@@ -88,6 +89,8 @@ async def test_the_writer_receives_only_the_decided_content(
     writer_prompt = mock_llm_client.last_prompt
     assert writer_prompt is not None
     assert POINT in writer_prompt
+    # The question the message ends on is the decided next step.
+    assert "Pantaray drafts it." in writer_prompt
     # The goal the TODO line names comes from the summary, and nothing else does.
     assert GOAL in writer_prompt
     for leaked in ("ACTION-ONLY", INSIGHT, "suggestion task"):

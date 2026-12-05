@@ -7,6 +7,7 @@ from pantaray_agents.schema.agent.suggestion import (
     SUGGESTION_GOAL_MAX_CHARS,
     SuggestionDecidedContent,
     SuggestionExtraction,
+    SuggestionInteractionContract,
     SuggestionStructuredOutput,
     SuggestionTargetContext,
 )
@@ -55,6 +56,23 @@ def suggestion_goal(suggestion_summary: str) -> str:
     return goal
 
 
+def checked_next_step(
+    contract: SuggestionInteractionContract, next_step: str | None
+) -> str | None:
+    """The offer's next step, which an offer must have and a notice must not."""
+
+    step = (next_step or "").strip()
+    if contract == "action_offer" and not step:
+        raise ValueError(
+            "next_step is required for action_offer: what Pantaray does right "
+            "after the user says yes. With no such step there is no suggestion: "
+            "submit has_suggestion=false"
+        )
+    if contract == "message_only" and step:
+        raise ValueError("next_step must be null for message_only")
+    return step or None
+
+
 def parse_suggestion_output(
     *,
     raw_text: str,
@@ -96,6 +114,9 @@ def parse_suggestion_output(
         decided: SuggestionDecidedContent = {
             "interaction_contract": parsed.interaction_contract,
             "key_point": key_point,
+            "next_step": checked_next_step(
+                parsed.interaction_contract, parsed.next_step
+            ),
         }
         return {
             "thinking": None,
@@ -113,8 +134,10 @@ def parse_suggestion_output(
             "todo": None,
         }
 
-    if key_point:
-        raise ValueError("key_point must be empty when has_suggestion=false")
+    if key_point or parsed.next_step:
+        raise ValueError(
+            "key_point and next_step must be empty when has_suggestion=false"
+        )
     if parsed.interaction_contract is not None:
         raise ValueError("interaction_contract must be null when has_suggestion=false")
     if suggestion_summary:

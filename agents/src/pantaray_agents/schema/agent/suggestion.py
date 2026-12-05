@@ -226,6 +226,8 @@ class SuggestionDecidedContent(TypedDict):
 
     interaction_contract: SuggestionInteractionContract
     key_point: str
+    # What Pantaray does once the user says yes; None only for a notice.
+    next_step: str | None
 
 
 class SuggestionExtraction(TypedDict):
@@ -283,6 +285,11 @@ class SuggestionStructuredOutput(BaseModel):
     key_point: str = Field(
         max_length=ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
         description="利用者に伝える提案の中身すべて（何か・なぜ今か・決め手の事実・未確認の点・承認で行うこと）。提案なしの場合は空文字列",
+    )
+    next_step: str | None = Field(
+        default=None,
+        max_length=ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
+        description="利用者が同意したら Pantaray がすぐ行う仕事。action_offer では必須、message_only では null",
     )
     suggestion_summary: str | None = Field(
         description=(

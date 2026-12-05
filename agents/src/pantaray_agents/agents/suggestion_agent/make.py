@@ -41,6 +41,7 @@ from pantaray_llm.contracts.conversation import LlmTurnToolResultItem
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
 
 from .nudges import render_nudge
+from .output import checked_next_step
 from .react import (
     SUGGESTION_PYTHON_TOOL_ID,
     SUGGESTION_TOOL_IDS,
@@ -75,6 +76,9 @@ class _MadeOutput(BaseModel):
     has_suggestion: bool
     interaction_contract: SuggestionInteractionContract | None
     key_point: str = Field(max_length=ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS)
+    next_step: str | None = Field(
+        default=None, max_length=ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS
+    )
     artifacts: SuggestionArtifacts
     # Offered only while the TODO list is on.
     todo_due: date | None = None
@@ -132,6 +136,7 @@ def _finish_tool(*, with_todo: bool) -> LlmToolDefinition:
                 "has_suggestion",
                 "interaction_contract",
                 "key_point",
+                "next_step",
                 "artifacts",
                 *todo_fields,
             ],
@@ -145,6 +150,15 @@ def _finish_tool(*, with_todo: bool) -> LlmToolDefinition:
                 "key_point": {
                     "type": "string",
                     "maxLength": ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
+                },
+                "next_step": {
+                    "type": ["string", "null"],
+                    "maxLength": ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
+                    "description": (
+                        "For action_offer, required: what Pantaray does right "
+                        "after the user says yes, after what you made. Null for "
+                        "message_only or when dropped."
+                    ),
                 },
                 "artifacts": {
                     "type": "array",
@@ -176,15 +190,16 @@ def _parse_made(
         if (
             key_point
             or contract is not None
+            or output.next_step
             or output.artifacts
             or output.todo_due is not None
             or output.continues_todo is not None
             or output.notify is not None
         ):
             raise ValueError(
-                "key_point must be empty, interaction_contract, todo_due, "
-                "continues_todo and notify null and artifacts empty when "
-                "has_suggestion=false"
+                "key_point must be empty, interaction_contract, next_step, "
+                "todo_due, continues_todo and notify null and artifacts empty "
+                "when has_suggestion=false"
             )
         return _Made(None, [], None, None)
     if not key_point or contract is None:
@@ -208,7 +223,11 @@ def _parse_made(
         except (WorkspacePathMissingError, BrokerPolicyError) as exc:
             raise ValueError(f"{path} is not a file in the artifact folder") from exc
     return _Made(
-        {"interaction_contract": contract, "key_point": key_point},
+        {
+            "interaction_contract": contract,
+            "key_point": key_point,
+            "next_step": checked_next_step(contract, output.next_step),
+        },
         output.artifacts,
         output.todo_due if today is not None and todo_append is None else None,
         todo_append,

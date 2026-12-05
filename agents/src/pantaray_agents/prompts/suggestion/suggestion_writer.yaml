@@ -8,9 +8,9 @@ system_instruction: |
     the goal it serves and the work it means, so the user can tell what
     reaching the goal takes, and anything Pantaray has already made for it,
     then the reason that matters most. For an offer, end by asking whether
-    Pantaray should go ahead with what the notes say it would do next, so the
-    user can answer by replying; advice asks only for an answer the notes say
-    the work is waiting on.
+    Pantaray should go ahead with the next step given above, saying what it
+    would do, so the user can answer by replying; advice asks only for an
+    answer the notes say the work is waiting on.
   - Keep it to about two or three short sentences. Leave out details that do
     not change the decision, such as steps, sources and background; they stay
     with the work and any files attached to the message.
@@ -25,6 +25,7 @@ system_instruction: |
 prompt: |
   Kind: {kind}
   Goal: {goal}
+  Next step: {next_step}
   Notes: {key_point}
 
 # One of these takes the place of `{write_rule}`: the TODO line is asked for

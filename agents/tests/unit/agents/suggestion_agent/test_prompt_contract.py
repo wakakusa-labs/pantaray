@@ -219,6 +219,7 @@ def test_real_writer_prompt_renders_only_the_decided_content(label: str) -> None
         {
             "interaction_contract": "action_offer",
             "key_point": "decided-point",
+            "next_step": "decided-step",
         },
         goal="decided-goal",
         answer_language=label,
@@ -227,7 +228,7 @@ def test_real_writer_prompt_renders_only_the_decided_content(label: str) -> None
 
     assert f"natural {label}" in request.system
     assert "{" not in request.system + request.prompt
-    for value in ("offer", "decided-goal", "decided-point"):
+    for value in ("offer", "decided-goal", "decided-step", "decided-point"):
         assert value in request.prompt
 
 
@@ -239,7 +240,11 @@ def test_the_writer_is_asked_for_a_todo_only_while_the_todo_list_is_on(
     # The make stage gives the TODO's due date only while the TODO list is on.
     request = build_writer_request(
         PromptLoader().load_config(SUGGESTION_WRITER_PROMPT_NAME),
-        {"interaction_contract": contract, "key_point": "decided-point"},
+        {
+            "interaction_contract": contract,
+            "key_point": "decided-point",
+            "next_step": "decided-step" if contract == "action_offer" else None,
+        },
         goal="decided-goal",
         answer_language="Japanese",
         todo_due=date(2026, 12, 4) if enabled else None,

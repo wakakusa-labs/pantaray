@@ -152,6 +152,7 @@ def _prepare_job(
                 {
                     "has_suggestion": True,
                     "interaction_contract": "action_offer",
+                    "next_step": "Pantaray drafts it.",
                     "key_point": answer,
                     "suggestion_summary": "### Target\nThe parser is reviewed.",
                     "target_context": {

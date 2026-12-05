@@ -203,6 +203,7 @@ def local_runtime_ws_harness(
             {
                 "has_suggestion": True,
                 "interaction_contract": "action_offer",
+                "next_step": "Pantaray drafts it.",
                 "key_point": "The local runtime verification is half done.",
                 "suggestion_summary": "### Target\nThe local runtime is verified.",
                 "target_context": {

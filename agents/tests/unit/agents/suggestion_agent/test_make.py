@@ -57,6 +57,7 @@ MADE = "I drafted the reply to the venue."
 SUBMIT = {
     "has_suggestion": True,
     "interaction_contract": "action_offer",
+    "next_step": "Pantaray drafts it.",
     "key_point": POINT,
     "suggestion_summary": "### Target\nThe venue reply",
     "target_context": {"organization_name": None, "project_name": None},
@@ -80,6 +81,9 @@ def _finish(
             "has_suggestion": point is not None,
             "interaction_contract": None if point is None else contract,
             "key_point": point or "",
+            "next_step": "Pantaray sends the reply."
+            if point is not None and contract == "action_offer"
+            else None,
             "artifacts": list(artifacts),
             "todo_due": None if point is None else TODO_DUE.isoformat(),
             "continues_todo": None,
@@ -187,6 +191,7 @@ async def test_the_selected_run_continues_its_research_to_make_a_file(
     assert decision.extraction["decided"] == {
         "interaction_contract": "action_offer",
         "key_point": MADE,
+        "next_step": "Pantaray sends the reply.",
     }
     assert (tmp_path / "made" / "reply.md").read_text() == "Hi\n"
     # Only the chosen run's make stage could write.
@@ -237,19 +242,28 @@ async def test_a_due_date_missing_or_before_today_is_sent_back(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change", [{"interaction_contract": "message_only"}, {"next_step": " "}]
+)
 async def test_a_new_goal_without_pantarays_next_step_is_sent_back(
-    tmp_path: Path,
+    tmp_path: Path, change: dict[str, object]
 ) -> None:
-    # Advice the user carries out alone does not go on the list as a goal.
+    # Advice the user carries out alone, or an offer with nothing for Pantaray
+    # to do on a yes, does not go on the list as a goal.
+    name, arguments = _finish(POINT, ())
     model = _Model(
-        research=[],
-        make=[_finish(POINT, (), contract="message_only"), _finish(POINT, ())],
+        research=[], make=[(name, {**arguments, **change}), _finish(POINT, ())]
     )
 
     decision = await _decide(model, tmp_path / "made", [])
 
     assert len(model.requests[(CHOSEN, True)]) == 2
-    assert decision.extraction["interaction_contract"] == "action_offer"
+    decided = decision.extraction["decided"]
+    assert decided is not None
+    assert (decided["interaction_contract"], decided["next_step"]) == (
+        "action_offer",
+        "Pantaray sends the reply.",
+    )
 
 
 @pytest.mark.asyncio

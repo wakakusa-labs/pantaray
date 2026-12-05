@@ -94,6 +94,7 @@ def serve_lens_runs(
                 "has_suggestion": True,
                 "interaction_contract": first["interaction_contract"],
                 "key_point": first["key_point"],
+                "next_step": first.get("next_step"),
                 "artifacts": [],
                 "todo_due": TODO_DUE.isoformat(),
                 "continues_todo": None,

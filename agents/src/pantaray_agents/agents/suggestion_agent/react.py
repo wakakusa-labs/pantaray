@@ -187,6 +187,7 @@ def _terminal_tool(project_names: Sequence[str]) -> LlmToolDefinition:
                 "has_suggestion",
                 "interaction_contract",
                 "key_point",
+                "next_step",
                 "suggestion_summary",
                 "target_context",
                 "candidates",
@@ -205,6 +206,15 @@ def _terminal_tool(project_names: Sequence[str]) -> LlmToolDefinition:
                         "message, who sees nothing else: what you suggest, why "
                         "it matters now, the deciding facts, what is unconfirmed "
                         "and, for an offer, what Pantaray would do."
+                    ),
+                },
+                "next_step": {
+                    "type": ["string", "null"],
+                    "maxLength": ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
+                    "description": (
+                        "For action_offer, required: what Pantaray does right "
+                        "after the user says yes, as the instructions set it. "
+                        "Null for message_only."
                     ),
                 },
                 "suggestion_summary": {

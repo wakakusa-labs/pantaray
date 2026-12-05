@@ -57,6 +57,9 @@ def keep_decision(contract: str, key_point: str) -> dict[str, object]:
             "has_suggestion": True,
             "interaction_contract": contract,
             "key_point": key_point,
+            "next_step": "Pantaray continues it."
+            if contract == "action_offer"
+            else None,
             "artifacts": [],
             # Any day the tests run on is before it.
             "todo_due": "2099-12-31",

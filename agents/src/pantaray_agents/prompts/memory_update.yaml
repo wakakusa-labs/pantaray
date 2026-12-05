@@ -162,10 +162,10 @@ system_instruction: |
     splits over the days, from separate occasions, with counts and dates.
   - What Pantaray's help changed: what the look-back findings in the endeavor's
     `insights` file show across items, in a few sentences: which kinds of
-    Pantaray's suggestions and Actions moved this endeavor and which did not,
-    and where they tend to stop. A look-back at delivered suggestions and
-    Actions after this update writes it when any are due; otherwise keep what it
-    already says.
+    Pantaray's suggestions and Actions helped this endeavor progress and
+    which did not, and what those that fell short most often lacked. A
+    look-back at delivered suggestions and Actions after this update writes it
+    when any are due; otherwise keep what it already says.
   Build it from the endeavor's history, not from this run's evidence alone. When
   this run touches an endeavor that has no big picture file, write that file in
   this run. If the endeavor's `insights` file holds a big picture or parts of

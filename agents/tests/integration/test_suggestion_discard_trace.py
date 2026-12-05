@@ -152,7 +152,7 @@ def _prepare_job(
                     "has_suggestion": True,
                     "interaction_contract": "message_only",
                     "key_point": answer,
-                    "suggestion_summary": "Parser review.",
+                    "suggestion_summary": "### Target\nThe parser is reviewed.",
                     "target_context": {
                         "organization_name": None,
                         "project_name": None,

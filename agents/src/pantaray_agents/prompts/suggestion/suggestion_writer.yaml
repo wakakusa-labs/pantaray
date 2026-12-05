@@ -34,9 +34,10 @@ role_rules:
     The TODO line is one entry in the user's list, read at a glance among
     many, and it is all the notification shows, so from the line alone the
     user decides whether to open the message or delete it. Name the goal the
-    notes give, the state that shows the work paid off, such as a proposal
-    accepted or a permit granted, with the date it must be reached by or what
-    is at stake when the notes give one. Not the step toward it: the line
+    notes open with, the state that shows the work paid off, such as a
+    proposal accepted or a permit granted, with the date it must be reached
+    by or what is at stake when the notes give one. Not a broader aim the
+    notes give as the reason, and not the step toward it: the line
     stays on the list through every step until the goal is reached, so it is
     not a record of what Pantaray said or made. A remark or a verdict, such
     as that something looks fine, is not a goal. When the user knowing what

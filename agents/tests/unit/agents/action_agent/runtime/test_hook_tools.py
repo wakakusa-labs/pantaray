@@ -38,8 +38,15 @@ from pantaray_agents.agents.action_agent.tools.hook_tools import (
 )
 from pantaray_agents.local_runtime.hooks.agent_tasks import list_conversation_tasks
 from pantaray_agents.local_runtime.hooks.controls import NewConversation, active_hooks
+from pantaray_agents.local_runtime.runtime import action_approval_review
 from pantaray_agents.local_runtime.runtime.action_approval_review import (
+    declined_operations,
     pending_operation,
+    reviewable,
+)
+from pantaray_agents.local_runtime.tooling.approval_review import (
+    ApprovalReviewRequest,
+    PendingScheduledTask,
 )
 from pantaray_agents.local_runtime.tooling.brokering.broker_common import (
     apply_approval_decision,
@@ -48,6 +55,9 @@ from pantaray_agents.local_runtime.tooling.models import ToolInvocationStartInpu
 from pantaray_agents.local_runtime.tooling.repository import (
     load_approval_session_by_request,
     record_tool_invocation_start,
+)
+from pantaray_agents.local_runtime.tooling.repository.approval_session_mutations import (
+    record_review_approval_in_connection,
 )
 from pantaray_agents.local_runtime.tooling.repository.workspace_settings import (
     create_workspace_organization,
@@ -328,22 +338,176 @@ async def test_a_microphone_hook_saves_with_or_without_a_match(
     }
 
 
-async def test_the_approval_review_never_answers_for_a_hook(
-    env: SimpleNamespace,
-) -> None:
-    # Catches a hook the AI review could approve with no one asked, which
-    # would let a turn set up its own later turns.
-    asked = await _preflight(env, DAILY, "request-review")
-    assert isinstance(asked.control, ApprovalRequiredToolControl)
+def _reviewed(env: SimpleNamespace, request: str):
     session = load_approval_session_by_request(
         db_path=env.db_path,
         busy_timeout_ms=BUSY_TIMEOUT_MS,
         user_id="user-1",
-        tool_request_id="request-review",
+        tool_request_id=request,
     )
     assert session is not None
     summary = dict(session.command_summary_json)
-    assert pending_operation(tool_id="create_hook", summary=summary, args=DAILY) is None
+    return pending_operation(tool_id="create_hook", summary=summary, args=summary)
+
+
+async def test_the_approval_review_sees_the_hook_as_it_would_be_saved(
+    env: SimpleNamespace,
+) -> None:
+    # Catches a review judging a hook without where it goes: the new
+    # conversation's title, organization and project.
+    asked = await _preflight(env, MEETINGS, "request-review")
+    assert isinstance(asked.control, ApprovalRequiredToolControl)
+    assert _reviewed(env, "request-review") == PendingScheduledTask(
+        trigger={"kind": "on", "on": "activity", "match": MEETING_MATCH},
+        until=None,
+        send_to="new_session",
+        title="Meeting notes",
+        organization="Acme",
+        project="Sales",
+        message=str(MEETINGS["message"]),
+        replaces=False,
+        resumes=False,
+    )
+
+
+async def test_a_hook_the_review_allows_is_saved_without_the_user(
+    env: SimpleNamespace,
+) -> None:
+    # Catches a review allow that the hook's claim refuses, so the hook would
+    # still wait for the user.
+    asked = await _preflight(env, DAILY, "request-allowed")
+    assert isinstance(asked.control, ApprovalRequiredToolControl)
+    _review_allows(env, "request-allowed", asked.control.approval_session_id)
+    assert (await _call(env, DAILY, "request-allowed"))["status"] == "created"
+    (row,) = _rows(env)
+    assert row.enabled
+
+
+def _review_allows(env: SimpleNamespace, request: str, session_id: str) -> None:
+    with closing(sqlite3.connect(env.db_path)) as connection, connection:
+        assert record_review_approval_in_connection(
+            connection=connection,
+            user_id="user-1",
+            action_id="action-1",
+            tool_request_id=request,
+            approval_session_id=session_id,
+            reason="It continues the user's work.",
+            decided_at=NOW,
+        )
+
+
+async def test_the_review_sees_this_conversations_hooks_and_their_state(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Catches a new hook that sets up again, in other words, what is already
+    # running here or what the user switched off, judged by a review that
+    # cannot see those hooks.
+    await _create(env, DAILY)
+    await _create(env, MEETINGS)
+    with closing(sqlite3.connect(env.db_path)) as connection, connection:
+        connection.execute(
+            "UPDATE user_hooks SET enabled = 0 WHERE message = ?",
+            (DAILY["message"],),
+        )
+    again = {**DAILY, "message": "Collect the rival's news each morning."}
+    asked = await _preflight(env, again, "request-again")
+    assert isinstance(asked.control, ApprovalRequiredToolControl)
+    seen: list[ApprovalReviewRequest] = []
+
+    async def review(client, request, *, sink):  # type: ignore[no-untyped-def]
+        seen.append(request)
+
+    monkeypatch.setattr(action_approval_review, "review_approval", review)
+    await action_approval_review.review_pending_approval(
+        db_path=env.db_path,
+        busy_timeout_ms=BUSY_TIMEOUT_MS,
+        client=None,  # type: ignore[arg-type]
+        sink=None,  # type: ignore[arg-type]
+        user_id="user-1",
+        action_id="action-1",
+        job_id=None,
+        approval_session_id=asked.control.approval_session_id,
+        tool_request_id="request-again",
+        args=again,
+    )
+    (request,) = seen
+    assert isinstance(request.operation, PendingScheduledTask)
+    assert sorted(
+        (hook.message, hook.state) for hook in request.operation.hooks_here
+    ) == sorted(
+        [
+            (str(DAILY["message"]), "switched_off"),
+            (str(MEETINGS["message"]), "on"),
+        ]
+    )
+
+
+async def test_the_same_hook_again_names_the_one_already_here(
+    env: SimpleNamespace,
+) -> None:
+    # Catches a second, identical hook saved beside one the user switched off,
+    # which would fire the same work again.
+    hook_id = await _create(env, DAILY)
+    with closing(sqlite3.connect(env.db_path)) as connection, connection:
+        connection.execute("UPDATE user_hooks SET enabled = 0")
+    asked = await _preflight(env, DAILY, "request-same")
+    assert isinstance(asked.control, ApprovalRequiredToolControl)
+    _review_allows(env, "request-same", asked.control.approval_session_id)
+    output = await _call(env, DAILY, "request-same")
+    assert (output["status"], output["hook_id"], output["enabled"]) == (
+        "exists",
+        hook_id,
+        False,
+    )
+    assert len(_rows(env)) == 1
+
+
+async def test_only_the_user_turns_a_paused_hook_back_on(
+    env: SimpleNamespace,
+) -> None:
+    # Catches the review switching back on a hook the user switched off, and a
+    # declined resume that the next review no longer sees as declined.
+    hook_id = await _create(env, DAILY)
+    with closing(sqlite3.connect(env.db_path)) as connection, connection:
+        connection.execute("UPDATE user_hooks SET enabled = 0")
+    resume = {**DAILY, "replaces": hook_id}
+    asked = await _preflight(env, resume, "request-resume")
+    assert isinstance(asked.control, ApprovalRequiredToolControl)
+    operation = _reviewed(env, "request-resume")
+    assert isinstance(operation, PendingScheduledTask)
+    assert not reviewable(operation, None)
+    _decide(env, "request-resume", "denied")
+    with closing(sqlite3.connect(env.db_path)) as connection:
+        declined = declined_operations(
+            connection, user_id="user-1", action_id="action-1"
+        )
+    assert [entry.operation for _at, entry in declined] == [operation]
+
+
+async def test_a_hook_paused_after_the_last_check_stays_paused(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Catches a review-approved replace that switches back on a hook the user
+    # switched off between the approval's last check and the save, and clears
+    # its failures.
+    hook_id = await _create(env, DAILY)
+    changed = {**DAILY, "message": "Also check prices.", "replaces": hook_id}
+    asked = await _preflight(env, changed, "request-raced")
+    assert isinstance(asked.control, ApprovalRequiredToolControl)
+    _review_allows(env, "request-raced", asked.control.approval_session_id)
+    claim = hooks._claim  # noqa: SLF001
+
+    def claim_then_pause(*args, **kwargs):  # type: ignore[no-untyped-def]
+        source = claim(*args, **kwargs)
+        with closing(sqlite3.connect(env.db_path)) as connection, connection:
+            connection.execute("UPDATE user_hooks SET enabled = 0, failure_count = 2")
+        return source
+
+    monkeypatch.setattr(hooks, "_claim", claim_then_pause)
+    assert (await _call(env, changed, "request-raced"))["status"] == "created"
+    (row,) = _rows(env)
+    assert (row.enabled, row.run.failure_count) == (False, 2)
+    assert row.task.message == "Also check prices."
 
 
 async def test_a_replace_asks_again_and_keeps_the_old_hook_until_yes(

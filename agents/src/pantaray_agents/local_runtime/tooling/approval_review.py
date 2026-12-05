@@ -123,11 +123,52 @@ class PendingUserBrowserRead:
     justification: str
 
 
+@dataclass(frozen=True, slots=True)
+class HookHere:
+    """A hook this conversation already has, and whether it runs: on, switched
+    off by the user, or stopped by failures."""
+
+    trigger: JSONValue
+    until: str | None
+    send_to: Literal["this_session", "new_session"]
+    title: str | None
+    message: str
+    state: Literal["on", "switched_off", "stopped_by_failures"]
+
+
+@dataclass(frozen=True, slots=True)
+class PendingScheduledTask:
+    """A hook: a message Pantaray sends later as a turn no one watches.
+
+    It holds the hook's definition as it would be saved, which the agent wrote.
+    """
+
+    # The trigger as create_hook takes it: at, every with offset, or on.
+    trigger: JSONValue
+    until: str | None
+    # Whether each fire continues this conversation or starts a new one.
+    send_to: Literal["this_session", "new_session"]
+    # With new_session: the new conversation's title, and the organization and
+    # project it goes to, by name.
+    title: str | None
+    organization: str | None
+    project: str | None
+    message: str
+    # It replaces one of this conversation's hooks.
+    replaces: bool
+    # Saving it switches a paused hook back on.
+    resumes: bool
+    # This conversation's hooks, so the review can tell one set up again in
+    # other words; empty for a declined operation.
+    hooks_here: tuple[HookHere, ...] = ()
+
+
 type PendingOperation = (
     PendingCommand
     | PendingIntegrationWrite
     | PendingBrowserWrite
     | PendingUserBrowserRead
+    | PendingScheduledTask
 )
 
 
@@ -244,6 +285,37 @@ def _render_operation(operation: PendingOperation) -> dict[str, JSONValue]:
                 "host": operation.host,
                 "justification": operation.justification,
             }
+        case PendingScheduledTask():
+            return {
+                "requires": ["scheduled_task"],
+                "trigger": operation.trigger,
+                "until": operation.until,
+                "send_to": operation.send_to,
+                "title": operation.title,
+                "organization": operation.organization,
+                "project": operation.project,
+                "message": operation.message,
+                "replaces": operation.replaces,
+                "resumes": operation.resumes,
+                # Only a pending task with hooks beside it carries them.
+                **(
+                    {
+                        "hooks_here": [
+                            {
+                                "trigger": hook.trigger,
+                                "until": hook.until,
+                                "send_to": hook.send_to,
+                                "title": hook.title,
+                                "message": hook.message,
+                                "state": hook.state,
+                            }
+                            for hook in operation.hooks_here
+                        ]
+                    }
+                    if operation.hooks_here
+                    else {}
+                ),
+            }
 
 
 def _parse_verdict(text: str) -> ApprovalReviewVerdict | None:
@@ -314,10 +386,12 @@ __all__ = [
     "CommandReviewKind",
     "ConversationEntry",
     "DeclinedOperation",
+    "HookHere",
     "PendingBrowserWrite",
     "PendingCommand",
     "PendingIntegrationWrite",
     "PendingOperation",
+    "PendingScheduledTask",
     "PendingUserBrowserRead",
     "RequestTextNotByUser",
     "UserMessage",

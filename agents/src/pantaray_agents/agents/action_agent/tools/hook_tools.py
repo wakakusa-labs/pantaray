@@ -166,18 +166,27 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
                 "that need different matches take one hook each. The app name, "
                 "bundle id and window title that fired are added to the message. "
                 "Nothing fires at or after until. Give replaces to replace one of "
-                "this conversation's hooks."
+                "this conversation's hooks. When this conversation already has a "
+                "hook with the same definition, on or off, nothing new is saved: "
+                "status exists names that hook and its state."
             ),
             when=(
-                "Use when the user asks for work at a later time, on a repeating "
-                "basis, or whenever something starts, such as each online meeting. "
-                "You may offer it when the work needs a later look, but call it only "
-                "once the user wants it."
+                "When the user asks for work at a later time, on a repeating basis, "
+                "or whenever something starts, such as each online meeting, and to "
+                "set up a later step of the current work."
             ),
             pitfalls=(
-                "Every call asks the user to approve it, and nothing is saved if they "
-                "decline. Write the message so it stands on its own when it arrives "
-                "later. place names existing organizations and "
+                "Every call is approved first, by Pantaray's approval check or, when "
+                "it asks them, by the user; nothing is saved if the user declines. "
+                "Write the message so it "
+                "stands on its own when it arrives later, and as the work each fire "
+                "does and the result it gives the user, such as drafting the answer "
+                "to a reply that came in or preparing a meeting's material, not a "
+                "reminder or a look that only reports. Triggers can only be a time, "
+                "a repeat, a recorded window, or the microphone: for anything else, "
+                "such as a reply arriving in another service, fire when it is likely "
+                "to have happened and have that turn check and act, or tell the user "
+                "it cannot be set up. place names existing organizations and "
                 "projects exactly. A hook runs one turn at a time, and three failed "
                 "turns in a row stop it; replacing it turns it back on."
             ),
@@ -246,12 +255,20 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
         output_schema={
             "type": "object",
             "properties": {
-                "status": {"const": "created"},
+                "status": {"enum": ["created", "exists"]},
                 "hook_id": {"type": "string"},
                 # None for an on trigger, which waits for its event.
                 "next_run_at": {"type": ["string", "null"]},
+                "enabled": {"type": "boolean"},
+                "stopped_reason": _NULLABLE_TEXT,
             },
-            "required": ["status", "hook_id", "next_run_at"],
+            "required": [
+                "status",
+                "hook_id",
+                "next_run_at",
+                "enabled",
+                "stopped_reason",
+            ],
             "additionalProperties": False,
         },
     )
@@ -311,12 +328,13 @@ DELETE_HOOK_TOOL = ToolDefinition.from_spec(
         guide=ToolGuideSpec(
             what="Deletes the hook, so it sends no more messages.",
             when=(
-                "When the user asks to stop it, or the work it repeats is done and "
-                "the user agreed to end it."
+                "When the user asks to stop it, when the user agreed to end it once "
+                "its work is done and it is, or when its own message says to delete "
+                "it once its purpose is met and the purpose is met."
             ),
             pitfalls=(
-                "It cannot be undone; create it again to restore it, which asks the "
-                "user. A turn already sent still runs."
+                "It cannot be undone; create it again to restore it, which needs "
+                "approval again. A turn already sent still runs."
             ),
         ),
         concurrency=ToolConcurrency("sequential"),

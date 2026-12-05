@@ -410,6 +410,7 @@ def _save(
     change: str = "create",
     now: datetime = NINE - timedelta(minutes=1),
     new_conversation: NewConversation | None = None,
+    resume: bool = True,
 ) -> None:
     assert (
         save_task(
@@ -421,6 +422,7 @@ def _save(
             task=task,
             new_conversation=new_conversation,
             now=now,
+            resume=resume,
         )
         is None
     )

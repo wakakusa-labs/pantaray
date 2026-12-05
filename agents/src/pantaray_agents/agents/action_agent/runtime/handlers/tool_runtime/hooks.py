@@ -43,6 +43,7 @@ from pantaray_agents.local_runtime.tooling.brokering.broker_common import (
 from pantaray_agents.local_runtime.tooling.brokering.execution_start import (
     claim_approved_execution_start,
 )
+from pantaray_agents.local_runtime.tooling.models import ApprovalSource
 from pantaray_agents.local_runtime.tooling.repository import list_workspace_settings
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.tool_result import build_runtime_tool_error_output
@@ -183,7 +184,9 @@ async def run_create_hook_tool(
             step_id, tool_def, requested_at, error_type=INVALID_HOOK, message=str(exc)
         )
     try:
-        _claim(identity, request, tool_request_id, tool_invocation_id, requested_at)
+        source = _claim(
+            identity, request, tool_request_id, tool_invocation_id, requested_at
+        )
     except (
         BrokerApprovalRequiredError,
         BrokerApprovalDeniedError,
@@ -209,6 +212,9 @@ async def run_create_hook_tool(
         task=request.task,
         new_conversation=request.new_conversation,
         now=datetime.now(UTC),
+        # Only the user's own yes turns a paused hook back on; the review never
+        # answers for one that resumes, and one paused after it was asked stays.
+        resume=source == "prompt",
     )
     if refusal is not None:
         return _error_result(
@@ -405,8 +411,8 @@ def _claim(
     tool_request_id: str,
     tool_invocation_id: str,
     requested_at: str,
-) -> None:
-    """Spend the approval so that one yes saves one hook."""
+) -> ApprovalSource:
+    """Spend the approval so that one yes saves one hook; who gave it."""
 
     session_id, source = _authorize(identity, request, tool_request_id, requested_at)
     if source is None:
@@ -425,6 +431,7 @@ def _claim(
         invocation=None,
         started_at=requested_at,
     )
+    return source
 
 
 def _describe(instant: datetime | None) -> str | None:

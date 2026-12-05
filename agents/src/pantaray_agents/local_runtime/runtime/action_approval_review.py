@@ -5,7 +5,8 @@ it waits for the user, with the review's reason when it gave one. The review
 reads only the user's own words, and labels the task text the user did not
 write. For a task the chat started on its own instruction, the user's own words
 are their chat messages that led to it. A screen capture is never reviewed, nor
-a hook replace that would switch a hook the user or its failures paused back on.
+a hook replace that would switch a hook the user or its failures paused back on;
+the review of a hook sees this conversation's paused hooks.
 """
 
 from __future__ import annotations
@@ -13,12 +14,14 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from pantaray_agents.agents.core.mixins.llm_usage import TokenSink
+from pantaray_agents.local_runtime.hooks.controls import NewConversation, read_tasks
+from pantaray_agents.local_runtime.hooks.tasks import TaskSchedule, trigger_json
 from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
@@ -28,6 +31,7 @@ from pantaray_agents.local_runtime.tooling.approval_review import (
     CommandReviewKind,
     ConversationEntry,
     DeclinedOperation,
+    PausedHook,
     PendingBrowserWrite,
     PendingCommand,
     PendingIntegrationWrite,
@@ -279,10 +283,47 @@ def reviewable(
     ask for.
     """
 
+    if isinstance(operation, PendingScheduledTask) and operation.resumes:
+        # Only the user turns back on a hook they or its failures stopped.
+        return False
     return not (
         not_by_user is not None
         and not_by_user.source == "look_back"
         and isinstance(operation, PendingIntegrationWrite | PendingBrowserWrite)
+    )
+
+
+def _send_to(value: JSONValue) -> Literal["this_session", "new_session"]:
+    if value == "this_session" or value == "new_session":
+        return value
+    raise ValueError(f"unknown hook destination {value!r}")
+
+
+def _stored_trigger(schedule: TaskSchedule) -> JSONValue:
+    """The trigger as create_hook takes it, as the pending hook shows it."""
+
+    trigger = json.loads(trigger_json(schedule))
+    kind = next(key for key in ("at", "every", "on") if key in trigger)
+    return {"kind": kind, **trigger}
+
+
+def paused_hooks(
+    connection: sqlite3.Connection, *, user_id: str, action_id: str
+) -> tuple[PausedHook, ...]:
+    """This conversation's hooks the user switched off or failures stopped."""
+
+    return tuple(
+        PausedHook(
+            trigger=_stored_trigger(row.task.schedule),
+            send_to="new_session"
+            if isinstance(row.target, NewConversation)
+            else "this_session",
+            title=row.target.title if isinstance(row.target, NewConversation) else None,
+            message=row.task.message,
+            paused_by="user" if not row.enabled else "failures",
+        )
+        for row in read_tasks(connection, user_id=user_id, origin=action_id)
+        if not row.enabled or row.run.stopped_reason is not None
     )
 
 
@@ -331,17 +372,22 @@ def pending_operation(
             justification=str(summary["reason"]),
         )
     if kind == _HOOK_SUMMARY_KIND:
-        # Only the user turns back on what they or its failures stopped.
-        if summary["resumes"] is True:
-            return None
-        send_to = summary["send_to"]
         until = summary["until"]
+        title = summary["title"]
+        place = summary["place"]
+        names = place if isinstance(place, dict) else {}
+        organization = names.get("organization")
+        project = names.get("project")
         return PendingScheduledTask(
             trigger=summary["trigger"],
             until=None if until is None else str(until),
-            send_to="new_session" if send_to == "new_session" else "this_session",
+            send_to=_send_to(summary["send_to"]),
+            title=None if title is None else str(title),
+            organization=None if organization is None else str(organization),
+            project=None if project is None else str(project),
             message=str(summary["message"]),
             replaces=summary["replaces"] is True,
+            resumes=summary["resumes"] is True,
         )
     if kind not in _COMMAND_SUMMARY_KINDS:
         # A screen capture always asks the user.
@@ -532,6 +578,11 @@ def _load_review_request(
     )
     if not reviewable(operation, not_by_user):
         return None
+    if isinstance(operation, PendingScheduledTask):
+        operation = replace(
+            operation,
+            paused_hooks=paused_hooks(connection, user_id=user_id, action_id=action_id),
+        )
     roots = load_ready_manifest_roots_in_connection(
         connection=connection,
         user_id=user_id,
@@ -557,6 +608,7 @@ __all__ = [
     "action_request_words",
     "declined_operations",
     "ordered_conversation",
+    "paused_hooks",
     "pending_operation",
     "read_chat_words",
     "read_relayed_words",

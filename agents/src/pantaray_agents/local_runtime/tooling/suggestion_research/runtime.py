@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -80,6 +81,9 @@ class LocalSuggestionResearchTools:
     integration_runs: IntegrationRunBudget = field(
         default_factory=IntegrationRunBudget, init=False
     )
+    # The run's browser session belongs to its one process, so the make stages
+    # of its goals, which run in parallel, print one page at a time.
+    browser_turn: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
 
     async def build_tool_definitions(
         self,
@@ -173,6 +177,7 @@ class LocalSuggestionResearchTools:
                     folder=artifact_folder,
                     user_id=user_id,
                     run_id=run_id,
+                    browser_turn=self.browser_turn,
                 ).definitions()
             ),
             *await research_tools_beyond_memory(

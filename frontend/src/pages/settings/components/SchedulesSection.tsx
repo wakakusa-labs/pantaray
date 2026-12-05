@@ -22,7 +22,7 @@ const rank = (hook: HookView) => (hook.stopped_reason ? 0 : hook.enabled ? 1 : 2
 
 /**
  * Every schedule asked for in a conversation. Each row opens under itself to what it sends and
- * where; it can be switched off and on, run again once stopped, and its conversation opened.
+ * where; it can be switched off and on, also after failures turned it off, and its conversation opened.
  * Schedules are set up and deleted in their conversation only.
  */
 export function SchedulesSection() {

@@ -18,7 +18,7 @@ import './schedules.css';
 /**
  * The schedules that belong to a conversation, above its composer: those that continue it, and
  * those asked for here that start a new conversation each time, since they have no other home.
- * Each says when it runs, and can be switched off and on, or run again once stopped.
+ * Each says when it runs, and can be switched off and on, including after repeated failures turned it off.
  */
 export function ConversationSchedules({ actionId }: { actionId: string }) {
   const { t } = useI18n();

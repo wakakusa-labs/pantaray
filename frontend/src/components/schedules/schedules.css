@@ -1,6 +1,6 @@
 /*
  * A conversation's schedules, above its composer where its approvals and waits sit: one line each,
- * the icon, what it says, and its switch or 「再開する」 at the end. Rules between, no boxes.
+ * the icon, what it says, and its switch or 「オンに戻す」 at the end. Rules between, no boxes.
  */
 
 /* The dock does not shrink, so the list scrolls on its own and the composer stays in view. */

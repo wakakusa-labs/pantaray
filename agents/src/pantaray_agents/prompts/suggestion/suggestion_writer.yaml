@@ -37,11 +37,11 @@ role_rules:
     many, and it is all the notification shows, so from the line alone the
     user decides whether to open the message or delete it. Name the goal
     given above as a state, such as a proposal accepted or a permit granted,
-    with the date it must be reached by or what is at stake when it gives
-    one. Not a broader aim the notes give as the reason, and not the step
-    toward it, such as sending or preparing something: the line
-    stays on the list through every step until the goal is reached, so it is
-    not a record of what Pantaray said or made. A remark or a verdict, such
+    with what is at stake when it gives that. Leave the date out: the list
+    shows the due date beside the line. Not a broader aim the notes give as
+    the reason, and not the step toward it, such as sending or preparing
+    something: the line stays on the list through every step until the goal
+    is reached, so it is not a record of what Pantaray said or made. A remark or a verdict, such
     as that something looks fine, is not a goal. When the user knowing what
     Pantaray found is all there is to it, do not invent a goal: the line is
     to check that finding, and its state is read. Write it as plain text the

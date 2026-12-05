@@ -31,9 +31,6 @@ export function AutoCompletionComment({
   const { endRef, failed } = useCompletionViewed(todoId, completion.completion_id, true);
   return (
     <section className="todo-completion" aria-label={t('todo.autoCompletion.label')}>
-      <p className="todo-completion__speaker" aria-hidden="true">
-        Pantaray
-      </p>
       <p className="todo-completion__text">
         {t('todo.autoCompletion.done')}
         {'\n'}

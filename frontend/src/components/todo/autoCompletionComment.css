@@ -8,12 +8,6 @@
   font-size: 14px;
 }
 
-.todo-completion__speaker {
-  margin: 0;
-  color: var(--fog-text-3);
-  font-size: var(--text-meta-size);
-}
-
 .todo-completion__text {
   margin: 0;
   overflow-wrap: anywhere;
@@ -60,9 +54,18 @@
   height: 1px;
 }
 
+/* An Overlay shows the request right after the conversation, apart from it as its messages are. */
+[data-overlay-panel] .todo-completion {
+  margin-top: var(--space-md);
+}
+
 /* A TODO with no conversation shows the comment, and what Pantaray added, where the
-   conversation would be; it scrolls, so the reply under it stays in view. */
+   conversation would be, its messages apart as in a conversation; it scrolls, so the reply under
+   it stays in view. */
 .todo-conversation-none__thread {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;

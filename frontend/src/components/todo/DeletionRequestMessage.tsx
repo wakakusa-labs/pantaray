@@ -30,9 +30,6 @@ export function DeletionRequestMessage({
   const { t } = useI18n();
   return (
     <section className="todo-completion" aria-label={t('todo.deletionRequest.label')}>
-      <p className="todo-completion__speaker" aria-hidden="true">
-        Pantaray
-      </p>
       <p className="todo-completion__text">
         {reason}
         {'\n'}

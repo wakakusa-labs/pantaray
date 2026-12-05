@@ -27,9 +27,6 @@ export function AddedSuggestion({
   const { endRef, failed } = useCompletionViewed(added.suggestion_id, added.suggestion_id, latest);
   return (
     <section className="todo-completion" aria-label={t('todo.added.label')}>
-      <p className="todo-completion__speaker" aria-hidden="true">
-        Pantaray
-      </p>
       <MarkdownBlock text={added.text} isStreamFinished />
       <SuggestionRating
         suggestionId={added.suggestion_id}

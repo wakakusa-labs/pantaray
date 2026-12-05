@@ -186,7 +186,9 @@ def make_db(
 
 
 async def _registry(db_path: Path) -> tuple[ReactToolRegistry, Path, str]:
-    make = await _tools(db_path).build_make_tools(user_id="user-1", run_id="sug-1")
+    make = await _tools(db_path).build_make_tools(
+        user_id="user-1", run_id="sug-1", suggestion_id="sug-1"
+    )
     (make.folder / "deck.html").write_text("<h1>Deck</h1>")
     return (
         ReactToolRegistry(make.definitions),

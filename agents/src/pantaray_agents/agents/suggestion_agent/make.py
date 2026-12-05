@@ -237,6 +237,7 @@ def _todo_append(
 async def make_suggestion_artifacts(
     *,
     user_id: str,
+    run_id: str,
     suggestion_id: str,
     extraction: SuggestionExtraction,
     conversation: SuggestionConversation,
@@ -248,6 +249,8 @@ async def make_suggestion_artifacts(
     """Continue the selected run to make its files; None when it drops the
     Suggestion.
 
+    It reads what the research run ``run_id`` kept and writes into the folder
+    of ``suggestion_id``, which is that run's own id or one of its other goals'.
     The Suggestion job owns the folder: it removes it unless a successful
     Suggestion listing these files is saved.
     """
@@ -255,7 +258,7 @@ async def make_suggestion_artifacts(
     submitted = conversation.ending_call
     assert submitted is not None  # The lens run ended on it.
     make_tools = await research_tools.build_make_tools(
-        user_id=user_id, run_id=suggestion_id
+        user_id=user_id, run_id=run_id, suggestion_id=suggestion_id
     )
     folder = make_tools.folder
     with_todo = todo_ux_feature.TODO_UX_ENABLED
@@ -309,9 +312,7 @@ async def make_suggestion_artifacts(
                 )
             ),
         ),
-        steps=SuggestionRunSteps(
-            run_id=suggestion_id, record=record_step, prompt=instruction
-        ),
+        steps=SuggestionRunSteps(run_id=run_id, record=record_step, prompt=instruction),
         decide=decide,
     )
     if made.decided is None:

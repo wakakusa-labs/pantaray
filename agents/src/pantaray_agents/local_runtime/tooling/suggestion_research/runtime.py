@@ -96,13 +96,18 @@ class LocalSuggestionResearchTools:
         *,
         user_id: str,
         run_id: str,
+        suggestion_id: str,
     ) -> SuggestionMakeTools:
         """The research tools, with commands, run_python, apply_patch and
-        save_html_as_pdf writing only into the Suggestion's artifact folder,
-        and render_html_page to look at a page."""
+        save_html_as_pdf writing only into the artifact folder of
+        ``suggestion_id``, and render_html_page to look at a page.
+
+        They read what the research run ``run_id`` kept, such as its large
+        tool results, so a run's other goals continue its research too.
+        """
 
         folder = resolve_suggestion_artifacts_root(
-            db_path=self.db_path, user_id=user_id, suggestion_id=run_id
+            db_path=self.db_path, user_id=user_id, suggestion_id=suggestion_id
         )
         folder.mkdir(mode=MANAGED_DIRECTORY_MODE, parents=True, exist_ok=True)
         # Pinned once: no later call resolves the folder from its path again.

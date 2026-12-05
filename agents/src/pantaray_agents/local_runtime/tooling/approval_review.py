@@ -128,6 +128,7 @@ class HookHere:
     """A hook this conversation already has, and whether it runs: on, switched
     off by the user, or stopped by failures."""
 
+    hook_id: str
     trigger: JSONValue
     until: str | None
     send_to: Literal["this_session", "new_session"]
@@ -154,8 +155,8 @@ class PendingScheduledTask:
     organization: str | None
     project: str | None
     message: str
-    # It replaces one of this conversation's hooks.
-    replaces: bool
+    # The hook_id of the hook of this conversation it replaces.
+    replaces: str | None
     # Saving it switches a paused hook back on.
     resumes: bool
     # This conversation's hooks, so the review can tell one set up again in
@@ -302,6 +303,7 @@ def _render_operation(operation: PendingOperation) -> dict[str, JSONValue]:
                     {
                         "hooks_here": [
                             {
+                                "hook_id": hook.hook_id,
                                 "trigger": hook.trigger,
                                 "until": hook.until,
                                 "send_to": hook.send_to,

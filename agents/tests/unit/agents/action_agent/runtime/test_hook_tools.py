@@ -252,6 +252,7 @@ async def test_a_yes_saves_the_hook_it_showed_and_a_no_saves_nothing(
     assert asked.control.command_summary == {
         "summary_kind": "hook",
         "replaces": False,
+        "replaced_hook_id": None,
         "resumes": False,
         "trigger": {"kind": "every", "every": "day", "offset": "8h"},
         "until": None,
@@ -365,7 +366,7 @@ async def test_the_approval_review_sees_the_hook_as_it_would_be_saved(
         organization="Acme",
         project="Sales",
         message=str(MEETINGS["message"]),
-        replaces=False,
+        replaces=None,
         resumes=False,
     )
 
@@ -460,6 +461,35 @@ async def test_the_same_hook_again_names_the_one_already_here(
         False,
     )
     assert len(_rows(env)) == 1
+
+
+async def test_a_replace_into_another_hooks_definition_names_that_hook(
+    env: SimpleNamespace,
+) -> None:
+    # Catches a running hook replaced with the definition of one the user
+    # switched off, which would restart the stopped work under another id.
+    switched_off = await _create(env, DAILY)
+    running = await _create(env, MEETINGS)
+    with closing(sqlite3.connect(env.db_path)) as connection, connection:
+        connection.execute(
+            "UPDATE user_hooks SET enabled = 0 WHERE hook_id = ?", (switched_off,)
+        )
+    into = {**DAILY, "replaces": running}
+    asked = await _preflight(env, into, "request-into")
+    assert isinstance(asked.control, ApprovalRequiredToolControl)
+    operation = _reviewed(env, "request-into")
+    assert isinstance(operation, PendingScheduledTask)
+    assert operation.replaces == running
+    _review_allows(env, "request-into", asked.control.approval_session_id)
+    output = await _call(env, into, "request-into")
+    assert (output["status"], output["hook_id"], output["enabled"]) == (
+        "exists",
+        switched_off,
+        False,
+    )
+    rows = {row.task.hook_id: row for row in _rows(env)}
+    assert rows[running].task.message == MEETINGS["message"]
+    assert not rows[switched_off].enabled
 
 
 async def test_only_the_user_turns_a_paused_hook_back_on(

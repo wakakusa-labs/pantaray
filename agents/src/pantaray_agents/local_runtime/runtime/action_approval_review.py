@@ -294,6 +294,12 @@ def reviewable(
     )
 
 
+def _replaced(value: JSONValue) -> str | None:
+    # A declined summary saved before summaries named the replaced hook has
+    # no id to show.
+    return value if isinstance(value, str) else None
+
+
 def _send_to(value: JSONValue) -> Literal["this_session", "new_session"]:
     if value == "this_session" or value == "new_session":
         return value
@@ -315,6 +321,7 @@ def hooks_here(
 
     return tuple(
         HookHere(
+            hook_id=row.task.hook_id,
             trigger=_stored_trigger(row.task.schedule),
             until=None
             if row.task.schedule.until is None
@@ -393,7 +400,7 @@ def pending_operation(
             organization=None if organization is None else str(organization),
             project=None if project is None else str(project),
             message=str(summary["message"]),
-            replaces=summary["replaces"] is True,
+            replaces=_replaced(summary.get("replaced_hook_id")),
             resumes=summary["resumes"] is True,
         )
     if kind not in _COMMAND_SUMMARY_KINDS:

@@ -38,7 +38,7 @@ TaskRefusal = Literal["not_found", "exists", "ended"]
 
 @dataclass(frozen=True, slots=True)
 class SameTask:
-    """A create this conversation already has, definition for definition."""
+    """Another task of the conversation with the definition a save asked for."""
 
     hook_id: str
 
@@ -104,8 +104,8 @@ def save_task(
     With ``resume`` (the user's own yes) a paused task is switched back on, its
     failures cleared; without it, an update keeps the task as it is at the
     moment of saving, so a pause the user or failures made meanwhile stays. A
-    create whose definition one of the conversation's tasks already has, on or
-    paused, saves nothing and names that task. A changed definition starts its
+    create, or an update, whose definition another of the conversation's tasks
+    already has, on or paused, saves nothing and names that task. A changed definition starts its
     schedule
     afresh at its first occurrence after ``now``, so a spent at moved later
     fires on its new time and an every saved mid-period waits for its next
@@ -135,15 +135,17 @@ def save_task(
     }
     with _connect(db_path, busy_timeout_ms) as connection:
         with immediate_transaction(connection):
+            # Another of the conversation's tasks with this definition: an
+            # update counts every task but the one it replaces.
+            same = connection.execute(
+                f"""SELECT hook_id FROM user_hooks
+                    WHERE user_id = :user_id AND origin_action_id = :action_id
+                      AND hook_id != :hook_id AND NOT {_CHANGED}""",  # noqa: S608
+                values,
+            ).fetchone()
+            if same is not None:
+                return SameTask(hook_id=str(same[0]))
             if change == "create":
-                same = connection.execute(
-                    f"""SELECT hook_id FROM user_hooks
-                        WHERE user_id = :user_id AND origin_action_id = :action_id
-                          AND NOT {_CHANGED}""",  # noqa: S608
-                    values,
-                ).fetchone()
-                if same is not None:
-                    return SameTask(hook_id=str(same[0]))
                 ensure_user_row(connection, user_id=user_id)
                 inserted = connection.execute(
                     """INSERT INTO user_hooks(user_id, hook_id, origin_action_id,

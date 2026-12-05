@@ -113,14 +113,6 @@ def _field_matches(match: FieldMatch, value: EventValue) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
-class MinInterval:
-    """Fire no sooner than ``duration`` after the latest ``after`` event."""
-
-    after: str
-    duration: timedelta
-
-
-@dataclass(frozen=True, slots=True)
 class Delivery:
     """When an inbox is handed to a run, and how much of it.
 
@@ -134,7 +126,6 @@ class Delivery:
     max_wait: timedelta | None
     # all: every pending event is handed; latest: only the newest one.
     collapse: Collapse
-    min_interval: MinInterval | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,13 +181,10 @@ def hook_has_ended(hook: HookDefinition, now: datetime) -> bool:
 
 
 def inbox_events(hook: HookDefinition) -> frozenset[str]:
-    """The events written to the hook's inbox: its own, and its interval anchor."""
+    """The events written to the hook's inbox."""
     if not isinstance(hook.trigger, On):
         return frozenset()
-    min_interval = hook.trigger.delivery.min_interval
-    return frozenset(hook.trigger.events) | (
-        frozenset() if min_interval is None else {min_interval.after}
-    )
+    return frozenset(hook.trigger.events)
 
 
 @dataclass(frozen=True, slots=True)
@@ -341,7 +329,7 @@ def _parse_delivery(
 ) -> Delivery:
     _reject_unknown_keys(
         table,
-        {"immediate", "max_wait", "collapse", "min_interval"},
+        {"immediate", "max_wait", "collapse"},
         where=f"{where} deliver",
     )
     immediate = _event_names(
@@ -362,21 +350,8 @@ def _parse_delivery(
             collapse = value
         case _:
             raise HookDefinitionError(f"{where}: collapse must be all or latest")
-    min_interval = None
-    if "min_interval" in table:
-        raw = _table(table["min_interval"], where=f"{where} min_interval")
-        _reject_unknown_keys(raw, {"after", "duration"}, where=f"{where} min_interval")
-        (after,) = _event_names([raw.get("after")], names, where=f"{where} after")
-        if after in events:
-            raise HookDefinitionError(f"{where}: min_interval after must not be in on")
-        min_interval = MinInterval(
-            after=after, duration=_duration(raw.get("duration"), where=where)
-        )
     return Delivery(
-        immediate=frozenset(immediate),
-        max_wait=max_wait,
-        collapse=collapse,
-        min_interval=min_interval,
+        immediate=frozenset(immediate), max_wait=max_wait, collapse=collapse
     )
 
 

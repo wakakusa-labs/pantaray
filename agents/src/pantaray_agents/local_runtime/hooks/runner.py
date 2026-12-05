@@ -29,8 +29,9 @@ def run_hooks_once(
         configure_connection(connection, busy_timeout_ms)
         record_turn_results(connection, user_id=user_id)
         active = active_hooks(connection, user_id=user_id, builtins=builtin_hooks())
+    now = datetime.now(UTC) if now is None else now
     gates = build_gates(
-        db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
+        db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id, now=now
     )
     predicates = build_predicates(
         db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
@@ -58,7 +59,7 @@ def run_hooks_once(
 
     run_hook_tick(
         active.hooks,
-        now=datetime.now(UTC) if now is None else now,
+        now=now,
         local_zone=local_zone,
         states=SqliteHookStateStore(
             db_path=db_path,

@@ -19,7 +19,7 @@ from ..hooks.activity_watch import (
     run_activity_watch_once,
 )
 from ..hooks.builtin import builtin_hooks
-from ..hooks.gates import build_gates, owner_is_settled
+from ..hooks.gates import owner_is_settled, recording_is_ready
 from ..hooks.runner import run_hooks_once
 from ..todos.retention import purge_expired_todos
 from .browser_relay import sweep_browser_sessions
@@ -109,11 +109,11 @@ def _watch_activity(context: PeriodicTaskContext) -> None:
         user_id=context.owner_user_id,
         reader=SourceReader(gate),
         gate=gate,
-        recording_ready=build_gates(
+        recording_ready=lambda: recording_is_ready(
             db_path=context.db_path,
             busy_timeout_ms=context.busy_timeout_ms,
             user_id=context.owner_user_id,
-        )["recording_ready"],
+        ),
     )
 
 

@@ -135,7 +135,6 @@ def build_task(hook_id: str, schedule: TaskSchedule, message: str) -> Task:
                 immediate=frozenset({schedule.on}),
                 max_wait=None,
                 collapse="latest",
-                min_interval=None,
             ),
         )
         return Task(

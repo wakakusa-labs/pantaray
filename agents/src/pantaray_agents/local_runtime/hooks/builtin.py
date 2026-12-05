@@ -21,7 +21,13 @@ from pantaray_agents.local_runtime.runtime.job_types import (
 from .events import EVENT_NAMES
 
 GATE_NAMES: Final = frozenset(
-    {"owner_settled", "recording_ready", "background_can_send", "todo_ux_enabled"}
+    {
+        "owner_settled",
+        "recording_ready",
+        "background_can_send",
+        "todo_ux_enabled",
+        "suggestion_start_due",
+    }
 )
 # Not a job: the pickup's own submits are idempotent per TODO, so the hook runs
 # it in place rather than through the queue.

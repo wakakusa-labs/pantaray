@@ -3,6 +3,7 @@ from the request the update recorded, and started by its job."""
 
 from __future__ import annotations
 
+import random
 import sqlite3
 import uuid
 from collections.abc import Sequence
@@ -13,10 +14,7 @@ from typing import Final, Literal
 
 from pantaray_agents.hooks.engine import InboxEvent
 from pantaray_agents.local_runtime.context import store
-from pantaray_agents.local_runtime.hooks.events import (
-    SuggestionGenerationStarted,
-    SuggestionRequested,
-)
+from pantaray_agents.local_runtime.hooks.events import SuggestionRequested
 from pantaray_agents.local_runtime.hooks.inbox import (
     consume_in_connection,
     has_pending_event,
@@ -28,7 +26,6 @@ from pantaray_agents.local_runtime.memory_catalog.connection import (
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
 from pantaray_agents.tasks.types import SuggestionJobPayload
 
-from .insight_queue import SHORT_INSIGHT_WINDOW_SECONDS
 from .job_enqueue import LocalJobEnqueueResult, enqueue_local_job
 from .process_events import append_process_event_in_connection
 from .suggestion_queue import build_local_suggestion_enqueue_request
@@ -38,6 +35,13 @@ from .utc_timestamps import format_utc_iso, parse_utc_iso
 NAMESPACE_SUGGESTION_FROM_INSIGHT: Final[uuid.UUID] = uuid.uuid5(
     uuid.NAMESPACE_URL, "pantaray:suggestion_from_insight:v1"
 )
+
+# The gap from one generation start to the earliest next one, drawn anew for
+# each start from Beta(4, 3) over this range: most often about 54 minutes,
+# about 52 on average.
+SUGGESTION_GAP_MIN: Final = timedelta(minutes=15)
+SUGGESTION_GAP_MAX: Final = timedelta(minutes=80)
+_GENERATION_STARTED: Final = "suggestion_generation_started"
 
 
 class MissingReconsideredInsight(LookupError):
@@ -198,6 +202,40 @@ def read_reconsidered_insight(
     )
 
 
+def draw_suggestion_gap() -> timedelta:
+    return SUGGESTION_GAP_MIN + random.betavariate(4, 3) * (
+        SUGGESTION_GAP_MAX - SUGGESTION_GAP_MIN
+    )
+
+
+def _next_start_at(connection: sqlite3.Connection, user_id: str) -> datetime | None:
+    """The earliest next generation start, drawn when the latest one was
+    recorded; None before any start, or after one recorded before the draw."""
+    row = connection.execute(
+        """
+        SELECT json_extract(events.payload_json, '$.next_start_at')
+        FROM process_events AS events
+        JOIN processes ON processes.process_id = events.process_id
+        WHERE processes.user_id = ? AND events.event_name = ?
+        ORDER BY events.rowid DESC LIMIT 1
+        """,
+        (user_id, _GENERATION_STARTED),
+    ).fetchone()
+    return None if row is None or row[0] is None else parse_utc_iso(str(row[0]))
+
+
+def suggestion_start_is_due(
+    *, db_path: Path, busy_timeout_ms: int, user_id: str, now: datetime
+) -> bool:
+    """Whether a generation may start now: `builtin.suggestion` waits for it
+    before it queues a job."""
+    with open_memory_catalog_connection(
+        db_path=db_path, busy_timeout_ms=busy_timeout_ms
+    ) as connection:
+        next_start = _next_start_at(connection, user_id)
+    return next_start is None or now >= next_start
+
+
 def reserve_suggestion_start(
     *,
     db_path: Path,
@@ -206,15 +244,16 @@ def reserve_suggestion_start(
     process_id: str,
     now: datetime,
 ) -> Literal["start", "superseded"] | datetime:
-    """Give way to a newer request, or reserve one generation start per window.
+    """Give way to a newer request, or reserve a generation start once the gap
+    drawn at the previous one has passed, and draw the next gap.
 
     A claim is not a generation: preflight can fail or drop the job. Record the
     start only when the worker is about to enter the agent, and count retries
-    too. `builtin.suggestion` waits out the interval before it queues a job, but
-    only this check sees a retry, and only this one sees a request recorded
+    too. `builtin.suggestion` waits for the same moment before it queues a job,
+    but only this check sees a retry, and only this one sees a request recorded
     while the job is queued or retrying: the hook queues it once this job ends.
     The process event survives restarts and the transaction keeps two workers
-    from reserving the same interval.
+    from reserving the same start.
     """
     with open_memory_catalog_connection(
         db_path=db_path, busy_timeout_ms=busy_timeout_ms
@@ -224,34 +263,14 @@ def reserve_suggestion_start(
                 connection, user_id=user_id, event_name=SuggestionRequested.NAME
             ):
                 return "superseded"
-            last_start = connection.execute(
-                """
-                SELECT events.created_at FROM process_events AS events
-                JOIN processes ON processes.process_id = events.process_id
-                WHERE processes.user_id = ?
-                  AND events.event_name = 'suggestion_generation_started'
-                ORDER BY events.rowid DESC LIMIT 1
-                """,
-                (user_id,),
-            ).fetchone()
-            if last_start is not None:
-                next_start = parse_utc_iso(str(last_start[0])) + timedelta(
-                    seconds=SHORT_INSIGHT_WINDOW_SECONDS
-                )
-                if now < next_start:
-                    return next_start
-            started_at = format_utc_iso(now)
+            next_start = _next_start_at(connection, user_id)
+            if next_start is not None and now < next_start:
+                return next_start
             append_process_event_in_connection(
                 connection=connection,
                 process_id=process_id,
-                event_name="suggestion_generation_started",
-                payload={},
-                created_at=started_at,
-            )
-            record_event(
-                connection,
-                user_id=user_id,
-                event=SuggestionGenerationStarted(),
-                occurred_at=started_at,
+                event_name=_GENERATION_STARTED,
+                payload={"next_start_at": format_utc_iso(now + draw_suggestion_gap())},
+                created_at=format_utc_iso(now),
             )
     return "start"

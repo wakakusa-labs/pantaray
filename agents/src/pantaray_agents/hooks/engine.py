@@ -163,15 +163,11 @@ def _fire_on(
     pending = inbox.read(hook.id)
     if not pending:
         return
-    after = None if delivery.min_interval is None else delivery.min_interval.after
-    anchors = [event for event in pending if event.name == after]
     held: list[InboxEvent] = []
-    dropped_events = anchors[:-1]
+    dropped_events: list[InboxEvent] = []
     for event in pending:
-        if event.name == after:
-            continue
-        # Written under an earlier definition (an event or anchor renamed
-        # since): it is no longer this hook's to hand.
+        # Written under an earlier definition (an event renamed or no longer
+        # heard since): it is no longer this hook's to hand.
         if event.name not in trigger.events:
             dropped_events.append(event)
             continue
@@ -189,9 +185,6 @@ def _fire_on(
     # immediate event and restart max_wait with each newer one.
     if not held or not _is_due(trigger, held, now=now):
         return
-    if delivery.min_interval is not None and anchors:
-        if now < anchors[-1].occurred_at + delivery.min_interval.duration:
-            return
     if not all(gate_is_open(gate) for gate in hook.requires):
         return
     if run_is_active(hook):

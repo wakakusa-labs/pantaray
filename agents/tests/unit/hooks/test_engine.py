@@ -18,7 +18,6 @@ from pantaray_agents.hooks.definitions import (
     Every,
     FieldMatch,
     HookDefinition,
-    MinInterval,
     NamedPredicate,
     On,
     RunJob,
@@ -317,7 +316,6 @@ def _on_hook(
     max_wait: timedelta | None = timedelta(minutes=15),
     collapse: Collapse = "all",
     conditions: Mapping[str, Condition] | None = None,
-    min_interval: MinInterval | None = None,
     requires: tuple[str, ...] = (),
 ) -> HookDefinition:
     return HookDefinition(
@@ -329,7 +327,6 @@ def _on_hook(
                 immediate=immediate,
                 max_wait=max_wait,
                 collapse=collapse,
-                min_interval=min_interval,
             ),
         ),
         requires=requires,
@@ -461,12 +458,8 @@ def test_collapse_latest_waits_from_the_oldest_ride_along() -> None:
 
 def test_an_event_the_hook_no_longer_listens_to_is_dropped() -> None:
     # Catches events written under an earlier definition (a renamed event or
-    # min_interval anchor) handed to a run that cannot read them.
-    harness = _Harness(
-        _on_hook(
-            min_interval=MinInterval(after="started", duration=timedelta(minutes=15))
-        )
-    )
+    # one no longer heard) handed to a run that cannot read them.
+    harness = _Harness(_on_hook())
     harness.inbox.add("on", "renamed", _utc(10, 0))
     harness.inbox.add("on", "old_started", _utc(10, 0))
     insight = harness.inbox.add("on", "insight", _utc(10, 1))
@@ -487,26 +480,6 @@ def test_collapse_latest_hands_only_the_newest_event() -> None:
 
     assert harness.handed == [(newest,)]
     assert harness.inbox.read("on") == ()
-
-
-def test_min_interval_defers_the_run_instead_of_dropping_it() -> None:
-    # Catches a run started too soon after the anchor event, and one dropped
-    # when it is held back rather than started once the interval has passed.
-    harness = _Harness(
-        _on_hook(
-            min_interval=MinInterval(after="started", duration=timedelta(minutes=15))
-        )
-    )
-    harness.inbox.add("on", "started", _utc(9, 0))
-    anchor = harness.inbox.add("on", "started", _utc(10, 0))
-    insight = harness.inbox.add("on", "insight", _utc(10, 5))
-
-    harness.tick(_utc(10, 14, 59))
-    assert harness.handed == []
-    harness.tick(_utc(10, 15))
-
-    assert harness.handed == [(insight,)]
-    assert [event.delivery_id for event in harness.inbox.read("on")] == [anchor]
 
 
 def test_a_closed_gate_holds_the_inbox() -> None:
@@ -539,7 +512,6 @@ def test_a_hook_past_its_until_never_fires() -> None:
                 immediate=frozenset({"a.done"}),
                 max_wait=None,
                 collapse="latest",
-                min_interval=None,
             ),
         ),
         requires=(),

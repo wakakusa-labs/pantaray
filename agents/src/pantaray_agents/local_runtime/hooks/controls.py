@@ -52,6 +52,8 @@ class TaskRow:
     enabled: bool
     next_fire_at: datetime | None
     run: RunState
+    # When it last started listening (migration 0168).
+    listening_since: datetime
 
     @property
     def hook(self) -> HookDefinition:
@@ -77,7 +79,7 @@ def read_tasks(
         """SELECT hook_id, trigger_json, until, message, version, origin_action_id,
                   target_action_id, enabled, next_fire_at, last_message_id,
                   last_result, failure_count, stopped_reason, title,
-                  organization_id, project_id
+                  organization_id, project_id, listening_since
            FROM user_hooks
            WHERE user_id = ? AND (? IS NULL OR origin_action_id = ?)
            ORDER BY hook_id""",
@@ -102,6 +104,7 @@ def read_tasks(
                 failure_count=int(row[11]),
                 stopped_reason=row[12],
             ),
+            listening_since=parse_iso_z(str(row[16])),
         )
         for row in rows
     )

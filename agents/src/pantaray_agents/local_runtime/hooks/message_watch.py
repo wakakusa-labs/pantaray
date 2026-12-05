@@ -26,7 +26,6 @@ from pantaray_agents.hooks.definitions import FieldMatch, fields_match, hook_has
 from pantaray_agents.local_runtime.integrations.probe_messages import ProbedMessage
 from pantaray_agents.local_runtime.runtime.utc_timestamps import (
     format_utc_iso,
-    parse_utc_iso,
 )
 from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
@@ -90,18 +89,12 @@ def _listening(
 ) -> tuple[_Hook, ...]:
     """The on message hooks that may fire: on, not stopped, not past until."""
 
-    since = {
-        str(hook_id): parse_utc_iso(str(at))
-        for hook_id, at in connection.execute(
-            "SELECT hook_id, listening_since FROM user_hooks WHERE user_id = ?",
-            (user_id,),
-        )
-    }
+    # One read, so a hook saved or deleted meanwhile is either whole or absent.
     return tuple(
         _Hook(
             hook_id=row.task.hook_id,
             match=row.task.schedule.match,
-            listening_since=since[row.task.hook_id],
+            listening_since=row.listening_since,
         )
         for row in read_tasks(connection, user_id=user_id)
         if row.task.schedule.on == MessageArrived.NAME

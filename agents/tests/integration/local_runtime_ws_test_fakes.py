@@ -246,6 +246,7 @@ class LocalWsSuggestionRepository(MockSuggestionAgentRepository):
         request_images_count: int = 0,
         used_images_count: int = 0,
         on_committed: Any = None,
+        delivery: Any = None,
     ) -> RepositoryResult[dict[str, Any]]:
         result = await super().save_suggestion(
             suggestion=suggestion,
@@ -255,6 +256,7 @@ class LocalWsSuggestionRepository(MockSuggestionAgentRepository):
             response_text=response_text,
             request_images_count=request_images_count,
             used_images_count=used_images_count,
+            delivery=delivery,
         )
         row = result.data if isinstance(result.data, dict) else None
         if row is not None:

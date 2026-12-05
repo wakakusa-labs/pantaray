@@ -2,6 +2,7 @@
 
 import logging
 import random
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TypedDict
 
@@ -49,6 +50,7 @@ from pantaray_agents.agents.suggestion_agent.nudges import (
     load_past_suggestions,
 )
 from pantaray_agents.agents.suggestion_agent.output import suggestion_goal
+from pantaray_agents.agents.suggestion_agent.react import SuggestionToolCallGenerator
 from pantaray_agents.agents.suggestion_agent.research import SuggestionResearchTools
 from pantaray_agents.agents.suggestion_agent.writer import (
     SUGGESTION_WRITER_PROMPT_NAME,
@@ -111,6 +113,14 @@ def _bundled_embedding() -> Embed | None:
         return None
 
 
+@dataclass(frozen=True, slots=True)
+class OtherGoal:
+    """A goal the run chose after its first, ready to save as its own Suggestion."""
+
+    response: SuggestionAgentResponse
+    lens: str
+
+
 class SuggestionPersistencePayload(TypedDict):
     prompt_name: str
     prompt_version: str
@@ -169,7 +179,9 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         self._current_user_id = ""
         self._current_suggestion_id = ""
         self._last_prompt_text = ""
-        self._last_response_text = ""
+        # The decision run's text for each Suggestion this run made, by id.
+        self._response_texts: dict[str, str] = {}
+        self._other_goals: tuple[OtherGoal, ...] = ()
         self._recent_suggestions_text = ""
         self._past_suggestions = PastSuggestions((), datetime.now(UTC))
 
@@ -363,6 +375,8 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             raise RuntimeError("Suggestion request scope is not initialized")
         sink = CountingSink()
         self._last_step_number = 0
+        self._other_goals = ()
+        self._response_texts = {}
 
         async def generate_tool_call(
             *,
@@ -404,29 +418,52 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             ),
         )
         extracted = decision.extraction
-        decided = extracted["decided"]
-        if decided is not None:
-            summary = extracted["suggestion_summary"]
-            assert summary is not None  # A decided Suggestion has its summary.
-            written = await write_suggestion_answer(
-                run_id=self._current_suggestion_id,
-                step_number=self._last_step_number + 1,
-                decided=decided,
-                goal=suggestion_goal(summary),
-                answer_language=self._answer_language_label(),
-                todo_due=extracted["todo_due"],
-                config=self._writer_prompt_config,
-                generate_tool_call=generate_tool_call,
-                record_step=self._record_react_step,
+        await self._write(extracted, generate_tool_call)
+        others = []
+        for goal in decision.others:
+            await self._write(goal.extraction, generate_tool_call)
+            self._response_texts[goal.suggestion_id] = goal.extraction["response_text"]
+            others.append(
+                OtherGoal(
+                    self._response(goal.suggestion_id, goal.extraction), goal.lens
+                )
             )
-            extracted["answer"] = written.answer
-            # A Suggestion added to an open TODO has no TODO line to write.
-            extracted["todo"] = (
-                extracted["todo_append"] if written.todo is None else written.todo
-            )
+        self._other_goals = tuple(others)
         self._last_prompt_text = prompt
-        self._last_response_text = extracted["response_text"]
+        self._response_texts[self._current_suggestion_id] = extracted["response_text"]
         return extracted
+
+    async def _write(
+        self,
+        extracted: SuggestionExtraction,
+        generate_tool_call: SuggestionToolCallGenerator,
+    ) -> None:
+        """Write the message and TODO line of a made Suggestion into it."""
+        decided = extracted["decided"]
+        if decided is None:
+            return
+        summary = extracted["suggestion_summary"]
+        assert summary is not None  # A decided Suggestion has its summary.
+        written = await write_suggestion_answer(
+            run_id=self._current_suggestion_id,
+            step_number=self._last_step_number + 1,
+            decided=decided,
+            goal=suggestion_goal(summary),
+            answer_language=self._answer_language_label(),
+            todo_due=extracted["todo_due"],
+            config=self._writer_prompt_config,
+            generate_tool_call=generate_tool_call,
+            record_step=self._record_react_step,
+        )
+        extracted["answer"] = written.answer
+        # A Suggestion added to an open TODO has no TODO line to write.
+        extracted["todo"] = (
+            extracted["todo_append"] if written.todo is None else written.todo
+        )
+
+    def other_goals(self) -> tuple[OtherGoal, ...]:
+        """The goals the last successful run chose after its first."""
+        return self._other_goals
 
     async def _send_research_turn(
         self, request: ConversationRequest, sink: CountingSink
@@ -469,10 +506,13 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         """成功レスポンスを作成する"""
         if not isinstance(request, SuggestionAgentRequest):
             raise TypeError("Request must be of type SuggestionAgentRequest")
-        suggestion_request = request
+        return self._response(request.suggestion_id, extracted_data)
 
+    def _response(
+        self, suggestion_id: str, extracted_data: SuggestionExtraction
+    ) -> SuggestionAgentResponse:
         return SuggestionAgentResponse(
-            suggestion_id=suggestion_request.suggestion_id,
+            suggestion_id=suggestion_id,
             answer=extracted_data["answer"],
             thinking=extracted_data["thinking"],
             suggestion_summary=extracted_data["suggestion_summary"],
@@ -482,7 +522,7 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             interaction_contract=extracted_data["interaction_contract"],
             artifacts=extracted_data["artifacts"],
             todo=extracted_data["todo"],
-            user_id=suggestion_request.user_id,
+            user_id=self._current_user_id,
             status=StatusType.SUCCESS,
             error=None,
         )
@@ -495,7 +535,8 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             "prompt_name": "suggestion",
             "prompt_version": "react_v4",
             "prompt_text": self._last_prompt_text,
-            "response_text": self._last_response_text or response.answer,
+            "response_text": self._response_texts.get(response.suggestion_id)
+            or response.answer,
             "request_images_count": 0,
             "used_images_count": 0,
         }

@@ -180,6 +180,39 @@ def test_todo_handoff_without_a_project_names_only_the_todo() -> None:
     )
 
 
+def test_a_todo_the_user_wrote_asks_for_the_aim_and_older_rows_render_as_saved() -> (
+    None
+):
+    message = ActionUserMessageInput(
+        message_id="message-1",
+        content="Renew the passport",
+        todo_handoff=TodoHandoffInput(
+            todo_id="todo-1", project=None, written_by_user=True
+        ),
+    )
+
+    request_text = render_action_user_request_text(message)
+
+    assert request_text.startswith(
+        "Renew the passport\n\nTODO this task works on: todo-1\n"
+        "The user wrote this TODO on their list"
+    )
+    assert "`update_todo`" in request_text
+    # A row saved before the field has no key and was rendered without the note;
+    # it must still match its stored text.
+    stored = json.loads(serialize_action_user_message(message))
+    del stored["todo_handoff"]["written_by_user"]
+    assert parse_stored_action_user_message(
+        message_id="message-1",
+        message_json=json.dumps(stored),
+        user_request_text="Renew the passport\n\nTODO this task works on: todo-1",
+    ) == message.model_copy(
+        update={
+            "todo_handoff": TodoHandoffInput(todo_id="todo-1", project=None),
+        }
+    )
+
+
 def test_a_todo_handoff_saved_while_on_still_parses_and_resumes_while_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

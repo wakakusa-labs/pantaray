@@ -234,7 +234,11 @@ def _command(
 def todo_handoff(todo: Todo, settings: WorkspaceSettings) -> TodoHandoffInput:
     """The TODO with the project its conversation opens with."""
 
-    return TodoHandoffInput(todo_id=todo.todo_id, project=todo_project(todo, settings))
+    return TodoHandoffInput(
+        todo_id=todo.todo_id,
+        project=todo_project(todo, settings),
+        written_by_user=todo.author == "user",
+    )
 
 
 __all__ = ["pick_up_todos", "start_with_reply", "todo_handoff"]

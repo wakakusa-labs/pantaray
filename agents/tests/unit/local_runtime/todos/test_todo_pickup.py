@@ -169,9 +169,11 @@ def test_a_written_todo_starts_one_action_with_its_text_and_project(
     # The user wrote it, so it is their message.
     assert (row["step_name"], row["opening"]) == ("user_request", None)
     assert message["content"] == "Send the quote"
+    # Written by the user, so the Action says how far it will take it.
     assert message["todo_handoff"] == {
         "todo_id": todo.todo_id,
         "project": {"display_name": "One", "paths": [str(folder.resolve())]},
+        "written_by_user": True,
     }
     loose_message = json.loads(
         rows[todo_message_id(loose.todo_id)]["user_message_json"]
@@ -179,6 +181,7 @@ def test_a_written_todo_starts_one_action_with_its_text_and_project(
     assert loose_message["todo_handoff"] == {
         "todo_id": loose.todo_id,
         "project": None,
+        "written_by_user": True,
     }
 
 
@@ -272,11 +275,13 @@ def test_an_ai_todo_continues_as_pantaray(db: Path) -> None:
         row["opening"],
         message["content"],
         message["todo_handoff"]["project"],
+        message["todo_handoff"]["written_by_user"],
     ) == (
         "todo_pickup_request",
         "Renew the domain",
         ACTION_TODO_PICKUP_REQUEST_TEXT,
         None,
+        False,
     )
 
 

@@ -379,6 +379,10 @@ class TodoHandoffInput(BaseModel):
 
     todo_id: str
     project: TodoHandoffProject | None
+    # The user wrote the TODO, so the Action says what the work aims to reach. False
+    # for a TODO Pantaray wrote, and for rows saved before the field: their
+    # stored request text was rendered without that note.
+    written_by_user: bool = False
 
     _validate_todo_id = field_validator("todo_id")(_bounded_id)
 

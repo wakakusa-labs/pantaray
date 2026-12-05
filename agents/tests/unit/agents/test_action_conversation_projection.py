@@ -1190,7 +1190,7 @@ def test_a_subagent_shares_the_supervisor_rules_after_its_role_section() -> None
     for rule in (
         "## Tool Use Rules",
         f"One turn runs at most {limit} tool calls.",
-        "Do not request two changing tools",
+        "Do not request more than one state-changing tool",
         "## Reporting Completion",
         "## AGENTS.md",
     ):

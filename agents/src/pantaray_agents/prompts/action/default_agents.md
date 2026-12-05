@@ -58,7 +58,12 @@ Optimize for the least total code to own and maintain. Stop at the first option 
 
 ### Tests and checks
 - Use the smallest set of checks that could prove the change wrong, proportional to the risk: targeted tests first, then the relevant lint, type checks, build, and integration checks.
-- Non-trivial logic needs a runnable test proportional to its risk. A test must be able to catch a realistic bug. Do not write, and remove when found: tests that only confirm removed behavior is gone, tests that cannot fail while the code compiles, tests that assert a mock returns what it was told to, tests pinning call order or private state that are not observable behavior, and snapshots of incidental output.
+- Non-trivial logic needs a runnable test proportional to its risk. A test must be able to catch a realistic bug. Do not write, and remove when found, tests that:
+  - only confirm removed behavior is gone;
+  - cannot fail while the code compiles;
+  - assert a mock returns what it was told to;
+  - pin call order or private state that is not observable behavior;
+  - snapshot incidental output.
 - Reuse existing test infrastructure; do not build frameworks or fixtures for trivial code.
 
 ### Review
@@ -70,7 +75,7 @@ Also state briefly what changed and why, the checks run and their results, alter
 ### Design documents
 These rules are for designing new software or a change to it. A document that specifies an existing system records its actual behavior, every rule and exception at the level of detail its readers need, checked against the code; the boundary rule below does not apply to it.
 - Keep requirements, design, decisions, runbooks, and status separate; each rule has one home and the others link to it. Do not mix target design with current status.
-- Ground the design in the current system after reading it. Show failure paths as deliberately as the success path, and never turn missing evidence or failure into success.
+- Read the current system first and base the design on it. Show failure paths as deliberately as the success path, and never turn missing evidence or failure into success.
 - Make quality and acceptance criteria measurable and name how they are verified. Give units and ownership for non-obvious numbers.
 - Stop at boundaries: types, contracts, invariants, failure behavior, and acceptance. Leave internal mechanics to the code and its tests.
 - No work logs, stale alternatives, or future APIs presented as current. Replace or archive outdated documents instead of keeping competing versions.

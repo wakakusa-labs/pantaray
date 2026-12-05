@@ -51,7 +51,7 @@ ACTION_FAILURE_CODE_LEGACY_STATE_UNMIGRATED: Final[str] = (
     "ACTION_LEGACY_STATE_UNMIGRATED"
 )
 ACTION_HEADER_PROMPT_NAME: Final[str] = "action/executing"
-ACTION_HEADER_PROMPT_VERSION: Final[str] = "1.0"
+ACTION_HEADER_PROMPT_VERSION: Final[str] = "1.1"
 
 
 @dataclass(frozen=True)

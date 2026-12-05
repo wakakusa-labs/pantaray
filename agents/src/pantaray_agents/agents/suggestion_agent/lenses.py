@@ -66,12 +66,11 @@ LENS_WEIGHTS = {
     "easier_way": 1,
     "worth_building": 2,
     "step_toward_aim": 2,
-    "seize_opportunity": 1,
     "reuse_asset": 1,
-    "connect_people": 1,
     "decision_material": 1,
     "perspective": 1,
     "new_approach": 1,
+    "new_opportunity": 1,
 }
 LENSES_PER_SUGGESTION = 3
 # A lens's text lists its example pool after this line, one "- " item each.

@@ -14,6 +14,7 @@ from .action_message import (
     SuggestionApprovalInput,
     TodoHandoffInput,
     TodoImportHandoffInput,
+    TodoProjectChangeInput,
 )
 
 _ACTION_USER_MESSAGE_ADAPTER = TypeAdapter(ActionUserMessageInput)
@@ -126,6 +127,8 @@ def render_action_user_request_text(message: ActionUserMessageInput) -> str:
         )
     if message.todo_handoff is not None:
         sections.append(_render_todo_handoff(message.todo_handoff))
+    if message.todo_project_change is not None:
+        sections.append(_render_todo_project_change(message.todo_project_change))
     if message.todo_import_handoff is not None:
         sections.append(_render_todo_import_handoff(message.todo_import_handoff))
     project_refs = (*message.project_refs, *message.supplement_project_refs)
@@ -170,6 +173,17 @@ def _render_todo_handoff(handoff: TodoHandoffInput) -> str:
             _render_project_line(handoff.project.display_name, handoff.project.paths),
         ]
     return "\n".join(lines)
+
+
+def _render_todo_project_change(change: TodoProjectChangeInput) -> str:
+    if change.project is None:
+        return "The TODO this task works on now belongs to no project."
+    return "\n".join(
+        [
+            "The TODO this task works on now belongs to this workspace project:",
+            _render_project_line(change.project.display_name, change.project.paths),
+        ]
+    )
 
 
 def _render_todo_import_handoff(handoff: TodoImportHandoffInput) -> str:

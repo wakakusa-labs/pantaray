@@ -383,6 +383,15 @@ class TodoHandoffInput(BaseModel):
     _validate_todo_id = field_validator("todo_id")(_bounded_id)
 
 
+class TodoProjectChangeInput(BaseModel):
+    """The project the conversation's TODO belongs to now, told because it is
+    not the one told before; ``project`` is ``None`` for no project."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    project: TodoHandoffProject | None
+
+
 class TodoImportHandoffInput(BaseModel):
     """The TODO import this Action drafts, set only by the system that starts it.
 
@@ -447,6 +456,8 @@ class ActionUserMessageInput(BaseModel):
     work_refs: tuple[ActionWorkRef, ...] = ()
     supplement_work_refs: tuple[ActionWorkRef, ...] = ()
     todo_handoff: TodoHandoffInput | None = None
+    # Only the submit boundary sets it.
+    todo_project_change: TodoProjectChangeInput | None = None
     todo_import_handoff: TodoImportHandoffInput | None = None
 
     _validate_message_id = field_validator("message_id")(_non_blank_text)
@@ -570,6 +581,7 @@ __all__ = [
     "TodoHandoffInput",
     "TodoHandoffProject",
     "TodoImportHandoffInput",
+    "TodoProjectChangeInput",
     "bounded_content",
     "bounded_files",
     "bounded_images",

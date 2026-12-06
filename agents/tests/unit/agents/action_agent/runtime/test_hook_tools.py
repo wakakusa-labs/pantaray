@@ -37,13 +37,26 @@ from pantaray_agents.agents.action_agent.tools.hook_tools import (
     LIST_HOOKS_TOOL,
 )
 from pantaray_agents.local_runtime.hooks.agent_tasks import list_conversation_tasks
-from pantaray_agents.local_runtime.hooks.controls import NewConversation, active_hooks
+from pantaray_agents.local_runtime.hooks.controls import (
+    NewConversation,
+    TodoTarget,
+    active_hooks,
+)
+from pantaray_agents.local_runtime.hooks.tasks import TaskSchedule, build_task
+from pantaray_agents.local_runtime.hooks.todo_tasks import (
+    save_todo_task_in_connection,
+    todo_task_id,
+)
 from pantaray_agents.local_runtime.runtime import action_approval_review
 from pantaray_agents.local_runtime.runtime.action_approval_review import (
     declined_operations,
+    hooks_here,
     pending_operation,
     reviewable,
 )
+from pantaray_agents.local_runtime.todos import core
+from pantaray_agents.local_runtime.todos.model import SuggestionOrigin, Todo
+from pantaray_agents.local_runtime.todos.writes import insert_todo
 from pantaray_agents.local_runtime.tooling.approval_review import (
     ApprovalReviewRequest,
     PendingScheduledTask,
@@ -800,3 +813,96 @@ async def test_a_hook_whose_window_passed_during_the_approval_saves_nothing(
     assert output["status"] == "error"
     assert output["error"]["error_type"] == "invalid_hook"  # type: ignore[index]
     assert _rows(env) == ()
+
+
+def _todo_hook(env: SimpleNamespace) -> str:
+    """The TODO of this conversation's Suggestion, saved with DAILY as its task,
+    as a Suggestion saves its follow-up; the task's hook id."""
+
+    todo = core.create_todo(
+        todo_id="todo-1",
+        text="Track the competitor",
+        author="ai",
+        origin=SuggestionOrigin(suggestion_id="suggestion-1", completion="work"),
+        project_id=None,
+        organization_id=None,
+        starts_on=None,
+        due=None,
+        now=NOW,
+    )
+    assert isinstance(todo, Todo)
+    task = build_task(
+        todo_task_id(todo.todo_id, 0),
+        TaskSchedule(at=None, every="day", offset="8h", until=None),
+        str(DAILY["message"]),
+    )
+    with closing(sqlite3.connect(env.db_path)) as connection, connection:
+        insert_todo(connection, user_id="user-1", todo=todo, client_todo_id=None)
+        assert (
+            save_todo_task_in_connection(
+                connection,
+                user_id="user-1",
+                todo_id=todo.todo_id,
+                task=task,
+                now=datetime.now(UTC),
+            )
+            is None
+        )
+    return task.hook_id
+
+
+async def test_the_conversation_reaches_the_hooks_of_the_todo_it_serves(
+    env: SimpleNamespace,
+) -> None:
+    # Catches a TODO's hook that the conversation serving the TODO cannot list,
+    # delete or show the review, and an ownership check that hands one
+    # conversation's hooks to a conversation with no TODO.
+    own = await _create(env, MEETINGS)
+    todos = _todo_hook(env)
+    listed = _run(env, LIST_HOOKS_TOOL, {})["hooks"]
+    assert isinstance(listed, list)
+    assert sorted((h["hook_id"], h["send_to"]) for h in listed) == sorted(  # type: ignore[index]
+        [(own, "new_session"), (todos, "this_session")]
+    )
+    with closing(sqlite3.connect(env.db_path)) as connection:
+        assert sorted(
+            hook.hook_id
+            for hook in hooks_here(connection, user_id="user-1", action_id="action-1")
+        ) == sorted([own, todos])
+    insert_agent_action(db_path=env.db_path, action_id="action-2")
+    assert _rows(env, "action-2") == ()
+
+    assert _run(env, DELETE_HOOK_TOOL, {"hook_id": todos})["status"] == "deleted"
+    assert [row.task.hook_id for row in _rows(env)] == [own]
+
+
+async def test_a_todos_hook_counts_as_a_duplicate_and_stays_the_todos(
+    env: SimpleNamespace,
+) -> None:
+    # Catches a second hook saved beside the TODO's with its definition, which
+    # would run the same work twice; a replace that turns the TODO's hook into
+    # the conversation's, or breaks the table's check on it; and a new_session
+    # replace the user would approve and that could not be saved.
+    todos = _todo_hook(env)
+    asked = await _preflight(env, DAILY, "request-same")
+    assert isinstance(asked.control, ApprovalRequiredToolControl)
+    _review_allows(env, "request-same", asked.control.approval_session_id)
+    output = await _call(env, DAILY, "request-same")
+    assert (output["status"], output["hook_id"]) == ("exists", todos)
+
+    changed = {**DAILY, "message": "Also check their pricing.", "replaces": todos}
+    assert (await _create(env, changed)) == todos
+    (row,) = _rows(env)
+    assert (row.origin_action_id, row.target, row.task.message, row.version) == (
+        None,
+        TodoTarget(todo_id="todo-1"),
+        "Also check their pricing.",
+        2,
+    )
+
+    refused = await _preflight(env, {**MEETINGS, "replaces": todos}, "request-new")
+    assert isinstance(refused.control, FailedToolControl)
+    assert isinstance(refused.result.output, dict)
+    assert "belongs to this conversation's TODO" in str(
+        refused.result.output["error"]["message"]  # type: ignore[index]
+    )

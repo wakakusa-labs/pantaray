@@ -23,6 +23,7 @@ from pantaray_agents.agents.action_agent.tools.hook_tools import (
 )
 from pantaray_agents.hooks.definitions import hook_has_ended
 from pantaray_agents.local_runtime.hooks.agent_tasks import (
+    OwnedTask,
     TaskRefusal,
     conversation_task_state,
     delete_task,
@@ -76,6 +77,12 @@ APPROVAL_STATE_CHANGED = "approval_state_changed"
 _NOT_FOUND_MESSAGE = (
     "This conversation has no hook with that hook_id; list_hooks names its hooks."
 )
+_TODO_HOOK_MESSAGE = (
+    "That hook belongs to this conversation's TODO: each run continues this "
+    "conversation, so it has no title or place of its own, and it stays the "
+    "TODO's. Replace it with send_to this_session, or delete it and create a "
+    "new_session hook."
+)
 
 
 _SAVE_REFUSALS: dict[TaskRefusal, str] = {
@@ -117,8 +124,12 @@ async def run_create_hook_preflight(
         identity = _resolve_identity(state)
         request = _resolve(identity, args, tool_request_id)
         _check_times(request, now=datetime.now(UTC))
-        if request.replaces is not None and _resumes(identity, request) is None:
-            raise HookRequestError(_NOT_FOUND_MESSAGE)
+        if request.replaces is not None:
+            replaced = _replaced(identity, request.replaces)
+            if replaced is None:
+                raise HookRequestError(_NOT_FOUND_MESSAGE)
+            if replaced.of_todo and request.new_conversation is not None:
+                raise HookRequestError(_TODO_HOOK_MESSAGE)
     except (HookIdentityError, HookRequestError) as exc:
         return _failed_preparation(step_id, tool_def, requested_at, error=exc)
     try:
@@ -366,21 +377,26 @@ def _check_times(request: HookRequest, *, now: datetime) -> None:
         )
 
 
-def _resumes(identity: _Identity, request: HookRequest) -> bool | None:
-    """Whether approving the call switches a paused hook back on; None when
-    the hook it replaces is not this conversation's."""
+def _replaced(identity: _Identity, hook_id: str) -> OwnedTask | None:
+    """The hook a replace names; None when it is not this conversation's."""
 
-    if request.replaces is None:
-        return False
     db_path, busy_timeout_ms = read_local_runtime_db_config()
-    state = conversation_task_state(
+    return conversation_task_state(
         db_path=db_path,
         busy_timeout_ms=busy_timeout_ms,
         user_id=identity.user_id,
         action_id=identity.action_id,
-        hook_id=request.replaces,
+        hook_id=hook_id,
     )
-    return None if state is None else state == "paused"
+
+
+def _resumes(identity: _Identity, request: HookRequest) -> bool:
+    """Whether approving the call switches a paused hook back on."""
+
+    if request.replaces is None:
+        return False
+    replaced = _replaced(identity, request.replaces)
+    return replaced is not None and replaced.state == "paused"
 
 
 def _authorize(
@@ -402,7 +418,7 @@ def _authorize(
         tool_request_id=tool_request_id,
         # A hook paused while approval was pending no longer matches, so the
         # call is asked again with the resume said.
-        command_summary=request.summary(resumes=_resumes(identity, request) is True),
+        command_summary=request.summary(resumes=_resumes(identity, request)),
         requested_at=requested_at,
         # A hook sends turns with no one watching, so each one is approved:
         # by the approval review, or by the user when it asks them.

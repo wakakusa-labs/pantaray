@@ -1254,7 +1254,23 @@ function handoffHarness({ pages }) {
     hooks.forwardStatusToRenderers({ status: 'connected' });
     hooks.forwardStatusToRenderers({ status: 'session_started', session_id: sessionId });
   };
-  return { harness, hooks, resumed, settle, started, completed, reconnect };
+  // The backend could not read the run's state to resume it: a session error naming the run.
+  const resumeFailed = (processId) =>
+    hooks.forwardEventToRenderers({
+      event: 'error',
+      data: {
+        error_type: 'internal_error',
+        error_code: 'WS_DEPENDENCY_UNAVAILABLE',
+        severity: 'error',
+      },
+      meta: {
+        kind: 'session',
+        stage: 'resume_local_state_failed',
+        error_code: 'WS_DEPENDENCY_UNAVAILABLE',
+        process_id: processId,
+      },
+    });
+  return { harness, hooks, resumed, settle, started, completed, reconnect, resumeFailed };
 }
 
 const SUCCESSOR_RESUME = { kind: 'action', actionId: 'action-1', processId: 'proc-2' };
@@ -1349,6 +1365,48 @@ test('OrchestrationManager: a subject reset forgets a successor run waiting to b
   run.reconnect('sess-2');
   await run.settle();
   assert.deepEqual(run.resumed, []);
+});
+
+test('OrchestrationManager: a failed resume of the successor run is requested again when the conversation is reopened', async () => {
+  const run = handoffHarness({ pages: () => ({ status: 'queued', run: 'proc-2' }) });
+  run.started('proc-1');
+  run.completed('proc-1');
+  await run.settle();
+  assert.equal(run.resumed.length, 1);
+
+  run.resumeFailed('proc-2');
+  await run.harness.manager.refreshAndResumeActionConversation('action-1');
+  assert.deepEqual(run.resumed, [
+    { ...SUCCESSOR_RESUME, fromStart: true },
+    { ...SUCCESSOR_RESUME, fromStart: true },
+  ]);
+  // The request that follows is a live one again: no duplicate, and a reconnect sends it.
+  await run.harness.manager.refreshAndResumeActionConversation('action-1');
+  assert.equal(run.resumed.length, 2);
+  run.reconnect('sess-2');
+  assert.equal(run.resumed.length, 3);
+});
+
+test('OrchestrationManager: a failed resume of an Action opened from history is requested again on reopening', async () => {
+  const run = handoffHarness({ pages: () => ({ status: 'processing', run: 'proc-2' }) });
+  await run.harness.manager.refreshAndResumeActionConversation('action-1');
+  assert.equal(run.resumed.length, 1);
+
+  run.resumeFailed('proc-2');
+  await run.harness.manager.refreshAndResumeActionConversation('action-1');
+  assert.equal(run.resumed.length, 2);
+});
+
+test('OrchestrationManager: a session error for a run that already started keeps it for the reconnect', async () => {
+  const run = handoffHarness({ pages: () => ({ status: 'queued', run: 'proc-2' }) });
+  run.started('proc-1');
+  run.completed('proc-1');
+  await run.settle();
+  run.started('proc-2');
+
+  run.resumeFailed('proc-2');
+  run.reconnect('sess-2');
+  assert.equal(run.resumed.length, 2);
 });
 
 test('OrchestrationManager: a run Send now waits on ends with the first page that shows it ended', async () => {

@@ -70,6 +70,9 @@ export function createOrchestrationRendererBridge(params: {
     onRecordsChanged: () => syncPrestartReplayLoop(),
   });
   const liveProcesses = new Map<string, string>();
+  // The `liveProcesses` runs resumed before their first event: an error naming one means the
+  // resume failed, so it is requested again by the next page that shows it.
+  const unstartedRuns = new Set<string>();
   // Actions whose run ended on a page version, until a page read after it shows what follows. The
   // messages waiting for a run start a new run of the Action when it ends, and no stream carries
   // that run's events until it is resumed.
@@ -116,6 +119,7 @@ export function createOrchestrationRendererBridge(params: {
       for (const [processId, actionId] of liveProcesses) {
         if (actionId !== update.snapshot.actionId) continue;
         liveProcesses.delete(processId);
+        unstartedRuns.delete(processId);
         notificationWindow.cleanupMappingsForProcess(processId);
       }
       notificationWindow.cleanupMappingsForAction(update.snapshot.actionId);
@@ -267,7 +271,13 @@ export function createOrchestrationRendererBridge(params: {
     const { suggestionId, processId, actionId } = extractRoutingIds(msg);
 
     if (isProcessStartedActionEvent(msg) && actionId) {
-      if (processId) liveProcesses.set(processId, actionId);
+      if (processId) {
+        liveProcesses.set(processId, actionId);
+        unstartedRuns.delete(processId);
+      }
+    }
+    if (msg.event === 'error' && processId && unstartedRuns.delete(processId)) {
+      liveProcesses.delete(processId);
     }
     try {
       if (msg.event === 'process_started') {
@@ -326,7 +336,10 @@ export function createOrchestrationRendererBridge(params: {
     }
 
     if (msg.event === 'process_completed') {
-      if (processId) liveProcesses.delete(processId);
+      if (processId) {
+        liveProcesses.delete(processId);
+        unstartedRuns.delete(processId);
+      }
       try {
         if (processId) notificationWindow.cleanupMappingsForProcess(processId);
       } catch {
@@ -411,6 +424,7 @@ export function createOrchestrationRendererBridge(params: {
     }
     notificationWindow.clearActionAssociations();
     liveProcesses.clear();
+    unstartedRuns.clear();
     endedRuns.clear();
     suggestionRecords.reset();
     clearPrestartReplayLoop();
@@ -449,6 +463,7 @@ export function createOrchestrationRendererBridge(params: {
     if (action.status !== 'queued' && action.status !== 'processing') return;
     if (action.latest_run_id === null || hasLiveActionProcess(action.action_id)) return;
     liveProcesses.set(action.latest_run_id, action.action_id);
+    unstartedRuns.add(action.latest_run_id);
     params.requestResume({
       kind: 'action',
       actionId: action.action_id,

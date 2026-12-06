@@ -25,6 +25,11 @@ class LlmToolDefinition(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     description: str = Field(min_length=1)
     parameters: dict[str, JSONValue]
+    # Asks a provider whose strict mode is per tool (Anthropic) to constrain the
+    # call's arguments to the schema. A provider caps how many tools and optional
+    # parameters a request may make strict, so a tool opts in rather than every
+    # tool being strict. OpenAI sends every tool strict and ignores this.
+    strict: bool = False
 
     @model_validator(mode="after")
     def validate_parameters_schema(self) -> LlmToolDefinition:
@@ -37,6 +42,21 @@ class LlmToolDefinition(BaseModel):
                 f"tool parameters schema is invalid: {exc.message}"
             ) from exc
         return self
+
+    @model_serializer(mode="wrap")
+    def serialize_without_default_strict(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        """Serialize a tool that does not opt in exactly as before.
+
+        Recorded conversation prefixes are fingerprinted from this dump, so a
+        tool that does not opt in keeps the bytes it had before ``strict``.
+        """
+
+        payload: dict[str, object] = handler(self)
+        if not self.strict:
+            payload.pop("strict", None)
+        return payload
 
 
 def validate_tool_names(tools: list[LlmToolDefinition]) -> list[str]:

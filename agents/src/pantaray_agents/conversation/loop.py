@@ -254,14 +254,7 @@ class _Run[T]:
         self.store = run.provider_turns
         self.tools = (
             *run.ending_tools,
-            *(
-                LlmToolDefinition(
-                    name=tool.name,
-                    description=tool.description,
-                    parameters=dict(tool.request_schema),
-                )
-                for tool in run.tools
-            ),
+            *(tool.llm_definition() for tool in run.tools),
         )
         self.registry = ReactToolRegistry(run.tools)
         self.ending_names = frozenset(tool.name for tool in run.ending_tools)

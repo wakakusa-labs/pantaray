@@ -236,7 +236,12 @@ def _cloud_request_json(
     if request.response_format is not None:
         payload["response_format"] = request.response_format.model_dump(mode="json")
     if request.tool_use is not None:
-        payload["tool_use"] = request.tool_use.model_dump(mode="json")
+        tool_use = request.tool_use.model_dump(mode="json")
+        # Cloud's pinned contract forbids `strict` on a tool, so a Cloud-routed
+        # tool goes non-strict as before. Remove once that contract accepts it.
+        for tool in tool_use["tools"]:
+            tool.pop("strict", None)
+        payload["tool_use"] = tool_use
     if request.prompt_cache_key is not None:
         payload["prompt_cache_key"] = request.prompt_cache_key
     return payload

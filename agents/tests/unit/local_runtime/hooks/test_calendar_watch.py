@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
 from collections.abc import Iterator
@@ -12,13 +13,21 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from pantaray_agents.hooks.definitions import FieldMatch
-from pantaray_agents.local_runtime.hooks.message_watch import watched_message_services
+from pantaray_agents.local_runtime.hooks.message_watch import (
+    record_own_write,
+    watched_message_services,
+)
 from pantaray_agents.local_runtime.hooks.tasks import TaskSchedule
 from pantaray_agents.local_runtime.integrations import registry
+from pantaray_agents.local_runtime.integrations.calls import (
+    ResolvedIntegrationCall,
+    execute_integration_call,
+)
 from pantaray_agents.local_runtime.integrations.composio.toolkits import (
     TOOLKITS_BY_SLUG,
 )
 from pantaray_agents.local_runtime.integrations.contracts import (
+    IntegrationTool,
     ToolOutcome,
     ToolSucceeded,
 )
@@ -90,11 +99,15 @@ class _CalendarGateway(_FakeGateway):
         tool_request_id: str,
     ) -> ToolOutcome:
         self.executed[account] += 1
+        if slug != "GOOGLECALENDAR_EVENTS_LIST":
+            return ToolSucceeded(data={"id": "written"})
         updated_min = parse_iso_z(str(arguments["updatedMin"]))
         items: list[JSONValue] = [
             event
             for event in self.events
-            if parse_iso_z(str(event["updated"])) >= updated_min
+            # A cancelled event the service leaves bare has no stamp to compare.
+            if "updated" not in event
+            or parse_iso_z(str(event["updated"])) >= updated_min
         ]
         if self.shape_changed:
             return ToolSucceeded(data={"events": items})
@@ -237,3 +250,217 @@ def test_a_result_of_another_shape_is_a_failure_not_an_empty_calendar(
             "SELECT COUNT(*) FROM message_watch_reads"
         ).fetchone()
     assert reads == 0
+
+
+def _changes(events: list[str]) -> list[str]:
+    return [event.split('"change": "', 1)[1].split('"', 1)[0] for event in events]
+
+
+def test_what_changed_is_judged_against_the_form_last_seen(world: _World) -> None:
+    # Catches a new event first seen after an edit read as a change, so "a new
+    # event" never fires; a title fixed right after creating read as created
+    # again; and a change back to an earlier form taken for a repeat.
+    world.save(FAIR, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    created = saved + timedelta(minutes=1)
+    gateway.events = [
+        _event("e6", created + timedelta(minutes=3), "Trade fair prep", created=created)
+    ]
+    _probe(world, saved - timedelta(minutes=15))
+    for minutes, title in ((4, "Trade fair prep: Acme"), (8, "Trade fair prep")):
+        gateway.events = [
+            _event("e6", created + timedelta(minutes=minutes), title, created=created)
+        ]
+        _probe(world, saved)
+
+    assert _changes(_inbox(world)) == ["created", "updated", "updated"]
+
+
+def test_a_bare_cancelled_event_is_read_with_its_last_seen_form(world: _World) -> None:
+    # Catches a cancelled event that carries only its id and status making
+    # the whole page unreadable, so the events beside it never fire, and a
+    # cancellation that cannot be matched by the title it last had.
+    world.save(FAIR, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    gateway.events = [_event("e7", saved + timedelta(minutes=1), "Trade fair booth")]
+    _probe(world, saved - timedelta(minutes=15))
+
+    gateway.events = [
+        {"id": "e7", "status": "cancelled"},
+        {"id": "never-seen", "status": "cancelled"},
+        _event("e8", saved + timedelta(minutes=6), "Trade fair dinner"),
+    ]
+    _probe(world, saved)
+
+    events = _inbox(world)
+    assert _changes(events) == ["created", "cancelled", "created"]
+    assert "Trade fair booth" in events[1] and "Trade fair dinner" in events[2]
+
+
+def test_a_change_pantaray_made_itself_fires_nothing(world: _World) -> None:
+    # Catches a hook whose turn writes to the calendar setting itself off,
+    # turn after turn, and a write call that went unnoted.
+    world.save(FAIR, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    tool = IntegrationTool(
+        slug="GOOGLECALENDAR_CREATE_EVENT",
+        toolkit="googlecalendar",
+        name="Create event",
+        description="Create an event.",
+        input_schema={"type": "object"},
+        tool_class="write",
+    )
+    asyncio.run(
+        execute_integration_call(
+            ResolvedIntegrationCall(
+                gateway=gateway,
+                tool=tool,
+                toolkit_name="Google Calendar",
+                account=_account("cal", "googlecalendar"),
+                db_path=world.db,
+                busy_timeout_ms=1_000,
+                user_id=USER,
+                arguments={},
+            ),
+            tool_request_id="write-1",
+        )
+    )
+    written = datetime.now(UTC)
+    gateway.events = [
+        _event("mine", written, "Trade fair prep"),
+        _event("theirs", written + timedelta(minutes=5), "Trade fair call"),
+    ]
+
+    _probe(world, saved - timedelta(minutes=15))
+
+    (event,) = _inbox(world)
+    assert "Trade fair call" in event
+
+
+def test_an_event_pantaray_wrote_is_seen_so_a_later_reply_fires_nothing(
+    world: _World,
+) -> None:
+    # Catches Pantaray's own change skipped without being seen, so an
+    # attendee's reply to that event minutes later fires as if it were new.
+    world.save(FAIR, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    record_own_write(
+        db_path=world.db,
+        busy_timeout_ms=1_000,
+        user_id=USER,
+        account="cal",
+        started_at=saved,
+        finished_at=saved,
+    )
+    gateway.events = [_event("mine", saved, "Trade fair prep")]
+    _probe(world, saved - timedelta(minutes=15))
+    replied = _event("mine", saved + timedelta(minutes=5), "Trade fair prep")
+    replied["created"] = iso_z(saved)
+    replied["attendees"] = [
+        {"email": "buyer@example.com", "responseStatus": "declined"}
+    ]
+    gateway.events = [replied]
+    _probe(world, saved)
+
+    assert _inbox(world) == []
+
+
+def test_a_write_cut_off_mid_call_is_noted(world: _World) -> None:
+    # Catches a write whose call was cancelled left unnoted, so the change it
+    # may have made fires its own hook.
+    gateway = _calendar(world)
+
+    async def cancelled(**_kwargs: object) -> ToolOutcome:
+        raise asyncio.CancelledError
+
+    gateway.execute = cancelled  # type: ignore[method-assign]
+    tool = IntegrationTool(
+        slug="GOOGLECALENDAR_PATCH_EVENT",
+        toolkit="googlecalendar",
+        name="Patch event",
+        description="Patch an event.",
+        input_schema={"type": "object"},
+        tool_class="write",
+    )
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            execute_integration_call(
+                ResolvedIntegrationCall(
+                    gateway=gateway,
+                    tool=tool,
+                    toolkit_name="Google Calendar",
+                    account=_account("cal", "googlecalendar"),
+                    db_path=world.db,
+                    busy_timeout_ms=1_000,
+                    user_id=USER,
+                    arguments={},
+                ),
+                tool_request_id="write-cut",
+            )
+        )
+
+    with closing(sqlite3.connect(world.db)) as connection:
+        (writes,) = connection.execute(
+            "SELECT COUNT(*) FROM watch_own_writes"
+        ).fetchone()
+    assert writes == 1
+
+
+CANCELLED = _schedule(FieldMatch(field="change", op="equals", values=("cancelled",)))
+
+
+@pytest.mark.parametrize("pantaray_wrote", [True, False])
+def test_a_bare_cancellation_is_pantarays_when_it_wrote_in_the_period(
+    world: _World, pantaray_wrote: bool
+) -> None:
+    # Catches a cancellation the service left unstamped judged by when it was
+    # read, so Pantaray's own deletion, read a check later, fires its hook.
+    world.save(CANCELLED, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    if pantaray_wrote:
+        record_own_write(
+            db_path=world.db,
+            busy_timeout_ms=1_000,
+            user_id=USER,
+            account="cal",
+            started_at=saved - timedelta(minutes=10),
+            finished_at=saved - timedelta(minutes=10),
+        )
+    gateway.events = [{"id": "gone", "status": "cancelled"}]
+
+    _probe(world, saved - timedelta(minutes=15))
+
+    assert len(_inbox(world)) == (0 if pantaray_wrote else 1)
+
+
+def test_an_event_unchanged_for_weeks_is_still_known(world: _World) -> None:
+    # Catches an event's last seen form forgotten with the deliveries, so a
+    # reply to a meeting weeks ahead fires as new, and its cancellation no
+    # longer matches the title it had.
+    world.save(FAIR, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    gateway.events = [_event("far", saved + timedelta(minutes=1), "Trade fair review")]
+    _probe(world, saved - timedelta(minutes=15))
+    with closing(sqlite3.connect(world.db)) as connection, connection:
+        connection.execute(
+            "UPDATE calendar_event_states SET observed_at = ?",
+            (iso_z(saved - timedelta(days=9)),),
+        )
+
+    replied = _event("far", saved + timedelta(minutes=5), "Trade fair review")
+    replied["created"] = iso_z(saved + timedelta(minutes=1))
+    replied["attendees"] = [
+        {"email": "buyer@example.com", "responseStatus": "declined"}
+    ]
+    gateway.events = [replied]
+    _probe(world, saved)
+    gateway.events = [{"id": "far", "status": "cancelled"}]
+    _probe(world, saved + timedelta(minutes=5))
+
+    assert _changes(_inbox(world)) == ["created", "cancelled"]

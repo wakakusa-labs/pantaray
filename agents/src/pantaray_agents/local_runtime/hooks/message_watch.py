@@ -56,6 +56,17 @@ WATCHED_EVENT: Final[Mapping[MessageFormat, str]] = {
 # Past the furthest a probe reads back (a calendar's week, and a day more), so
 # an item is forgotten only once no probe can read it again.
 DELIVERY_FORGET_AFTER: Final = timedelta(days=8)
+# An event's last seen form is kept this long after the event ends: a late
+# reply or cancellation to it still compares against it.
+STATE_KEPT_AFTER_END: Final = timedelta(days=7)
+# For an event whose end the calendar did not say, such as a cancelled one
+# first seen bare: about as far ahead as appointments are usually made.
+STATE_KEPT_UNKNOWN_END: Final = timedelta(days=366)
+# How far a service's own time of a change may lie from Pantaray's clock and
+# still count as made within a write call of Pantaray's. Design limit: someone
+# else's change to the same account this close to one of Pantaray's writes
+# fires nothing; match the written event's id when that is seen to happen.
+OWN_WRITE_SLACK: Final = timedelta(seconds=30)
 PARTLY_READ_NOTE: Final = (
     "Pantaray read only part of the period this one came in, so another may "
     "have matched too and not been handed here."
@@ -78,6 +89,7 @@ def record_messages(
     service: str,
     account: str,
     messages: Sequence[ProbedItem],
+    read_from: datetime,
     read_through: datetime | None,
     now: datetime,
 ) -> None:
@@ -85,9 +97,11 @@ def record_messages(
     someone else sent or any change to an event, in the inbox of each
     listening hook it matches, once per hook.
 
-    ``read_through`` is when the read that found them started, when it went
-    through the whole of its period, and the next read may start from there;
-    None says it read only the period's newest, which the turns are told.
+    ``read_from`` is the start of the period the read covered: an event
+    first seen then and created since is new. ``read_through`` is when the
+    read that found them started, when it went through the whole of its
+    period, and the next read may start from there; None says it read only
+    part of it, which the turns are told.
     """
 
     with closing(sqlite3.connect(db_path)) as connection:
@@ -98,17 +112,66 @@ def record_messages(
                    WHERE user_id = ? AND arrived_at < ?""",
                 (user_id, format_utc_iso(now - DELIVERY_FORGET_AFTER)),
             )
+            connection.execute(
+                """DELETE FROM calendar_event_states
+                   WHERE user_id = ? AND keep_until < ?""",
+                (user_id, format_utc_iso(now)),
+            )
+            connection.execute(
+                """DELETE FROM watch_own_writes
+                   WHERE user_id = ? AND finished_at < ?""",
+                (user_id, format_utc_iso(now - DELIVERY_FORGET_AFTER)),
+            )
             hooks = _listening(connection, user_id=user_id, now=now)
+            writes = _own_writes(connection, user_id=user_id, account=account)
+            note = None if read_through is not None else PARTLY_READ_NOTE
             for message in messages:
-                if not isinstance(message, ProbedMessage) or message.by_user is False:
+                event: MessageArrived | CalendarChanged | None
+                if isinstance(message, ProbedMessage):
+                    event = (
+                        _message_event(message, service=service, note=note)
+                        if message.by_user is False
+                        else None
+                    )
+                else:
+                    # A change Pantaray made fires nothing; anyone else's does.
+                    # One the service did not stamp is Pantaray's when Pantaray
+                    # wrote to the account at all in the period read.
+                    own = any(
+                        start <= message.at <= end
+                        if message.stamped
+                        else end >= read_from and start <= now
+                        for start, end in writes
+                    )
+                    event = (
+                        None
+                        if own
+                        else _calendar_event(
+                            connection,
+                            user_id=user_id,
+                            account=account,
+                            change=message,
+                            read_from=read_from,
+                            note=note,
+                        )
+                    )
+                    # Seen, whether it fires or not, so a reply to it later
+                    # is no new form.
+                    _observe(
+                        connection,
+                        user_id=user_id,
+                        account=account,
+                        change=message,
+                        now=now,
+                    )
+                if event is not None:
                     _deliver(
                         connection,
                         user_id=user_id,
                         hooks=hooks,
-                        service=service,
                         key=f"{account}:{message.key}",
-                        message=message,
-                        note=None if read_through is not None else PARTLY_READ_NOTE,
+                        at=message.at,
+                        event=event,
                     )
             # A message whose author is not known yet waits for a later read,
             # which must reach back to it.
@@ -124,6 +187,53 @@ def record_messages(
                        DO UPDATE SET read_through = excluded.read_through""",
                     (user_id, account, format_utc_iso(read_through)),
                 )
+
+
+def record_own_write(
+    *,
+    db_path: Path,
+    busy_timeout_ms: int,
+    user_id: str,
+    account: str,
+    started_at: datetime,
+    finished_at: datetime,
+) -> None:
+    """Note a write call Pantaray made to ``account``, so the changes it made
+    fire no hook."""
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        configure_connection(connection, busy_timeout_ms)
+        with immediate_transaction(connection):
+            ensure_user_row(connection, user_id=user_id)
+            connection.execute(
+                """INSERT INTO watch_own_writes(user_id, account, started_at,
+                     finished_at)
+                   VALUES (?, ?, ?, ?)""",
+                (
+                    user_id,
+                    account,
+                    format_utc_iso(started_at),
+                    format_utc_iso(finished_at),
+                ),
+            )
+
+
+def _own_writes(
+    connection: sqlite3.Connection, *, user_id: str, account: str
+) -> tuple[tuple[datetime, datetime], ...]:
+    """The account's write calls, each widened by the clocks' slack."""
+
+    return tuple(
+        (
+            parse_utc_iso(str(started)) - OWN_WRITE_SLACK,
+            parse_utc_iso(str(finished)) + OWN_WRITE_SLACK,
+        )
+        for started, finished in connection.execute(
+            """SELECT started_at, finished_at FROM watch_own_writes
+               WHERE user_id = ? AND account = ?""",
+            (user_id, account),
+        )
+    )
 
 
 def message_read_from(
@@ -241,17 +351,15 @@ def _deliver(
     *,
     user_id: str,
     hooks: Sequence[_Hook],
-    service: str,
     key: str,
-    message: ProbedItem,
-    note: str | None,
+    at: datetime,
+    event: MessageArrived | CalendarChanged,
 ) -> None:
-    event = _event(message, service=service, note=note)
-    arrived_at = format_utc_iso(message.at)
+    arrived_at = format_utc_iso(at)
     for hook in hooks:
         if (
             hook.on != event.NAME
-            or message.at < hook.listening_since
+            or at < hook.listening_since
             or not fields_match(hook.match, event.payload())
         ):
             continue
@@ -273,28 +381,120 @@ def _deliver(
             )
 
 
-def _event(
-    item: ProbedItem, *, service: str, note: str | None
-) -> MessageArrived | CalendarChanged:
-    match item:
-        case ProbedMessage():
-            return MessageArrived(
-                service=service,
-                sender=item.sender,
-                subject=item.subject,
-                text=item.text,
-                # A direct message has no channel; its other person is the sender.
-                channel=None if item.direct else item.channel,
-                note=note,
-            )
-        case ProbedCalendarChange():
-            return CalendarChanged(
-                title=item.title,
-                organizer=item.organizer,
-                change=item.change,
-                organized_by="me" if item.organized_by_user else "someone_else",
-                start=item.start,
-                end=item.end,
-                location=item.location,
-                note=note,
-            )
+def _message_event(
+    message: ProbedMessage, *, service: str, note: str | None
+) -> MessageArrived:
+    return MessageArrived(
+        service=service,
+        sender=message.sender,
+        subject=message.subject,
+        text=message.text,
+        # A direct message has no channel; its other person is the sender.
+        channel=None if message.direct else message.channel,
+        note=note,
+    )
+
+
+def _calendar_event(
+    connection: sqlite3.Connection,
+    *,
+    user_id: str,
+    account: str,
+    change: ProbedCalendarChange,
+    read_from: datetime,
+    note: str | None,
+) -> CalendarChanged | None:
+    """The event the change fires against the event's last seen form; None
+    when the form is as last seen.
+
+    First seen, it is new if created within the period read, else changed.
+    """
+
+    seen = connection.execute(
+        """SELECT form, cancelled, title, organizer, organized_by_user
+           FROM calendar_event_states
+           WHERE user_id = ? AND account = ? AND event_id = ?""",
+        (user_id, account, change.event_id),
+    ).fetchone()
+    kind: str
+    if change.cancelled:
+        if seen is not None and seen[1]:
+            return None
+        kind = "cancelled"
+    elif seen is None:
+        created = change.created
+        kind = "created" if created is not None and created >= read_from else "updated"
+    elif seen[0] == change.form and not seen[1]:
+        return None
+    else:
+        kind = "updated"
+    organized_by_user = (
+        change.organized_by_user
+        if change.organized_by_user is not None or seen is None
+        else None
+        if seen[4] is None
+        else bool(seen[4])
+    )
+    return CalendarChanged(
+        title=change.title if change.title is not None or seen is None else seen[2],
+        organizer=change.organizer
+        if change.organizer is not None or seen is None
+        else seen[3],
+        change=kind,
+        organized_by=None
+        if organized_by_user is None
+        else "me"
+        if organized_by_user
+        else "someone_else",
+        start=change.start,
+        end=change.end,
+        location=change.location,
+        note=note,
+    )
+
+
+def _observe(
+    connection: sqlite3.Connection,
+    *,
+    user_id: str,
+    account: str,
+    change: ProbedCalendarChange,
+    now: datetime,
+) -> None:
+    """Keep the change as the event's last seen form; what a bare cancelled
+    event leaves out keeps its last seen value."""
+
+    ensure_user_row(connection, user_id=user_id)
+    connection.execute(
+        """INSERT INTO calendar_event_states(user_id, account, event_id, form,
+             cancelled, title, organizer, organized_by_user, observed_at,
+             keep_until)
+           VALUES (:user_id, :account, :event_id, :form, :cancelled, :title,
+             :organizer, :organized_by_user, :now,
+             COALESCE(:keep_until, :keep_unknown))
+           ON CONFLICT(user_id, account, event_id) DO UPDATE SET
+             form = excluded.form, cancelled = excluded.cancelled,
+             title = COALESCE(excluded.title, title),
+             organizer = COALESCE(excluded.organizer, organizer),
+             organized_by_user = COALESCE(excluded.organized_by_user,
+               organized_by_user),
+             observed_at = excluded.observed_at,
+             keep_until = COALESCE(:keep_until, keep_until)""",
+        {
+            "user_id": user_id,
+            "account": account,
+            "event_id": change.event_id,
+            "form": change.form,
+            "cancelled": int(change.cancelled),
+            "title": change.title,
+            "organizer": change.organizer,
+            "organized_by_user": None
+            if change.organized_by_user is None
+            else int(change.organized_by_user),
+            "now": format_utc_iso(now),
+            "keep_until": None
+            if change.ends_at is None
+            else format_utc_iso(max(change.ends_at, now) + STATE_KEPT_AFTER_END),
+            "keep_unknown": format_utc_iso(now + STATE_KEPT_UNKNOWN_END),
+        },
+    )

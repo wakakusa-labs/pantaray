@@ -900,6 +900,8 @@ const createRequests = (page: Page) =>
     () => (window as unknown as { createRequests: TodoCreateRequest[] }).createRequests
   );
 
+const projectAddButton = (page: Page) =>
+  page.locator('.todo-project-add').getByRole('button', { name: 'プロジェクトを追加' });
 const sidebarOf = (page: Page) => page.getByRole('complementary', { name: 'TODO', exact: true });
 const railOf = (page: Page) => page.getByRole('group', { name: '組織' });
 const groups = (page: Page) => page.locator('section.todo-group');
@@ -1199,13 +1201,13 @@ test('the rail scopes the list to one organization, and a project shows its TODO
     'true'
   );
   // Every place of the organization shows, its own TODOs in no project (その他) last even when
-  // empty, then the line a project is named on.
+  // empty, then the button that adds a project.
   await expect(groups(page).locator('.todo-group__head')).toHaveText([
     /^見積もり1 \/ 2$/,
     /^採用0 \/ 1$/,
     /^その他$/,
   ]);
-  await expect(page.getByRole('textbox', { name: 'プロジェクトを追加' })).toBeVisible();
+  await expect(projectAddButton(page)).toBeVisible();
   await capture(page, info, 'list-organization');
 
   // A group's new line heads its rows, adds to its project, and stays focused for the next line.
@@ -1958,9 +1960,9 @@ test('an organization with no project yet adds a TODO in no project, and takes a
   });
 });
 
-test('an organization’s list keeps every place while it is written on, and names projects on its last line', async ({
+test('an organization’s list keeps every place while it is written on, and adds projects from its last button', async ({
   page,
-}, info) => {
+}) => {
   await openHome(page, '?scope=organization:xer');
   const hiring = page.getByRole('region', { name: '採用' });
   const other = page.getByRole('region', { name: 'その他' });
@@ -1977,34 +1979,31 @@ test('an organization’s list keeps every place while it is written on, and nam
   await expect(hiring.locator('.todo-group__head')).toHaveText(/^採用$/);
   await expect(hiringLine).toHaveValue('面接官を決める');
 
-  // A taken name stays on the line, told why under it.
-  const projectLine = page.getByRole('textbox', { name: 'プロジェクトを追加' });
-  await projectLine.fill('採用');
-  await projectLine.press('Enter');
-  await expect(page.locator('.todo-project-line').getByRole('alert')).toHaveText(
+  // The button names the project in the sidebar's list: a taken name stays there, told why.
+  await projectAddButton(page).click();
+  const projectName = sidebarOf(page).getByRole('textbox', { name: 'プロジェクト名' });
+  await expect(projectName).toBeFocused();
+  await projectName.fill('採用');
+  await projectName.press('Enter');
+  await expect(sidebarOf(page).getByRole('alert')).toHaveText(
     '採用 という名前のプロジェクトがすでにあります。'
   );
-  await expect(projectLine).toHaveValue('採用');
+  await expect(projectName).toHaveValue('採用');
 
-  // A new name is made in the organization, as the sidebar's ＋ makes it, above その他; the line
-  // empties and its group's line takes the focus.
-  await projectLine.fill('販路開拓');
-  await capture(page, info, 'project-line-typed');
-  await projectLine.press('Enter');
-  await expect(projectLine).toHaveValue('');
-  await expect(page.getByRole('textbox', { name: '販路開拓に TODO を追加' })).toBeFocused();
+  // A new name is made in the organization, above その他.
+  await projectName.fill('販路開拓');
+  await projectName.press('Enter');
   await expect(groups(page).locator('h3')).toHaveText(['見積もり', '採用', '販路開拓', 'その他']);
   await expect(
     sidebarOf(page).getByRole('button', { name: '販路開拓', exact: true })
   ).toBeVisible();
-  await capture(page, info, 'project-line-created');
 
   // Across all organizations the TODOs are one list with no places of their own, and no project
   // is named there.
   await railOf(page).getByRole('button', { name: 'すべての組織' }).click();
   await expect(page.getByRole('region', { name: 'すべての TODO' })).toBeVisible();
   await expect(groups(page)).toHaveCount(0);
-  await expect(page.getByRole('textbox', { name: 'プロジェクトを追加' })).toHaveCount(0);
+  await expect(projectAddButton(page)).toHaveCount(0);
 });
 
 // Catches a TODO's conversation opened by its address, as a schedule in Settings opens it, showing

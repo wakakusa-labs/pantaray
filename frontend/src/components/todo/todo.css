@@ -588,40 +588,32 @@
   margin: 0 6px;
 }
 
-/* The empty heading after an organization's last group, where a project is named. Its text sits
-   where a group's heading does. */
-.todo-project-line {
+/* After an organization's last group: adding a project, set at the left edge of a group's heading. */
+.todo-project-add {
   margin-top: 26px;
   padding: 0 8px;
 }
 
-.todo-project-line__field {
-  box-sizing: border-box;
-  width: 100%;
+.todo-project-add__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 30px;
   padding: 0 3px;
-  border: 1px solid transparent;
+  border: none;
   border-radius: 6px;
   background: transparent;
-  color: var(--fog-text);
+  color: var(--fog-text-3);
+  cursor: pointer;
   font: inherit;
   font-size: 14.5px;
-  font-weight: var(--weight-semibold);
 }
 
-.todo-project-line__field::placeholder {
-  color: var(--fog-text-3);
-  font-weight: var(--weight-regular);
+.todo-project-add__button:hover {
+  color: var(--fog-text);
 }
 
-.todo-project-line__field:focus {
-  border-color: var(--fog-text-3);
+.todo-project-add__button:focus-visible {
   outline: none;
-}
-
-.todo-project-line__failure {
-  margin: 4px 4px 0;
-  color: var(--danger-color);
-  font-size: 14px;
-  overflow-wrap: anywhere;
+  box-shadow: var(--focus-ring);
 }

@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import cast
@@ -19,6 +21,7 @@ from typing import cast
 from jsonschema import Draft7Validator, ValidationError  # type: ignore[import-untyped]
 from referencing import Registry
 
+from pantaray_agents.local_runtime.hooks.message_watch import record_own_write
 from pantaray_agents.schema.agent.base import JSONValue
 
 from .contracts import (
@@ -98,6 +101,10 @@ class ResolvedIntegrationCall:
     tool: IntegrationTool
     toolkit_name: str
     account: IntegrationAccount
+    # Where a write is noted, so the change it makes fires no hook.
+    db_path: Path
+    busy_timeout_ms: int
+    user_id: str
     arguments: dict[str, JSONValue]
 
 
@@ -132,25 +139,32 @@ async def execute_integration_call(
     resolved: ResolvedIntegrationCall, *, tool_request_id: str
 ) -> dict[str, JSONValue] | IntegrationRefusal:
     is_write = resolved.tool.tool_class == "write"
+    started_at = datetime.now(UTC)
     try:
-        outcome: ToolOutcome = await resolved.gateway.execute(
-            slug=resolved.tool.slug,
-            account=resolved.account.account,
-            arguments=resolved.arguments,
-            tool_request_id=tool_request_id,
-        )
-    except Exception as exc:  # noqa: BLE001
-        # The gateway reports failures as outcomes. An exception still must not
-        # hand its text to the model, and a write it interrupted may have run.
-        logger.warning(
-            "integration tool raised: slug=%s exception_type=%s",
-            resolved.tool.slug,
-            type(exc).__name__,
-        )
-        kind: IntegrationErrorKind = (
-            "outcome_unknown" if is_write else "upstream_failed"
-        )
-        outcome = ToolFailed(error=IntegrationError(kind=kind))
+        try:
+            outcome: ToolOutcome = await resolved.gateway.execute(
+                slug=resolved.tool.slug,
+                account=resolved.account.account,
+                arguments=resolved.arguments,
+                tool_request_id=tool_request_id,
+            )
+        except Exception as exc:  # noqa: BLE001
+            # The gateway reports failures as outcomes. An exception still must
+            # not hand its text to the model, and a write it interrupted may
+            # have run.
+            logger.warning(
+                "integration tool raised: slug=%s exception_type=%s",
+                resolved.tool.slug,
+                type(exc).__name__,
+            )
+            kind: IntegrationErrorKind = (
+                "outcome_unknown" if is_write else "upstream_failed"
+            )
+            outcome = ToolFailed(error=IntegrationError(kind=kind))
+    finally:
+        # Cancelled too: a write cut off mid-call may have run.
+        if is_write:
+            _note_own_write(resolved, started_at=started_at)
     if isinstance(outcome, ToolFailed):
         return IntegrationRefusal(
             error=outcome.error,
@@ -169,6 +183,27 @@ async def execute_integration_call(
         "untrusted": True,
         "data": outcome.data,
     }
+
+
+def _note_own_write(resolved: ResolvedIntegrationCall, *, started_at: datetime) -> None:
+    """Note the write call, whatever came of it: one that failed may still
+    have changed something."""
+
+    try:
+        record_own_write(
+            db_path=resolved.db_path,
+            busy_timeout_ms=resolved.busy_timeout_ms,
+            user_id=resolved.user_id,
+            account=resolved.account.account,
+            started_at=started_at,
+            finished_at=datetime.now(UTC),
+        )
+    # The write already ran: its result still reaches the caller, and what
+    # was not noted is logged.
+    except sqlite3.Error:
+        logger.exception(
+            "Integration write was not noted", extra={"slug": resolved.tool.slug}
+        )
 
 
 def refusal_details(refusal: IntegrationRefusal) -> dict[str, JSONValue] | None:
@@ -293,6 +328,9 @@ async def _resolve_with_gateway(
         tool=tool,
         toolkit_name=names[tool.toolkit],
         account=account,
+        db_path=db_path,
+        busy_timeout_ms=busy_timeout_ms,
+        user_id=user_id,
         # json.loads yields only JSON values.
         arguments=cast(dict[str, JSONValue], parsed),
     )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
 from collections.abc import Iterator
@@ -12,13 +13,21 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from pantaray_agents.hooks.definitions import FieldMatch
-from pantaray_agents.local_runtime.hooks.message_watch import watched_message_services
+from pantaray_agents.local_runtime.hooks.message_watch import (
+    record_own_write,
+    watched_message_services,
+)
 from pantaray_agents.local_runtime.hooks.tasks import TaskSchedule
 from pantaray_agents.local_runtime.integrations import registry
+from pantaray_agents.local_runtime.integrations.calls import (
+    ResolvedIntegrationCall,
+    execute_integration_call,
+)
 from pantaray_agents.local_runtime.integrations.composio.toolkits import (
     TOOLKITS_BY_SLUG,
 )
 from pantaray_agents.local_runtime.integrations.contracts import (
+    IntegrationTool,
     ToolOutcome,
     ToolSucceeded,
 )
@@ -90,6 +99,8 @@ class _CalendarGateway(_FakeGateway):
         tool_request_id: str,
     ) -> ToolOutcome:
         self.executed[account] += 1
+        if slug != "GOOGLECALENDAR_EVENTS_LIST":
+            return ToolSucceeded(data={"id": "written"})
         updated_min = parse_iso_z(str(arguments["updatedMin"]))
         items: list[JSONValue] = [
             event
@@ -286,3 +297,114 @@ def test_a_bare_cancelled_event_is_read_with_its_last_seen_form(world: _World) -
     events = _inbox(world)
     assert _changes(events) == ["created", "cancelled", "created"]
     assert "Trade fair booth" in events[1] and "Trade fair dinner" in events[2]
+
+
+def test_a_change_pantaray_made_itself_fires_nothing(world: _World) -> None:
+    # Catches a hook whose turn writes to the calendar setting itself off,
+    # turn after turn, and a write call that went unnoted.
+    world.save(FAIR, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    tool = IntegrationTool(
+        slug="GOOGLECALENDAR_CREATE_EVENT",
+        toolkit="googlecalendar",
+        name="Create event",
+        description="Create an event.",
+        input_schema={"type": "object"},
+        tool_class="write",
+    )
+    asyncio.run(
+        execute_integration_call(
+            ResolvedIntegrationCall(
+                gateway=gateway,
+                tool=tool,
+                toolkit_name="Google Calendar",
+                account=_account("cal", "googlecalendar"),
+                db_path=world.db,
+                busy_timeout_ms=1_000,
+                user_id=USER,
+                arguments={},
+            ),
+            tool_request_id="write-1",
+        )
+    )
+    written = datetime.now(UTC)
+    gateway.events = [
+        _event("mine", written, "Trade fair prep"),
+        _event("theirs", written + timedelta(minutes=5), "Trade fair call"),
+    ]
+
+    _probe(world, saved - timedelta(minutes=15))
+
+    (event,) = _inbox(world)
+    assert "Trade fair call" in event
+
+
+def test_an_event_pantaray_wrote_is_seen_so_a_later_reply_fires_nothing(
+    world: _World,
+) -> None:
+    # Catches Pantaray's own change skipped without being seen, so an
+    # attendee's reply to that event minutes later fires as if it were new.
+    world.save(FAIR, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    record_own_write(
+        db_path=world.db,
+        busy_timeout_ms=1_000,
+        user_id=USER,
+        account="cal",
+        started_at=saved,
+        finished_at=saved,
+    )
+    gateway.events = [_event("mine", saved, "Trade fair prep")]
+    _probe(world, saved - timedelta(minutes=15))
+    replied = _event("mine", saved + timedelta(minutes=5), "Trade fair prep")
+    replied["created"] = iso_z(saved)
+    replied["attendees"] = [
+        {"email": "buyer@example.com", "responseStatus": "declined"}
+    ]
+    gateway.events = [replied]
+    _probe(world, saved)
+
+    assert _inbox(world) == []
+
+
+def test_a_write_cut_off_mid_call_is_noted(world: _World) -> None:
+    # Catches a write whose call was cancelled left unnoted, so the change it
+    # may have made fires its own hook.
+    gateway = _calendar(world)
+
+    async def cancelled(**_kwargs: object) -> ToolOutcome:
+        raise asyncio.CancelledError
+
+    gateway.execute = cancelled  # type: ignore[method-assign]
+    tool = IntegrationTool(
+        slug="GOOGLECALENDAR_PATCH_EVENT",
+        toolkit="googlecalendar",
+        name="Patch event",
+        description="Patch an event.",
+        input_schema={"type": "object"},
+        tool_class="write",
+    )
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            execute_integration_call(
+                ResolvedIntegrationCall(
+                    gateway=gateway,
+                    tool=tool,
+                    toolkit_name="Google Calendar",
+                    account=_account("cal", "googlecalendar"),
+                    db_path=world.db,
+                    busy_timeout_ms=1_000,
+                    user_id=USER,
+                    arguments={},
+                ),
+                tool_request_id="write-cut",
+            )
+        )
+
+    with closing(sqlite3.connect(world.db)) as connection:
+        (writes,) = connection.execute(
+            "SELECT COUNT(*) FROM watch_own_writes"
+        ).fetchone()
+    assert writes == 1

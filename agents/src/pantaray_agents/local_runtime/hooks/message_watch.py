@@ -56,6 +56,11 @@ WATCHED_EVENT: Final[Mapping[MessageFormat, str]] = {
 # Past the furthest a probe reads back (a calendar's week, and a day more), so
 # an item is forgotten only once no probe can read it again.
 DELIVERY_FORGET_AFTER: Final = timedelta(days=8)
+# How far a service's own time of a change may lie from Pantaray's clock and
+# still count as made within a write call of Pantaray's. Design limit: someone
+# else's change to the same account this close to one of Pantaray's writes
+# fires nothing; match the written event's id when that is seen to happen.
+OWN_WRITE_SLACK: Final = timedelta(seconds=30)
 PARTLY_READ_NOTE: Final = (
     "Pantaray read only part of the period this one came in, so another may "
     "have matched too and not been handed here."
@@ -106,7 +111,13 @@ def record_messages(
                    WHERE user_id = ? AND observed_at < ?""",
                 (user_id, format_utc_iso(now - DELIVERY_FORGET_AFTER)),
             )
+            connection.execute(
+                """DELETE FROM watch_own_writes
+                   WHERE user_id = ? AND finished_at < ?""",
+                (user_id, format_utc_iso(now - DELIVERY_FORGET_AFTER)),
+            )
             hooks = _listening(connection, user_id=user_id, now=now)
+            writes = _own_writes(connection, user_id=user_id, account=account)
             note = None if read_through is not None else PARTLY_READ_NOTE
             for message in messages:
                 event: MessageArrived | CalendarChanged | None
@@ -117,13 +128,19 @@ def record_messages(
                         else None
                     )
                 else:
-                    event = _calendar_event(
-                        connection,
-                        user_id=user_id,
-                        account=account,
-                        change=message,
-                        read_from=read_from,
-                        note=note,
+                    # A change Pantaray made fires nothing; anyone else's does.
+                    own = any(start <= message.at <= end for start, end in writes)
+                    event = (
+                        None
+                        if own
+                        else _calendar_event(
+                            connection,
+                            user_id=user_id,
+                            account=account,
+                            change=message,
+                            read_from=read_from,
+                            note=note,
+                        )
                     )
                     # Seen, whether it fires or not, so a reply to it later
                     # is no new form.
@@ -157,6 +174,53 @@ def record_messages(
                        DO UPDATE SET read_through = excluded.read_through""",
                     (user_id, account, format_utc_iso(read_through)),
                 )
+
+
+def record_own_write(
+    *,
+    db_path: Path,
+    busy_timeout_ms: int,
+    user_id: str,
+    account: str,
+    started_at: datetime,
+    finished_at: datetime,
+) -> None:
+    """Note a write call Pantaray made to ``account``, so the changes it made
+    fire no hook."""
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        configure_connection(connection, busy_timeout_ms)
+        with immediate_transaction(connection):
+            ensure_user_row(connection, user_id=user_id)
+            connection.execute(
+                """INSERT INTO watch_own_writes(user_id, account, started_at,
+                     finished_at)
+                   VALUES (?, ?, ?, ?)""",
+                (
+                    user_id,
+                    account,
+                    format_utc_iso(started_at),
+                    format_utc_iso(finished_at),
+                ),
+            )
+
+
+def _own_writes(
+    connection: sqlite3.Connection, *, user_id: str, account: str
+) -> tuple[tuple[datetime, datetime], ...]:
+    """The account's write calls, each widened by the clocks' slack."""
+
+    return tuple(
+        (
+            parse_utc_iso(str(started)) - OWN_WRITE_SLACK,
+            parse_utc_iso(str(finished)) + OWN_WRITE_SLACK,
+        )
+        for started, finished in connection.execute(
+            """SELECT started_at, finished_at FROM watch_own_writes
+               WHERE user_id = ? AND account = ?""",
+            (user_id, account),
+        )
+    )
 
 
 def message_read_from(

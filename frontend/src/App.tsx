@@ -278,8 +278,11 @@ const App: React.FC = () => {
   const isElectron = typeof window !== 'undefined' && !!window.electron;
   // Web: クリーンURL（BrowserRouter） / Electron: URLを露出させない（HashRouter）
   const RouterImpl = isElectron ? HashRouter : BrowserRouter;
+  // Pages read what they show from the address and act on it in their handlers, so a navigation
+  // commits before the next input is handled; as a transition it could be interrupted, and a
+  // second click would act on the page before the first.
   return (
-    <RouterImpl>
+    <RouterImpl useTransitions={false}>
       <PageClassManager /> {/* PageClassManager は常に表示 */}
       <MainAppRoutes />
     </RouterImpl>

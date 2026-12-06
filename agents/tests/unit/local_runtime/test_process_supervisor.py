@@ -165,8 +165,13 @@ async def _wait_gone(pid: int) -> None:
 
 
 async def test_a_command_that_ends_or_fails_in_the_start_window_returns_its_end(
-    run: _Run,
+    run: _Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The start returns at the end, so a window this long costs nothing; a short
+    # one fails whenever the machine pauses the test past it.
+    monkeypatch.setattr(
+        runtime_policy, "PROCESS_START_WINDOW_MS", WAIT_TIMEOUT_S * 1000
+    )
     state = await run.start("echo out; echo err >&2; exit 3")
     unstarted = await run.start("", argv=[str(run.workspace / "missing-executable")])
 
@@ -296,13 +301,12 @@ async def test_a_stop_kills_a_helper_its_command_froze(run: _Run) -> None:
         ).stdout.startswith("T"):
             await asyncio.sleep(0.05)
 
-    began = time.monotonic()
     stopped = await run.stop(started.process_id)
 
-    # Grace + drain + margin is 0.7 s here.
-    assert time.monotonic() - began < 5
     assert stopped.status == "failed"
-    assert stopped.error is not None and "did not report the stop" in stopped.error
+    # Killed at this test's deadline (grace + drain + margin), not the default's.
+    assert stopped.error is not None
+    assert "did not report the stop within 700 ms" in stopped.error
     assert (await run.stop(started.process_id)).status == "failed"
     await _wait_gone(pid)
     run.assert_released()

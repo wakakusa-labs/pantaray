@@ -1844,6 +1844,8 @@ test('a file attached in an organization drafts inside it, and やめる closes 
   page,
 }, info) => {
   await openHome(page, '?scope=organization:xer');
+  // The list takes a drop once its import is ready; a drop before then would find no listener.
+  await expect(page.getByRole('button', { name: 'TODO をインポート' })).toBeEnabled();
   // A file dropped on the list while the import is closed opens it, with the file attached.
   const dropped = await page.evaluateHandle(() => {
     const data = new DataTransfer();

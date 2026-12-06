@@ -41,15 +41,26 @@ from pantaray_agents.local_runtime.memory_catalog.models import MemoryDocument
 from pantaray_agents.local_runtime.memory_catalog.repository import (
     ensure_preparing_node,
 )
+from pantaray_agents.local_runtime.runtime.action_approval_review import (
+    action_request_rows,
+    action_request_words,
+)
 from pantaray_agents.local_runtime.runtime.action_job_runtime_repository import (
     ActionJobPreparation,
     ActionJobRuntimeRepository,
 )
 from pantaray_agents.local_runtime.runtime.action_message_models import (
     ACTION_RESUME_REQUEST_TEXT,
+    ACTION_TODO_PICKUP_REQUEST_TEXT,
+    ActionHookTurn,
+    NewActionTarget,
+    SubmitActionMessageCommand,
 )
 from pantaray_agents.local_runtime.runtime.action_message_process_fence import (
     resolve_action_process_lineage_in_connection,
+)
+from pantaray_agents.local_runtime.runtime.action_messages import (
+    submit_action_message,
 )
 from pantaray_agents.local_runtime.runtime.action_stopped_run_note import (
     ACTION_STOPPED_RUN_NOTE,
@@ -97,7 +108,9 @@ from pantaray_agents.schema.action_conversation import (
 )
 from pantaray_agents.schema.agent.action import (
     ActionAgentRequest,
+    ActionUserMessageInput,
     RuntimeStateCheckpointPayload,
+    SuggestionApprovalInput,
 )
 from pantaray_agents.schema.agent.base import AgentError
 from pantaray_agents.schema.repositories.repository import RepositoryResult
@@ -296,6 +309,55 @@ def test_assistant_message_is_public_history_before_the_first_user(
     duplicate = _message("another-reply", "別の返信")
     duplicate["target"] = request["target"]
     assert client.post(MESSAGES_PATH, json=duplicate).status_code == 409
+
+
+def test_a_todo_pickup_shows_the_ai_text_and_never_its_request_as_the_users(
+    runtime_client: tuple[TestClient, Path],
+) -> None:
+    """Pantaray starts the AI's own TODO: the user said nothing, so nothing shows
+    or finds the USER row that opens the run, while the model reads both."""
+
+    client, db_path = runtime_client
+    todo_text = "週次の売上レポートの下書きを仕上げる"
+    started = submit_action_message(
+        SubmitActionMessageCommand(
+            user_id=USER_ID,
+            origin="todo_pickup",
+            target=NewActionTarget(todo_text=todo_text),
+            message=ActionUserMessageInput(
+                message_id="todo-pickup", content=ACTION_TODO_PICKUP_REQUEST_TEXT
+            ),
+        )
+    )
+    action_id = started.action_id
+    _, preparation = _claim_and_prepare(db_path, claimed_by="worker:todo")
+    assert [
+        message.content for message in preparation.context.preceding_assistant_messages
+    ] == [todo_text]
+    assert preparation.context.user_message.content == ACTION_TODO_PICKUP_REQUEST_TEXT
+
+    state = client.get(
+        f"/v1/agents/users/{USER_ID}/actions/{action_id}/state", params={"limit": 100}
+    )
+    assert state.status_code == 200, state.text
+    assert ACTION_TODO_PICKUP_REQUEST_TEXT not in state.text
+    page = ActionConversationPage.model_validate_json(state.text)
+    assert [
+        [(entry.step_kind, entry.content) for entry in run.entries] for run in page.runs
+    ] == [[("assistant", todo_text)]]
+    assert page.unadopted_messages == ()
+
+    history = client.get("/api/agent/history", params={"limit": 25, "status": "all"})
+    assert history.status_code == 200, history.text
+    assert [(item["action_id"], item["title"]) for item in history.json()["items"]] == [
+        (action_id, todo_text)
+    ]
+    for search_text, found in (("売上レポート", [action_id]), ("Pantaray started", [])):
+        search = client.get(
+            "/api/agent/history", params={"search_text": search_text, "status": "all"}
+        )
+        assert search.status_code == 200, search.text
+        assert [item["action_id"] for item in search.json()["items"]] == found
 
 
 def test_a_reply_to_the_welcome_continues_it_as_an_ordinary_conversation(
@@ -570,7 +632,8 @@ async def test_success_then_followup_projects_two_runs_and_one_history_item(
     if reply:
         with sqlite3.connect(db_path) as connection:
             start, end = connection.execute(
-                "SELECT turn_start_step_number,turn_end_step_number FROM memory_agent_triggers WHERE action_id=?",
+                "SELECT json_extract(payload_json, '$.turn_start_step_number'), json_extract(payload_json, '$.turn_end_step_number') "
+                "FROM hook_inbox WHERE json_extract(payload_json, '$.action_id') = ?",
                 (first_result["action_id"],),
             ).fetchone()
         memory_tools = AgentExperienceActionHistoryTools(
@@ -725,7 +788,8 @@ async def test_success_then_followup_projects_two_runs_and_one_history_item(
         )
         with sqlite3.connect(db_path) as connection:
             starts = connection.execute(
-                "SELECT turn_start_step_number FROM memory_agent_triggers WHERE action_id=? ORDER BY turn_start_step_number",
+                "SELECT json_extract(payload_json, '$.turn_start_step_number') AS start FROM hook_inbox "
+                "WHERE json_extract(payload_json, '$.action_id') = ? ORDER BY start",
                 (first_result["action_id"],),
             ).fetchall()
         assert starts == [(1,), (second_preparation.context.user_step_number,)]
@@ -1157,8 +1221,8 @@ async def test_a_resumed_run_reaches_its_own_terminal(
         source_ids = [
             row[0]
             for row in connection.execute(
-                "SELECT source_id FROM memory_agent_triggers "
-                "WHERE action_id = ? ORDER BY created_at, source_id",
+                "SELECT json_extract(payload_json, '$.source_id') FROM hook_inbox "
+                "WHERE json_extract(payload_json, '$.action_id') = ? ORDER BY delivery_id",
                 (action_id,),
             )
         ]
@@ -1581,3 +1645,136 @@ def test_an_early_stop_on_a_checkpoint_this_build_cannot_restore_is_refused(
     )
     assert refused.status_code == 409, refused.text
     assert refused.json()["type"] == "ActionConflict"
+
+
+_OFFER = "I will check the build each morning until the release."
+
+
+def _task_turn_running(
+    db_path: Path,
+) -> tuple[ActionJobRuntimePayload, ActionJobPreparation]:
+    """A TODO's task opened its unanswered offer's conversation; its run works."""
+
+    with sqlite3.connect(db_path) as connection:
+        connection.executescript(
+            f"""
+            INSERT INTO agent_suggestions(suggestion_id, user_id, status, answer,
+              has_suggestion, interaction_contract, created_at, updated_at)
+            VALUES ('offer-1', '{USER_ID}', 'success', '{_OFFER}', 1,
+              'action_offer', 'T', 'T');
+            INSERT INTO todo_items(todo_id, user_id, text, author, origin_kind,
+              suggestion_id, created_at)
+            VALUES ('todo-goal', '{USER_ID}', 'Ship it', 'ai', 'suggestion',
+              'offer-1', 'T');
+            INSERT INTO user_hooks(user_id, hook_id, origin_todo_id, trigger_json,
+              message, last_message_id)
+            VALUES ('{USER_ID}', 'task.goal', 'todo-goal', '{{"every": "hour"}}',
+              'Check the build.', 'task-turn-1');
+            """
+        )
+    submit_action_message(
+        SubmitActionMessageCommand(
+            user_id=USER_ID,
+            origin="hook",
+            hook_turn=ActionHookTurn(hook_id="task.goal", version=1),
+            target=NewActionTarget(reply_to_suggestion_id="offer-1"),
+            message=ActionUserMessageInput(
+                message_id="task-turn-1", content="Check the build."
+            ),
+        )
+    )
+    return _claim_and_prepare(db_path, claimed_by="worker:task")
+
+
+@pytest.mark.parametrize("ending", ["completed", "stopped"])
+async def test_an_approval_during_a_tasks_run_leaves_it_ending_stopping_and_restoring(
+    runtime_client: tuple[TestClient, Path], ending: str
+) -> None:
+    # Catches an approval that opens a second conversation for the offer, or
+    # that rewrites the provenance of the one a task opened, so its running
+    # run no longer finishes, stops or restores; and a retry refused.
+    client, db_path = runtime_client
+    payload, preparation = _task_turn_running(db_path)
+    action_id = str(payload["action_id"])
+    approve = SubmitActionMessageCommand(
+        user_id=USER_ID,
+        target=NewActionTarget(suggestion_id="offer-1"),
+        message=ActionUserMessageInput(
+            message_id="approval-1",
+            content=_OFFER,
+            supplement="Yes, and note the slow tests.",
+            suggestion_approval=SuggestionApprovalInput(
+                suggestion_id="offer-1", approved_at=now_utc_iso()
+            ),
+        ),
+    )
+    approval = submit_action_message(approve)
+    # It joins the task's run in the conversation the task opened, once.
+    assert (approval.action_id, approval.disposition) == (action_id, "pending")
+    assert submit_action_message(approve).action_id == action_id
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute(
+            "SELECT action_id, suggestion_id FROM agent_actions"
+        ).fetchall() == [(action_id, None)]
+    # The Suggestion reads as approved, its conversation the task's.
+    snapshot = client.get("/api/agent/history/offer-1/overlay-bootstrap").json()
+    assert (
+        snapshot["snapshot"]["reactionState"],
+        snapshot["snapshot"]["actionId"],
+    ) == (
+        "accepted",
+        action_id,
+    )
+    _checkpoint_the_running_turn(
+        db_path, action_id, preparation.context.user_step_id, preparation
+    )
+    checkpoint = _terminal_checkpoint(preparation, action_id, now_utc_iso(), "Checked.")
+
+    if ending == "completed":
+        completed_at = now_utc_iso()
+        await ActionTerminalRepository(
+            db_path=db_path, busy_timeout_ms=BUSY_TIMEOUT_MS
+        ).finalize_action_job_terminal(
+            command=build_finalize_action_terminal_command(
+                process_completed_event_id="event-task-completed",
+                suggestion_id=preparation.context.suggestion_id,
+                user_id=USER_ID,
+                command_id=preparation.context.command_id,
+                process_id=payload["process_id"],
+                action_id=action_id,
+                accepted_at=preparation.context.accepted_at,
+                completed_at=completed_at,
+                action_status="success",
+                final_output="Checked.",
+                memory_draft_json=_memory_draft_json(db_path, action_id, "Checked."),
+            ),
+            job_id=payload["job_id"],
+            runtime_state_checkpoint=checkpoint,
+        )
+    else:
+        stopped = client.post(
+            f"/v1/agents/users/{USER_ID}/actions/{action_id}/cancel",
+            json={"reason": "user_stop"},
+        )
+        assert stopped.status_code == 202, stopped.text
+        resumed = _resume(client, action_id, "resume-1")
+        assert resumed.status_code == 200, resumed.text
+
+    # The approval's words run next, from the task run's checkpoint, and stop.
+    _, following = _claim_and_prepare(db_path, claimed_by="worker:approval")
+    assert following.context.user_message.content == "Yes, and note the slow tests."
+    assert following.context.suggestion_id is None
+    # The review hears the reply as the user's and the offer as what they
+    # approved, never as their words.
+    with sqlite3.connect(db_path) as connection:
+        rows = action_request_rows(connection, user_id=USER_ID, action_id=action_id)
+    words, not_by_user = action_request_words(rows, lambda _row: (), lambda _ids: ())
+    assert [message.text for _, message in words] == ["Yes, and note the slow tests."]
+    assert not_by_user is not None
+    assert (not_by_user.source, not_by_user.text) == ("suggestion_accepted", _OFFER)
+    stopped = client.post(
+        f"/v1/agents/users/{USER_ID}/actions/{action_id}/cancel",
+        json={"reason": "user_stop"},
+    )
+    assert stopped.status_code == 202, stopped.text
+    assert _read_state(client, action_id)["action"]["status"] == "canceled"

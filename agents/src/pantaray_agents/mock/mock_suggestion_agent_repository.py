@@ -1,13 +1,17 @@
 """MockSuggestionAgentRepository の分離定義。"""
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
 
-from ..repositories.runtime_ports import PatchRunStepKind, PatchRunStepStatus
+from ..repositories.runtime_ports import (
+    OtherGoalSuggestion,
+    PatchRunStepKind,
+    PatchRunStepStatus,
+)
 from ..schema.agent.base import JSONValue
 from ..schema.repositories.repository import DBRow, RepositoryResult
 from .mock_repository import MockRepository
@@ -44,8 +48,12 @@ class MockSuggestionAgentRepository(
         request_images_count: int = 0,
         used_images_count: int = 0,
         on_committed: Callable[[], None] | None = None,
+        others: Sequence[OtherGoalSuggestion] = (),
     ) -> RepositoryResult[dict[str, Any]]:
-        """サジェスチョンレスポンスを保存する。"""
+        """サジェスチョンレスポンスを保存する。The mock keeps no processes, so the
+        other goals are saved as rows only."""
+        for other in others:
+            await self.save_data("suggestions", other.suggestion.model_dump())
 
         if self._next_save_suggestion_error:
             error_msg = self._next_save_suggestion_error
@@ -322,40 +330,4 @@ class MockSuggestionAgentRepository(
             and (row.get("status") in (None, "success"))
         ]
         rows.sort(key=lambda r: r.get("created_at"), reverse=True)
-        return RepositoryResult(data=rows[:limit])
-
-    async def get_recent_activity_summary_1h(
-        self, user_id: str, limit: int = 1
-    ) -> RepositoryResult[list[dict[str, Any]]]:
-        """直近の 1h Activity Summary を返す（モック）。"""
-        return await self.get_recent_activity_summary(
-            user_id, summary_type="1h", limit=limit
-        )
-
-    async def get_recent_activity_summary(
-        self, user_id: str, *, summary_type: str, limit: int = 1
-    ) -> RepositoryResult[list[dict[str, Any]]]:
-        """指定種別の直近 Activity Summary を返す（モック）。
-
-        - 本番は `activity_summaries` テーブル相当。
-        - モックでは `self.data["activity_summaries"]` を参照し、無ければ空配列。
-        """
-
-        target_types: tuple[str, ...]
-        if summary_type == "1h":
-            # 互換: 旧データが "60m" を使うケースを吸収
-            target_types = ("1h", "60m")
-        else:
-            target_types = (summary_type,)
-
-        rows = [
-            row
-            for row in (self.data.get("activity_summaries", []) or [])
-            if row.get("user_id") == user_id
-            and row.get("summary_type") in target_types
-            and (row.get("status") in (None, "success"))
-        ]
-        rows.sort(
-            key=lambda r: r.get("period_end") or r.get("created_at"), reverse=True
-        )
         return RepositoryResult(data=rows[:limit])

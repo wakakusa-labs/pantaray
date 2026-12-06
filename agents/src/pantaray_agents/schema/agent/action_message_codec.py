@@ -9,8 +9,12 @@ from .action_message import (
     ActionProjectRef,
     ActionUserMessageInput,
     ActionWorkRef,
+    AddedSuggestionInput,
     FileAttachmentInput,
     SuggestionApprovalInput,
+    TodoHandoffInput,
+    TodoImportHandoffInput,
+    TodoProjectChangeInput,
 )
 
 _ACTION_USER_MESSAGE_ADAPTER = TypeAdapter(ActionUserMessageInput)
@@ -31,6 +35,14 @@ _SUGGESTION_FILES_PREAMBLE = (
     "workspace cwd, and that copy is the one to work on. Open one with the "
     "`read` tool at that path."
 )
+_ADDED_SUGGESTIONS_PREAMBLE = (
+    "Before this message, you sent the user these messages in this "
+    "conversation, oldest first:"
+)
+_ADDED_SUGGESTION_FILES_PREAMBLE = (
+    "Files you made with it, each copied to the path shown, relative to your "
+    "workspace cwd; open one with the `read` tool at that path:"
+)
 _BYTES_PER_KILOBYTE = 1024
 # What the chat wrote when it handed work over is Pantaray's, so the task is told
 # whose words are whose. The text itself stays first: titles and search read it.
@@ -44,6 +56,24 @@ _WORK_REF_LABEL = {"action": "task", "suggestion": "suggestion"}
 _WORK_REFS_TRAILER = (
     "Read one with memory_sql: a task from agent_actions by action_id, a "
     "suggestion from agent_suggestions by suggestion_id."
+)
+# A line on the user's TODO list may be one task or an outcome they want, and
+# the line stays as they wrote it. Saying the aim lets the user correct it by
+# replying. It names the point `update_todo` reports as done, so the aim the
+# user reads and the check on their list mean the same. It does not wait for an
+# answer.
+_USER_TODO_AIM_NOTE = (
+    "The user wrote this TODO on their list, where a line may be one task or an "
+    "outcome they want, and Pantaray started it now. Open your first message to "
+    "the user with one sentence on what this work aims to reach, as you read it "
+    "from the line and what you know of the work: the outcome the user is "
+    "after, even one you cannot bring about yourself, such as the other side "
+    "accepting a proposal, but no later outcome the line does not imply. Say it "
+    "as the aim of the work, not as when the TODO counts as done, though it is "
+    "the point where you report it done with `update_todo`. When the line "
+    "already names that outcome, such as a message to send, skip that sentence. "
+    "Do not wait for the user to confirm it: go on with the work, and they will "
+    "reply if the aim is off."
 )
 _CHAT_NOTE_HEADING = (
     "Your note from your chat with the user (you wrote this; it is not the "
@@ -100,6 +130,8 @@ def render_action_user_request_text(message: ActionUserMessageInput) -> str:
         ]
         if handoff is not None and handoff.note is not None:
             sections.append(f"{_CHAT_NOTE_HEADING}\n{handoff.note}")
+    if message.added_suggestions:
+        sections.append(_render_added_suggestions(message.added_suggestions))
     approval = message.suggestion_approval
     if approval is not None:
         metadata_lines = _render_suggestion_metadata(approval)
@@ -111,6 +143,12 @@ def render_action_user_request_text(message: ActionUserMessageInput) -> str:
                 + [f"- {path}" for path in message.suggestion_files]
             )
         )
+    if message.todo_handoff is not None:
+        sections.append(_render_todo_handoff(message.todo_handoff))
+    if message.todo_project_change is not None:
+        sections.append(_render_todo_project_change(message.todo_project_change))
+    if message.todo_import_handoff is not None:
+        sections.append(_render_todo_import_handoff(message.todo_import_handoff))
     project_refs = (*message.project_refs, *message.supplement_project_refs)
     if project_refs:
         sections.append(render_project_refs(project_refs))
@@ -120,6 +158,17 @@ def render_action_user_request_text(message: ActionUserMessageInput) -> str:
     if message.files:
         sections.append(_render_files(message.files))
     return "\n\n".join(sections)
+
+
+def _render_added_suggestions(added: tuple[AddedSuggestionInput, ...]) -> str:
+    blocks = [_ADDED_SUGGESTIONS_PREAMBLE]
+    for suggestion in added:
+        lines = [suggestion.text]
+        if suggestion.files:
+            lines.append(_ADDED_SUGGESTION_FILES_PREAMBLE)
+            lines.extend(f"- {path}" for path in suggestion.files)
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
 
 
 def _render_suggestion_metadata(approval: SuggestionApprovalInput) -> list[str]:
@@ -134,16 +183,60 @@ def _render_suggestion_metadata(approval: SuggestionApprovalInput) -> list[str]:
     return metadata_lines
 
 
+def _render_todo_handoff(handoff: TodoHandoffInput) -> str:
+    lines = [f"TODO this task works on: {handoff.todo_id}"]
+    if handoff.project is not None:
+        lines += [
+            "Its workspace project:",
+            _render_project_line(handoff.project.display_name, handoff.project.paths),
+        ]
+    if handoff.written_by_user:
+        lines.append(_USER_TODO_AIM_NOTE)
+    return "\n".join(lines)
+
+
+def _render_todo_project_change(change: TodoProjectChangeInput) -> str:
+    if change.project is None:
+        return "The TODO this task works on now belongs to no project."
+    return "\n".join(
+        [
+            "The TODO this task works on now belongs to this workspace project:",
+            _render_project_line(change.project.display_name, change.project.paths),
+        ]
+    )
+
+
+def _render_todo_import_handoff(handoff: TodoImportHandoffInput) -> str:
+    match handoff.scope:
+        case "all":
+            scope = "any organization, and new organizations may be drafted"
+        case "organization":
+            scope = f"only inside the organization {handoff.organization_name}"
+        case "no_organization":
+            scope = "only projects in no organization"
+    return "\n".join(
+        [
+            f"TODO import this task drafts: {handoff.import_id}",
+            f"Its scope: {scope}. Write the draft with `write_todo_draft`.",
+        ]
+    )
+
+
 def render_project_refs(refs: tuple[ActionProjectRef, ...]) -> str:
     first_by_project: dict[str, ActionProjectRef] = {}
     for ref in refs:
         first_by_project.setdefault(ref.project_id, ref)
     lines = [
-        f"- {ref.display_name}: "
-        + (", ".join(ref.paths) if ref.paths else "no folders registered")
+        _render_project_line(ref.display_name, ref.paths)
         for ref in first_by_project.values()
     ]
     return "Referenced workspace projects:\n" + "\n".join(lines)
+
+
+def _render_project_line(display_name: str, paths: tuple[str, ...]) -> str:
+    return f"- {display_name}: " + (
+        ", ".join(paths) if paths else "no folders registered"
+    )
 
 
 def render_work_refs(refs: tuple[ActionWorkRef, ...]) -> str:

@@ -1,19 +1,39 @@
 """提案エージェント関連のスキーマ定義"""
 
-from typing import Annotated, Literal, TypedDict
+from datetime import date
+from typing import Annotated, Literal, Self, TypedDict
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    model_validator,
+)
 
 from pantaray_agents.schema.action_conversation import ActionStatus
 
 from .action_message import ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS
-from .base import AgentRequest, AgentResponse, JSONValue
+from .base import AgentRequest, AgentResponse, JSONValue, StatusType
 
 type SuggestionPayload = dict[str, JSONValue]
 type SuggestionInteractionContract = Literal["action_offer", "message_only"]
+# Where the Suggestion's work stands when its TODO is written: nothing left for
+# Pantaray, so the user takes it from here; made in part with the rest left to
+# the user; for Pantaray to carry on with; or waiting on the user's answer to a
+# notice. None of them starts the TODO checked.
+type SuggestionTodoOutcome = Literal["open", "partial", "continue", "needs_user"]
+# How the TODO gets checked: once its work is done, or when the user first opens
+# the Suggestion, for a TODO whose whole content is what Pantaray found.
+type SuggestionTodoCompletion = Literal["work", "opening"]
 
 # File chips one notice can show; a run that names more is refused, not trimmed.
 SUGGESTION_ARTIFACTS_MAX_COUNT = 20
+# The goal a Suggestion's summary opens with, under `### Target`. The TODO
+# completion judge reads only the start of the summary, so the goal must fit
+# there whole: a condition cut off its end would be judged met.
+SUGGESTION_GOAL_MAX_CHARS = 180
 # macOS PATH_MAX in bytes; a longer relative path could not be opened anyway.
 SUGGESTION_ARTIFACT_PATH_MAX_LENGTH = 1024
 
@@ -66,6 +86,60 @@ class SuggestionTargetContext(BaseModel):
     project_name: str | None = Field(
         description="対象 project 名。判断できない場合は None",
     )
+
+
+class SuggestionFollowup(BaseModel):
+    """A later turn a Suggestion sets up with its TODO and tells the user of:
+    Pantaray carries the work on then, without waiting for a reply. It is
+    saved as a task of the TODO (`hooks.todo_tasks`)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # The trigger as a task's row stores it (`hooks.tasks.trigger_json`).
+    trigger_json: str = Field(min_length=1)
+    # UTC ISO 8601; None for no end.
+    until: str | None
+    message: str = Field(min_length=1)
+    # When it first runs, in the user's local time; None for one that waits
+    # for an event.
+    first_run: str | None
+
+
+class SuggestionTodo(BaseModel):
+    """The AI-written TODO a Suggestion becomes; its project is `target_context`'s."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    text: str = Field(description="The TODO list's line for the Suggestion's work")
+    outcome: SuggestionTodoOutcome
+    # Pantaray's line on where the work stands; an open TODO has none.
+    note: str | None
+    # The user's local date it is due, chosen when the Suggestion was made.
+    due_on: date
+    completion: SuggestionTodoCompletion
+    followups: tuple[SuggestionFollowup, ...] = ()
+
+    @model_validator(mode="after")
+    def _note_follows_outcome(self) -> Self:
+        if (self.outcome == "open") != (self.note is None):
+            raise ValueError("note is required unless the TODO is open, then null")
+        # Opening it must not complete work that waits on Pantaray or the user.
+        if self.completion == "opening" and self.outcome != "open":
+            raise ValueError("only an open TODO completes by opening")
+        return self
+
+
+class SuggestionTodoAppend(BaseModel):
+    """A shown Suggestion that continues the work of an open TODO: it is added
+    to that TODO's conversation instead of becoming a TODO of its own."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    todo_id: str = Field(min_length=1)
+    # Whether the popup shows it: what it adds changes what the user should
+    # do, by when, or whether to do it. Otherwise only the TODO's unread mark
+    # tells the user.
+    notify: bool
 
 
 class SuggestionAgentRequest(AgentRequest):
@@ -131,7 +205,25 @@ class SuggestionAgentResponse(AgentResponse):
         default_factory=list,
         description="Files the Suggestion made, relative to its artifact folder",
     )
+    todo: SuggestionTodo | SuggestionTodoAppend | None = Field(
+        default=None,
+        description=(
+            "The TODO a shown Suggestion becomes, or the open TODO it is added "
+            "to; None when none is shown or the TODO list is off"
+        ),
+    )
     user_id: str = Field(description="提案対象のユーザーのID")
+
+    @model_validator(mode="after")
+    def _only_a_shown_suggestion_has_a_todo(self) -> Self:
+        # The save requires one for every shown Suggestion while the TODO list is on.
+        if self.todo is not None and not self.shown:
+            raise ValueError("only a shown Suggestion has a TODO")
+        return self
+
+    @property
+    def shown(self) -> bool:
+        return self.status == StatusType.SUCCESS and self.has_suggestion
 
 
 class SuggestionPromptInsightItem(TypedDict, total=False):
@@ -152,6 +244,8 @@ class SuggestionDecidedContent(TypedDict):
 
     interaction_contract: SuggestionInteractionContract
     key_point: str
+    # What Pantaray does once the user says yes; None only for a notice.
+    next_step: str | None
 
 
 class SuggestionExtraction(TypedDict):
@@ -176,6 +270,16 @@ class SuggestionExtraction(TypedDict):
     has_suggestion: bool
     interaction_contract: SuggestionInteractionContract | None
     artifacts: list[str]
+    # The make stage's choice of where the Suggestion lands in the TODO list:
+    # the due date of a TODO of its own, or the open TODO it is added to. Both
+    # None until then, when nothing is suggested and while the TODO list is off.
+    todo_due: date | None
+    todo_append: SuggestionTodoAppend | None
+    # The later turns the make stage set up for the TODO of its own, which the
+    # message tells the user of; empty otherwise.
+    followups: tuple[SuggestionFollowup, ...]
+    # Written with the answer; None until then and when nothing is suggested.
+    todo: SuggestionTodo | SuggestionTodoAppend | None
 
 
 class SuggestionCandidate(BaseModel):
@@ -202,6 +306,11 @@ class SuggestionStructuredOutput(BaseModel):
     key_point: str = Field(
         max_length=ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
         description="利用者に伝える提案の中身すべて（何か・なぜ今か・決め手の事実・未確認の点・承認で行うこと）。提案なしの場合は空文字列",
+    )
+    next_step: str | None = Field(
+        default=None,
+        max_length=ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
+        description="利用者が同意したら Pantaray がすぐ行う仕事。action_offer では必須、message_only では null",
     )
     suggestion_summary: str | None = Field(
         description=(
@@ -230,7 +339,11 @@ class SuggestionHistoryEntry(BaseModel):
         description="保存済みの思考プロセス",
     )
     user_reaction: Literal["accepted", "rejected"] | None = Field(
-        default=None, description="承認・却下。未反応やmessage_onlyの場合はnull"
+        default=None, description="Accepted or dismissed; null while unanswered"
+    )
+    todo_deleted: bool = Field(
+        default=False,
+        description="Dismissed by the user deleting its TODO without taking it up",
     )
     dismiss_reason: str | None = Field(
         default=None, description="見送りと一緒にユーザーが書いた理由。なければ null"
@@ -321,7 +434,8 @@ class SuggestionFinalState(BaseModel):
         default=None, description="提案の操作契約"
     )
     user_reaction: Literal["accepted", "rejected"] | None = Field(
-        default=None, description="ユーザー反応。message_only では常に null"
+        default=None,
+        description="The user's reaction; a message_only suggestion is only ever dismissed",
     )
     prompt_name: str | None = Field(default=None, description="使用したプロンプト名")
     prompt_version: str | None = Field(

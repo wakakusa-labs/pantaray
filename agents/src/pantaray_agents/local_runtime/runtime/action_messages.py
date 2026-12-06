@@ -11,10 +11,6 @@ from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
-from pantaray_agents.local_runtime.tooling.models import ApprovalMode
-from pantaray_agents.local_runtime.tooling.repository.action_approval_modes import (
-    set_action_approval_mode_in_connection,
-)
 from pantaray_agents.schema.action_conversation import (
     ActionMessageAcceptedEventData,
     ActionMessageAdoptedEventData,
@@ -29,17 +25,20 @@ from pantaray_agents.tasks.action_user_message import (
     serialize_action_user_message,
 )
 
+from ..todos.clock import read_todo_clock
+from ..todos.message_effects import record_todo_message
 from .action_file_attachments import ActionFileAttachmentLinks
 from .action_invalidation_events import append_action_invalidation_event
+from .action_message_approvals import set_aside_pending_approvals_in_connection
 from .action_message_models import (
-    ACTION_RESUME_STEP_NAME,
-    ACTION_USER_STEP_NAME,
+    ACTION_STEP_NAME_BY_ORIGIN,
     ActionMessageConflictError,
     ActionMessageSubmissionError,
     ActionNotFoundError,
     DeferredActionMessageResult,
     ExistingActionTarget,
     ExpectedProcessConflictError,
+    LookBackTargetClosedError,
     MessageIdentityConflictError,
     MessageWithdrawnError,
     NewActionTarget,
@@ -66,10 +65,14 @@ from .action_suggestion_adapter import (
     validate_suggestion_action_start,
 )
 from .action_suggestion_files import ActionSuggestionFiles
-from .action_suggestion_reply import insert_suggestion_reply_message
+from .action_suggestion_reply import (
+    continue_suggestion_conversation,
+    insert_opening_assistant_message,
+)
 from .identity import verify_current_owner
 from .job_enqueue import enqueue_local_job
 from .job_payload_builder import build_action_job_payload
+from .look_back_target import takes_look_back_turn
 from .runtime_env import (
     read_local_runtime_artifact_root,
     read_local_runtime_db_config,
@@ -115,6 +118,9 @@ def submit_action_message(
             refuse_withdrawn_message_in_connection(
                 connection=connection, command=command
             )
+            command = continue_suggestion_conversation(
+                connection=connection, command=command, created_at=created_at
+            )
 
             action_id, suggestion_id, action_status, process_disposition = (
                 _resolve_action_target(
@@ -153,16 +159,15 @@ def submit_action_message(
                     suggestion_id=suggestion_id,
                     created_at=created_at,
                 )
-                if (
-                    isinstance(command.target, NewActionTarget)
-                    and command.target.reply_to_suggestion_id is not None
-                ):
-                    insert_suggestion_reply_message(
+                if isinstance(command.target, NewActionTarget):
+                    insert_opening_assistant_message(
                         connection=connection,
                         user_id=command.user_id,
                         action_id=action_id,
                         process_id=process_id,
-                        suggestion_id=command.target.reply_to_suggestion_id,
+                        target=command.target,
+                        created_at=created_at,
+                        scheduled=command.origin == "hook",
                     )
 
             if waiting is not None:
@@ -178,6 +183,18 @@ def submit_action_message(
                 command.target.expected_process_id
                 if isinstance(command.target, ExistingActionTarget)
                 else None
+            )
+            # This message answers the approvals still waiting (see the callee).
+            resumed_process_id = (
+                None
+                if expected_process_id is None
+                else set_aside_pending_approvals_in_connection(
+                    connection,
+                    user_id=command.user_id,
+                    action_id=action_id,
+                    root_process_id=expected_process_id,
+                    decided_at=created_at,
+                )
             )
             adoption_canceled_at = (
                 created_at
@@ -249,6 +266,7 @@ def submit_action_message(
                         message=command.message,
                         created_at=created_at,
                     )
+            record_todo_message(connection, command=command, action_id=action_id)
             if command.message.files:
                 attachment_links.link(
                     connection=connection,
@@ -283,7 +301,7 @@ def submit_action_message(
         command.message.message_id,
         user_step_id,
         action_status,
-        None,
+        resumed_process_id,
         None,
         True,
     )
@@ -321,17 +339,8 @@ def _resolve_action_target(
             user_id=command.user_id,
             suggestion_id=target.suggestion_id,
             initial_message_id=command.message.message_id,
-            initial_approval_mode=target.approval_mode,
             created_at=created_at,
         )
-        if target.approval_mode is not None:
-            set_action_approval_mode_in_connection(
-                connection=connection,
-                user_id=command.user_id,
-                action_id=action_id,
-                approval_mode=target.approval_mode,
-                updated_at=created_at,
-            )
         return action_id, target.suggestion_id, "queued", None
 
     row = connection.execute(
@@ -367,6 +376,15 @@ def _resolve_action_target(
         raise MigrationError("Action status does not match its canonical process leaf")
     if command.origin == "resume" and action_status != "canceled":
         raise ActionMessageConflictError("Only a stopped Action can be resumed")
+    # Read in the transaction that stores the turn: work the user closed or set
+    # aside since the look-back chose it never takes the step.
+    if command.origin == "look_back" and not takes_look_back_turn(
+        connection,
+        user_id=command.user_id,
+        action_id=target.action_id,
+        today=read_todo_clock().today,
+    ):
+        raise LookBackTargetClosedError("The work no longer takes a look-back step")
     if (
         process_disposition.disposition in {"idle", "normal_terminal"}
         and action_status in {"success", "error", "canceled"}
@@ -460,7 +478,6 @@ def _insert_action(
     user_id: str,
     suggestion_id: str | None,
     initial_message_id: str,
-    initial_approval_mode: ApprovalMode | None,
     created_at: str,
 ) -> None:
     connection.execute(
@@ -468,8 +485,8 @@ def _insert_action(
         INSERT INTO agent_actions(
             action_id, user_id, suggestion_id, initial_user_message_id,
             execution_target_json, status, final_output, prompt_name,
-            prompt_version, created_at, updated_at, initial_approval_mode
-        ) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
+            prompt_version, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
         """,
         (
             action_id,
@@ -482,7 +499,6 @@ def _insert_action(
             ACTION_HEADER_PROMPT_VERSION,
             created_at,
             created_at,
-            initial_approval_mode,
         ),
     )
 
@@ -523,9 +539,7 @@ def _insert_user_step(
             position.local_step_number if position is not None else None,
             position.short_step_id if position is not None else None,
             ACTION_USER_STEP_TYPE,
-            ACTION_RESUME_STEP_NAME
-            if command.origin == "resume"
-            else ACTION_USER_STEP_NAME,
+            ACTION_STEP_NAME_BY_ORIGIN[command.origin],
             ACTION_USER_STEP_STATUS,
             ACTION_SUPERVISOR_SCOPE,
             command.message.message_id,

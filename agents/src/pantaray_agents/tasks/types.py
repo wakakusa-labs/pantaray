@@ -92,19 +92,6 @@ class SuggestionJobRuntimePayload(TypedDict):
     insight_id: str
 
 
-class ActivitySummaryJobPayload(TypedDict):
-    """Payload enqueued to the local activity-summary worker."""
-
-    job_id: str
-    process_id: str
-    summary_id: str
-    user_id: str
-    enqueued_at: str
-    summary_type: str
-    period_start: str
-    period_end: str
-
-
 class InsightJobPayload(TypedDict):
     """Payload enqueued to the local short Insight worker.
 
@@ -158,18 +145,18 @@ class MemoryUpdateJobPayload(TypedDict):
     user_id: str
     enqueued_at: str
     short_insight_ids: list[str]
-    summary_ids: list[str]
     action_terminals: list[MemoryUpdateActionTerminal]
     chat: NotRequired[MemoryUpdateChatRange]
     # Suggestions the user dismissed without replying, which no Action carries.
     dismissed_suggestion_ids: NotRequired[list[str]]
+    # Suggestions the user rated, read as each rating stands when the run starts.
+    rated_suggestion_ids: NotRequired[list[str]]
 
 
 __all__ = [
     "ActionContinuationRef",
     "ActionToolApprovalContinuationRef",
     "ActionUserStepContinuationRef",
-    "ActivitySummaryJobPayload",
     "ActionJobPayload",
     "ActionJobRuntimePayload",
     "ActionSubagentJobPayload",

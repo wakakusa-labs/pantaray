@@ -42,6 +42,8 @@ from pantaray_agents.local_runtime.tooling.suggestion_research import (
 from pantaray_agents.local_runtime.tooling.suggestion_research.integrations import (
     INTEGRATION_CALL_LIMIT_REACHED,
     SUGGESTION_INTEGRATION_RUN_LIMIT,
+    IntegrationRunBudget,
+    SuggestionIntegrationSession,
 )
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.tools.contract import (
@@ -90,7 +92,6 @@ def _research_tools(db_path: Path) -> LocalSuggestionResearchTools:
             memory_revisions={},
             memory_folders=(),
             stable_memory=SuggestionStableMemoryContext("", False, False),
-            commands_allowed=False,
             read_access_scope="workspace",
         ),
         activity_start=None,
@@ -232,6 +233,37 @@ async def test_only_gateway_executions_count_and_one_past_the_limit_never_runs(
         await _lens_run(_research_tools(db_path)), "GMAIL_LIST_LABELS", WORK.account
     )
     assert fresh.status == "success"
+
+
+async def test_the_run_tool_states_the_limit_its_budget_enforces(
+    db_path: Path, tmp_path: Path
+) -> None:
+    # Catches a budget set apart from the Suggestion's, as the Memory
+    # look-back's is, while the description still names the Suggestion's.
+    gateway = _connect(db_path)
+    session = SuggestionIntegrationSession(
+        db_path=db_path,
+        busy_timeout_ms=BUSY_TIMEOUT_MS,
+        user_id="user-1",
+        budget=IntegrationRunBudget(SUGGESTION_INTEGRATION_RUN_LIMIT + 1),
+        spill_root=tmp_path / "spill",
+    )
+    registry = ReactToolRegistry(session.definitions())
+    (run_tool,) = (
+        tool for tool in session.definitions() if tool.name == "integration_run_tool"
+    )
+
+    assert f"at most {SUGGESTION_INTEGRATION_RUN_LIMIT + 1} tools" in (
+        run_tool.description
+    )
+    for _ in range(SUGGESTION_INTEGRATION_RUN_LIMIT + 1):
+        assert (await _run(registry, "GMAIL_FETCH_EMAILS", WORK.account)).status == (
+            "success"
+        )
+    capped = await _run(registry, "GMAIL_FETCH_EMAILS", WORK.account)
+    assert isinstance(capped.output, dict)
+    assert capped.output["error_code"] == INTEGRATION_CALL_LIMIT_REACHED
+    assert len(gateway.executed) == SUGGESTION_INTEGRATION_RUN_LIMIT + 1
 
 
 async def test_a_long_result_is_saved_where_the_runs_read_reads_it(

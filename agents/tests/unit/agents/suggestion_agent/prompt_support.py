@@ -1,9 +1,11 @@
 """Prompt configs for SuggestionAgent tests that replace the real prompt files."""
 
 from collections.abc import Callable
+from datetime import date, timedelta
 
 from pantaray_agents.agents.suggestion_agent.lenses import (
     LENS_WEIGHTS,
+    LENSES_PER_SUGGESTION,
     SUGGESTION_LENS_PROMPT_NAME,
     SUGGESTION_SELECTOR_PROMPT_NAME,
 )
@@ -19,7 +21,7 @@ LENS_CONFIG = PromptConfig(
     role_rules={lens: f"### {lens}" for lens in LENS_WEIGHTS},
 )
 SELECTOR_CONFIG = PromptConfig(
-    prompt="select: {current_time} | {recent_suggestions} | {candidates}",
+    prompt="select: {current_time} | {stable_memory_context} | {recent_suggestions}",
     system_instruction="Choose one.",
 )
 
@@ -51,16 +53,37 @@ NO_SUGGESTION = {
     "suggestion_summary": None,
     "target_context": None,
 }
+# A due date the make stage may give whatever day the tests run.
+TODO_DUE = date.today() + timedelta(days=30)
+# The id of the open TODO a test's run may continue.
+OPEN_TODO_ID = "open-todo"
 SELECT_FIRST = {
     "tool_id": "select_suggestion",
-    "args": {"choice": 1, "reason": "test"},
+    "args": {"choices": [1], "reason": "test"},
 }
 
 
-def serve_lens_runs(client: MockLLMClient, first: object) -> None:
-    """The first lens run submits `first`, the other two find nothing, and the
+def writer_call(message: str, **todo: object) -> dict[str, object]:
+    """The writer's tool call with its TODO line, unless `todo` says otherwise."""
+
+    return {
+        "tool_id": "write_suggestion",
+        "args": {
+            "message": message,
+            "todo": "Send the reply",
+            "todo_note": "Waiting for the go-ahead.",
+            **todo,
+        },
+    }
+
+
+def serve_lens_runs(
+    client: MockLLMClient, first: object, written: object | None = None
+) -> None:
+    """The first lens run submits `first`, the others find nothing, and the
     selector picks the first candidate when there is one, which then finishes
-    its make stage with the same decision and no files."""
+    its make stage with the same decision and no files, and the writer returns
+    `written` (by default a short message and its TODO)."""
 
     client.set_next_response(first)
     suggested = isinstance(first, dict) and first.get("has_suggestion") is True
@@ -71,14 +94,25 @@ def serve_lens_runs(client: MockLLMClient, first: object) -> None:
                 "has_suggestion": True,
                 "interaction_contract": first["interaction_contract"],
                 "key_point": first["key_point"],
+                "next_step": first.get("next_step"),
                 "artifacts": [],
+                "todo_due": TODO_DUE.isoformat(),
+                "continues_todo": None,
+                "notify": None,
             },
         }
         if suggested
         else None
     )
     client.queued_responses = [
-        NO_SUGGESTION,
-        NO_SUGGESTION,
-        *([SELECT_FIRST, kept] if suggested else []),
+        *[NO_SUGGESTION] * (LENSES_PER_SUGGESTION - 1),
+        *(
+            [
+                SELECT_FIRST,
+                kept,
+                written or writer_call("Try it?"),
+            ]
+            if suggested
+            else []
+        ),
     ]

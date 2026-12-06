@@ -1,11 +1,11 @@
 """Shell commands for a Suggestion run.
 
-A Suggestion has nobody to ask for approval, so it runs commands only while the
-user's default lets Actions run them without asking. Each command runs in the
-Action's command sandbox with the Action's read scope and limits. A research
-command has no writable folder at all and follows the user's network setting;
-a make-stage command writes only into the Suggestion's artifact folder and its
-own temp dir, with the network off. The make stage's ``run_python`` is such a
+A Suggestion has nobody to ask for approval, so it runs only the commands an
+Action runs without asking. Each command runs in the Action's command sandbox with the Action's read scope and limits, never with
+the network or the user's sign-ins: a Suggestion reads text it was not asked to
+trust, so nothing it reads may leave the computer through a command. A research
+command has no writable folder at all; a make-stage command writes only into the
+Suggestion's artifact folder and its own temp dir. The make stage's ``run_python`` is such a
 command: the app runtime Python, run on its program as the Action's is.
 """
 
@@ -35,20 +35,10 @@ from pantaray_agents.tools.contract import (
 )
 
 from ...app_runtime_verification import load_and_verify_app_runtime_python_from_env
-from ..brokering.broker_common import (
-    APPROVAL_MODE_ALWAYS_ALLOW,
-    APPROVAL_SCOPE_WORKSPACE_EDIT_AND_COMMAND,
-)
 from ..brokering.broker_protocol import BashToolOutput, BrokerExecutionKind
-from ..brokering.broker_registry import BROKER_TOOL_REGISTRY
 from ..brokering.command_runtime import build_command_env
 from ..outside_workspace_grant import app_owned_roots
-from ..repository import (
-    load_active_capability_grants,
-    load_effective_approval_preference,
-)
 from ..repository.command_invocation_audits import TerminalOutcome
-from ..repository.command_network_settings import load_command_network_enabled
 from ..sandbox.command_sandbox_protocol import (
     ActionSandboxStorage,
     BrokerToSandboxCommandRequest,
@@ -69,36 +59,6 @@ ERROR_MESSAGE_MAX_CHARS = 1_200
 _SPILL_ROOT_MODE = 0o700
 # What storage stores whole when it cannot move stdout or stderr out alone.
 _WHOLE_RESULT_STORED: dict[str, JSONValue] = {"required": ["storage", "path"]}
-
-
-def commands_run_without_asking(
-    *, db_path: Path, busy_timeout_ms: int, user_id: str
-) -> bool:
-    """Whether the user's default lets Actions run commands without asking.
-
-    The broker's rule for that default: a saved always_allow counts only together
-    with the durable capability grants the setting writes with it; the unsaved
-    built-in default needs none.
-    """
-
-    preference = load_effective_approval_preference(
-        db_path=db_path,
-        busy_timeout_ms=busy_timeout_ms,
-        user_id=user_id,
-        applies_to=APPROVAL_SCOPE_WORKSPACE_EDIT_AND_COMMAND,
-    )
-    if preference.approval_mode != APPROVAL_MODE_ALWAYS_ALLOW:
-        return False
-    if preference.preference_id is None:
-        return True
-    grants = load_active_capability_grants(
-        db_path=db_path,
-        busy_timeout_ms=busy_timeout_ms,
-        user_id=user_id,
-        applies_to=APPROVAL_SCOPE_WORKSPACE_EDIT_AND_COMMAND,
-    )
-    required = BROKER_TOOL_REGISTRY.definitions["bash"].required_capabilities
-    return all(capability in grants for capability in required)
 
 
 def _react_result(
@@ -165,8 +125,6 @@ class PinnedFolder:
 @dataclass(frozen=True, slots=True)
 class SuggestionCommandSession:
     db_path: Path
-    busy_timeout_ms: int
-    user_id: str
     workspace_roots: tuple[Path, ...]
     read_access_scope: ReadAccessScope
     # The run's folder for output too long to show inline, created when the
@@ -179,10 +137,9 @@ class SuggestionCommandSession:
         if self.artifact_folder is None:
             purpose = (
                 "Run one non-interactive shell command to check current state, "
-                "for example `git log` or `gh pr view`. No file can be written; "
-                "the network follows the user's command network setting. Never "
-                "run a command that changes something elsewhere, such as "
-                "merging, pushing, sending or deleting."
+                "for example `git log` or `git status`. No file can be written, "
+                "the network is off and the user's sign-ins are unavailable, so "
+                "check anything online with the web or integration tools."
             )
         else:
             purpose = (
@@ -206,7 +163,7 @@ class SuggestionCommandSession:
                 request_schema={
                     "type": "object",
                     "additionalProperties": False,
-                    "required": ["command", "cwd", "use_login_environment"],
+                    "required": ["command", "cwd"],
                     "properties": {
                         "command": {"type": "string", "minLength": 1, "pattern": r"\S"},
                         "cwd": {
@@ -219,13 +176,6 @@ class SuggestionCommandSession:
                                     if self.artifact_folder is None
                                     else "the artifact folder."
                                 )
-                            ),
-                        },
-                        "use_login_environment": {
-                            "type": "boolean",
-                            "description": (
-                                "true to use the user's sign-ins (real HOME, "
-                                "Keychain, ssh-agent), for CLIs such as gh."
                             ),
                         },
                     },
@@ -324,13 +274,9 @@ class SuggestionCommandSession:
         args = call.tool_args
         assert isinstance(args, dict)  # Validated against request_schema.
         command = args["command"]
-        use_login_environment = args["use_login_environment"]
-        assert isinstance(command, str) and isinstance(use_login_environment, bool)
+        assert isinstance(command, str)
         return await self._run_sandboxed(
-            call,
-            raw_cwd=args.get("cwd"),
-            bash_command=command,
-            use_login_environment=use_login_environment,
+            call, raw_cwd=args.get("cwd"), bash_command=command
         )
 
     async def run_python(
@@ -341,7 +287,7 @@ class SuggestionCommandSession:
         code = args["code"]
         assert isinstance(code, str)
         return await self._run_sandboxed(
-            call, raw_cwd=args.get("cwd"), python_code=code, use_login_environment=False
+            call, raw_cwd=args.get("cwd"), python_code=code
         )
 
     async def _run_sandboxed(
@@ -349,25 +295,12 @@ class SuggestionCommandSession:
         call: ReactToolCall,
         *,
         raw_cwd: JSONValue,
-        use_login_environment: bool,
         bash_command: str | None = None,
         python_code: str | None = None,
     ) -> ReactToolResult:
         """Run bash on ``bash_command``, or the app runtime Python on
         ``python_code`` as the Action's run_python runs it."""
 
-        # Read per call, as the broker does: a change the user makes while the
-        # run is in progress applies to the next command.
-        if not commands_run_without_asking(
-            db_path=self.db_path,
-            busy_timeout_ms=self.busy_timeout_ms,
-            user_id=self.user_id,
-        ):
-            return tool_error_response(
-                tool_name=call.tool_name,
-                error_code="COMMANDS_NOT_ALLOWED",
-                message="Commands now need the user's approval, so none can run.",
-            )
         if self.artifact_folder is not None and not self.artifact_folder.unchanged():
             return tool_error_response(
                 tool_name=call.tool_name,
@@ -382,11 +315,6 @@ class SuggestionCommandSession:
                 error_code="CWD_DENIED",
                 message=str(exc),
             )
-        network_enabled = self.artifact_folder is None and load_command_network_enabled(
-            db_path=self.db_path,
-            busy_timeout_ms=self.busy_timeout_ms,
-            user_id=self.user_id,
-        )
         full_disk_read = self.read_access_scope == READ_ACCESS_SCOPE_FULL_ACCESS
         app_runtime_python = load_and_verify_app_runtime_python_from_env()
         if python_code is None:
@@ -438,15 +366,15 @@ class SuggestionCommandSession:
                     execution_kind=execution_kind,
                     workspace_root=execution_root,
                     resolved_executable=executable,
-                    use_login_environment=use_login_environment,
+                    use_login_environment=False,
                     full_disk_read=full_disk_read,
                 ),
                 timeout_ms=budget.timeout_ms,
                 stdout_max_bytes=budget.stdout_max_bytes,
                 stderr_max_bytes=budget.stderr_max_bytes,
                 temp_storage_limit_bytes=budget.temp_storage_limit_bytes,
-                network_policy="allow" if network_enabled else "deny",
-                use_login_environment=use_login_environment,
+                network_policy="deny",
+                use_login_environment=False,
                 run_outside_sandbox=False,
             )
 
@@ -464,4 +392,4 @@ class SuggestionCommandSession:
         )
 
 
-__all__ = ["PinnedFolder", "SuggestionCommandSession", "commands_run_without_asking"]
+__all__ = ["PinnedFolder", "SuggestionCommandSession"]

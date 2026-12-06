@@ -94,18 +94,6 @@ def _bootstrap(db_path: Path) -> None:
             )
             connection.execute(
                 """
-                INSERT INTO activity_summaries(
-                    summary_id, user_id, summary_type, period_start, period_end,
-                    summary, status, prompt_name, prompt_version,
-                    created_at, updated_at
-                ) VALUES ('summary-1', ?, '24h', '2026-09-06T00:00:00Z', ?,
-                          'Worked on the memory agent.', 'success',
-                          'activity_summary', '1.0', ?, ?)
-                """,
-                (USER_ID, NOW, NOW, NOW),
-            )
-            connection.execute(
-                """
                 INSERT INTO processes(
                     process_id, user_id, kind, status, started_at, updated_at,
                     heartbeat_at, next_event_seq
@@ -134,7 +122,6 @@ def _payload() -> MemoryUpdateJobPayload:
         "user_id": USER_ID,
         "enqueued_at": NOW,
         "short_insight_ids": ["insight-1"],
-        "summary_ids": ["summary-1"],
         "action_terminals": [],
     }
 
@@ -169,7 +156,6 @@ def test_prepare_opens_every_category_and_inlines_derived_evidence(
         "agent_experience/entries/*.md",
     )
     assert "Prefers uv over pip." in prepared.context.short_term_insights
-    assert "Worked on the memory agent." in prepared.context.activity_summaries
     assert prepared.context.action_turns == ""
     assert prepared.context.new_experience_ids == derived_experience_ids(JOB_ID)
     paths = tuple(document.source_path for document in prepared.router.draft.documents)
@@ -650,21 +636,8 @@ def test_memory_seed_evidence_shows_local_times(tmp_path: Path) -> None:
             """,
             (USER_ID, late, late, late),
         )
-        connection.execute(
-            """
-            INSERT INTO activity_summaries(
-                summary_id, user_id, summary_type, period_start, period_end,
-                summary, status, prompt_name, prompt_version,
-                created_at, updated_at
-            ) VALUES ('summary-late', ?, '24h', '2026-09-25T21:00:00Z',
-                      '2026-09-26T21:00:00Z', 'Late summary.', 'success',
-                      'activity_summary', '1.0', ?, ?)
-            """,
-            (USER_ID, late, late),
-        )
     payload = _payload()
     payload["short_insight_ids"] = ["insight-late"]
-    payload["summary_ids"] = ["summary-late"]
     payload["action_terminals"] = [
         {
             "source_id": "turn-1",
@@ -690,51 +663,4 @@ def test_memory_seed_evidence_shows_local_times(tmp_path: Path) -> None:
         "#### Objective Activity (2026-09-27T06:50+09:00 - 2026-09-27T06:54+09:00)"
         in context.short_term_insights
     )
-    assert context.activity_summaries.startswith(
-        "### 24h Activity Summary summary-late "
-        "(2026-09-26T06:00+09:00 - 2026-09-27T06:00+09:00)\n"
-    )
     assert "(completed at 2026-09-27T06:50+09:00, " in context.action_turns
-
-
-def test_due_items_alone_are_evidence_for_the_model(tmp_path: Path) -> None:
-    # The run's other inputs were deleted from history after it was queued; a
-    # suggestion delivered the day before is due at its first checkpoint.
-    runtime = _runtime(tmp_path)
-    _bootstrap(runtime.db_path)
-    delivered = "2026-09-05T12:00:00.000Z"
-    with sqlite3.connect(runtime.db_path) as connection, connection:
-        connection.execute(
-            """
-            INSERT INTO agent_suggestions(
-                suggestion_id, user_id, status, answer, has_suggestion,
-                interaction_contract, created_at, updated_at
-            ) VALUES ('s-1', ?, 'success', 'Shall I draft the reply?', 1,
-                      'message_only', ?, ?)
-            """,
-            (USER_ID, delivered, delivered),
-        )
-        connection.execute(
-            """
-            INSERT INTO processes(
-                process_id, user_id, kind, status, suggestion_id, started_at,
-                updated_at, completed_at, heartbeat_at, next_event_seq
-            ) VALUES ('process-s1', ?, 'suggestion', 'success', 's-1', ?, ?, ?, ?, 1)
-            """,
-            (USER_ID, *[delivered] * 4),
-        )
-    payload = _payload()
-    payload["short_insight_ids"] = ["insight-deleted"]
-    payload["summary_ids"] = ["summary-deleted"]
-
-    with MemoryRunWorkspaceScope() as scope:
-        prepared = prepare_memory_update_run(
-            runtime=runtime, payload=payload, workspace_scope=scope
-        )
-
-    assert prepared.context.short_term_insights == ""
-    assert prepared.context.activity_summaries == ""
-    assert [(item.item_id, item.checkpoint_days) for item in prepared.due] == [
-        ("s-1", 1)
-    ]
-    assert prepared.has_evidence

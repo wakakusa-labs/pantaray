@@ -461,6 +461,67 @@ def test_rejects_processing_tool_with_terminal_output() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("tool_id", "status", "reported"),
+    [
+        pytest.param("render_html_page", "success", {"kind": "html_pages"}, id="drawn"),
+        pytest.param("save_html_as_pdf", "success", {"status": "saved"}, id="saved"),
+        pytest.param(
+            "browser",
+            "success",
+            {"status": "ok", "action": "navigate", "data": {}},
+            id="browser",
+        ),
+        pytest.param(
+            "render_html_page",
+            "error",
+            {"status": "error", "error": {"message": "timed out"}},
+            id="failed-after-reaching-the-network",
+        ),
+        pytest.param(
+            "bash",
+            "error",
+            {"status": "error", "exit_code": 1, "stdout": "", "stderr": "x"},
+            id="command-that-failed-after-connecting",
+        ),
+        pytest.param(
+            "run_python",
+            "success",
+            {"status": "success", "exit_code": 0, "stdout": "", "stderr": ""},
+            id="python",
+        ),
+    ],
+)
+def test_names_each_host_a_page_reached_once_and_its_port_only_when_unusual(
+    tool_id: str, status: ActionStepStatus, reported: dict[str, object]
+) -> None:
+    network = [
+        {"host": "fonts.googleapis.com", "port": 443},
+        {"host": "fonts.gstatic.com", "port": 443},
+        # The same host over plain http is the same destination on the row.
+        {"host": "fonts.googleapis.com", "port": 80},
+        {"host": "charts.example", "port": 8443},
+    ]
+
+    entry = project_action_tool_entry(
+        ActionHistoryToolRow(
+            "step-1",
+            1,
+            tool_id,
+            status,
+            _tool_output(status=status, output={**reported, "network": network}),
+            None,
+            "run-1",
+        )
+    )
+
+    assert entry.network_hosts == (
+        "fonts.googleapis.com",
+        "fonts.gstatic.com",
+        "charts.example:8443",
+    )
+
+
 def test_projects_the_row_subject_and_result_preview_together() -> None:
     entry = project_action_tool_entry(
         ActionHistoryToolRow(
@@ -550,6 +611,16 @@ def test_previews_no_output_the_page_cannot_read(
             id="read",
         ),
         pytest.param("read", "first line", "completed", id="prose-result"),
+        # A message sent instead of answering: the asked call and the rest of its batch.
+        pytest.param(
+            "bash",
+            {"kind": "approval_set_aside"},
+            "approval_set_aside",
+            id="approval-set-aside",
+        ),
+        pytest.param(
+            "bash", {"kind": "message_arrived"}, "message_arrived", id="message-arrived"
+        ),
     ],
 )
 def test_projects_what_the_tool_actually_did(
@@ -848,3 +919,29 @@ def test_a_diff_stored_before_unterminated_lines_were_marked_has_no_counts() -> 
     entry = project_action_tool_entry(_patch_row(_UPDATE_CHANGE, output))
 
     assert (entry.outcome, entry.file_edit) == ("completed", None)
+
+
+@pytest.mark.parametrize(
+    ("tool_id", "expected"),
+    [("create_hook", "task.conversation-1"), ("delete_hook", None)],
+)
+def test_names_the_schedule_a_create_hook_step_saved(
+    tool_id: str, expected: str | None
+) -> None:
+    # Catches a saved schedule the conversation cannot show where it was set, or a
+    # deleted one shown as if this step had saved it.
+    entry = project_action_tool_entry(
+        ActionHistoryToolRow(
+            "step-1",
+            1,
+            tool_id,
+            "success",
+            _tool_output(
+                output={"status": "created", "hook_id": "task.conversation-1"}
+            ),
+            None,
+            "run-1",
+        )
+    )
+
+    assert entry.hook_id == expected

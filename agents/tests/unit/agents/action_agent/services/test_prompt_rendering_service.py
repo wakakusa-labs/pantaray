@@ -50,8 +50,8 @@ def test_workspace_path_contract_uses_full_access_read_scope() -> None:
         in rendered
     )
     assert (
-        "An `apply_patch` path, `bash.cwd`, or `run_python.cwd` outside Workspace Roots waits for the user "
-        "to approve that one call" in rendered
+        "An `apply_patch` path, `bash.cwd`, or `run_python.cwd` outside Workspace Roots needs approval "
+        "for that one call" in rendered
     )
 
 
@@ -79,15 +79,6 @@ def test_workspace_context_prompt_is_separate_from_tool_path_contract() -> None:
 
     assert "Organizations:" in rendered
     assert "Use these virtual paths for apply_patch" not in rendered
-
-
-def test_workspace_context_rules_are_shared_prompt_fragment() -> None:
-    service = _build_service()
-
-    rendered = service.render_workspace_context_rules()
-
-    assert "Use Workspace Context only as optional context" in rendered
-    assert "Do not assume Workspace Context is complete" in rendered
 
 
 def test_target_context_renders_scope_guard_when_present() -> None:

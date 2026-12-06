@@ -30,4 +30,4 @@ def test_install_runtime_dependency_stub_auto_stubs_dependency_entrypoints(
         stubbed.get_local_action_repository()
 
     with pytest.raises(AssertionError, match="Test must patch this dependency"):
-        asyncio.run(memory_deps.get_activity_summary_agent())
+        asyncio.run(memory_deps.get_insight_agent())

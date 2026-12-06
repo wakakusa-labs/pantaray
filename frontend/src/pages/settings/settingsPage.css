@@ -95,7 +95,7 @@
 }
 
 .settings-select-menu {
-  background: rgb(32, 36, 42);
+  background: rgb(35, 37, 41);
   border: 1px solid rgba(125, 171, 220, 0.38);
   border-radius: 8px;
   box-sizing: border-box;
@@ -606,4 +606,30 @@
     flex-basis: auto;
     width: 100%;
   }
+}
+
+/* The shared text field, grown for a multi-line instruction file. */
+.settings-agents-md-input {
+  height: auto;
+  line-height: 1.55;
+  min-height: 240px;
+  padding: var(--space-sm);
+  resize: vertical;
+  font: inherit;
+  font-size: 13px;
+}
+
+.settings-agents-md-hint {
+  margin-bottom: 0;
+}
+
+.settings-agents-md-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.settings-agents-md-error {
+  color: var(--danger-color);
 }

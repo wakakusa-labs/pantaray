@@ -29,7 +29,14 @@ type UserEntryStatus = Literal[
 ]
 type ActionStepStatus = Literal["processing", "success", "error", "timeout"]
 type ToolEntryOutcome = Literal[
-    "completed", "denied", "unavailable", "not_executed", "preparing", "needs_read"
+    "completed",
+    "denied",
+    "unavailable",
+    "not_executed",
+    "approval_set_aside",
+    "message_arrived",
+    "preparing",
+    "needs_read",
 ]
 type ToolEntryFileOperation = Literal["add", "update", "delete"]
 # The body kind a successful page render returns while the renderer it needs is still
@@ -299,6 +306,10 @@ class ToolEntry(_ActionConversationModel):
     images: tuple[ImageInput, ...]
     # Set only for an applied patch whose diff the durable row holds inline.
     file_edit: ToolEntryFileEdit | None
+    # The hosts this step let data reach, host or host:port, once each in the order reached.
+    network_hosts: tuple[NonBlankText, ...]
+    # The schedule a create_hook step saved, so the conversation can show it where it was set.
+    hook_id: NonBlankText | None
 
     @model_validator(mode="after")
     def validate_output_availability(self) -> Self:

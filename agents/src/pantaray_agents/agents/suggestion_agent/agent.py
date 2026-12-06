@@ -2,9 +2,11 @@
 
 import logging
 import random
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TypedDict
+from typing import TYPE_CHECKING, TypedDict, cast
 
+from pantaray_agents import todo_ux_feature
 from pantaray_agents.agents.artifact_react import ReactLoopStep
 from pantaray_agents.agents.capability_envelopes import (
     ACTION_AGENT_CAPABILITY_ENVELOPE,
@@ -16,38 +18,23 @@ from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import (
     LlmToolCallTurn,
 )
 from pantaray_agents.agents.suggestion_agent.context_density import (
-    CONTEXT_DENSITY_LOW_MAX_PRESENT as DENSITY_LOW_MAX_PRESENT,
-)
-from pantaray_agents.agents.suggestion_agent.context_density import (
-    CONTEXT_DENSITY_MEDIUM_MAX_PRESENT as DENSITY_MEDIUM_MAX_PRESENT,
-)
-from pantaray_agents.agents.suggestion_agent.context_density import (
-    CONTEXT_DENSITY_SLOT_ORDER as DENSITY_SLOT_ORDER,
-)
-from pantaray_agents.agents.suggestion_agent.context_density import (
     build_context_density_signal,
     build_context_density_slot_status,
-    build_recent_activity_summaries_24h_1w_1m,
     classify_context_density,
-)
-from pantaray_agents.agents.suggestion_agent.context_fetch import (
-    fetch_summary_rows_by_type,
 )
 from pantaray_agents.agents.suggestion_agent.context_formatters import (
     RECENT_SUGGESTIONS_SHOWN,
     SUGGESTION_HISTORY_DAYS,
     format_activity_descriptions,
-    format_activity_summary,
+    format_open_todos,
     format_recent_suggestions,
     normalize_recent_suggestion_entry,
 )
 from pantaray_agents.agents.suggestion_agent.context_types import (
     ActivityDescriptionRow,
-    ActivitySummaryRow,
     SuggestionFetchedContext,
     SuggestionStableMemoryContext,
     normalize_activity_description_rows,
-    normalize_activity_summary_rows,
 )
 from pantaray_agents.agents.suggestion_agent.lenses import (
     SUGGESTION_LENS_PROMPT_NAME,
@@ -62,6 +49,8 @@ from pantaray_agents.agents.suggestion_agent.nudges import (
     PastSuggestions,
     load_past_suggestions,
 )
+from pantaray_agents.agents.suggestion_agent.output import suggestion_goal
+from pantaray_agents.agents.suggestion_agent.react import SuggestionToolCallGenerator
 from pantaray_agents.agents.suggestion_agent.research import SuggestionResearchTools
 from pantaray_agents.agents.suggestion_agent.writer import (
     SUGGESTION_WRITER_PROMPT_NAME,
@@ -73,6 +62,7 @@ from pantaray_agents.local_runtime.embedding_local import (
     load_local_embedding_model,
 )
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
+from pantaray_agents.local_runtime.tooling.approval_review import review_approval
 from pantaray_agents.repositories.runtime_ports import (
     SuggestionRepositoryPort,
 )
@@ -96,17 +86,21 @@ from pantaray_llm.contracts.tool_use import (
 )
 from pantaray_llm.profiles import SUGGESTION_PROFILE_ID
 
+if TYPE_CHECKING:
+    from pantaray_agents.dependencies import LLMClientProtocol
+
 logger = logging.getLogger(__name__)
 
 type SuggestionAgentConfig = dict[str, JSONValue]
 type SuggestionLlmPayload = dict[str, JSONValue]
 
-# Design limit: the earlier 64k budget for the rest of the prompt plus insights/todos.md
-# up to the snapshot's 60k-character bound. Memory keeps that file to the user's own
-# open work, but files written before that rule reached 40k characters. If production
-# todos.md exceeds about 20 KB after Memory has run on it, revisit the Memory rules
-# rather than raising these limits.
+# Design limit: the open TODOs (about 30k characters at most) take what the other
+# sections leave under this bound; revisit when a production prompt fails it.
 SUGGESTION_INITIAL_PROMPT_MAX_CHARS = 124_000
+# The TODO list's parts of `suggestion/suggestion.yaml`, kept as its `role_rules`
+# and left out while the TODO list is off.
+OPEN_TODOS_RULE = "open_todos_rule"
+OPEN_TODOS_SECTION = "open_todos_section"
 # Design limit: the 123 Suggestions shown in four weeks of production use, with
 # their Actions, took 0.7 s to read; revisit when the history's read nears 2 s.
 SUGGESTION_HISTORY_MAX_ROWS = 1_000
@@ -123,6 +117,14 @@ def _bundled_embedding() -> Embed | None:
         return None
 
 
+@dataclass(frozen=True, slots=True)
+class OtherGoal:
+    """A goal the run chose after its first, ready to save as its own Suggestion."""
+
+    response: SuggestionAgentResponse
+    lens: str
+
+
 class SuggestionPersistencePayload(TypedDict):
     prompt_name: str
     prompt_version: str
@@ -137,9 +139,6 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
 
     llm_config: dict[str, object]
     LLM_INFERENCE_PROFILE_ID = SUGGESTION_PROFILE_ID
-    CONTEXT_DENSITY_LOW_MAX_PRESENT = DENSITY_LOW_MAX_PRESENT
-    CONTEXT_DENSITY_MEDIUM_MAX_PRESENT = DENSITY_MEDIUM_MAX_PRESENT
-    CONTEXT_DENSITY_SLOT_ORDER: tuple[tuple[str, str], ...] = DENSITY_SLOT_ORDER
     ANSWER_LANGUAGE_LABELS = {
         "en": "English",
         "ja": "Japanese",
@@ -184,7 +183,9 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         self._current_user_id = ""
         self._current_suggestion_id = ""
         self._last_prompt_text = ""
-        self._last_response_text = ""
+        # The decision run's text for each Suggestion this run made, by id.
+        self._response_texts: dict[str, str] = {}
+        self._other_goals: tuple[OtherGoal, ...] = ()
         self._recent_suggestions_text = ""
         self._past_suggestions = PastSuggestions((), datetime.now(UTC))
 
@@ -216,20 +217,25 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         """Render request-scoped placeholders in the YAML system instruction."""
 
         base_instruction = self.system_instruction or self.DEFAULT_SYSTEM_INSTRUCTION
-        return base_instruction.replace(
+        instruction = base_instruction.replace(
             "{answer_language}",
             self._answer_language_label(),
         )
+        placeholder = f"{{{OPEN_TODOS_RULE}}}\n"
+        if placeholder not in instruction:
+            return instruction
+        rule = (
+            self._prompt_config.require_role_rule(OPEN_TODOS_RULE) + "\n"
+            if todo_ux_feature.TODO_UX_ENABLED
+            else ""
+        )
+        return instruction.replace(placeholder, rule)
 
     def _format_activity_descriptions(
         self, rows: list[ActivityDescriptionRow] | None
     ) -> str:
         """直近のActivity Descriptionログをプロンプト用に整形（新しい順）。"""
         return format_activity_descriptions(rows)
-
-    def _format_activity_summary(self, rows: list[ActivitySummaryRow] | None) -> str:
-        """直近1時間サマリを1件だけ整形。"""
-        return format_activity_summary(rows)
 
     def _get_reference_time(self) -> datetime:
         """コンテキスト構築の基準時刻（UTC）を返す。
@@ -299,33 +305,10 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         )
         activity_desc_text = self._format_activity_descriptions(activity_desc_rows)
 
-        # 直近1時間サマリ（1件）
-        recent_summary_1h_rows = repository_data_or_raise(
-            await self.repository.get_recent_activity_summary_1h(
-                suggestion_request.user_id, limit=1
-            ),
-            safe_message="failed to fetch recent 1h activity summary",
-        )
-        summary_1h_rows = normalize_activity_summary_rows(recent_summary_1h_rows)
-        activity_summary_text = self._format_activity_summary(summary_1h_rows)
-        summary_1h_row = summary_1h_rows[0] if summary_1h_rows else None
-
-        # 追加: Activity Summary（24h/1w/1m）を取得し、ended_ago 付きで整形する
-        rows_by_type = await fetch_summary_rows_by_type(
-            repository=self.repository,
-            user_id=suggestion_request.user_id,
-        )
-
-        activity_summaries_24h_1w_1m = build_recent_activity_summaries_24h_1w_1m(
-            reference_time=reference_time,
-            rows_by_type=rows_by_type,
-        )
         slot_status = build_context_density_slot_status(
             has_long_term_insight=self.stable_memory.has_insights,
             has_long_term_facts=self.stable_memory.has_facts,
             activity_desc_rows=activity_desc_rows,
-            summary_1h_row=summary_1h_row,
-            rows_by_type=rows_by_type,
         )
         present_count = sum(1 for is_present in slot_status.values() if is_present)
         density = classify_context_density(present_count)
@@ -342,8 +325,6 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             "action_agent_capabilities": (self._action_agent_capabilities_prompt_text),
             "recent_suggestions": recent_suggestions_text,
             "recent_activity_descriptions": activity_desc_text,
-            "recent_activity_summary_1h": activity_summary_text,
-            "recent_activity_summaries_24h_1w_1m": activity_summaries_24h_1w_1m,
             "context_density_signal": context_density_signal,
             "workspace_context_prompt": suggestion_request.workspace_context_prompt
             or "",
@@ -357,16 +338,11 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             "short_term_insight": context_data["short_term_insight"],
             "reconsideration_reason": context_data["reconsideration_reason"],
             "stable_memory_context": context_data["stable_memory_context"],
-            "pending_work_context": self.stable_memory.pending_work.strip()
-            or "(No pending work recorded.)",
+            "open_todos_section": "",
             "action_agent_capabilities": context_data["action_agent_capabilities"],
             "recent_suggestions": context_data["recent_suggestions"],
             "recent_activity_descriptions": context_data[
                 "recent_activity_descriptions"
-            ],
-            "recent_activity_summary_1h": context_data["recent_activity_summary_1h"],
-            "recent_activity_summaries_24h_1w_1m": context_data[
-                "recent_activity_summaries_24h_1w_1m"
             ],
             "context_density_signal": context_data["context_density_signal"],
             "workspace_context_prompt": context_data["workspace_context_prompt"],
@@ -374,6 +350,22 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         }
         self._recent_suggestions_text = context_data["recent_suggestions"]
         rendered = self.task_suggestion_prompt.format(**values)
+        if (
+            todo_ux_feature.TODO_UX_ENABLED
+            and f"{{{OPEN_TODOS_SECTION}}}" in self.task_suggestion_prompt
+        ):
+            section = self._prompt_config.require_role_rule(OPEN_TODOS_SECTION)
+            # The other sections have no fixed worst case, so the TODO list takes
+            # what they leave under the limit, dropping its oldest TODOs first.
+            others = len(rendered) + len(section.format(open_todos_context="")) + 2
+            todos = format_open_todos(
+                self.stable_memory.open_todos,
+                max_chars=SUGGESTION_INITIAL_PROMPT_MAX_CHARS - others,
+            )
+            values["open_todos_section"] = (
+                section.format(open_todos_context=todos) + "\n\n"
+            )
+            rendered = self.task_suggestion_prompt.format(**values)
         if len(rendered) > SUGGESTION_INITIAL_PROMPT_MAX_CHARS:
             raise ValueError(
                 f"Suggestion initial prompt has {len(rendered)} characters, exceeding "
@@ -387,6 +379,8 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             raise RuntimeError("Suggestion request scope is not initialized")
         sink = CountingSink()
         self._last_step_number = 0
+        self._other_goals = ()
+        self._response_texts = {}
 
         async def generate_tool_call(
             *,
@@ -411,6 +405,7 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             current_time=describe_local_time(
                 self._get_reference_time(), local_zone_name()
             ),
+            stable_memory_context=self.stable_memory.prompt,
             recent_suggestions=self._recent_suggestions_text,
             past=self._past_suggestions,
             lenses=sample_lenses(self._lens_rng),
@@ -420,38 +415,64 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             make_config=self._make_prompt_config,
             research_tools=self.research_tools,
             send_turn=self._send_research_turn,
+            record_step=self._record_react_step,
+            project_names=self.stable_memory.project_names,
+            open_todo_ids=frozenset(
+                todo.todo_id for todo in self.stable_memory.open_todos.items
+            ),
+            # On the user's model, as an Action's reviews run.
+            review=lambda request: review_approval(
+                cast("LLMClientProtocol", self.client), request, sink=sink
+            ),
+        )
+        extracted = decision.extraction
+        await self._write(extracted, generate_tool_call)
+        others = []
+        for goal in decision.others:
+            await self._write(goal.extraction, generate_tool_call)
+            self._response_texts[goal.suggestion_id] = goal.extraction["response_text"]
+            others.append(
+                OtherGoal(
+                    self._response(goal.suggestion_id, goal.extraction), goal.lens
+                )
+            )
+        self._other_goals = tuple(others)
+        self._last_prompt_text = prompt
+        self._response_texts[self._current_suggestion_id] = extracted["response_text"]
+        return extracted
+
+    async def _write(
+        self,
+        extracted: SuggestionExtraction,
+        generate_tool_call: SuggestionToolCallGenerator,
+    ) -> None:
+        """Write the message and TODO line of a made Suggestion into it."""
+        decided = extracted["decided"]
+        if decided is None:
+            return
+        summary = extracted["suggestion_summary"]
+        assert summary is not None  # A decided Suggestion has its summary.
+        written = await write_suggestion_answer(
+            run_id=self._current_suggestion_id,
+            step_number=self._last_step_number + 1,
+            decided=decided,
+            goal=suggestion_goal(summary),
+            answer_language=self._answer_language_label(),
+            todo_due=extracted["todo_due"],
+            followups=extracted["followups"],
+            config=self._writer_prompt_config,
             generate_tool_call=generate_tool_call,
             record_step=self._record_react_step,
         )
-        extracted = decision.extraction
-        decided = extracted["decided"]
-        if decided is not None:
+        extracted["answer"] = written.answer
+        # A Suggestion added to an open TODO has no TODO line to write.
+        extracted["todo"] = (
+            extracted["todo_append"] if written.todo is None else written.todo
+        )
 
-            async def generate_text(
-                *, prompt: str, system_instruction: str, stage: str
-            ) -> str:
-                text = await self._generate_llm_response(
-                    prompt,
-                    sink=sink,
-                    system_instruction=system_instruction,
-                    stage=stage,
-                )
-                if not isinstance(text, str):
-                    raise RuntimeError("Suggestion writer returned a non-text response")
-                return text
-
-            extracted["answer"] = await write_suggestion_answer(
-                run_id=self._current_suggestion_id,
-                step_number=self._last_step_number + 1,
-                decided=decided,
-                answer_language=self._answer_language_label(),
-                config=self._writer_prompt_config,
-                generate_text=generate_text,
-                record_step=self._record_react_step,
-            )
-        self._last_prompt_text = prompt
-        self._last_response_text = extracted["response_text"]
-        return extracted
+    def other_goals(self) -> tuple[OtherGoal, ...]:
+        """The goals the last successful run chose after its first."""
+        return self._other_goals
 
     async def _send_research_turn(
         self, request: ConversationRequest, sink: CountingSink
@@ -494,10 +515,13 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         """成功レスポンスを作成する"""
         if not isinstance(request, SuggestionAgentRequest):
             raise TypeError("Request must be of type SuggestionAgentRequest")
-        suggestion_request = request
+        return self._response(request.suggestion_id, extracted_data)
 
+    def _response(
+        self, suggestion_id: str, extracted_data: SuggestionExtraction
+    ) -> SuggestionAgentResponse:
         return SuggestionAgentResponse(
-            suggestion_id=suggestion_request.suggestion_id,
+            suggestion_id=suggestion_id,
             answer=extracted_data["answer"],
             thinking=extracted_data["thinking"],
             suggestion_summary=extracted_data["suggestion_summary"],
@@ -506,7 +530,8 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             has_suggestion=extracted_data["has_suggestion"],
             interaction_contract=extracted_data["interaction_contract"],
             artifacts=extracted_data["artifacts"],
-            user_id=suggestion_request.user_id,
+            todo=extracted_data["todo"],
+            user_id=self._current_user_id,
             status=StatusType.SUCCESS,
             error=None,
         )
@@ -517,9 +542,10 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         """Runtime/service 側での terminal persistence に必要な監査値を返す。"""
         return {
             "prompt_name": "suggestion",
-            "prompt_version": "react_v3",
+            "prompt_version": "react_v4",
             "prompt_text": self._last_prompt_text,
-            "response_text": self._last_response_text or response.answer,
+            "response_text": self._response_texts.get(response.suggestion_id)
+            or response.answer,
             "request_images_count": 0,
             "used_images_count": 0,
         }

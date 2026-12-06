@@ -214,6 +214,22 @@ test('Deferred Action submit never requests a live relay attach', async () => {
   assert.deepEqual(resumed, []);
 });
 
+test('A message that answered a pending approval reattaches the resumed run', async () => {
+  const resumed = [];
+  const response = { ...MESSAGE_RESPONSE, disposition: 'pending', process_id: 'process-1' };
+  const invoke = register(
+    { submitMessage: async () => response },
+    { resumeLiveProcess: (request) => resumed.push(request) }
+  );
+
+  await invoke('action:submitMessage', validSubmit());
+
+  // Where the pause left the stream, as a card decision resumes it.
+  assert.deepEqual(resumed, [
+    { kind: 'action', processId: 'process-1', actionId: response.action_id, fromStart: false },
+  ]);
+});
+
 test('Committed Action submit skips local delivery when subject or sender changed', async () => {
   for (const afterSubmit of [
     (state) => {
@@ -385,7 +401,7 @@ test("Only the main window's new-task send touches the new task's draft", async 
   taskDrafts.open('user-1', 'new', { id: 7, send: () => {} });
   taskDrafts.update('user-1', 'new', newTask, 7);
   const request = {
-    target: { kind: 'new', approval_mode: 'prompt_each_time' },
+    target: { kind: 'new' },
     message: { version: 1, message_id: 'message-1', content: 'Other words', images: [] },
   };
   const fail = async () => {
@@ -552,6 +568,43 @@ test('Stopping a run rereads its page and live run, and rejects a Stop not accep
   assert.deepEqual(refused, ['action-1']);
 });
 
+// Catches: a browser id the renderer made up reaching `open -b`, and a failed open rejecting
+// into a window that has nothing to show for it.
+test("Opening the user browser takes a known browser only, and a failure is not the window's", async (t) => {
+  const opened = [];
+  const invoke = register({
+    openUserBrowser: async (browser, kind) => opened.push([browser, kind]),
+  });
+  assert.equal(
+    await invoke('action:openUserBrowser', { browser: 'chrome', kind: 'debugging_off' }),
+    undefined
+  );
+  for (const invalid of [
+    { browser: 'firefox', kind: 'allow' },
+    { browser: 'chrome', kind: 'chrome://settings' },
+    { browser: 'chrome', kind: 'allow', extra: 1 },
+    null,
+  ]) {
+    await assert.rejects(
+      async () => invoke('action:openUserBrowser', invalid),
+      (error) => error?.name === 'IpcValidationError'
+    );
+  }
+  assert.deepEqual(opened, [['chrome', 'debugging_off']]);
+
+  t.mock.method(console, 'error', () => undefined);
+  const failing = register({
+    openUserBrowser: async () => {
+      throw new Error('open failed');
+    },
+  });
+  assert.equal(
+    await failing('action:openUserBrowser', { browser: 'edge', kind: 'allow' }),
+    undefined
+  );
+  assert.equal(console.error.mock.callCount(), 1);
+});
+
 function validSubmit() {
   return {
     target: { kind: 'existing', action_id: 'action-1', expected_process_id: null },
@@ -569,7 +622,6 @@ function replySubmit() {
   return {
     target: {
       kind: 'new',
-      approval_mode: 'prompt_each_time',
       reply_to_suggestion_id: 'sug-1',
     },
     message: { version: 1, message_id: 'message-1', content: 'Only the summary', images: [] },

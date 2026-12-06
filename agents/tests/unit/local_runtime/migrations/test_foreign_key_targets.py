@@ -6,13 +6,9 @@ from pathlib import Path
 from pantaray_agents.local_runtime.storage.migrations import (
     apply_migrations,
     load_default_migrations,
-    verify_database_integrity,
 )
 
-from .support import _migrations_through
-
 BUSY_TIMEOUT_MS = 1_000
-ACTION_APPROVAL_MODES_MIGRATION_NAME = "0103_action_approval_modes.sql"
 
 
 def _apply_full_schema(db_path: Path) -> None:
@@ -49,44 +45,3 @@ def test_every_foreign_key_targets_a_table_that_exists(tmp_path: Path) -> None:
         )
 
     assert dangling == ()
-
-
-def test_existing_install_with_a_tool_redactions_row_boots_after_the_drop(
-    tmp_path: Path,
-) -> None:
-    """An install that somehow holds a row must not brick on the next start."""
-    db_path = tmp_path / "runtime.db"
-    migrations = load_default_migrations()
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=BUSY_TIMEOUT_MS,
-        migrations=_migrations_through(
-            migrations, ACTION_APPROVAL_MODES_MIGRATION_NAME
-        ),
-    )
-
-    with sqlite3.connect(db_path) as connection:
-        with connection:
-            connection.execute(
-                """
-                INSERT INTO tool_redactions(
-                    redaction_id, output_id, kind, reason, created_at
-                ) VALUES (
-                    'redaction-1', 'output-1', 'secret', 'test',
-                    '2026-09-08T00:00:00Z'
-                )
-                """
-            )
-        violations_before = connection.execute("PRAGMA foreign_key_check").fetchall()
-
-    assert violations_before != []
-
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=BUSY_TIMEOUT_MS,
-        migrations=migrations,
-    )
-
-    with sqlite3.connect(db_path) as connection:
-        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
-    verify_database_integrity(db_path=db_path, busy_timeout_ms=BUSY_TIMEOUT_MS)

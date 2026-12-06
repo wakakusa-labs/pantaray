@@ -9,8 +9,21 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
+from tests.unit.local_runtime.run_end_probe import RunEndProbe, install_run_end_probe
 
+from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime import (
+    subagent_cancel,
+)
+from pantaray_agents.agents.action_agent.runtime.state import ActionAgentState
+from pantaray_agents.agents.action_agent.tools import CANCEL_SUBAGENT_TOOL
 from pantaray_agents.conversation import provider_turns
+from pantaray_agents.local_runtime.runtime import (
+    action_subagent_process_stop as process_stop,
+)
+from pantaray_agents.local_runtime.runtime import run_end as run_end_module
+from pantaray_agents.local_runtime.runtime.action_message_approvals import (
+    set_aside_pending_approvals_in_connection,
+)
 from pantaray_agents.local_runtime.runtime.action_subagent_approval import (
     ActionSubagentApprovalDecisionError,
     apply_action_subagent_approval_decision,
@@ -49,25 +62,30 @@ from pantaray_agents.local_runtime.storage.migrations import (
 from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
+from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
 from pantaray_agents.local_runtime.tooling.bootstrap import (
     bootstrap_local_tooling_catalog,
     ensure_action_scratch_execution_context,
 )
 from pantaray_agents.local_runtime.tooling.brokering import broker as broker_module
+from pantaray_agents.local_runtime.tooling.brokering import (
+    broker_direct as broker_direct_module,
+)
 from pantaray_agents.local_runtime.tooling.brokering.broker_outcome import (
     UnprojectedBrokerToolOutcome,
 )
 from pantaray_agents.local_runtime.tooling.brokering.broker_protocol import (
     ValidatedCommandRequest,
 )
-from pantaray_agents.local_runtime.tooling.models import (
-    ApprovalMode,
-    ApprovalPreferenceUpsertInput,
-    CapabilityGrantCreateInput,
+from pantaray_agents.local_runtime.tooling.repository.command_network_settings import (
+    update_command_network_enabled,
 )
-from pantaray_agents.local_runtime.tooling.repository import (
-    create_capability_grant,
-    upsert_approval_preference,
+from pantaray_agents.local_runtime.tooling.resources.resource_cleanup import (
+    process_exists,
+)
+from pantaray_agents.local_runtime.tooling.sandbox import runtime_policy
+from pantaray_agents.local_runtime.tooling.sandbox.process_supervisor import (
+    stop_owner_processes,
 )
 from pantaray_agents.local_runtime.tooling.sandbox.sandbox_denial import (
     WRITE_FOLDER_REQUEST_HINT,
@@ -86,6 +104,7 @@ from pantaray_agents.tasks.internal_jobs import (
 )
 from pantaray_agents.tasks.types import ActionSubagentJobPayload
 from pantaray_agents.utils.llm_types import GenerateContentConfig
+from pantaray_agents.utils.trace_context import TraceContextManager
 from pantaray_llm.contracts.action_turn import (
     LlmActionTurnRequest,
     LlmActionTurnResponse,
@@ -100,7 +119,10 @@ from pantaray_llm.errors import (
     PROXY_LLM_TOOL_CALL_INVALID,
     LlmProxyExecutionError,
 )
-from pantaray_llm.profiles import ACTION_EXECUTING_PROFILE_ID
+from pantaray_llm.profiles import (
+    ACTION_EXECUTING_PROFILE_ID,
+    APPROVAL_REVIEW_PROFILE_ID,
+)
 
 TIMESTAMP = "2026-09-01T00:00:00Z"
 THINKING_MARKER = "PRIVATE_THINKING_MUST_NOT_PERSIST"
@@ -113,6 +135,17 @@ class _Models:
     async def generate_content(self, **kwargs: object) -> object:
         config = kwargs["config"]
         assert isinstance(config, GenerateContentConfig)
+        if config.inference_profile == APPROVAL_REVIEW_PROFILE_ID:
+            self.client.reviews += 1
+            if self.client.on_review is not None:
+                self.client.on_review()
+            if self.client.review is None:
+                raise LlmProxyExecutionError(
+                    error_code="PROXY_UPSTREAM_UNAVAILABLE",
+                    error_message="no review in this test",
+                    retryable=False,
+                )
+            return SimpleNamespace(text=self.client.review, usage_metadata=None)
         self.client.profiles.append(str(config.inference_profile))
         self.client.prompts.append(str(kwargs["contents"]))
         self.client.system_instructions.append(str(config.system_instruction))
@@ -183,7 +216,13 @@ class _Client:
         on_call: Callable[[int], None] | None = None,
         # One response per entry; a tuple is one response with several calls.
         calls: tuple[LlmToolCall | tuple[LlmToolCall, ...], ...] = (),
+        # The approval review's answer; None gives no verdict, so the user is asked.
+        review: str | None = None,
+        on_review: Callable[[], None] | None = None,
     ) -> None:
+        self.review = review
+        self.on_review = on_review
+        self.reviews = 0
         self.reports = reports
         self.failures = failures
         self.retryable = retryable
@@ -257,9 +296,6 @@ def _running_child(
                 scheduled_at=TIMESTAMP,
             )
     bootstrap_local_tooling_catalog(db_path=db_path, busy_timeout_ms=1_000)
-    # Gated tools pause until a test opts into always_allow, which replaces this
-    # row through its shared preference_id.
-    _save_workspace_approval_mode(db_path, "prompt_each_time")
     context = ensure_action_scratch_execution_context(
         db_path=db_path,
         busy_timeout_ms=1_000,
@@ -858,9 +894,24 @@ _REPORT_CALL = LlmToolCall(
 )
 
 
+def _gate_edits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every edit ask the user, as any request that leaves the workspace does.
+
+    The pause and resume are the same whichever request asks.
+    """
+
+    real = broker_direct_module.ensure_tool_authorization
+
+    def asking(**kwargs: object) -> tuple[str | None, str | None]:
+        return real(**{**kwargs, "require_user_prompt": True})  # type: ignore[arg-type]
+
+    monkeypatch.setattr(broker_direct_module, "ensure_tool_authorization", asking)
+
+
 def _pause_gated_child(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> tuple[Path, ActionSubagentJobPayload, str, str]:
+    _gate_edits(monkeypatch)
     db_path, payload = _running_child(
         tmp_path,
         profile_id=ACTION_EXECUTING_PROFILE_ID,
@@ -884,6 +935,19 @@ def _pause_gated_child(
 
 
 def _decide(db_path: Path, session_id: str, request_id: str, decision: str) -> None:
+    if decision == "interrupted":
+        # The user sends the Action a message instead of answering the card.
+        with sqlite3.connect(db_path) as connection:
+            configure_connection(connection, 1_000)
+            with immediate_transaction(connection):
+                set_aside_pending_approvals_in_connection(
+                    connection,
+                    user_id="user-1",
+                    action_id="action-1",
+                    root_process_id="parent-process",
+                    decided_at=TIMESTAMP,
+                )
+        return
     apply_action_subagent_approval_decision(
         db_path=db_path,
         busy_timeout_ms=1_000,
@@ -965,6 +1029,71 @@ def test_gated_tool_pause_writes_one_anchor_without_a_false_error_transcript(
     assert not (_workspace(db_path) / "gated.txt").exists()
 
 
+def test_a_gated_child_call_the_review_allows_runs_without_a_pause(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _gate_edits(monkeypatch)
+    db_path, payload = _running_child(
+        tmp_path, profile_id=ACTION_EXECUTING_PROFILE_ID, claim_workspace=True
+    )
+    client = _Client(
+        calls=(_APPLY_PATCH_CALL, _REPORT_CALL),
+        review='{"decision": "allow", "reason": "You asked for this file."}',
+    )
+    monkeypatch.setattr(subagent_job, "build_local_llm_proxy_client", lambda: client)
+    with bind_local_runtime_db_execution_context(
+        db_path=db_path, busy_timeout_ms=1_000
+    ):
+        subagent_job.run_action_subagent_job(payload)
+
+    with sqlite3.connect(db_path) as connection:
+        session = connection.execute(
+            "SELECT status, approval_source, review_reason, claimed_at IS NOT NULL "
+            "FROM approval_sessions"
+        ).fetchone()
+        pauses = connection.execute(
+            "SELECT COUNT(*) FROM process_events WHERE process_id='child-process' "
+            "AND event_name='process_paused'"
+        ).fetchone()[0]
+    assert session == ("approved_once", "review", "You asked for this file.", 1)
+    assert pauses == 0
+    assert (_workspace(db_path) / "gated.txt").read_text() == "approved\n"
+
+
+def test_a_stop_while_the_child_review_runs_approves_and_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _gate_edits(monkeypatch)
+    db_path, payload = _running_child(
+        tmp_path, profile_id=ACTION_EXECUTING_PROFILE_ID, claim_workspace=True
+    )
+
+    def stop() -> None:
+        with sqlite3.connect(db_path) as connection:
+            connection.execute(
+                "UPDATE jobs SET cancel_requested_at = 't' WHERE job_id = 'child-job'"
+            )
+
+    client = _Client(
+        calls=(_APPLY_PATCH_CALL, _REPORT_CALL),
+        review='{"decision": "allow", "reason": "You asked for this file."}',
+        on_review=stop,
+    )
+    monkeypatch.setattr(subagent_job, "build_local_llm_proxy_client", lambda: client)
+    with bind_local_runtime_db_execution_context(
+        db_path=db_path, busy_timeout_ms=1_000
+    ):
+        subagent_job.run_action_subagent_job(payload)
+
+    with sqlite3.connect(db_path) as connection:
+        session = connection.execute(
+            "SELECT approval_source, review_reason FROM approval_sessions"
+        ).fetchone()
+    assert client.reviews == 1
+    assert session == ("prompt", None)
+    assert not (_workspace(db_path) / "gated.txt").exists()
+
+
 @pytest.mark.parametrize(
     ("decision", "patched", "invocations", "claimed", "fragment"),
     (
@@ -976,8 +1105,9 @@ def test_gated_tool_pause_writes_one_anchor_without_a_false_error_transcript(
             '"result":{"status":"success"',
         ),
         ("denied", None, [], 0, '"kind":"approval_denied"'),
+        ("interrupted", None, [], 0, '"kind":"approval_set_aside"'),
     ),
-    ids=("approve", "deny"),
+    ids=("approve", "deny", "set_aside"),
 )
 def test_decided_gated_tool_settles_the_saved_request_exactly_once(
     monkeypatch: pytest.MonkeyPatch,
@@ -1024,16 +1154,19 @@ def test_cancel_before_the_gated_pause_commits_settles_canceled_and_interrupts(
         profile_id=ACTION_EXECUTING_PROFILE_ID,
         claim_workspace=True,
     )
-    real_pause = subagent_job.pause_action_subagent_for_approval
+    _gate_edits(monkeypatch)
+    probe, held = _record_run_ends(monkeypatch)
+    asyncio.run(probe.open_browser(db_path, "child-process"))
+    real_park = subagent_job.park_action_subagent_for_approval
 
     def cancel_then_pause(**kwargs: object) -> object:
         _request_cancel(db_path, payload)
-        return real_pause(**kwargs)  # type: ignore[arg-type]
+        return real_park(**kwargs)  # type: ignore[arg-type]
 
     client = _Client(calls=(_APPLY_PATCH_CALL,))
     monkeypatch.setattr(subagent_job, "build_local_llm_proxy_client", lambda: client)
     monkeypatch.setattr(
-        subagent_job, "pause_action_subagent_for_approval", cancel_then_pause
+        subagent_job, "park_action_subagent_for_approval", cancel_then_pause
     )
     with bind_local_runtime_db_execution_context(
         db_path=db_path, busy_timeout_ms=1_000
@@ -1047,6 +1180,188 @@ def test_cancel_before_the_gated_pause_commits_settles_canceled_and_interrupts(
             "SELECT status FROM approval_sessions"
         ).fetchone() == ("interrupted",)
     _assert_canceled(db_path)
+    # Catches: the pause settling the canceled child, and releasing its
+    # claims, before its run is ended, or ending it without its browser.
+    assert probe.stopped == [(("child-process",), True)]
+    assert held == [1]
+    assert probe.closed == ["child-process"]
+
+
+def _record_run_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[RunEndProbe, list[int]]:
+    """Each end of a child's run, and how many claims it still held while its
+    processes stopped."""
+
+    probe = install_run_end_probe(monkeypatch)
+    held: list[int] = []
+    stop = run_end_module.stop_run_processes
+
+    async def record(
+        *, db_path: Path, busy_timeout_ms: int, owner_process_ids: tuple[str, ...]
+    ) -> None:
+        with sqlite3.connect(db_path) as connection:
+            held.append(
+                connection.execute(
+                    "SELECT COUNT(*) FROM action_subagent_resource_claims "
+                    "WHERE child_process_id='child-process' AND released_at IS NULL"
+                ).fetchone()[0]
+            )
+        await stop(
+            db_path=db_path,
+            busy_timeout_ms=busy_timeout_ms,
+            owner_process_ids=owner_process_ids,
+        )
+
+    monkeypatch.setattr(run_end_module, "stop_run_processes", record)
+    return probe, held
+
+
+# Catches: a child's run ended by its approval pause (its processes and page
+# keep running while the user decides), left running past its end, or ended
+# only after its terminal released the claims they may still write under.
+def test_a_childs_run_outlives_its_approval_pause_and_ends_before_its_claims_go(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    probe, held = _record_run_ends(monkeypatch)
+    db_path, payload, session_id, request_id = _pause_gated_child(monkeypatch, tmp_path)
+    assert (probe.stopped, probe.closed) == ([], [])
+    # Not refused: the pause has not begun the run's end.
+    asyncio.run(probe.open_browser(db_path, "child-process"))
+
+    _decide(db_path, session_id, request_id, "approved_once")
+    _resume_child(monkeypatch, db_path, payload)
+
+    assert probe.stopped == [(("child-process",), True)]
+    assert held == [1]
+    assert probe.closed == ["child-process"]
+
+
+# Catches: a parent's cancel ending the browser or processes of a child it does
+# not own (another run's, named by the model), or not those of its own child.
+@pytest.mark.asyncio
+async def test_a_cancel_ends_only_a_live_child_of_the_parent_that_asks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    db_path, _payload = _running_child(tmp_path, profile_id=ACTION_EXECUTING_PROFILE_ID)
+    probe = install_run_end_probe(monkeypatch)
+    for owner in ("parent-process", "child-process"):
+        await probe.open_browser(db_path, owner)
+
+    async def cancel(parent_process_id: str) -> None:
+        await process_stop.stop_action_subagent_child_processes(
+            db_path=db_path,
+            busy_timeout_ms=1_000,
+            request=ActionSubagentCancelRequest(
+                user_id="user-1",
+                action_id="action-1",
+                parent_process_id=parent_process_id,
+                parent_job_id="parent-job",
+                child_process_id="child-process",
+            ),
+        )
+
+    await cancel("other-parent")
+    assert (probe.stopped, probe.closed) == ([], [])
+    await cancel("parent-process")
+
+    assert probe.stopped == [(("child-process",), True)]
+    assert probe.closed == ["child-process"]
+
+
+_BACKGROUND_BASH_CALL = LlmToolCall(
+    call_id="call-server",
+    name="bash",
+    arguments={
+        "command": "echo $$ > server.pid; while :; do sleep 0.05; done",
+        "run_in_background": True,
+    },
+)
+
+
+# Catches: the parent's cancel settling an approval-paused child, and releasing
+# its claims, while a process the child started still runs and can write there.
+@pytest.mark.skipif(
+    not Path("/usr/bin/sandbox-exec").is_file(), reason="needs macOS seatbelt"
+)
+@pytest.mark.asyncio
+async def test_cancelling_a_paused_child_stops_its_process_before_its_claims_go(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(runtime_policy, "PROCESS_START_WINDOW_MS", 300)
+    monkeypatch.setattr(runtime_policy, "PROCESS_STOP_GRACE_MS", 300)
+    # Command temp dirs go under ~/Library/Caches.
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    _gate_edits(monkeypatch)
+    db_path, payload = _running_child(
+        tmp_path, profile_id=ACTION_EXECUTING_PROFILE_ID, claim_workspace=True
+    )
+    update_command_network_enabled(
+        db_path=db_path,
+        busy_timeout_ms=1_000,
+        user_id="user-1",
+        command_network_enabled=False,
+        now=TIMESTAMP,
+    )
+    client = _Client(calls=(_BACKGROUND_BASH_CALL, _APPLY_PATCH_CALL))
+    monkeypatch.setattr(subagent_job, "build_local_llm_proxy_client", lambda: client)
+    with bind_local_runtime_db_execution_context(
+        db_path=db_path, busy_timeout_ms=1_000
+    ):
+        await asyncio.to_thread(subagent_job.run_action_subagent_job, payload)
+    pid_file = _workspace(db_path) / "server.pid"
+    command_pid = int(pid_file.read_text())
+    assert process_exists(command_pid)
+
+    real_request = subagent_cancel.request_action_subagent_cancellation
+    seen_at_request: list[tuple[bool, int]] = []
+
+    def request(**kwargs: object) -> None:
+        with sqlite3.connect(db_path) as connection:
+            held = connection.execute(
+                "SELECT COUNT(*) FROM action_subagent_resource_claims "
+                "WHERE released_at IS NULL"
+            ).fetchone()[0]
+        seen_at_request.append((process_exists(command_pid), held))
+        real_request(**kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        subagent_cancel, "request_action_subagent_cancellation", request
+    )
+    monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
+    monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", "1000")
+    try:
+        with TraceContextManager(
+            user_id="user-1",
+            action_id="action-1",
+            local_job_id="parent-job",
+            extra={"process_id": "parent-process"},
+        ):
+            await asyncio.wait_for(
+                subagent_cancel.run_cancel_subagent_tool(
+                    step_id="cancel-step",
+                    tool_def=CANCEL_SUBAGENT_TOOL,
+                    args={"child_process_id": "child-process"},
+                    state=cast(
+                        ActionAgentState, {"user_id": "user-1", "action_id": "action-1"}
+                    ),
+                    actor="supervisor",
+                ),
+                20,
+            )
+    finally:
+        await asyncio.wait_for(
+            stop_owner_processes(owner_process_id="child-process"), 20
+        )
+
+    assert seen_at_request == [(False, 1)]
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute(
+            "SELECT process.status, claim.released_at IS NOT NULL "
+            "FROM processes AS process JOIN action_subagent_resource_claims AS claim "
+            "ON claim.child_process_id = process.process_id"
+        ).fetchall() == [("canceled", 1)]
 
 
 _BASH_CALL = LlmToolCall(
@@ -1079,41 +1394,6 @@ def test_wait_reports_an_approval_paused_child_as_nonterminal(
     assert snapshot.terminal_child_process_ids == ()
 
 
-def _save_workspace_approval_mode(db_path: Path, mode: ApprovalMode) -> None:
-    upsert_approval_preference(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        preference=ApprovalPreferenceUpsertInput(
-            preference_id="pref-global",
-            user_id="user-1",
-            scope_type="global",
-            scope_ref=None,
-            approval_mode=mode,
-            applies_to=("workspace_edit_and_command",),
-            created_at=TIMESTAMP,
-            updated_at=TIMESTAMP,
-        ),
-    )
-
-
-def _allow_workspace_commands(db_path: Path) -> None:
-    _save_workspace_approval_mode(db_path, "always_allow")
-    create_capability_grant(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        grant=CapabilityGrantCreateInput(
-            grant_id="grant-process-exec",
-            user_id="user-1",
-            preference_id="pref-global",
-            capability="process_exec_local",
-            scope_type="global",
-            scope_ref=None,
-            grant_source="settings",
-            granted_at=TIMESTAMP,
-        ),
-    )
-
-
 def test_failed_command_output_stays_bounded_in_the_child_transcript(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1122,7 +1402,6 @@ def test_failed_command_output_stays_bounded_in_the_child_transcript(
         profile_id=ACTION_EXECUTING_PROFILE_ID,
         claim_workspace=True,
     )
-    _allow_workspace_commands(db_path)
     raw_output = "e" * (10 * ACTION_TOOL_RESULT_INLINE_CHARACTER_LIMIT)
 
     async def failed_command(**_kwargs: object) -> UnprojectedBrokerToolOutcome:
@@ -1176,7 +1455,6 @@ def test_a_likely_denied_write_does_not_tell_the_child_to_request_folders(
         profile_id=ACTION_EXECUTING_PROFILE_ID,
         claim_workspace=True,
     )
-    _allow_workspace_commands(db_path)
     stderr = "Error: Operation not permitted (os error 1)\n"
 
     async def denied_command(**_kwargs: object) -> UnprojectedBrokerToolOutcome:
@@ -1571,7 +1849,6 @@ def test_two_changing_calls_of_one_turn_run_one_after_another_in_order(
         profile_id=ACTION_EXECUTING_PROFILE_ID,
         claim_workspace=True,
     )
-    _allow_workspace_commands(db_path)
     running: list[str] = []
     started: list[str] = []
 
@@ -1657,7 +1934,8 @@ def test_a_pause_inside_a_turn_answers_every_call_and_runs_none_twice(
     )
     workspace = _workspace(db_path)
     (workspace / "notes.txt").write_text("read before the edit", "utf-8")
-    # Without a standing approval every edit asks, so the first edit pauses.
+    # Every edit asks here, so the first edit pauses.
+    _gate_edits(monkeypatch)
     gated = _patch_call("gated", "gated.txt")
     later = _patch_call("later", "later.txt")
     turn = (
@@ -1737,7 +2015,6 @@ def test_a_report_mixed_with_other_calls_waits_for_a_turn_of_its_own(
         profile_id=ACTION_EXECUTING_PROFILE_ID,
         claim_workspace=True,
     )
-    _allow_workspace_commands(db_path)
     launched: list[str] = []
 
     async def command(
@@ -1834,6 +2111,7 @@ def test_a_resumed_child_sends_the_same_prefix_and_hands_its_turns_back(
         claim_workspace=True,
     )
     (_workspace(db_path) / "notes.txt").write_text("read before the edit", "utf-8")
+    _gate_edits(monkeypatch)
     read = LlmToolCall(call_id="read", name="read", arguments={"path": "notes.txt"})
     client = _Client(calls=(read, _APPLY_PATCH_CALL))
     monkeypatch.setattr(subagent_job, "build_local_llm_proxy_client", lambda: client)
@@ -1879,7 +2157,6 @@ def test_a_call_a_crash_left_unanswered_is_answered_as_not_run_on_resume(
         profile_id=ACTION_EXECUTING_PROFILE_ID,
         claim_workspace=True,
     )
-    _allow_workspace_commands(db_path)
 
     async def command(
         *, request: ValidatedCommandRequest, **_kwargs: object
@@ -2016,6 +2293,7 @@ def test_repository_agents_md_reaches_the_child_once_across_a_resume(
     _agents_md_workspace(db_path)
     # The read claims the files; the edit of the same turn then waits for
     # approval, so no send carries them before the pause.
+    _gate_edits(monkeypatch)
     client = _Client(calls=((_read("r1", "sub/notes.txt"), _APPLY_PATCH_CALL),))
     monkeypatch.setattr(subagent_job, "build_local_llm_proxy_client", lambda: client)
     with bind_local_runtime_db_execution_context(

@@ -92,7 +92,6 @@ describe('RecordingControls', () => {
 
     const toggle = await screen.findByRole('switch', { name: 'コンピューター操作の記録' });
     expect(toggle).toHaveAttribute('aria-checked', 'true');
-    expect(toggle.className).toContain('settings-toggle--on');
   });
   it('shows status failure without claiming recording is paused', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);

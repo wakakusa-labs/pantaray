@@ -7,6 +7,7 @@ import pytest
 from tests.unit.agents.suggestion_agent.prompt_support import (
     prompt_configs,
     serve_lens_runs,
+    writer_call,
 )
 
 from pantaray_agents.agents.capability_envelopes import (
@@ -51,8 +52,6 @@ def _prompt_context() -> SuggestionFetchedContext:
         "action_agent_capabilities": "capabilities",
         "recent_suggestions": "suggestions",
         "recent_activity_descriptions": "activities",
-        "recent_activity_summary_1h": "hourly",
-        "recent_activity_summaries_24h_1w_1m": "summaries",
         "context_density_signal": "context_density: low",
         "workspace_context_prompt": "workspace",
     }
@@ -72,8 +71,9 @@ def _suggestion_output(point: str) -> dict[str, object]:
     return {
         "has_suggestion": True,
         "interaction_contract": "action_offer",
+        "next_step": "Pantaray drafts it.",
         "key_point": point,
-        "suggestion_summary": "Action handoff summary",
+        "suggestion_summary": "### Target\nThe handoff is accepted.\n### Work Surface\nAction handoff summary",
         "target_context": {
             "organization_name": "Wakakusa",
             "project_name": "Pantaray",
@@ -168,24 +168,7 @@ async def test_suggestion_agent_sends_large_activity_context_without_truncation(
     mock_repository: MockSuggestionAgentRepository,
     mock_llm_client: MockLLMClient,
 ) -> None:
-    summaries = {
-        "1h": "直近一時間の活動。" * 400,
-        "24h": "一日の活動要約。" * 600,
-        "1w": "一週間の活動要約。" * 250,
-        "1m": "一か月の活動要約。" * 250,
-    }
     description = "直近の作業を調査しています。" * 100
-    mock_repository.data["activity_summaries"] = [
-        {
-            "user_id": "user-test",
-            "summary_type": kind,
-            "summary": summary,
-            "period_start": "2026-09-08T19:00:00+00:00",
-            "period_end": "2026-09-08T20:00:00+00:00",
-            "source_ids": [f"src-{kind}"],
-        }
-        for kind, summary in summaries.items()
-    ]
     mock_repository.data["activity_descriptions"] = [
         {
             "user_id": "user-test",
@@ -216,9 +199,6 @@ async def test_suggestion_agent_sends_large_activity_context_without_truncation(
     assert response.status == StatusType.SUCCESS
     prompt = mock_llm_client.last_prompt
     assert prompt is not None
-    assert 16_000 < len(prompt) < 124_000
-    for summary in summaries.values():
-        assert summary in prompt
     for i in range(3):
         assert f"作業{i}: {description}" in prompt
 
@@ -279,7 +259,7 @@ async def test_suggestion_agent_process_includes_action_capabilities_in_prompt(
         assert "Create or modify files" in prompt_used
         assert "tests, and verification" in prompt_used
         assert "ID:" not in prompt_used
-        assert "context_density: low" in prompt_used
+        assert "context_density: medium" in prompt_used
 
 
 @pytest.mark.asyncio
@@ -346,8 +326,11 @@ async def test_suggestion_agent_process_with_suggestion(
         reconsideration_reason="The user switched goals.",
     )
 
-    serve_lens_runs(mock_llm_client, _suggestion_output("Task 1 is ready."))
-    mock_llm_client.responses["default"] = "Try task 1?"  # the writer's reply
+    serve_lens_runs(
+        mock_llm_client,
+        _suggestion_output("Task 1 is ready."),
+        writer_call("Try task 1?"),
+    )
 
     response = await suggestion_agent.process(request)
 
@@ -356,7 +339,9 @@ async def test_suggestion_agent_process_with_suggestion(
     assert response.has_suggestion
     assert response.answer == "Try task 1?"
     assert response.thinking is None
-    assert response.suggestion_summary == "Action handoff summary"
+    assert response.suggestion_summary == (
+        "### Target\nThe handoff is accepted.\n### Work Surface\nAction handoff summary"
+    )
     assert response.target_context is not None
     assert response.target_context.organization_name == "Wakakusa"
     assert response.target_context.project_name == "Pantaray"
@@ -510,35 +495,6 @@ async def test_suggestion_agent_repository_error_on_fetch(
 
 
 @pytest.mark.asyncio
-async def test_suggestion_agent_repository_fetch_context_error_on_activity_summary(
-    suggestion_agent: SuggestionAgent,
-    mock_repository: MockSuggestionAgentRepository,
-):
-    request = SuggestionAgentRequest(
-        suggestion_id="sug-fetch-context-err",
-        user_id="user-test",
-        short_term_insight="# Insight\nThe user is fixing a parser bug.",
-        reconsideration_reason="The user switched goals.",
-    )
-
-    with patch.object(
-        mock_repository,
-        "get_recent_activity_summary_1h",
-        side_effect=FetchContextError(
-            "Failed to fetch activity_summaries.summary (record_id=s1)"
-        ),
-    ):
-        response = await suggestion_agent.process(request)
-
-    assert isinstance(response, SuggestionAgentResponse)
-    assert response.status == StatusType.ERROR
-    assert response.error is not None
-    assert response.error.error_type == ErrorType.REPOSITORY_ERROR
-    assert response.error.error_code == "SUGGESTION_FETCH_CONTEXT_ERROR"
-    assert response.suggestion_id == "sug-fetch-context-err"
-
-
-@pytest.mark.asyncio
 async def test_suggestion_agent_propagates_retryable_repository_result(
     suggestion_agent: SuggestionAgent,
     mock_repository: MockSuggestionAgentRepository,
@@ -591,8 +547,11 @@ async def test_suggestion_agent_repository_error_on_save(
         short_term_insight="# Insight\nThe user is fixing a parser bug.",
         reconsideration_reason="The user switched goals.",
     )
-    serve_lens_runs(mock_llm_client, _suggestion_output("Task 1 is ready."))
-    mock_llm_client.responses["default"] = "Try task 1?"  # the writer's reply
+    serve_lens_runs(
+        mock_llm_client,
+        _suggestion_output("Task 1 is ready."),
+        writer_call("Try task 1?"),
+    )
 
     response = await suggestion_agent.process(request)
 

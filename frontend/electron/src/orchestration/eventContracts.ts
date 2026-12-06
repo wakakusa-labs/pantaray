@@ -28,7 +28,6 @@ export type AcceptActionRequest = {
   // Spans point into the trimmed supplement.
   supplementProjectRefs: ActionProjectRef[];
   supplementWorkRefs: ActionWorkRef[];
-  approvalMode: 'prompt_each_time' | 'always_allow';
   images: ActionMessageRequest['message']['images'];
   files?: ActionFileAttachment[];
 };
@@ -41,6 +40,25 @@ export type ActionErrorStage =
 
 export type ProcessKind = 'suggestion' | 'action';
 export type SuggestionInteractionContract = 'action_offer' | 'message_only';
+/**
+ * A shown Suggestion's TODO; `state`, the list's label, is null once an Action carries it.
+ * `handed_over`: Pantaray has nothing left on it, so it shows no label. `todo_id` is its id in
+ * the TODO list, which the popup deletes it by. `project_id` and `organization_id` are where it
+ * sits, as `TodoView` has them.
+ */
+export type SuggestionTodoView = {
+  todo_id: string;
+  text: string;
+  state: 'waiting' | 'partial' | 'done' | 'handed_over' | null;
+  project_id: string | null;
+  organization_id: string | null;
+  /**
+   * Set when the suggestion was added to this open TODO, whose work it continues, instead of
+   * becoming a TODO: `notified` when it opens the popup, `quiet` when only the TODO row's unread
+   * mark tells. Such a TODO is not the suggestion's to delete, and it is answered in the TODO.
+   */
+  appended: 'notified' | 'quiet' | null;
+};
 export type ActionTerminalStatus = 'success' | 'error' | 'canceled' | 'timeout';
 export type ActionDisplayStatus = 'idle' | 'processing' | ActionTerminalStatus;
 
@@ -112,7 +130,6 @@ export type ExecuteActionClientEvent = {
     supplement: string | null;
     supplement_project_refs: AcceptActionRequest['supplementProjectRefs'];
     supplement_work_refs: AcceptActionRequest['supplementWorkRefs'];
-    approval_mode: AcceptActionRequest['approvalMode'];
     images: AcceptActionRequest['images'];
     files?: AcceptActionRequest['files'];
   };
@@ -269,6 +286,8 @@ export type ProcessCompletedSuggestionEvent = OrchestrationEventWithMeta<
     interaction_contract?: SuggestionInteractionContract | null;
     /** Absent on events persisted before Suggestions could make files. */
     artifacts?: string[];
+    /** Null for a run that showed nothing, or when the TODO list is off. */
+    todo: SuggestionTodoView | null;
   },
   SuggestionLiveMeta
 >;
@@ -312,6 +331,8 @@ export type ApprovalBlocker = {
   tool_id: string;
   intent_class: string;
   command_summary: JsonObject;
+  // Why the approval review left this request to the user, when it said.
+  review_reason: string | null;
 };
 
 export type SessionResumedEvent = OrchestrationEventEnvelope<
@@ -357,25 +378,19 @@ export type ScreenCaptureRequestedEvent = OrchestrationEventEnvelope<
   }
 >;
 
-/**
- * A control message for the desktop client, never forwarded to a renderer: print one
- * HTML file to PDF. The answer goes back over the local backend, like a screen capture.
- */
-export type HtmlRenderRequestedEvent = OrchestrationEventEnvelope<
-  'html_render_requested',
-  {
-    kind: 'action' | 'suggestion';
-    process_id: string;
-    action_id: string;
-    tool_request_id: string;
-    render_request_id: string;
-    html_path: string;
-    file_roots: string[];
-    private_roots: string[];
-    private_root_exceptions: string[];
-    allow_network: boolean;
-  }
+/** Desktop-only control messages, never forwarded to a renderer; `browser/browserContract.ts`
+ * parses the data, and the answer goes back over the local backend. */
+export type BrowserOperationRequestedEvent = OrchestrationEventEnvelope<
+  'browser_operation_requested',
+  unknown
 >;
+
+export type BrowserSessionCloseRequestedEvent = OrchestrationEventEnvelope<
+  'browser_session_close_requested',
+  unknown
+>;
+
+export type BrowserPageCheckedEvent = OrchestrationEventEnvelope<'browser_page_checked', unknown>;
 
 /**
  * An item appended to the owner's chat. Only the main window shows the chat, so main parses
@@ -392,6 +407,9 @@ export type ChatTurnStateEvent = OrchestrationEventEnvelope<
   { running: unknown }
 >;
 
+/** The owner's TODOs changed: the main window reads them again. It carries no TODO. */
+export type TodoChangedEvent = OrchestrationEventEnvelope<'todo_changed', { revision: unknown }>;
+
 export type OrchestrationServerEvent =
   | SuggestionChunkEvent
   | SuggestionReactionCommittedEvent
@@ -402,9 +420,12 @@ export type OrchestrationServerEvent =
   | CompletionChunkEvent
   | ProcessPausedActionEvent
   | ScreenCaptureRequestedEvent
-  | HtmlRenderRequestedEvent
+  | BrowserOperationRequestedEvent
+  | BrowserSessionCloseRequestedEvent
+  | BrowserPageCheckedEvent
   | ChatItemAppendedEvent
   | ChatTurnStateEvent
+  | TodoChangedEvent
   | ProcessCompletedSuggestionEvent
   | ProcessCompletedActionEvent
   | SessionResumedEvent
@@ -465,10 +486,22 @@ export function isScreenCaptureRequestedEvent(
   return event.event === 'screen_capture_requested';
 }
 
-export function isHtmlRenderRequestedEvent(
+export function isBrowserOperationRequestedEvent(
   event: OrchestrationServerEvent
-): event is HtmlRenderRequestedEvent {
-  return event.event === 'html_render_requested';
+): event is BrowserOperationRequestedEvent {
+  return event.event === 'browser_operation_requested';
+}
+
+export function isBrowserSessionCloseRequestedEvent(
+  event: OrchestrationServerEvent
+): event is BrowserSessionCloseRequestedEvent {
+  return event.event === 'browser_session_close_requested';
+}
+
+export function isBrowserPageCheckedEvent(
+  event: OrchestrationServerEvent
+): event is BrowserPageCheckedEvent {
+  return event.event === 'browser_page_checked';
 }
 
 export function isChatItemAppendedEvent(
@@ -479,6 +512,10 @@ export function isChatItemAppendedEvent(
 
 export function isChatTurnStateEvent(event: OrchestrationServerEvent): event is ChatTurnStateEvent {
   return event.event === 'chat_turn_state';
+}
+
+export function isTodoChangedEvent(event: OrchestrationServerEvent): event is TodoChangedEvent {
+  return event.event === 'todo_changed';
 }
 
 export function isProcessCompletedSuggestionEvent(

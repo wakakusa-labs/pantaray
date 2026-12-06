@@ -111,7 +111,7 @@ async def _model_sees(
         completed_at="2026-10-01T00:00:01Z",
         result_line=build_outcome_line(
             tool_id,
-            output,
+            result.finalized_output,
             status="failed",
             error_code=f"ACTION_TOOL_{tool_id.upper()}_FAILED",
         ),
@@ -221,6 +221,7 @@ async def test_a_subagent_refusal_reaches_the_child_with_its_repair_guidance(
         tool_request_id="request-1",
         call_id="call_a",
         agents_md=cast(Any, None),
+        reviewer=cast(Any, None),
     )
 
     assert result.output == {

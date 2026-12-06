@@ -54,7 +54,6 @@ class _ActionMessageHttpModel(BaseModel):
 
 class ActionMessageHttpNewTarget(_ActionMessageHttpModel):
     kind: Literal["new"]
-    approval_mode: Literal["prompt_each_time", "always_allow"] | None = None
     reply_to_suggestion_id: ActionMessageId | None = None
 
 
@@ -167,7 +166,8 @@ class ActionMessageHttpStartedResponse(_ActionMessageHttpResponseBase):
 
 class ActionMessageHttpDeferredResponse(_ActionMessageHttpResponseBase):
     disposition: Literal["pending", "not_executed"]
-    process_id: None
+    # The paused run a ``pending`` message resumed by answering its approval.
+    process_id: str | None
 
 
 ActionMessageHttpResponse = Annotated[

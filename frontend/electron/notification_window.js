@@ -151,6 +151,8 @@ function getOverlayRuntimeState(id) {
     awaitsLayout: false,
     queue: [],
     shellMode: PASSIVE_SHELL_MODE,
+    // The main window opened this panel for its suggestion; every snapshot it is sent says so.
+    openedFromMainWindow: false,
   };
   overlayState.set(normalizedId, created);
   return created;
@@ -222,12 +224,17 @@ function flushOverlayQueue(id) {
   }
 }
 
+// The panel's snapshot as sent: main's latest one, marked when the main window opened the panel.
+function overlaySnapshotFor(runtime, payload) {
+  return runtime.openedFromMainWindow ? { ...payload, openedFromMainWindow: true } : payload;
+}
+
 function deliverOverlayState(id, win, runtime) {
   runtime.ready = true;
   const payload = overlaySnapshotPayloads.get(id);
   if (payload) {
     try {
-      win.webContents.send('overlay:snapshot', payload);
+      win.webContents.send('overlay:snapshot', overlaySnapshotFor(runtime, payload));
     } catch {}
   }
   flushOverlayQueue(id);
@@ -353,8 +360,16 @@ function getOrCreateHistoryOverlayWindow(id) {
   const runtime = getOverlayRuntimeState(id);
   if (!runtime) return null;
   runtime.shellMode = INTERACTIVE_SHELL_MODE;
+  runtime.openedFromMainWindow = true;
   const win = overlayWindows.get(id);
   if (win && !win.isDestroyed()) {
+    // A panel Pantaray raised for the suggestion becomes the one the main window opened.
+    const payload = overlaySnapshotPayloads.get(id);
+    if (runtime.ready && payload) {
+      try {
+        win.webContents.send('overlay:snapshot', overlaySnapshotFor(runtime, payload));
+      } catch {}
+    }
     placeHiddenOverlayWindow(win, 'history');
     showInteractiveOverlayWindow(win);
     return win;
@@ -439,6 +454,37 @@ function hideNotification(id) {
   }
 }
 
+// The consent chip for a call: shown without focus while the call awaits the user's answer,
+// gone once it is answered, expires or the call closes. It reads the call itself.
+const MEETING_CONSENT_ID = 'meeting-consent';
+let meetingConsentCallId = null;
+
+function setMeetingConsent(call) {
+  const callId = call.kind === 'awaiting_consent' ? call.call_id : null;
+  if (callId === meetingConsentCallId && hasOverlayWindow(MEETING_CONSENT_ID)) return;
+  destroyOverlayWindow(MEETING_CONSENT_ID);
+  meetingConsentCallId = callId;
+  if (!callId) return;
+  readOwnerScope();
+  createMappedOverlayWindow(MEETING_CONSENT_ID, {
+    entryMode: 'meeting_consent',
+    interactive: false,
+    placementKind: 'suggestion',
+    onReadyToShow: (win) => applyOverlayShellMode(win, PASSIVE_SHELL_MODE),
+  });
+}
+
+// Whether this sender is the open consent chip, and the call it asks about is this one.
+function isMeetingConsentChip(sender, callId) {
+  const win = overlayWindows.get(MEETING_CONSENT_ID);
+  return (
+    Boolean(win) &&
+    !win.isDestroyed() &&
+    win.webContents === sender &&
+    callId === meetingConsentCallId
+  );
+}
+
 function sendToAllOverlays(channel, payload) {
   for (const [, win] of overlayWindows) {
     if (win && !win.isDestroyed()) {
@@ -472,7 +518,7 @@ function setOverlaySnapshot(id, payload) {
   const win = overlayWindows.get(normalizedId);
   if (runtime.ready && win && !win.isDestroyed()) {
     try {
-      win.webContents.send('overlay:snapshot', payload);
+      win.webContents.send('overlay:snapshot', overlaySnapshotFor(runtime, payload));
     } catch {}
   }
 }
@@ -502,6 +548,8 @@ module.exports = {
   setLocalOwnerIdGetter,
   clearForOwnerChange,
   showNotification,
+  setMeetingConsent,
+  isMeetingConsentChip,
   createNotificationIpcHandlers,
   sendToAllOverlays,
   sendResetToAllOverlays,

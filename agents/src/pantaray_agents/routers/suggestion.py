@@ -1,9 +1,11 @@
 # src/pantaray_agents/routers/suggestion.py
+import asyncio
 import json
 import logging
+from typing import Literal, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from pantaray_agents.agents.core import PublicAgentHTTPError
 from pantaray_agents.agents.suggestion_agent import SuggestionAgent
@@ -28,6 +30,18 @@ from pantaray_agents.local_runtime.runtime.welcome_suggestion import (
     WELCOME_SUGGESTION_MAX_CHARS,
     record_welcome_suggestion,
 )
+from pantaray_agents.local_runtime.suggestion_rating import (
+    Bad,
+    Good,
+    RatingState,
+    RatingWrite,
+    SuggestionRating,
+    read_rating,
+    write_rating,
+)
+from pantaray_agents.schema.agent.action_message import (
+    ACTION_MESSAGE_SUPPLEMENT_MAX_CODEPOINTS,
+)
 from pantaray_agents.schema.agent.base import ErrorType
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionFinalState,
@@ -36,6 +50,7 @@ from pantaray_agents.schema.agent.suggestion import (
     SuggestionStateResponse,
     SuggestionStreamingState,
 )
+from pantaray_agents.tasks.todo_completion_check import request_todo_check_on_good
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/agents/users", tags=["Suggestion Agent"])
@@ -265,3 +280,138 @@ async def create_welcome_suggestion(
             now=now_utc_iso(),
         )
     return WelcomeSuggestionResponse(created=created)
+
+
+class SuggestionRatingRequest(BaseModel):
+    """The rating to hold now: good, bad with the user's reason if any, or none
+    to take it back."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rating: Literal["good", "bad"] | None
+    reason: str | None = Field(
+        default=None, max_length=ACTION_MESSAGE_SUPPLEMENT_MAX_CODEPOINTS
+    )
+
+    @field_validator("reason")
+    @classmethod
+    def _trimmed_reason(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
+
+    @model_validator(mode="after")
+    def _reason_only_on_bad(self) -> Self:
+        if self.reason is not None and self.rating != "bad":
+            raise ValueError("a reason goes only with a bad rating")
+        return self
+
+    def to_rating(self) -> SuggestionRating | None:
+        match self.rating:
+            case "good":
+                return Good()
+            case "bad":
+                return Bad(reason=self.reason)
+            case None:
+                return None
+
+
+class SuggestionRatingView(BaseModel):
+    rating: Literal["good", "bad"] | None
+    reason: str | None
+    # The suggestion's TODO the user may delete with a bad rating, if any.
+    deletable_todo_id: str | None
+
+
+def _rating_view(state: RatingState) -> SuggestionRatingView:
+    rating = state.rating
+    return SuggestionRatingView(
+        rating=None if rating is None else rating.kind,
+        reason=rating.reason if isinstance(rating, Bad) else None,
+        deletable_todo_id=state.deletable_todo_id,
+    )
+
+
+def _rating_not_found() -> PublicAgentHTTPError:
+    return PublicAgentHTTPError(
+        "Suggestion not found",
+        error_code="SUGGESTION_NOT_FOUND",
+        status_code=status.HTTP_404_NOT_FOUND,
+        error_type=ErrorType.VALIDATION_ERROR,
+    )
+
+
+def _read_rating(user_id: str, suggestion_id: str) -> RatingState | None:
+    db_path, busy_timeout_ms = read_local_runtime_db_config()
+    with open_memory_catalog_connection(
+        db_path=db_path, busy_timeout_ms=busy_timeout_ms
+    ) as connection:
+        return read_rating(connection, user_id=user_id, suggestion_id=suggestion_id)
+
+
+def _write_rating(
+    user_id: str, suggestion_id: str, rating: SuggestionRating | None
+) -> RatingWrite | None:
+    verify_current_owner(user_id)
+    db_path, busy_timeout_ms = read_local_runtime_db_config()
+    with open_memory_catalog_connection(
+        db_path=db_path, busy_timeout_ms=busy_timeout_ms
+    ) as connection:
+        return write_rating(
+            connection,
+            user_id=user_id,
+            suggestion_id=suggestion_id,
+            rating=rating,
+            now=now_utc_iso(),
+        )
+
+
+@router.get(
+    "/{user_id}/suggestions/{suggestion_id}/rating",
+    response_model=SuggestionRatingView,
+)
+async def get_suggestion_rating(
+    user_id: str,
+    suggestion_id: str,
+    resolved_user_id: str = Depends(get_current_user_id_from_token),
+) -> SuggestionRatingView:
+    if user_id != resolved_user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="user_id mismatch"
+        )
+    state = await asyncio.to_thread(_read_rating, user_id, suggestion_id)
+    if state is None:
+        raise _rating_not_found()
+    return _rating_view(state)
+
+
+@router.put(
+    "/{user_id}/suggestions/{suggestion_id}/rating",
+    response_model=SuggestionRatingView,
+    description=(
+        "Hold this rating of the suggestion; `null` takes it back. A rating "
+        "accepts, dismisses, checks or deletes nothing. Turning it good also "
+        "asks, in the background, whether the suggestion's TODO is done."
+    ),
+)
+async def put_suggestion_rating(
+    user_id: str,
+    suggestion_id: str,
+    body: SuggestionRatingRequest,
+    resolved_user_id: str = Depends(get_current_user_id_from_token),
+) -> SuggestionRatingView:
+    if user_id != resolved_user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="user_id mismatch"
+        )
+    try:
+        written = await asyncio.to_thread(
+            _write_rating, user_id, suggestion_id, body.to_rating()
+        )
+    except OwnerMismatchError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="owner mismatch"
+        ) from exc
+    if written is None:
+        raise _rating_not_found()
+    if written.became_good:
+        request_todo_check_on_good(user_id=user_id, suggestion_id=suggestion_id)
+    return _rating_view(written.state)

@@ -13,10 +13,14 @@ import { useI18n } from '@/context/useI18n';
 import { AttachedImages, type ImageGridCopy } from './AttachedImages';
 import { ToolDiffView } from './ToolDiffView';
 import { ToolOutputText } from './ToolOutputText';
+import { WatchBrowserButton } from './WatchBrowserButton';
 import { parseToolDiff } from './toolDiff';
 import type { ToolDisplay, ToolLine } from './toolDisplayName';
 
 type FileEdit = NonNullable<ActionConversationToolItem['entry']['file_edit']>;
+
+/** 通信先はこの数だけ名前で見せ、残りは件数で言う。行を 1 行に近く保つため。 */
+const SHOWN_HOSTS = 3;
 
 type LoadState =
   | Readonly<{ kind: 'idle' }>
@@ -35,6 +39,9 @@ const COPY = {
     added: (count: number) => `${count} line${count === 1 ? '' : 's'} added`,
     removed: (count: number) => `${count} line${count === 1 ? '' : 's'} removed`,
     truncated: 'Output is truncated.',
+    network: (hosts: string, rest: number) =>
+      `Connected to ${hosts}${rest > 0 ? ` and ${rest} more` : ''}`,
+    networkList: 'Connected to',
     unavailable: {
       no_output: 'No output is available.',
       binary: 'Binary output cannot be displayed.',
@@ -50,6 +57,9 @@ const COPY = {
     added: (count: number) => `${count} 行追加`,
     removed: (count: number) => `${count} 行削除`,
     truncated: '出力は途中まで表示されています。',
+    network: (hosts: string, rest: number) =>
+      `通信先: ${hosts}${rest > 0 ? ` ほか ${rest} 件` : ''}`,
+    networkList: '通信先',
     unavailable: {
       no_output: '表示できる出力はありません。',
       binary: 'バイナリ出力は表示できません。',
@@ -94,6 +104,7 @@ export function ToolRow({
   line,
   preview,
   fileEdit,
+  networkHosts,
   stepNumber,
   runLabel,
   status,
@@ -103,6 +114,7 @@ export function ToolRow({
   imagesCopy,
   outputKey,
   loader,
+  browserRow,
   onFocusedContentUnmount,
 }: {
   Icon: ToolDisplay['Icon'];
@@ -110,6 +122,8 @@ export function ToolRow({
   preview: string | null;
   /** 当てたパッチの行数。見出しの文の後ろに +N −M で添える。 */
   fileEdit: FileEdit | null;
+  /** この回がデータを送った先。開かなくても見えるよう、行の下に添える。 */
+  networkHosts: readonly string[];
   stepNumber: number;
   runLabel: string;
   status: ToolRowStatus | null;
@@ -120,6 +134,8 @@ export function ToolRow({
   imagesCopy: ImageGridCopy;
   outputKey: ActionToolOutputKey | null;
   loader: ActionToolOutputLoader;
+  /** A browser row offers the app's page the Action works on, while that page is live. */
+  browserRow: boolean;
   onFocusedContentUnmount: () => void;
 }) {
   const { language } = useI18n();
@@ -153,7 +169,9 @@ export function ToolRow({
   ]
     .filter((part) => part !== null && part !== undefined)
     .join(', ');
-  const expandable = outputKey !== null || images.length > 0;
+  // 名前で見せきれない通信先は、開くと全部並ぶ。出力を持たない行もそのために開けるようにする。
+  const hiddenHosts = networkHosts.length > SHOWN_HOSTS;
+  const expandable = outputKey !== null || images.length > 0 || hiddenHosts;
   // 途中で切れた出力は JSON として読めないので、diff を探さずにそのまま見せる。
   const diff = useMemo(
     () =>
@@ -248,10 +266,26 @@ export function ToolRow({
           <span className="action-conversation__tool-line-body">{content}</span>
         )}
         <ToolRowStatusLabel status={status} announce={announceStatus} />
+        {browserRow ? <WatchBrowserButton /> : null}
       </div>
+      {networkHosts.length > 0 ? (
+        <p className="action-conversation__tool-network">
+          {copy.network(
+            networkHosts.slice(0, SHOWN_HOSTS).join(', '),
+            networkHosts.length - SHOWN_HOSTS
+          )}
+        </p>
+      ) : null}
       {expandable && expanded ? (
         <div className="action-conversation__tool-output-detail">
           {/* 畳んだ行は 1 行のまま。撮ったもの・返ってきたものはこの中にだけ置く。 */}
+          {hiddenHosts ? (
+            <ul className="action-conversation__tool-network-list" aria-label={copy.networkList}>
+              {networkHosts.map((host) => (
+                <li key={host}>{host}</li>
+              ))}
+            </ul>
+          ) : null}
           {images.length > 0 ? <AttachedImages images={images} copy={imagesCopy} /> : null}
           {outputKey === null ? null : state.kind === 'idle' || state.kind === 'loading' ? (
             <span className="action-conversation__state" role="status">

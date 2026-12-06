@@ -27,6 +27,7 @@ from pantaray_agents.orchestration.ws.base import BaseWSHandler
 from pantaray_agents.orchestration.ws.error_meta import build_session_error_meta
 from pantaray_agents.schema.agent.base import ErrorSeverity, ErrorType
 from pantaray_agents.schema.websocket import ExecuteActionMessage
+from pantaray_agents.tasks.todo_completion_check import request_todo_check_on_reply
 from pantaray_agents.utils.public_error import ErrorDetails, public_ws_error
 
 logger = logging.getLogger(__name__)
@@ -110,7 +111,6 @@ class ActionFlowMixin(ActionRelayMixin):
                 user_id=str(self.user_id),
                 suggestion_id=suggestion_id,
                 command_id=command_id,
-                approval_mode=payload.approval_mode,
                 language=self._resolve_action_language(payload.language),
                 supplement=payload.supplement,
                 supplement_project_refs=payload.supplement_project_refs,
@@ -139,6 +139,14 @@ class ActionFlowMixin(ActionRelayMixin):
             return
 
         result = outcome.action
+        if payload.supplement:
+            # The user's words on the offer also say whether its TODO is done.
+            request_todo_check_on_reply(
+                user_id=str(self.user_id),
+                suggestion_id=suggestion_id,
+                message=payload.supplement,
+                result=result,
+            )
         if result.disposition == "not_executed":
             return
         if (

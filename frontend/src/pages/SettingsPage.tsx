@@ -9,14 +9,17 @@ import { useI18n } from '@/context/useI18n';
 import type { MessageKey } from '@/i18n/types';
 import type { CapturePermission } from '../../electron/src/context/zaneiProcess';
 import { LanguageSection } from './settings/components/LanguageSection';
+import { AgentsMdSection } from './settings/components/AgentsMdSection';
 import { AiConnectionSettingsSection } from './settings/components/AiConnectionSettingsSection';
-import { ApprovalModeSection } from './settings/components/ApprovalModeSection';
+import { CallTranscriptionSection } from './settings/components/CallTranscriptionSection';
+import { ExecutionSettingsSection } from './settings/components/ExecutionSettingsSection';
 import { IdeFileRulesSection } from './settings/components/IdeFileRulesSection';
 import { IntegrationSettings } from './settings/components/IntegrationSettings';
 import { OverlayPositionSection } from './settings/components/OverlayPositionSection';
 import { RecordingFilterDialog } from './settings/components/RecordingFilterDialog';
 import { RecordingFilterSection } from './settings/components/RecordingFilterSection';
 import { RecordingSwitch } from './settings/components/RecordingSwitch';
+import { SchedulesSection } from './settings/components/SchedulesSection';
 import { ShortcutSection } from './settings/components/ShortcutSection';
 import type { Translate } from './settings/types';
 import { useCapturePermissionRequired } from './settings/useCapturePermissionRequired';
@@ -25,9 +28,11 @@ import './settings/settingsPage.css';
 
 type SettingsSectionId =
   | 'ai_connection'
+  | 'agents_md'
   | 'language'
   | 'execution'
   | 'integrations'
+  | 'schedules'
   | 'shortcuts'
   | 'overlay_position'
   | 'screenshots';
@@ -37,6 +42,8 @@ const SETTINGS_SECTIONS: SettingsSectionId[] = [
   'ai_connection',
   'screenshots',
   'integrations',
+  'agents_md',
+  'schedules',
   'execution',
   'overlay_position',
   'shortcuts',
@@ -44,11 +51,11 @@ const SETTINGS_SECTIONS: SettingsSectionId[] = [
 ];
 
 /**
- * Recording and execution act on the local owner's own data. The AI connection, the
- * language, the shortcut and the overlay position belong to the installation, and the connection section owns a
+ * Recording, execution and schedules act on the local owner's own data. The AI connection, the
+ * instructions, the language, the shortcut and the overlay position belong to the installation, and the connection section owns a
  * browser sign-in that its unmount cancels, so none of them may hang off the owner.
  */
-const OWNER_SCOPED_SECTIONS: SettingsSectionId[] = ['execution', 'screenshots'];
+const OWNER_SCOPED_SECTIONS: SettingsSectionId[] = ['execution', 'schedules', 'screenshots'];
 
 const PERMISSION_TITLES = {
   read_accessibility_tree: 'settings.screenshotCapture.permission.accessibility',
@@ -77,9 +84,11 @@ const SettingsPage: React.FC = () => {
 
   const sectionLabels: Record<SettingsSectionId, string> = {
     ai_connection: t('settings.aiConnection.title'),
+    agents_md: t('settings.agentsMd.title'),
     language: t('settings.language.title'),
-    execution: t('settings.approvalMode.title'),
+    execution: t('settings.execution.title'),
     integrations: t('settings.integrations.title'),
+    schedules: t('schedules.settings.title'),
     shortcuts: t('settings.shortcut.title'),
     overlay_position: t('settings.overlayPosition.title'),
     screenshots: t('settings.screenshotCapture.title'),
@@ -120,6 +129,7 @@ const SettingsPage: React.FC = () => {
           <LanguageSection language={language} setLanguage={setLanguage} t={t} />
         ) : null}
         {activeSection === 'integrations' ? <IntegrationSettings t={t} /> : null}
+        {activeSection === 'agents_md' ? <AgentsMdSection t={t} /> : null}
         {activeSection === 'shortcuts' ? <ShortcutSection t={t} /> : null}
         {activeSection === 'overlay_position' ? <OverlayPositionSection t={t} /> : null}
         {/* Editing the filter pauses the recorder, and that pause outlives a section
@@ -146,7 +156,8 @@ function OwnerScopedSections({
 
   return (
     <>
-      {activeSection === 'execution' ? <ApprovalModeSection t={t} /> : null}
+      {activeSection === 'execution' ? <ExecutionSettingsSection t={t} /> : null}
+      {activeSection === 'schedules' ? <SchedulesSection /> : null}
       {activeSection === 'screenshots' ? (
         <ScreenshotSections controller={controller} t={t} />
       ) : null}
@@ -208,6 +219,7 @@ function ScreenshotSections({
         openFilterDialog={controller.openFilterDialog}
         t={t}
       />
+      <CallTranscriptionSection t={t} />
       <IdeFileRulesSection
         ideFileRules={controller.ideFileRules}
         ideFileRulesError={controller.ideFileRulesError}

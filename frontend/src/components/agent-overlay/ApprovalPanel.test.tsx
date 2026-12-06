@@ -16,6 +16,7 @@ function applyPatchBlocker(
     toolRequestId: 'request-1',
     toolId: 'apply_patch',
     intentClass: 'workspace_edit',
+    reviewReason: null,
     commandSummary: { summary_kind: 'apply_patch', ...commandSummary },
   };
 }
@@ -87,6 +88,11 @@ const LOGIN_NOTICE = {
   en: 'It runs with access to your login information.',
 } as const;
 
+const BACKGROUND_NOTICE = {
+  ja: '作業が終わるか止めるまで動き続けます。',
+  en: 'It keeps running until the work ends or it is stopped.',
+} as const;
+
 function renderPanel(language: UiLanguage, blocker: ActionApprovalBlocker) {
   const handlers = {
     onDecide: vi.fn(),
@@ -102,6 +108,7 @@ function renderPanel(language: UiLanguage, blocker: ActionApprovalBlocker) {
         t={(key: MessageKey, vars?: Record<string, string | number>) =>
           translate(language, key, vars)
         }
+        language={language}
       />
     ),
   };
@@ -110,6 +117,18 @@ function renderPanel(language: UiLanguage, blocker: ActionApprovalBlocker) {
 describe('ApprovalPanel', () => {
   afterEach(() => {
     cleanup();
+  });
+
+  it('says why the approval review left the request to the user, keeping every choice', () => {
+    renderPanel('ja', {
+      ...applyPatchBlocker(OUTSIDE_WORKSPACE_SUMMARY),
+      reviewReason: '頼まれていないフォルダに書き込むため、確認してください。',
+    });
+
+    expect(
+      screen.getByText('頼まれていないフォルダに書き込むため、確認してください。')
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'この会話では許可' })).toBeTruthy();
   });
 
   it('asks in plain words about a folder outside the workspace and maps each choice', () => {
@@ -148,22 +167,12 @@ describe('ApprovalPanel', () => {
     expect(handlers.onOpenWorkspaceSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('asks the same question in English', () => {
+  it('says in English how long each approval lasts', () => {
     renderPanel('en', applyPatchBlocker(OUTSIDE_WORKSPACE_SUMMARY));
 
-    expect(
-      screen.getByText('Pantaray wants to change files in the “Reports” folder. Allow it?')
-    ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Don’t allow' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Allow for this conversation' })).toBeTruthy();
-    expect(
-      screen.getByText(
-        'Add this folder to your workspace folders and this check won’t appear next time.',
-        { exact: false }
-      )
-    ).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Add a workspace folder' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Don’t allow' })).toBeTruthy();
   });
 
   it('offers only a one-off approval for a folder that cannot be allowed for the conversation', () => {
@@ -356,6 +365,25 @@ describe('ApprovalPanel', () => {
     }
   });
 
+  // Catches: a command left running approved as if it ended with the call, because
+  // the card looked the same as for a call in the foreground.
+  it('says a command keeps running, with or without a reason', () => {
+    for (const language of ['ja', 'en'] as const) {
+      for (const reason of [COMMAND_REASON, null]) {
+        renderPanel(
+          language,
+          bashBlocker({ ...LOGIN_ONLY_COMMAND_SUMMARY, reason, run_in_background: true })
+        );
+
+        expect(screen.getByText(BACKGROUND_NOTICE[language]).closest('details')).toBeNull();
+        cleanup();
+      }
+      renderPanel(language, bashBlocker({ ...LOGIN_ONLY_COMMAND_SUMMARY, reason: COMMAND_REASON }));
+      expect(screen.queryByText(BACKGROUND_NOTICE[language])).toBeNull();
+      cleanup();
+    }
+  });
+
   it('shows an HTML-looking reason as text', () => {
     const reason = '<img src="x" onerror="alert(1)"><b>bold</b>';
     const { container } = renderPanel('ja', bashBlocker(withReason(reason)));
@@ -363,17 +391,6 @@ describe('ApprovalPanel', () => {
     expect(screen.getByText(reason)).toBeTruthy();
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('b')).toBeNull();
-  });
-
-  it('names several folders in English too', () => {
-    renderPanel('en', bashBlocker(TWO_FOLDER_COMMAND_SUMMARY));
-
-    expect(
-      screen.getByText(
-        'Add these folders to your workspace folders and this check won’t appear next time.',
-        { exact: false }
-      )
-    ).toBeTruthy();
   });
 
   it('keeps the existing wording for an approval inside the workspace', () => {

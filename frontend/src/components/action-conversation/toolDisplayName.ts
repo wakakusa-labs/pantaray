@@ -26,6 +26,7 @@ import {
   History,
   MessageSquare,
   Pencil,
+  Plug,
   Search,
   Terminal,
   Users,
@@ -190,6 +191,18 @@ const TOOL_DISPLAY_NAMES = {
     enDone: 'Saved {subject}',
     enRunning: 'Saving {subject}',
   },
+  // ページを開く・読む・押す・入力する・撮る・PDF にするを 1 本で受ける。どの操作も
+  // 「ブラウザで確かめた」と言えば利用者には足りる。
+  browser: {
+    agentName: 'Browser',
+    icon: Globe,
+    ja: 'ブラウザで確認',
+    en: 'Check in the browser',
+    jaDone: 'ブラウザで確認しました {subject}',
+    jaRunning: 'ブラウザで確認しています {subject}',
+    enDone: 'Checked in the browser: {subject}',
+    enRunning: 'Checking in the browser: {subject}',
+  },
   list: {
     agentName: 'List Local Directory',
     icon: Folder,
@@ -252,6 +265,28 @@ const TOOL_DISPLAY_NAMES = {
     enDone: '{subject}',
     enRunning: '{subject}',
     mono: true,
+  },
+  // run_in_background で動かし続けているコマンド。process_id は利用者には意味がないので
+  // 行には出さない。
+  read_process_output: {
+    agentName: 'Read Process Output',
+    icon: Terminal,
+    ja: 'コマンドの出力を確認',
+    en: 'Check command output',
+    jaDone: 'コマンドの出力を確認しました',
+    jaRunning: 'コマンドの出力を確認しています',
+    enDone: 'Checked command output',
+    enRunning: 'Checking command output',
+  },
+  stop_process: {
+    agentName: 'Stop Process',
+    icon: Terminal,
+    ja: 'コマンドを止める',
+    en: 'Stop a command',
+    jaDone: 'コマンドを止めました',
+    jaRunning: 'コマンドを止めています',
+    enDone: 'Stopped a command',
+    enRunning: 'Stopping a command',
   },
   capture_screen: {
     agentName: 'Capture Screen',
@@ -367,6 +402,28 @@ const TOOL_DISPLAY_NAMES = {
     enDone: 'Requested a stop for {subject}',
     enRunning: 'Requesting a stop for {subject}',
   },
+  integration_list_tools: {
+    agentName: 'List Integration Tools',
+    icon: Plug,
+    // subject は連携アプリの toolkit（gmail など）。
+    ja: '連携アプリのツールを確認',
+    en: 'List app tools',
+    jaDone: '{subject} のツールを確認しました',
+    jaRunning: '{subject} のツールを確認しています',
+    enDone: 'Listed {subject} tools',
+    enRunning: 'Listing {subject} tools',
+  },
+  integration_run_tool: {
+    agentName: 'Run Integration Tool',
+    icon: Plug,
+    // subject は GMAIL_SEND_EMAIL のように連携アプリと操作の両方を名指す slug。
+    ja: '連携アプリで実行',
+    en: 'Run an app tool',
+    jaDone: '{subject} を実行しました',
+    jaRunning: '{subject} を実行しています',
+    enDone: 'Ran {subject}',
+    enRunning: 'Running {subject}',
+  },
 } as const satisfies Readonly<Record<string, ToolDisplayNames>>;
 
 export const ACTION_TOOL_DISPLAY_NAMES: Readonly<Record<string, ToolDisplayNames>> =
@@ -422,6 +479,30 @@ const NOT_EXECUTED_LINES = {
   },
 } as const;
 
+/** 承認を求めた呼び出しに、ユーザーは答えずにメッセージを送った。 */
+const APPROVAL_SET_ASIDE_LINES = {
+  ja: {
+    subject: '{subject} は確認の前にメッセージが届いたため実行していません',
+    bare: '確認の前にメッセージが届いたため実行していません',
+  },
+  en: {
+    subject: '{subject} was not run: your message arrived before you answered',
+    bare: 'Not run: your message arrived before you answered',
+  },
+} as const;
+
+/** その呼び出しと同じまとまりで、メッセージが届いたときまだ始まっていなかった。 */
+const MESSAGE_ARRIVED_LINES = {
+  ja: {
+    subject: '{subject} はメッセージが届いたため実行していません',
+    bare: 'メッセージが届いたため実行していません',
+  },
+  en: {
+    subject: '{subject} was not run because your message arrived',
+    bare: 'Not run because your message arrived',
+  },
+} as const;
+
 /** ページを描く準備がまだ済んでいない。失敗ではなく、準備が済めば見られる。 */
 const PREPARING_LINES = {
   ja: '{subject} を表示する準備をしています',
@@ -436,6 +517,17 @@ const NEEDS_READ_LINES = {
   },
   en: { subject: 'Read {subject} before editing', bare: 'Read the file before editing' },
 } as const;
+
+/** ツールが頼まれたことをしなかった行。どれも subject の有無で 2 通りの文を持つ。 */
+const NOT_DONE_LINES: Partial<
+  Record<ToolOutcome, Record<'en' | 'ja', { subject: string; bare: string }>>
+> = {
+  denied: DENIED_LINES,
+  not_executed: NOT_EXECUTED_LINES,
+  approval_set_aside: APPROVAL_SET_ASIDE_LINES,
+  message_arrived: MESSAGE_ARRIVED_LINES,
+  needs_read: NEEDS_READ_LINES,
+};
 
 /** apply_patch が作った・消したファイル。書き換えは apply_patch の文のまま。 */
 const FILE_OPERATION_LINES = {
@@ -483,13 +575,8 @@ export function resolveToolLine(
   }
 ): ToolLine {
   if (outcome === 'unavailable') return { text: UNAVAILABLE_LINES[language], mono: false };
-  if (outcome === 'denied' || outcome === 'not_executed' || outcome === 'needs_read') {
-    const lines =
-      outcome === 'denied'
-        ? DENIED_LINES[language]
-        : outcome === 'not_executed'
-          ? NOT_EXECUTED_LINES[language]
-          : NEEDS_READ_LINES[language];
+  const lines = NOT_DONE_LINES[outcome]?.[language];
+  if (lines !== undefined) {
     if (subject === null) return { text: lines.bare, mono: false };
     // subject は記録されたままの文字列。置換文字列として解釈させない。
     return { text: lines.subject.replace(SUBJECT_SLOT, () => subject), mono: false };

@@ -57,7 +57,7 @@ from pantaray_llm.contracts.tool_use import (
     LlmToolUseRequest,
 )
 from pantaray_llm.errors import LlmProxyExecutionError
-from pantaray_llm.profiles import ACTIVITY_SUMMARY_PROFILE_ID
+from pantaray_llm.profiles import INSIGHT_PROFILE_ID
 
 from .migrated_db import prepare_test_database
 
@@ -75,7 +75,7 @@ CLOUD_RESPONSE_PAYLOAD: dict[str, object] = {
     "meta": {
         "local_job_id": LOCAL_JOB_ID,
         "upstream_provider": "openai",
-        "profile_id": ACTIVITY_SUMMARY_PROFILE_ID,
+        "profile_id": INSIGHT_PROFILE_ID,
         "outcome": "complete",
     },
 }
@@ -205,7 +205,7 @@ async def generate(
         ).aio.models.generate_content(
             contents=contents if contents is not None else ["hello"],
             config=types.GenerateContentConfig(
-                inference_profile=ACTIVITY_SUMMARY_PROFILE_ID, tool_use=tool_use
+                inference_profile=INSIGHT_PROFILE_ID, tool_use=tool_use
             ),
         )
 
@@ -270,7 +270,7 @@ async def test_a_stored_connection_reaches_only_its_own_provider(
     assert result.meta == {
         "local_job_id": LOCAL_JOB_ID,
         "upstream_provider": "openai",
-        "profile_id": ACTIVITY_SUMMARY_PROFILE_ID,
+        "profile_id": INSIGHT_PROFILE_ID,
         "outcome": "complete",
         "upstream_request_id": "resp_1",
     }
@@ -319,7 +319,7 @@ async def test_an_unconfigured_llm_route_sends_nothing(
     assert failure.error_code == "PROXY_CONNECTION_NOT_CONFIGURED"
     assert failure.retryable is False
     assert failure.local_job_id == LOCAL_JOB_ID
-    assert failure.profile_id == ACTIVITY_SUMMARY_PROFILE_ID
+    assert failure.profile_id == INSIGHT_PROFILE_ID
     assert agent_guidance(failure)["suggested_action"] == "configure_connection"
     assert cloud.requests == []
     assert provider.requests == []
@@ -338,7 +338,7 @@ async def test_an_expired_cloud_session_sends_nothing_even_with_a_stored_connect
     failure = caught.value
     assert failure.error_code == "PROXY_AUTHENTICATION_FAILED"
     assert failure.retryable is False
-    assert failure.profile_id == ACTIVITY_SUMMARY_PROFILE_ID
+    assert failure.profile_id == INSIGHT_PROFILE_ID
     assert agent_guidance(failure)["suggested_action"] == "reauthenticate"
     assert cloud.requests == []
     assert provider.requests == []
@@ -421,7 +421,7 @@ async def test_a_lapsed_chatgpt_token_is_never_sent(
     assert failure.error_code == "PROXY_AUTHENTICATION_FAILED"
     assert failure.upstream_provider == "openai_codex"
     assert failure.local_job_id == LOCAL_JOB_ID
-    assert failure.profile_id == ACTIVITY_SUMMARY_PROFILE_ID
+    assert failure.profile_id == INSIGHT_PROFILE_ID
     assert agent_guidance(failure)["suggested_action"] == "reauthenticate"
     assert cloud.requests == []
     assert provider.requests == []

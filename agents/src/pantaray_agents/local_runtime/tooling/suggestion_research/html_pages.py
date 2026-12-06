@@ -1,10 +1,11 @@
 """render_html_page and save_html_as_pdf for a Suggestion's make stage.
 
-The Action's tools, printed and drawn by the same functions through the same
-desktop relay: the page is any HTML file ``read`` may open, and it loads local
-files only where ``read`` may. What differs is what a run with nobody to ask may
-do: the page never reaches the network, as make-stage commands never do, and
-the PDF is written only into the artifact folder, below a descriptor opened
+Each call prints in a browser session of its own, opened on the desktop app's
+browser engine for the Suggestion's run and closed when the call ends, however
+it ends. The run's goals take turns with that session. The page is any HTML file ``read`` may open, and it loads local files
+only where ``read`` may. What a run with nobody to ask may do is narrower than an
+Action's: the page never reaches the network, as make-stage commands never do,
+and the PDF is written only into the artifact folder, below a descriptor opened
 without following a link, while the folder is still the one pinned.
 """
 
@@ -12,9 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sqlite3
 import stat
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
 
 from pydantic import BaseModel, ValidationError
 
@@ -25,6 +29,11 @@ from pantaray_agents.local_runtime.descriptor_write import (
 )
 from pantaray_agents.local_runtime.tooling.documents import MAX_RENDERED_PAGES
 from pantaray_agents.schema.agent.base import JSONValue
+from pantaray_agents.schema.websocket.server_messages import (
+    BrowserFileTarget,
+    BrowserNavigateOperation,
+    BrowserPrintOperation,
+)
 from pantaray_agents.tools.contract import (
     BrokerPolicyError,
     JsonSchema,
@@ -42,15 +51,21 @@ from pantaray_agents.tools.files.render_pages import (
     SaveHtmlAsPdfToolArgs,
 )
 
-from ...runtime.html_render_relay import HtmlRendered
-from ..brokering.action_path_policy import WRITE_PATH_DENIED
-from ..brokering.broker_direct_render_html import (
-    BLOCKED_REQUESTS_NOTE,
-    blocked_requests_output,
-    draw_printed_html,
-    print_html_target,
-    resolve_html_file,
+from ...runtime.browser_contract import BrowserBlockedRequest, BrowserRelayFailureCode
+from ...runtime.browser_relay import (
+    BROWSER_RELAY_TIMEOUT_SECONDS,
+    BrowserOperationDone,
+    BrowserRelayFailed,
+    close_browser_session,
+    request_browser_operation,
 )
+from ...runtime.db_execution_context import resolve_local_runtime_db_config
+from ...runtime.job_types import SUGGESTION_PROCESS_KIND
+from ...runtime.runtime_env import read_local_runtime_db_config
+from ...storage.migrations.connection import configure_connection
+from ..brokering.action_path_policy import WRITE_PATH_DENIED
+from ..brokering.broker_browser import browser_page_policy
+from ..brokering.printed_pages import draw_printed_pages, resolve_html_file
 from .artifact_patch import (
     PATH_OUTSIDE_FOLDER_ERROR_CODE,
     PathOutsideFolder,
@@ -68,10 +83,43 @@ _PAGE_RULES = (
     "loads local files only from where read can, and never anything from the "
     "network, so keep styles, fonts and images inline or in local files; "
     "refused requests are listed in blocked_requests. When the desktop app is "
-    "closed nothing answers, and the call fails after about 30 seconds."
+    "closed nothing answers, and the call fails after about "
+    f"{int(BROWSER_RELAY_TIMEOUT_SECONDS)} seconds."
 )
 
+BLOCKED_REQUESTS_NOTE: Final = "Some resources were refused; see blocked_requests."
+_RETRY_ONCE_HINT: Final = (
+    "Try once more; if it fails again, tell the user the page could not be checked."
+)
+# Only the codes a navigate to a local file and a print can end in have a hint.
+_FAILURE_HINTS: Final[dict[BrowserRelayFailureCode, str]] = {
+    "BROWSER_NAVIGATION_FAILED": "Check that the file is a complete HTML page.",
+    "BROWSER_TIMED_OUT": (
+        "The page did not finish loading and printing in time. Remove scripts or "
+        "resources that keep it busy, then try again."
+    ),
+    "BROWSER_RENDERER_CRASHED": (
+        "The page crashed the browser engine. Simplify heavy scripts or very "
+        "large images, then try again."
+    ),
+    "BROWSER_ACTION_FAILED": (
+        "Check the page's @page and print CSS rules, then try again."
+    ),
+    "BROWSER_RELAY_TIMED_OUT": _RETRY_ONCE_HINT,
+    "BROWSER_INTEGRITY_FAILED": _RETRY_ONCE_HINT,
+}
+_SUGGESTION_PROCESS_SQL = """
+SELECT process_id FROM processes
+WHERE user_id = ? AND kind = ? AND suggestion_id = ?
+"""
+
 type _Run = Callable[[ReactToolCall, BaseModel], Awaitable[ReactToolResult]]
+
+
+@dataclass(frozen=True, slots=True)
+class _Printed:
+    pdf: bytes
+    blocked: tuple[BrowserBlockedRequest, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +128,9 @@ class SuggestionHtmlPages:
     folder: PinnedFolder
     user_id: str
     run_id: str
+    # Held from navigating to closing: the session is the run's, and another
+    # goal's call would print this page or close the session under it.
+    browser_turn: asyncio.Lock
 
     def definitions(self) -> tuple[ReactToolDefinition, ...]:
         return (
@@ -149,32 +200,82 @@ class SuggestionHtmlPages:
 
         return execute
 
-    async def _print(
-        self, call: ReactToolCall, raw_path: str
-    ) -> tuple[ReadTarget, HtmlRendered]:
+    async def _print(self, raw_path: str) -> tuple[ReadTarget, _Printed]:
         scope = self.files.scope
         target = resolve_html_file(scope=scope, raw_path=raw_path)
-        rendered = await print_html_target(
-            target=target,
-            scope=scope,
-            user_id=self.user_id,
-            kind="suggestion",
-            requester_id=self.run_id,
-            process_id=self.run_id,
-            tool_request_id=f"{self.run_id}:{call.call_id}",
-            allow_network=False,
+        db_path, busy_timeout_ms = resolve_local_runtime_db_config(
+            fallback=read_local_runtime_db_config
         )
-        return target, rendered
+        # The run's own process owns the session: it stays live until the job
+        # ends, so the sweep never closes the session while this call prints.
+        owner = _suggestion_process_id(
+            db_path, busy_timeout_ms, user_id=self.user_id, suggestion_id=self.run_id
+        )
+        if owner is None:
+            raise _print_failed(
+                target,
+                BrowserRelayFailed(
+                    code="BROWSER_SESSION_GONE",
+                    message="This Suggestion has no run to own a browser.",
+                    network=(),
+                ),
+            )
+        # The network is off, as for make-stage commands: the page reaches no host.
+        policy = browser_page_policy(scope, allow_network=False)
+
+        async def operate(
+            operation: BrowserNavigateOperation | BrowserPrintOperation,
+        ) -> BrowserOperationDone:
+            outcome = await request_browser_operation(
+                db_path=db_path,
+                busy_timeout_ms=busy_timeout_ms,
+                user_id=self.user_id,
+                owner_process_id=owner,
+                browser="pantaray",
+                user_browser=None,
+                operation=operation,
+                policy=policy,
+                # A Suggestion has no Action whose chat could show the page.
+                action_id=None,
+            )
+            if isinstance(outcome, BrowserRelayFailed):
+                raise _print_failed(target, outcome)
+            return outcome
+
+        async with self.browser_turn:
+            try:
+                loaded = await operate(
+                    BrowserNavigateOperation(
+                        action="navigate",
+                        target=BrowserFileTarget(
+                            kind="file", path=str(target.real_path)
+                        ),
+                    )
+                )
+                printed = await operate(BrowserPrintOperation(action="print"))
+            finally:
+                await close_browser_session(owner_process_id=owner, browser="pantaray")
+        # The relay has verified the PDF a print answer claims.
+        assert printed.artifact is not None
+        return target, _Printed(
+            pdf=printed.artifact,
+            blocked=(
+                *loaded.result.page_data.blocked,
+                *printed.result.page_data.blocked,
+            ),
+        )
 
     async def _render(self, call: ReactToolCall, request: BaseModel) -> ReactToolResult:
         assert isinstance(request, RenderHtmlPageToolArgs)
-        target, rendered = await self._print(call, request.path)
-        drawn, message = await draw_printed_html(
-            target=target,
-            rendered=rendered,
+        target, printed = await self._print(request.path)
+        drawn, message = await draw_printed_pages(
+            pdf=printed.pdf,
+            name=target.display_path,
             requested=request.pages,
             converted_dir=self.files.spill_root,
         )
+        if printed.blocked:
+            message = f"{message} {BLOCKED_REQUESTS_NOTE}"
         images = await asyncio.to_thread(self.files.keep_pages, drawn.pages)
         refs = " ".join(
             f"Page {page.number}: {image.ref}"
@@ -187,7 +288,7 @@ class SuggestionHtmlPages:
                 "kind": "html_pages",
                 "path": target.display_path,
                 "page_count": drawn.page_count,
-                "blocked_requests": blocked_requests_output(rendered),
+                "blocked_requests": _blocked_requests_output(printed),
                 "message": f"{message} {refs}".strip(),
             },
             images=images,
@@ -197,12 +298,12 @@ class SuggestionHtmlPages:
         assert isinstance(request, SaveHtmlAsPdfToolArgs)
         # Refused before printing, so a call that cannot be saved never prints.
         relative = folder_relative(self.folder.path, request.pdf_path)
-        target, rendered = await self._print(call, request.path)
-        replaced = await asyncio.to_thread(self._write, relative, rendered.pdf)
+        target, printed = await self._print(request.path)
+        replaced = await asyncio.to_thread(self._write, relative, printed.pdf)
         notes = [f"Saved {target.display_path} as {relative}."]
         if replaced:
             notes.append("It replaced the file that was there.")
-        if rendered.blocked_requests:
+        if printed.blocked:
             notes.append(BLOCKED_REQUESTS_NOTE)
         return ReactToolResult(
             tool_name=call.tool_name,
@@ -210,7 +311,7 @@ class SuggestionHtmlPages:
             output={
                 "status": "saved",
                 "pdf_path": relative,
-                "blocked_requests": blocked_requests_output(rendered),
+                "blocked_requests": _blocked_requests_output(printed),
                 "message": " ".join(notes),
             },
         )
@@ -249,6 +350,31 @@ class SuggestionHtmlPages:
         return existing is not None
 
 
+def _suggestion_process_id(
+    db_path: Path, busy_timeout_ms: int, *, user_id: str, suggestion_id: str
+) -> str | None:
+    with sqlite3.connect(db_path) as connection:
+        configure_connection(connection, busy_timeout_ms)
+        row = connection.execute(
+            _SUGGESTION_PROCESS_SQL, (user_id, SUGGESTION_PROCESS_KIND, suggestion_id)
+        ).fetchone()
+    return None if row is None else str(row[0])
+
+
+def _blocked_requests_output(printed: _Printed) -> list[JSONValue]:
+    return [
+        {"reason": blocked.reason, "url": blocked.url} for blocked in printed.blocked
+    ]
+
+
+def _print_failed(target: ReadTarget, failure: BrowserRelayFailed) -> BrokerPolicyError:
+    return BrokerPolicyError(
+        f"Could not print {target.display_path}: {failure.message}",
+        code=failure.code,
+        fix_hint=_FAILURE_HINTS.get(failure.code),
+    )
+
+
 def _error(call: ReactToolCall, code: str, message: str) -> ReactToolResult:
     return tool_error_response(
         tool_name=call.tool_name, error_code=code, message=message
@@ -282,6 +408,7 @@ def _definition(
 
 
 __all__ = [
+    "BLOCKED_REQUESTS_NOTE",
     "RENDER_HTML_PAGE_TOOL_ID",
     "SAVE_HTML_AS_PDF_TOOL_ID",
     "SuggestionHtmlPages",

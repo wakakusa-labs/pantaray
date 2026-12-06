@@ -100,7 +100,7 @@ def _step_summary(db: Path, suggestion_id: str) -> dict[str, object]:
     for number, kind, status, tool, response in rows:
         index = (number - 1) // LENS_STEP_STRIDE
         if index >= LENSES_PER_SUGGESTION:  # the selector's step, then the writer's
-            if response and response.startswith("choice="):
+            if response and response.startswith(("choice=", "choices=")):
                 selector = response
             continue
         run = runs[index]
@@ -167,6 +167,8 @@ class _UsageRecorder:
     def _site(self, kwargs: dict[str, object]) -> str:
         tool_use = getattr(kwargs.get("config"), "tool_use", None)
         if tool_use is None:
+            return "unknown"
+        if any(tool.name == "write_suggestion" for tool in tool_use.tools):
             return "writer"
         if any(tool.name == "select_suggestion" for tool in tool_use.tools):
             return "selector"
@@ -285,6 +287,16 @@ async def _replay_one(
     finally:
         discard_suggestion_tool_results(db_path=db, run_id=suggestion_id)
     error = response.error
+    target = response.target_context
+    # The project the TODO is stored in: the user's project of exactly that name.
+    todo_project = next(
+        (
+            {"project_id": project.project_id, "project_name": project.display_name}
+            for project in settings.projects
+            if target is not None and project.display_name == target.project_name
+        ),
+        None,
+    )
     return {
         "label": label,
         "model": MODEL,
@@ -299,7 +311,25 @@ async def _replay_one(
         "has_suggestion": response.has_suggestion,
         "interaction_contract": response.interaction_contract,
         "answer": response.answer,
+        "todo": None
+        if response.todo is None
+        else response.todo.model_dump(mode="json"),
+        "target_context": None if target is None else target.model_dump(),
+        "todo_project": todo_project,
         "suggestion_summary": response.suggestion_summary,
+        # The goals the run chose after its first; a tree before them has none.
+        "other_goals": [
+            {
+                "lens": goal.lens,
+                "interaction_contract": goal.response.interaction_contract,
+                "answer": goal.response.answer,
+                "todo": None
+                if goal.response.todo is None
+                else goal.response.todo.model_dump(mode="json"),
+                "suggestion_summary": goal.response.suggestion_summary,
+            }
+            for goal in getattr(agent, "other_goals", tuple)()
+        ],
         **_step_summary(db, suggestion_id),
     }
 
@@ -454,6 +484,13 @@ def _compare(args: argparse.Namespace) -> int:
                 f"selector={record.get('selector')}\n"
             )
             print(f"{record['answer'] or '(no suggestion)'}\n")
+            if record.get("todo"):
+                print(f"TODO: {record['todo']}")
+                print(f"TODO project: {record.get('todo_project')}\n")
+            for goal in record.get("other_goals") or []:  # type: ignore[union-attr]
+                print(f"Other goal ({goal['lens']}, {goal['interaction_contract']}):")
+                print(f"{goal['answer']}\n")
+                print(f"TODO: {goal['todo']}\n")
     print("## Totals\n")
     for label, total in totals.items():
         print(

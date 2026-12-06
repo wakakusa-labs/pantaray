@@ -16,6 +16,7 @@ from contextlib import closing
 from functools import partial
 from pathlib import Path
 
+from pantaray_agents.local_runtime.hooks.controls import hook_turn_is_current
 from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
@@ -34,6 +35,7 @@ from pantaray_agents.tasks.action_user_message import parse_action_user_message
 
 from .action_message_models import (
     ExistingActionTarget,
+    HookTurnWithdrawnError,
     MessageIdentityConflictError,
     MessageWithdrawnError,
     SubmitActionMessageCommand,
@@ -108,13 +110,25 @@ def withdraw_action_message(*, user_id: str, action_id: str, step_id: str) -> No
 def refuse_withdrawn_message_in_connection(
     *, connection: sqlite3.Connection, command: SubmitActionMessageCommand
 ) -> None:
-    """Refuse a send whose ``message_id`` the user withdrew.
+    """Refuse a send that was withdrawn: a message the user withdrew, or a
+    task's turn its task no longer sends (`hook_turn_is_current`).
 
     Raises:
+        HookTurnWithdrawnError: the task was switched off, stopped, changed or
+            deleted since it claimed the turn.
         MessageWithdrawnError: it is that withdrawn message again.
         MessageIdentityConflictError: the id was withdrawn from another Action.
     """
 
+    turn = command.hook_turn
+    if turn is not None and not hook_turn_is_current(
+        connection,
+        user_id=command.user_id,
+        hook_id=turn.hook_id,
+        version=turn.version,
+        message_id=command.message.message_id,
+    ):
+        raise HookTurnWithdrawnError("The task no longer sends this turn")
     row = connection.execute(
         """SELECT action_id FROM action_withdrawn_messages
         WHERE user_id = ? AND message_id = ?""",

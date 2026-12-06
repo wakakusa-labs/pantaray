@@ -695,14 +695,14 @@ def test_execute_memory_sql_limits_result_columns(tmp_path: Path) -> None:
         )
 
     all_tables_joined = run(
-        "SELECT * FROM activity_logs, activity_summaries, agent_actions, "
+        "SELECT * FROM activity_logs, agent_actions, "
         "agent_facts, agent_insights, agent_suggestions, source_records"
     )
     too_many_columns = run(f"SELECT {', '.join(['log_id'] * 201)} FROM activity_logs")
 
     assert all_tables_joined.error is None
     assert all_tables_joined.data is not None
-    assert len(all_tables_joined.data["columns"]) == 137
+    assert len(all_tables_joined.data["columns"]) == 125
     assert too_many_columns.data is None
     assert too_many_columns.error is not None
     assert "too many columns" in too_many_columns.error

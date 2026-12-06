@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,10 @@ from pantaray_agents.local_runtime.runtime.suggestion_acceptance import (
 )
 from pantaray_agents.local_runtime.storage.migrations import load_default_migrations
 from pantaray_agents.schema.agent.base import StatusType
-from pantaray_agents.schema.agent.suggestion import SuggestionAgentResponse
+from pantaray_agents.schema.agent.suggestion import (
+    SuggestionAgentResponse,
+    SuggestionTodo,
+)
 
 from .migrated_db import prepare_test_database
 
@@ -36,9 +40,6 @@ CREATED_AT = "2026-10-08T00:00:00.000Z"
 
 class _NoActivity:
     async def get_recent_activity_logs(self, **_kwargs: object) -> None:
-        raise AssertionError("not used")
-
-    async def get_recent_activity_summary(self, **_kwargs: object) -> None:
         raise AssertionError("not used")
 
 
@@ -82,6 +83,13 @@ async def _save_action_offer(db_path: Path) -> None:
             suggestion_summary="summary",
             status=StatusType.SUCCESS,
             has_suggestion=True,
+            todo=SuggestionTodo(
+                text="Reply",
+                outcome="open",
+                note=None,
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
             interaction_contract="action_offer",
         ),
         prompt_name="suggestion",
@@ -97,7 +105,6 @@ async def _accept(
         user_id=USER_ID,
         suggestion_id=SUGGESTION_ID,
         command_id=command_id,
-        approval_mode="prompt_each_time",
         language="ja",
         supplement=supplement,
         supplement_project_refs=(),
@@ -187,7 +194,6 @@ async def test_another_users_suggestion_is_not_found(db_path: Path) -> None:
         user_id="user-2",
         suggestion_id=SUGGESTION_ID,
         command_id=COMMAND_ID,
-        approval_mode="prompt_each_time",
         language=None,
         supplement=None,
         supplement_project_refs=(),

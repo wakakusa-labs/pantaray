@@ -18,7 +18,6 @@ from pantaray_agents.agents.suggestion_agent.nudges import PastSuggestions
 from pantaray_agents.agents.suggestion_agent.output import parse_suggestion_output
 from pantaray_agents.agents.suggestion_agent.react import (
     SUBMIT_SUGGESTION_TOOL_NAME,
-    SUGGESTION_COMMAND_TOOL_ID,
     SUGGESTION_TOOL_IDS,
     _terminal_tool,
     run_suggestion_react,
@@ -90,6 +89,7 @@ def _terminal_payload() -> dict[str, JSONValue]:
     return {
         "has_suggestion": True,
         "interaction_contract": "action_offer",
+        "next_step": "Pantaray drafts it.",
         "key_point": "共通契約に反例があり、呼び出し側の対処では直らない。",
         "suggestion_summary": "### Target\nPantaray\n\n### Work Surface\nUnknown\n\n### Why This Suggestion\nEvidence\n\n### Expected Action\nFix and verify\n\n### Source Context\nObserved\n\n### Ambiguity\nNone",
         "target_context": {
@@ -171,6 +171,7 @@ async def _run(
         parse_output=parse_suggestion_output,
         record_step=record_step,
         past=past or PastSuggestions((), _NOW),
+        project_names=("Pantaray", "Zanei"),
     )
     return result.extraction
 
@@ -191,10 +192,40 @@ def _text(item: LlmTurnItem) -> str:
 
 
 def test_terminal_tool_declares_action_message_content_limit() -> None:
-    properties = _terminal_tool().parameters["properties"]
+    properties = _terminal_tool(()).parameters["properties"]
 
     assert "answer" not in properties
     assert properties["key_point"]["maxLength"] == ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS
+
+
+def _project_name_schema(project_names: tuple[str, ...]) -> object:
+    target = _terminal_tool(project_names).parameters["properties"]["target_context"]
+    return target["oneOf"][1]["properties"]["project_name"]
+
+
+def test_the_target_project_is_one_of_the_users_projects_or_none() -> None:
+    assert _project_name_schema(("Pantaray", "Zanei")) == {
+        "type": ["string", "null"],
+        "enum": ["Pantaray", "Zanei", None],
+    }
+    assert _project_name_schema(()) == {"type": "null"}
+
+
+@pytest.mark.asyncio
+async def test_a_project_the_user_does_not_have_is_sent_back() -> None:
+    unknown = {"organization_name": None, "project_name": "Hitachi"}
+    model = _scripted(
+        _submit("submit-unknown", {**_terminal_payload(), "target_context": unknown}),
+        _submit("submit-repaired"),
+    )
+
+    result = await _run(model)
+
+    rejected = _results(model.requests[1])["submit-unknown"]
+    assert isinstance(rejected, dict)
+    assert "'Hitachi' is not one of the user's projects" in str(rejected["message"])
+    target = result["target_context"]
+    assert target is not None and target.project_name == "Pantaray"
 
 
 @pytest.mark.asyncio
@@ -310,26 +341,6 @@ async def test_a_turn_that_does_not_submit_is_answered_and_the_run_goes_on() -> 
         ("tool", "error"),
         ("llm", "success"),
     ]
-
-
-@pytest.mark.asyncio
-async def test_a_run_without_the_command_tool_offers_the_rest() -> None:
-    model = _scripted(_submit("submit-1"))
-
-    await _run(
-        model,
-        tools=FixedSuggestionResearchTools(
-            tuple(
-                _tool(tool_id)
-                for tool_id in SUGGESTION_TOOL_IDS
-                if tool_id != SUGGESTION_COMMAND_TOOL_ID
-            )
-        ),
-    )
-
-    names = [tool.name for tool in model.requests[0].tools]
-    assert SUGGESTION_COMMAND_TOOL_ID not in names
-    assert "memory_search" in names
 
 
 SCREEN_TEXT = "text shown on the user's screen"

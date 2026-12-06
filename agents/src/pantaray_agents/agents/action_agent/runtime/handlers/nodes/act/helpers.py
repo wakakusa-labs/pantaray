@@ -27,7 +27,7 @@ from pantaray_agents.agents.action_agent.runtime.steps.counters import (
 from pantaray_agents.agents.action_agent.tools import (
     ToolDefinition,
     select_supervisor_act_tool_ids,
-    select_supervisor_act_tool_registry,
+    select_tool_registry,
 )
 from pantaray_agents.schema.agent.action import StepType
 from pantaray_agents.schema.agent.base import AgentError, JSONValue
@@ -53,12 +53,13 @@ def _resolve_act_tool_contract(
 
     phase = state.get("phase")
     if phase == "executing":
-        integrations = _ensure_context(state).get("integration_tools_exposed", False)
-        return (
-            select_supervisor_act_tool_registry(integrations=integrations),
-            select_supervisor_act_tool_ids(integrations=integrations),
-            "supervisor",
+        context = _ensure_context(state)
+        tool_ids = select_supervisor_act_tool_ids(
+            integrations=context.get("integration_tools_exposed", False),
+            todo=context.get("served_todo_id") is not None,
+            todo_import=context.get("served_todo_import_id") is not None,
         )
+        return select_tool_registry(tool_ids), tool_ids, "supervisor"
     raise ValueError(
         f"Action execution is available only while executing; got phase={phase!r}."
     )
@@ -152,7 +153,7 @@ def _apply_tool_result_state(
 
 
 def _resolve_parent_step_id(state: ActionAgentState) -> str | None:
-    """Resolve the preceding planning or execution THINK as the tool parent."""
+    """Resolve the preceding execution THINK as the tool parent."""
 
     phase = common.require_active_action_phase(state)
     history = common.get_history_for_scope(

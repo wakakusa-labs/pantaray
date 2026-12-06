@@ -6,7 +6,7 @@ from typing import Literal
 from .llm import (
     ACTION_EXECUTING_PROFILE_ID,
     ACTION_PLANNING_PROFILE_ID,
-    ACTIVITY_SUMMARY_PROFILE_ID,
+    APPROVAL_REVIEW_PROFILE_ID,
     CHAT_PROFILE_ID,
     INSIGHT_PROFILE_ID,
     MEMORY_UPDATE_PROFILE_ID,
@@ -29,16 +29,19 @@ class Purpose:
 
 
 # Required capabilities describe the workflow. An image preference does not
-# make images mandatory for a text-only task such as activity summary.
+# make images mandatory.
 LLM_PURPOSES = {
     purpose.id: purpose
     for purpose in (
-        Purpose(MEMORY_UPDATE_PROFILE_ID, "high", frozenset({"tool_use"})),
+        # The look-back after a Memory update reads documents and images as a
+        # Suggestion's research does.
+        Purpose(MEMORY_UPDATE_PROFILE_ID, "high", frozenset({"tool_use"}), "high"),
         Purpose(SUGGESTION_PROFILE_ID, "high", frozenset({"tool_use"}), "high"),
-        Purpose(ACTIVITY_SUMMARY_PROFILE_ID, "medium", frozenset(), "high"),
         Purpose(INSIGHT_PROFILE_ID, "medium", frozenset({"tool_use"}), "high"),
         # The chat answers first and hands long work to an Action, so it stays quick.
         Purpose(CHAT_PROFILE_ID, "low", frozenset({"tool_use"}), "high"),
+        # An approval waits on this verdict before it can run or reach the user.
+        Purpose(APPROVAL_REVIEW_PROFILE_ID, "low", frozenset({"structured_output"})),
         *(
             Purpose(profile_id, "high", frozenset({"tool_use"}), "high")
             for profile_id in (

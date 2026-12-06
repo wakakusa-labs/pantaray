@@ -3,7 +3,16 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from pathlib import Path, PurePosixPath
 
-from .command_sandbox_protocol import BrokerToSandboxCommandRequest
+from pantaray_agents.tools.files.pantaray_agents_md import (
+    pantaray_agents_md_write_patterns,
+)
+from pantaray_agents.tools.files.secret_paths import (
+    SecretTier,
+    secret_path_patterns,
+    user_browser_data_dirs,
+)
+
+from .command_sandbox_protocol import SandboxCommandSpec
 from .macos_runtime import toolchain_read_roots
 
 PROFILE_TEMPLATE_PATH = (
@@ -29,7 +38,7 @@ PLACEHOLDER_END = "}}"
 
 
 def render_seatbelt_profile(
-    request: BrokerToSandboxCommandRequest,
+    request: SandboxCommandSpec,
 ) -> str:
     template = PROFILE_TEMPLATE_PATH.read_text(encoding="utf-8")
     network_clause = _render_network_clause(request)
@@ -60,7 +69,37 @@ def render_seatbelt_profile(
         rendered = rendered.replace(placeholder, value)
     if PLACEHOLDER_START in rendered or PLACEHOLDER_END in rendered:
         raise RuntimeError("seatbelt profile contains an unresolved placeholder")
-    return rendered
+    # Last, so that no read or write root allowed above can reopen them. Writes
+    # are denied too: renaming .env to x would make it readable as x.
+    return "\n".join(
+        (
+            rendered
+            + _render_secret_path_denies(
+                "file-read-data file-write*",
+                tiers=("app_secret",)
+                if request.use_login_environment
+                else ("app_secret", "cli_credential"),
+            ),
+            # The browser-file rules match by path, which renaming a browser's
+            # folder or one above it would escape, as for private storage.
+            *(
+                f'(deny file-write* (literal "{_escape_seatbelt_string(str(folder))}"))'
+                for folder in dict.fromkeys(
+                    folder
+                    for user_data_dir in user_browser_data_dirs().values()
+                    for folder in (user_data_dir, *user_data_dir.parents)
+                    # Nothing can rename "/".
+                    if str(folder) != "/"
+                )
+            ),
+            # Only an approved apply_patch writes the Pantaray-wide AGENTS.md.
+            *(
+                f'(deny file-write* (regex "{_escape_seatbelt_string(pattern)}"))'
+                for pattern in pantaray_agents_md_write_patterns()
+            ),
+            "",
+        )
+    )
 
 
 def _render_system_runtime_read_roots() -> str:
@@ -73,15 +112,15 @@ def _render_subpath_block(paths: Iterable[str]) -> str:
     return _render_clause_block(_render_subpath_clause(path) for path in paths)
 
 
-def _render_file_read_root_clauses(request: BrokerToSandboxCommandRequest) -> str:
+def _render_file_read_root_clauses(request: SandboxCommandSpec) -> str:
     return _render_subpath_block((*request.real_read_roots, request.app_runtime_root))
 
 
-def _render_file_write_root_clauses(request: BrokerToSandboxCommandRequest) -> str:
+def _render_file_write_root_clauses(request: SandboxCommandSpec) -> str:
     return _render_subpath_block(request.real_write_roots)
 
 
-def _render_private_storage_deny_rules(request: BrokerToSandboxCommandRequest) -> str:
+def _render_private_storage_deny_rules(request: SandboxCommandSpec) -> str:
     # The command's own temp dir lives in private storage too.
     readable = [request.temp_dir]
     writable = [request.temp_dir]
@@ -202,6 +241,10 @@ def render_ripgrep_seatbelt_profile(
                 _render_subpath_block(private_storage_roots),
                 (*readable_private_roots, *runtime_roots),
             ),
+            # File tools never get the login environment's credentials.
+            _render_secret_path_denies(
+                "file-read-data", tiers=("app_secret", "cli_credential")
+            ),
             "(deny file-write*)",
             "(deny network*)",
             "",
@@ -209,7 +252,31 @@ def render_ripgrep_seatbelt_profile(
     )
 
 
-def _render_login_environment_clause(request: BrokerToSandboxCommandRequest) -> str:
+def _render_secret_path_denies(operations: str, *, tiers: Sequence[SecretTier]) -> str:
+    """Deny ``operations`` on the paths the secret rules of ``tiers`` withhold.
+
+    Only the content is denied for reading: stat, ls and git status still see
+    the files. The kernel matches the name it stores, and the rules already
+    spell every letter in both cases.
+    """
+
+    denies = []
+    for tier in tiers:
+        for rule in secret_path_patterns(tier):
+            filters = [f'(regex "{_escape_seatbelt_string(rule.withheld)}")']
+            if rule.excepted is not None:
+                filters.append(
+                    f'(require-not (regex "{_escape_seatbelt_string(rule.excepted)}"))'
+                )
+            if rule.directories_exempt:
+                # Creating a directory there is checked as one, so a venv
+                # named .env can be made; creating a file cannot.
+                filters.append("(require-not (vnode-type DIRECTORY))")
+            denies.append(f"(deny {operations} (require-all {' '.join(filters)}))")
+    return "\n".join(denies)
+
+
+def _render_login_environment_clause(request: SandboxCommandSpec) -> str:
     if not request.use_login_environment:
         return ""
     # CLIs read their stored sign-ins through the Keychain service.
@@ -234,16 +301,27 @@ def _escape_seatbelt_string(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def _render_network_clause(request: BrokerToSandboxCommandRequest) -> str:
+def _render_network_clause(request: SandboxCommandSpec) -> str:
     if request.network_policy == "deny":
         return "(deny network*)"
     protected = _escape_seatbelt_string(request.protected_backend_address)
-    return (
-        "(deny network*)\n"
-        "(system-network)\n"
-        '(allow network-outbound (literal "/private/var/run/mDNSResponder"))\n'
-        '(allow network-outbound (remote tcp "*:*") (remote udp "*:*"))\n'
-        '(allow network-bind (local ip "localhost:*"))\n'
-        '(allow network-inbound (local tcp "localhost:*") (local udp "localhost:*"))\n'
-        f'(deny network-outbound (remote tcp "{protected}"))'
+    # Names resolve through the system resolver's socket (local servers are
+    # often reached as localhost), but connections go to loopback only: every
+    # other host is reached through the egress proxy, which listens there.
+    # (system-network) is left out; resolving needs none of it. "localhost"
+    # matches 127.0.0.1 and ::1 but not ::ffff:127.0.0.1, so a dual-stack IPv6
+    # socket cannot reach loopback.
+    return "\n".join(
+        (
+            "(deny network*)",
+            '(allow network-outbound (literal "/private/var/run/mDNSResponder"))',
+            '(allow network-outbound (remote ip "localhost:*"))',
+            '(allow network-bind (local ip "localhost:*"))',
+            '(allow network-inbound (local tcp "localhost:*") (local udp "localhost:*"))',
+            f'(deny network-outbound (remote tcp "{protected}"))',
+            *(
+                f'(deny network-outbound (remote tcp "localhost:{port}"))'
+                for port in request.protected_browser_ports
+            ),
+        )
     )

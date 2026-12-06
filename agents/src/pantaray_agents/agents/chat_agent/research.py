@@ -10,18 +10,10 @@ work that changes things is a task the chat starts.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 from pathlib import Path
 from typing import Final, cast
 
 from pantaray_agents.local_runtime.chat.work_list import search_tasks
-from pantaray_agents.local_runtime.context import store as context_store
-from pantaray_agents.local_runtime.context.source_control import context_source_control
-from pantaray_agents.local_runtime.context.source_gate import SourceInvalidated
-from pantaray_agents.local_runtime.context.source_reader import SourceReader
-from pantaray_agents.local_runtime.memory_catalog.connection import (
-    open_memory_catalog_connection,
-)
 from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
     resolve_local_runtime_storage_base,
     validate_action_storage_component,
@@ -33,8 +25,7 @@ from pantaray_agents.local_runtime.tooling.repository.workspace_settings import 
     list_workspace_settings,
 )
 from pantaray_agents.local_runtime.tooling.suggestion_research.zanei import (
-    InsightActivityStart,
-    SuggestionZaneiSession,
+    latest_activity_tools,
 )
 from pantaray_agents.local_runtime.tooling.tool_result_storage import (
     discard_run_tool_results,
@@ -124,32 +115,9 @@ async def chat_research_tools(
             speaks_to_user=True,
             spill_root=chat_tool_results_root(db_path=db_path, run_id=run_id),
         ).definitions(),
-        *(
-            _recording_may_stop(tool)
-            for tool in SuggestionZaneiSession(
-                reader=SourceReader(context_source_control.gate),
-                start=await _recent_activity(db_path, busy_timeout_ms, user_id),
-            ).definitions()
+        *await latest_activity_tools(
+            db_path=db_path, busy_timeout_ms=busy_timeout_ms, user_id=user_id
         ),
-    )
-
-
-async def _recent_activity(
-    db_path: Path, busy_timeout_ms: int, user_id: str
-) -> InsightActivityStart | None:
-    """What the latest short Insight has not summarized yet, when readable."""
-
-    gate = context_source_control.gate
-    async with gate.turn():
-        source = gate.current(user_id)
-    if source is None:
-        return None
-    with open_memory_catalog_connection(
-        db_path=db_path, busy_timeout_ms=busy_timeout_ms
-    ) as connection:
-        cursor = context_store.get_cursor(connection, source.binding)
-    return (
-        None if cursor is None else InsightActivityStart(source=source, cursor=cursor)
     )
 
 
@@ -224,22 +192,6 @@ def _search_tasks_tool(user_id: str) -> ReactToolDefinition:
 
 def _text_or_none(value: JSONValue | None) -> str | None:
     return value.strip() or None if isinstance(value, str) else None
-
-
-def _recording_may_stop(tool: ReactToolDefinition) -> ReactToolDefinition:
-    """``tool``, answering in words when the user stops recording mid-turn."""
-
-    async def execute(call: ReactToolCall, step: int) -> ReactToolResult:
-        try:
-            return await tool.execute(call, step)
-        except SourceInvalidated:
-            return tool_error_response(
-                tool_name=call.tool_name,
-                error_code="RECORDING_UNAVAILABLE",
-                message="Computer activity cannot be read right now.",
-            )
-
-    return replace(tool, execute=execute)
 
 
 __all__ = ["chat_research_tools", "discard_chat_tool_results"]

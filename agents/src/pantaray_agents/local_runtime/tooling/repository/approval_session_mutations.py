@@ -2,22 +2,12 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
-from typing import Literal
 
 from ...storage.transactions import immediate_transaction
 from ..models import (
-    ApprovalPreferenceUpsertInput,
     ApprovalSessionMutationResult,
-    CapabilityGrantCreateInput,
+    ApprovalSource,
     ToolInvocationStartInput,
-)
-from .approval_preferences import (
-    _matching_preference_ids,
-    _revoke_capability_grants_in_connection,
-    _revoke_other_approval_preferences_in_connection,
-    _revoke_superseded_capability_grant_in_connection,
-    _upsert_approval_preference_in_connection,
-    _upsert_capability_grant_in_connection,
 )
 from .approval_sessions import _load_approval_session_by_request_in_connection
 from .common import _configure_connection
@@ -55,37 +45,6 @@ def update_approval_session_decision(
                 expected_current_status=expected_current_status,
                 next_status=next_status,
                 decided_at=decided_at,
-            )
-
-
-def apply_approval_decision_with_grants(
-    *,
-    db_path: Path,
-    busy_timeout_ms: int,
-    user_id: str,
-    tool_request_id: str,
-    action_id: str,
-    approval_session_id: str | None,
-    expected_current_status: str,
-    next_status: str,
-    decided_at: str,
-    preference: ApprovalPreferenceUpsertInput | None = None,
-    grants: tuple[CapabilityGrantCreateInput, ...] = (),
-) -> ApprovalSessionMutationResult:
-    with sqlite3.connect(db_path) as connection:
-        _configure_connection(connection=connection, busy_timeout_ms=busy_timeout_ms)
-        with connection:
-            return apply_approval_decision_in_connection(
-                connection=connection,
-                user_id=user_id,
-                tool_request_id=tool_request_id,
-                action_id=action_id,
-                approval_session_id=approval_session_id,
-                expected_current_status=expected_current_status,
-                next_status=next_status,
-                decided_at=decided_at,
-                preference=preference,
-                grants=grants,
             )
 
 
@@ -132,8 +91,6 @@ def apply_approval_decision_in_connection(
     expected_current_status: str,
     next_status: str,
     decided_at: str,
-    preference: ApprovalPreferenceUpsertInput | None = None,
-    grants: tuple[CapabilityGrantCreateInput, ...] = (),
 ) -> ApprovalSessionMutationResult:
     session = _load_approval_session_by_request_in_connection(
         connection=connection,
@@ -178,34 +135,6 @@ def apply_approval_decision_in_connection(
             status="conflict",
             approval_session=session,
         )
-    if preference is not None:
-        matching_preference_ids = _matching_preference_ids(
-            connection=connection,
-            preference=preference,
-        )
-        _upsert_approval_preference_in_connection(
-            connection=connection,
-            preference=preference,
-        )
-        _revoke_other_approval_preferences_in_connection(
-            connection=connection,
-            preference=preference,
-            revoked_at=preference.updated_at,
-        )
-        _revoke_capability_grants_in_connection(
-            connection=connection,
-            preference_ids=matching_preference_ids,
-            revoked_at=preference.updated_at,
-            revocation_reason="approval preference replaced",
-        )
-    for grant in grants:
-        _revoke_superseded_capability_grant_in_connection(
-            connection=connection,
-            grant=grant,
-            revoked_at=grant.granted_at,
-            revocation_reason="capability grant replaced",
-        )
-        _upsert_capability_grant_in_connection(connection=connection, grant=grant)
     return ApprovalSessionMutationResult(
         status="updated",
         approval_session=_load_approval_session_by_request_in_connection(
@@ -259,7 +188,7 @@ def claim_approval_execution_start(
     tool_request_id: str,
     action_id: str,
     approval_session_id: str | None,
-    approval_source: Literal["settings", "prompt"],
+    approval_source: ApprovalSource,
     tool_invocation_id: str,
     started_at: str,
     invocation: ToolInvocationStartInput | None,
@@ -371,3 +300,76 @@ def claim_approval_execution_start(
                 status="conflict",
                 approval_session=session,
             )
+
+
+def record_review_approval_in_connection(
+    *,
+    connection: sqlite3.Connection,
+    user_id: str,
+    action_id: str,
+    tool_request_id: str,
+    approval_session_id: str,
+    reason: str,
+    decided_at: str,
+) -> bool:
+    """Approve a pending request on the AI review's verdict, with its reason.
+
+    Only a request still pending moves: one the user or a stop decided while the
+    review ran keeps that decision. Returns whether this call approved it.
+    """
+
+    cursor = connection.execute(
+        """
+        UPDATE approval_sessions
+        SET
+            status = 'approved_once',
+            decided_at = ?,
+            approval_source = 'review',
+            review_reason = ?
+        WHERE
+            user_id = ?
+            AND action_id = ?
+            AND tool_request_id = ?
+            AND approval_session_id = ?
+            AND status = 'pending'
+            AND decided_at IS NULL
+        """,
+        (
+            decided_at,
+            reason,
+            user_id,
+            action_id,
+            tool_request_id,
+            approval_session_id,
+        ),
+    )
+    return cursor.rowcount == 1
+
+
+def record_review_question_in_connection(
+    *,
+    connection: sqlite3.Connection,
+    user_id: str,
+    action_id: str,
+    tool_request_id: str,
+    approval_session_id: str,
+    reason: str,
+) -> bool:
+    """Keep the review's reason on a pending request it left to the user."""
+
+    cursor = connection.execute(
+        """
+        UPDATE approval_sessions
+        SET review_reason = ?
+        WHERE
+            user_id = ?
+            AND action_id = ?
+            AND tool_request_id = ?
+            AND approval_session_id = ?
+            AND approval_source = 'prompt'
+            AND status = 'pending'
+            AND review_reason IS NULL
+        """,
+        (reason, user_id, action_id, tool_request_id, approval_session_id),
+    )
+    return cursor.rowcount == 1

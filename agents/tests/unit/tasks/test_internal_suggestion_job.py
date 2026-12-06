@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -12,6 +13,7 @@ import pytest
 from pantaray_agents.agents.suggestion_agent.context_types import (
     SuggestionStableMemoryContext,
 )
+from pantaray_agents.agents.suggestion_agent.lenses import goal_suggestion_ids
 from pantaray_agents.local_runtime.agent_state import LocalSuggestionRepository
 from pantaray_agents.local_runtime.context import store
 from pantaray_agents.local_runtime.context.source_gate import SourceGate
@@ -48,6 +50,7 @@ from pantaray_agents.local_runtime.runtime.suggestion_from_insight import (
     MissingReconsideredInsight,
     ReconsideredInsight,
     capture_paused_for_user,
+    process_id_for_goal,
 )
 from pantaray_agents.local_runtime.runtime.suggestion_queue import (
     build_local_suggestion_enqueue_request,
@@ -70,8 +73,12 @@ from pantaray_agents.local_runtime.tooling.suggestion_research import (
 from pantaray_agents.local_runtime.tooling.suggestion_research.runtime import (
     suggestion_tool_results_root,
 )
+from pantaray_agents.repositories.runtime_ports import OtherGoalSuggestion
 from pantaray_agents.schema.agent.base import StatusType
-from pantaray_agents.schema.agent.suggestion import SuggestionAgentResponse
+from pantaray_agents.schema.agent.suggestion import (
+    SuggestionAgentResponse,
+    SuggestionTodo,
+)
 from pantaray_agents.schema.context_source import (
     SourceBinding,
     SourceReady,
@@ -91,14 +98,20 @@ _EMPTY_RESEARCH_SNAPSHOT = SuggestionResearchSnapshot(
         has_facts=False,
         has_insights=False,
     ),
-    commands_allowed=False,
     read_access_scope="workspace",
 )
 
 
-_MADE = SimpleNamespace(status="success", has_suggestion=True, artifacts=["draft.md"])
+_MADE = SimpleNamespace(
+    suggestion_id="suggestion-1",
+    status="success",
+    has_suggestion=True,
+    artifacts=["draft.md"],
+)
 # A saved Suggestion with nothing to show.
-_SAVED = SimpleNamespace(status="success", has_suggestion=False, artifacts=[])
+_SAVED = SimpleNamespace(
+    suggestion_id="suggestion-1", status="success", has_suggestion=False, artifacts=[]
+)
 
 
 def _payload() -> SuggestionJobPayload:
@@ -345,6 +358,7 @@ async def test_run_suggestion_job_drops_a_suggestion_recording_was_turned_off_fo
         ),
     )
     agent = SimpleNamespace(
+        other_goals=lambda: (),
         build_persistence_payload=lambda _response: {
             "prompt_name": "suggestion",
             "prompt_version": "1.0",
@@ -468,6 +482,7 @@ async def test_run_suggestion_job_finalizes_processing_row_on_worker_failure(
         ),
     )
     agent = SimpleNamespace(
+        other_goals=lambda: (),
         build_persistence_payload=lambda _response: {
             "prompt_name": "suggestion",
             "prompt_version": "1.0",
@@ -529,6 +544,7 @@ async def test_run_suggestion_job_persists_success_terminal_row(
     )
     response = _SAVED
     agent = SimpleNamespace(
+        other_goals=lambda: (),
         build_persistence_payload=lambda _response: {
             "prompt_name": "suggestion",
             "prompt_version": "1.0",
@@ -570,7 +586,12 @@ async def test_run_suggestion_job_persists_success_terminal_row(
         # Saved as a Suggestion that does not list the files.
         (
             True,
-            SimpleNamespace(status="success", has_suggestion=True, artifacts=[]),
+            SimpleNamespace(
+                suggestion_id="suggestion-1",
+                status="success",
+                has_suggestion=True,
+                artifacts=[],
+            ),
             False,
             False,
         ),
@@ -617,6 +638,7 @@ async def test_the_files_stay_only_with_a_saved_suggestion_that_lists_them(
         return response
 
     agent = SimpleNamespace(
+        other_goals=lambda: (),
         build_persistence_payload=lambda _response: {
             "prompt_name": "suggestion",
             "prompt_version": "1.0",
@@ -657,6 +679,84 @@ async def test_the_files_stay_only_with_a_saved_suggestion_that_lists_them(
 
 
 @pytest.mark.asyncio
+async def test_each_other_goal_is_delivered_with_its_own_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The run's other goals are saved with its own, each delivered by its own
+    process, and only a saved goal that lists files keeps its folder."""
+    db_path = tmp_path / "runtime.db"
+    made, unsaved = goal_suggestion_ids("suggestion-1")[:2]
+
+    def folder(suggestion_id: str) -> Path:
+        return resolve_suggestion_artifacts_root(
+            db_path=db_path, user_id="user-1", suggestion_id=suggestion_id
+        )
+
+    async def _process(_request: object) -> SimpleNamespace:
+        for suggestion_id in (made, unsaved):
+            folder(suggestion_id).mkdir(parents=True)
+            (folder(suggestion_id) / "draft.md").write_text("made", encoding="utf-8")
+        return _SAVED
+
+    other = SimpleNamespace(
+        suggestion_id=made,
+        status="success",
+        has_suggestion=True,
+        artifacts=["draft.md"],
+    )
+    repository = SimpleNamespace(
+        get_suggestion=AsyncMock(
+            return_value=RepositoryResult(data={"status": "processing"})
+        ),
+        discard_suggestion_if_processing=AsyncMock(
+            return_value=SimpleNamespace(error=None)
+        ),
+    )
+
+    async def _save(*_args: object, on_committed, **_kwargs: object):
+        on_committed()
+        return SimpleNamespace(error=None)
+
+    repository.save_suggestion = AsyncMock(side_effect=_save)
+    agent = SimpleNamespace(
+        other_goals=lambda: (SimpleNamespace(response=other, lens="take_over"),),
+        build_persistence_payload=lambda _response: {
+            "prompt_name": "suggestion",
+            "prompt_version": "1.0",
+            "prompt_text": "",
+            "response_text": "",
+            "request_images_count": 0,
+            "used_images_count": 0,
+        },
+        process=_process,
+    )
+    job = "pantaray_agents.tasks.internal_jobs.suggestion"
+    for name, replacement in (
+        ("read_local_runtime_db_config", lambda: (db_path, 1_000)),
+        ("deps.get_suggestion_repository", AsyncMock(return_value=repository)),
+        ("deps.get_suggestion_agent", AsyncMock(return_value=agent)),
+        ("owner_has_deliverable_session", lambda _owner_id: True),
+    ):
+        monkeypatch.setattr(f"{job}.{name}", replacement)
+
+    await _run_suggestion_job(_payload())
+
+    # One save carries the run's own Suggestion and its other goals.
+    [save] = repository.save_suggestion.await_args_list
+    assert save.args[0] is _SAVED
+    assert save.kwargs["others"] == [
+        OtherGoalSuggestion(
+            suggestion=other,
+            response_text="",
+            process_id=process_id_for_goal(made),
+            lens="take_over",
+        )
+    ]
+    assert [path.name for path in folder(made).iterdir()] == ["draft.md"]
+    assert not folder(unsaved).exists()
+
+
+@pytest.mark.asyncio
 async def test_run_suggestion_job_persists_error_terminal_row_without_start_finalize(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -677,6 +777,7 @@ async def test_run_suggestion_job_persists_error_terminal_row_without_start_fina
     )
     response = SimpleNamespace(status="error")
     agent = SimpleNamespace(
+        other_goals=lambda: (),
         build_persistence_payload=lambda _response: {
             "prompt_name": "suggestion",
             "prompt_version": "1.0",
@@ -884,6 +985,13 @@ async def test_run_suggestion_job_retries_terminal_save_database_locked(
         suggestion_summary="summary",
         status=StatusType.SUCCESS,
         has_suggestion=True,
+        todo=SuggestionTodo(
+            text="Reply",
+            outcome="open",
+            note=None,
+            due_on=date(2026, 12, 31),
+            completion="work",
+        ),
         interaction_contract="action_offer",
     )
     save_attempts = 0
@@ -902,6 +1010,7 @@ async def test_run_suggestion_job_retries_terminal_save_database_locked(
         finalize_suggestion_start_error_if_processing=finalize,
     )
     agent = SimpleNamespace(
+        other_goals=lambda: (),
         build_persistence_payload=lambda _response: {
             "prompt_name": "suggestion",
             "prompt_version": "1.0",
@@ -1164,6 +1273,13 @@ async def test_a_suggestion_answered_on_a_replaced_route_is_never_published(
             suggestion_summary="summary",
             status=StatusType.SUCCESS,
             has_suggestion=True,
+            todo=SuggestionTodo(
+                text="Reply",
+                outcome="open",
+                note=None,
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
             interaction_contract="action_offer",
         )
 
@@ -1257,6 +1373,7 @@ def _readable_insight_job(
         ),
     )
     agent = SimpleNamespace(
+        other_goals=lambda: (),
         build_persistence_payload=lambda _response: {
             "prompt_name": "suggestion",
             "prompt_version": "1.0",
@@ -1471,6 +1588,13 @@ async def test_a_run_that_lost_its_access_is_discarded_not_requeued(
             thinking="thinking",
             status=StatusType.SUCCESS,
             has_suggestion=True,
+            todo=SuggestionTodo(
+                text="Reply",
+                outcome="open",
+                note=None,
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
             interaction_contract="message_only",
         )
 

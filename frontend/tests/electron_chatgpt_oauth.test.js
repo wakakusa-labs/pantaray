@@ -521,9 +521,11 @@ test('callback timeout is distinct from cancellation and closes the listener', a
 
 test('an occupied first port moves the whole exchange to the registered fallback port', async (t) => {
   // 同じ client を使う別のアプリがログイン中の状態。redirect が受け口とずれると交換が失敗する。
-  const [occupiedPort, fallbackPort] = [await getFreePort(), await getFreePort()];
+  const occupiedPort = await getFreePort();
   const existing = await startListener(occupiedPort, 'other-attempt');
   t.after(() => existing.listener.stop());
+  // Picked while the first is held: two picked before either is held can be the same port.
+  const fallbackPort = await getFreePort();
 
   let opened = null;
   const { calls, fetchImpl } = recordingFetch({
@@ -553,9 +555,15 @@ test('an occupied first port moves the whole exchange to the registered fallback
 });
 
 test('occupied callback ports are reported without starting token exchange', async (t) => {
-  const ports = [await getFreePort(), await getFreePort()];
-  const existing = await Promise.all(ports.map((port) => startListener(port, 'other-attempt')));
+  const ports = [];
+  const existing = [];
   t.after(() => existing.forEach((started) => started.listener.stop()));
+  // Each is held before the next is picked, so the two are never the same port.
+  for (let i = 0; i < 2; i += 1) {
+    const port = await getFreePort();
+    ports.push(port);
+    existing.push(await startListener(port, 'other-attempt'));
+  }
   const { login, pending } = createLogin(t, { ports });
   assert.deepEqual(await login.signIn(), { ok: false, error: 'listener_unavailable' });
   assert.equal(pending.length, 0);

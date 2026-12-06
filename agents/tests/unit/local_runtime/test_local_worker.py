@@ -11,9 +11,6 @@ import pytest
 from pantaray_agents.local_runtime.runtime.action_queue import (
     build_local_action_enqueue_request,
 )
-from pantaray_agents.local_runtime.runtime.activity_queue import (
-    enqueue_local_activity_summary_job,
-)
 from pantaray_agents.local_runtime.runtime.admission import admission_closed
 from pantaray_agents.local_runtime.runtime.connection_store import (
     ApiKeyConnection,
@@ -35,13 +32,12 @@ from pantaray_agents.local_runtime.runtime.job_envelope import (
 )
 from pantaray_agents.local_runtime.runtime.job_payload_builder import (
     build_action_job_payload,
-    build_activity_summary_job_payload,
 )
 from pantaray_agents.local_runtime.runtime.job_payload_models import (
-    parse_activity_summary_job_payload_json,
+    parse_suggestion_job_payload_json,
 )
+from pantaray_agents.local_runtime.runtime.job_types import LOCAL_SUGGESTION_JOB_TYPE
 from pantaray_agents.local_runtime.runtime.local_worker import (
-    LOCAL_ACTIVITY_SUMMARY_JOB_TYPE,
     LocalJobExecutionError,
     LocalWorkerSpec,
     build_default_local_worker_specs,
@@ -215,8 +211,8 @@ def _specs_recording_starts(started: list[str]) -> Mapping[str, LocalWorkerSpec]
     )
     return {
         **default_specs,
-        LOCAL_ACTIVITY_SUMMARY_JOB_TYPE: replace(
-            default_specs[LOCAL_ACTIVITY_SUMMARY_JOB_TYPE],
+        LOCAL_SUGGESTION_JOB_TYPE: replace(
+            default_specs[LOCAL_SUGGESTION_JOB_TYPE],
             run=lambda payload: started.append(str(payload["job_id"])),
         ),
     }
@@ -233,18 +229,11 @@ def _suggestion_payload(job_id: str) -> SuggestionJobPayload:
     }
 
 
-def _activity_summary_payload(job_id: str) -> dict[str, object]:
-    return build_activity_summary_job_payload(
-        {
-            "job_id": job_id,
-            "process_id": f"process-{job_id}",
-            "summary_id": f"summary-{job_id}",
-            "user_id": "user",
-            "enqueued_at": "2026-03-22T00:00:01Z",
-            "summary_type": "24h",
-            "period_start": "2026-03-21T00:00:00Z",
-            "period_end": "2026-03-22T00:00:00Z",
-        }
+def _enqueue_background_job(db_path: Path, job_id: str) -> None:
+    enqueue_local_job_with_connection(
+        db_path=str(db_path),
+        busy_timeout_ms=1_000,
+        request=build_local_suggestion_enqueue_request(_suggestion_payload(job_id)),
     )
 
 
@@ -521,7 +510,7 @@ def test_run_next_local_action_job_runs_the_logged_out_owners_job(
 def test_background_jobs_wait_until_a_stored_connection_can_send(
     tmp_path: Path,
 ) -> None:
-    """Failing a background job is final -- that period's summary never comes
+    """Failing a background job is final -- that period's Insight never comes
     back -- so it waits until the request could really be sent. A signed-out
     owner's stored connection is such a route, but not while its ChatGPT token
     has lapsed: `llm_proxy/client.py` refuses that before it sends, and main
@@ -534,11 +523,7 @@ def test_background_jobs_wait_until_a_stored_connection_can_send(
         migrations=load_default_migrations(),
     )
     _make_logged_out_owner(db_path)
-    enqueue_local_activity_summary_job(
-        payload=_activity_summary_payload("job-background"),
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-    )
+    _enqueue_background_job(db_path, "job-background")
     started: list[str] = []
     specs = _specs_recording_starts(started)
 
@@ -698,11 +683,7 @@ def test_an_expired_session_runs_the_users_job_and_holds_the_background_one(
     set_llm_connection(
         ApiKeyConnection(provider="openai", model="gpt-5", api_key="sk-test")
     )
-    enqueue_local_activity_summary_job(
-        payload=_activity_summary_payload("job-background"),
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-    )
+    _enqueue_background_job(db_path, "job-background")
     _enqueue_action_job(
         payload=_payload("job-expired"),
         db_path=db_path,
@@ -1030,37 +1011,6 @@ def test_drain_local_action_jobs_executes_up_to_max_jobs(tmp_path: Path) -> None
     assert call_count["value"] == 2
 
 
-def test_enqueue_local_activity_summary_job_returns_existing_summary_id_when_deduped(
-    tmp_path: Path,
-) -> None:
-    db_path = tmp_path / "runtime.db"
-    prepare_test_database(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=load_default_migrations(),
-    )
-    _insert_user(db_path)
-
-    first = enqueue_local_activity_summary_job(
-        payload=_activity_summary_payload("job-activity-summary-1"),
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-    )
-    second = enqueue_local_activity_summary_job(
-        payload={
-            **_activity_summary_payload("job-activity-summary-2"),
-            "summary_id": "summary-job-activity-summary-1",
-        },
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-    )
-
-    assert first["inserted_new"] is True
-    assert second["inserted_new"] is False
-    assert second["job_id"] == first["job_id"]
-    assert second["process_id"] == first["process_id"]
-
-
 def test_drain_local_action_jobs_rejects_invalid_max_jobs(tmp_path: Path) -> None:
     db_path = tmp_path / "runtime.db"
     prepare_test_database(
@@ -1207,11 +1157,11 @@ def test_run_next_local_job_raises_when_terminal_finalize_fails(
 ) -> None:
     claimed_job = {
         "job_id": "job-finalize-fail",
-        "job_type": LOCAL_ACTIVITY_SUMMARY_JOB_TYPE,
+        "job_type": LOCAL_SUGGESTION_JOB_TYPE,
         "user_id": "user",
         "process_id": "process-job-finalize-fail",
         "claimed_by": CLAIM_OWNER,
-        "payload_json": json.dumps(_activity_summary_payload("job-finalize-fail")),
+        "payload_json": json.dumps(_suggestion_payload("job-finalize-fail")),
     }
 
     def _finalize_failure(**_kwargs: object) -> None:
@@ -1223,7 +1173,7 @@ def test_run_next_local_job_raises_when_terminal_finalize_fails(
     )
     monkeypatch.setattr(
         "pantaray_agents.local_runtime.runtime.local_worker.peek_next_pending_job_type",
-        lambda **_kwargs: LOCAL_ACTIVITY_SUMMARY_JOB_TYPE,
+        lambda **_kwargs: LOCAL_SUGGESTION_JOB_TYPE,
     )
     monkeypatch.setattr(
         "pantaray_agents.local_runtime.runtime.local_worker.claim_next_pending_job",
@@ -1238,9 +1188,9 @@ def test_run_next_local_job_raises_when_terminal_finalize_fails(
         _finalize_failure,
     )
     specs = {
-        LOCAL_ACTIVITY_SUMMARY_JOB_TYPE: LocalWorkerSpec(
-            job_type=LOCAL_ACTIVITY_SUMMARY_JOB_TYPE,
-            parse_payload=parse_activity_summary_job_payload_json,
+        LOCAL_SUGGESTION_JOB_TYPE: LocalWorkerSpec(
+            job_type=LOCAL_SUGGESTION_JOB_TYPE,
+            parse_payload=parse_suggestion_job_payload_json,
             run=lambda _payload: None,
             process_pending_status="pending",
             process_running_status="running",
@@ -1266,11 +1216,11 @@ def test_run_next_local_job_retries_only_terminal_write_after_transient_failure(
 ) -> None:
     claimed_job = {
         "job_id": "job-finalize-retry",
-        "job_type": LOCAL_ACTIVITY_SUMMARY_JOB_TYPE,
+        "job_type": LOCAL_SUGGESTION_JOB_TYPE,
         "user_id": "user",
         "process_id": "process-job-finalize-retry",
         "claimed_by": CLAIM_OWNER,
-        "payload_json": json.dumps(_activity_summary_payload("job-finalize-retry")),
+        "payload_json": json.dumps(_suggestion_payload("job-finalize-retry")),
     }
     run_count = 0
     finalize_count = 0
@@ -1292,7 +1242,7 @@ def test_run_next_local_job_retries_only_terminal_write_after_transient_failure(
     )
     monkeypatch.setattr(
         "pantaray_agents.local_runtime.runtime.local_worker.peek_next_pending_job_type",
-        lambda **_kwargs: LOCAL_ACTIVITY_SUMMARY_JOB_TYPE,
+        lambda **_kwargs: LOCAL_SUGGESTION_JOB_TYPE,
     )
     monkeypatch.setattr(
         "pantaray_agents.local_runtime.runtime.local_worker.claim_next_pending_job",
@@ -1311,9 +1261,9 @@ def test_run_next_local_job_retries_only_terminal_write_after_transient_failure(
         lambda delay: sleep_delays.append(delay),
     )
     specs = {
-        LOCAL_ACTIVITY_SUMMARY_JOB_TYPE: LocalWorkerSpec(
-            job_type=LOCAL_ACTIVITY_SUMMARY_JOB_TYPE,
-            parse_payload=parse_activity_summary_job_payload_json,
+        LOCAL_SUGGESTION_JOB_TYPE: LocalWorkerSpec(
+            job_type=LOCAL_SUGGESTION_JOB_TYPE,
+            parse_payload=parse_suggestion_job_payload_json,
             run=_run,
             process_pending_status="pending",
             process_running_status="running",
@@ -1338,18 +1288,18 @@ def test_run_next_local_job_retries_only_terminal_write_after_transient_failure(
     assert sleep_delays == [0.1]
 
 
-def test_run_next_local_job_logs_activity_failure_details(
+def test_run_next_local_job_logs_failure_details(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     signed_in: None,
 ) -> None:
     claimed_job = {
         "job_id": "job-run-fail",
-        "job_type": LOCAL_ACTIVITY_SUMMARY_JOB_TYPE,
+        "job_type": LOCAL_SUGGESTION_JOB_TYPE,
         "user_id": "user",
         "process_id": "process-job-run-fail",
         "claimed_by": CLAIM_OWNER,
-        "payload_json": json.dumps(_activity_summary_payload("job-run-fail")),
+        "payload_json": json.dumps(_suggestion_payload("job-run-fail")),
     }
 
     finalized: list[dict[str, object]] = []
@@ -1360,7 +1310,7 @@ def test_run_next_local_job_logs_activity_failure_details(
     )
     monkeypatch.setattr(
         "pantaray_agents.local_runtime.runtime.local_worker.peek_next_pending_job_type",
-        lambda **_kwargs: LOCAL_ACTIVITY_SUMMARY_JOB_TYPE,
+        lambda **_kwargs: LOCAL_SUGGESTION_JOB_TYPE,
     )
     monkeypatch.setattr(
         "pantaray_agents.local_runtime.runtime.local_worker.claim_next_pending_job",
@@ -1375,9 +1325,9 @@ def test_run_next_local_job_logs_activity_failure_details(
         lambda **kwargs: finalized.append(kwargs),
     )
     specs = {
-        LOCAL_ACTIVITY_SUMMARY_JOB_TYPE: LocalWorkerSpec(
-            job_type=LOCAL_ACTIVITY_SUMMARY_JOB_TYPE,
-            parse_payload=parse_activity_summary_job_payload_json,
+        LOCAL_SUGGESTION_JOB_TYPE: LocalWorkerSpec(
+            job_type=LOCAL_SUGGESTION_JOB_TYPE,
+            parse_payload=parse_suggestion_job_payload_json,
             run=lambda _payload: (_ for _ in ()).throw(RuntimeError("boom")),
             process_pending_status="pending",
             process_running_status="running",

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from pantaray_agents import todo_ux_feature
 from pantaray_agents.local_runtime.action_conversation.cursor_codec import (
     OpaqueCursorError,
 )
@@ -19,13 +20,12 @@ from pantaray_agents.local_runtime.action_conversation.history_candidates import
     read_conversation_history_candidates_in_connection,
     register_conversation_history_casefold_sqlite,
 )
-from pantaray_agents.local_runtime.runtime.action_message_models import (
-    ACTION_RESUME_STEP_NAME,
-)
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
 from pantaray_agents.schema.agent.action_message import (
     ActionUserMessageInput,
     SuggestionApprovalInput,
+    TodoHandoffInput,
+    TodoImportHandoffInput,
 )
 
 from .local_action_repository_support import bootstrap_action_repository_db
@@ -212,7 +212,6 @@ def test_large_lanes_filter_and_seek_before_bounded_outer_sort(
                 "user_id": "user-1",
                 "search_text": "",
                 "search_pattern": "%%",
-                "hidden_step_name": ACTION_RESUME_STEP_NAME,
                 "before_updated_at": _RUNNING_AT,
                 "before_kind": "conversation",
                 "before_id": "act-1",
@@ -341,3 +340,313 @@ def test_requires_caller_owned_transaction() -> None:
         connection.commit()
         with pytest.raises(MigrationError, match="caller-owned transaction"):
             _read(connection)
+
+
+_TODO_AT = "2026-08-30T00:05:00.123Z"
+
+
+def _insert_todo(
+    connection: sqlite3.Connection,
+    todo_id: str,
+    *,
+    suggestion_id: str | None = None,
+    deleted: bool = False,
+) -> None:
+    connection.execute(
+        """INSERT INTO todo_items(
+               todo_id,user_id,text,author,origin_kind,suggestion_id,starts_on,
+               deleted_by,deleted_at,created_at)
+           VALUES (?,'user-1','A TODO','ai',?,?,'2026-08-24',?,?,?)""",
+        (
+            todo_id,
+            "written" if suggestion_id is None else "suggestion",
+            suggestion_id,
+            "user" if deleted else None,
+            _TODO_AT if deleted else None,
+            _TODO_AT,
+        ),
+    )
+
+
+def _insert_action(
+    connection: sqlite3.Connection,
+    action_id: str,
+    *,
+    message: ActionUserMessageInput,
+    step_name: str = "user_request",
+    opening_text: str | None = None,
+    reply_to: str | None = None,
+) -> None:
+    run_id = f"run-{action_id}"
+    connection.execute(
+        """INSERT INTO agent_actions(
+           action_id,user_id,initial_user_message_id,execution_target_json,status,
+           final_output,prompt_name,prompt_version,created_at,updated_at)
+           VALUES (?,'user-1',?,'{"kind":"scratch"}','success','','test','1',?,?)""",
+        (action_id, message.message_id, _TODO_AT, _TODO_AT),
+    )
+    connection.execute(
+        """INSERT INTO processes(process_id,user_id,kind,status,action_id,started_at,
+           updated_at,completed_at,heartbeat_at,terminal_event_id,next_event_seq)
+           VALUES (?,'user-1','action','completed',?,?,?,?,?,NULL,1)""",
+        (run_id, action_id, _TODO_AT, _TODO_AT, _TODO_AT, _TODO_AT),
+    )
+    user_number = 1
+    if opening_text is not None:
+        user_number = 2
+        connection.execute(
+            """INSERT INTO agent_action_steps(
+               step_id,action_id,user_id,step_number,local_step_number,short_step_id,
+               step_type,step_name,status,goal_handle,llm_response_text,
+               adopted_process_id,source_suggestion_id,started_at,completed_at,created_at)
+               VALUES (?,?,'user-1',1,1,'S-1-ASSISTANT','assistant_message',
+                       'assistant_message','success','S',?,?,?,?,?,?)""",
+            (f"opening-{action_id}", action_id, opening_text, run_id, reply_to)
+            + (_TODO_AT,) * 3,
+        )
+    connection.execute(
+        """INSERT INTO agent_action_steps(
+           step_id,action_id,user_id,step_number,local_step_number,short_step_id,
+           step_type,step_name,status,goal_handle,user_message_id,user_message_json,
+           user_request_text,accepted_sequence,adopted_process_id,created_at)
+           VALUES (?,?,'user-1',?,?,?,'user_request',?,'success','S',?,?,?,1,?,?)""",
+        (
+            f"user-{action_id}",
+            action_id,
+            user_number,
+            user_number,
+            f"S-{user_number}-USER",
+            step_name,
+            message.message_id,
+            message.model_dump_json(),
+            message.content,
+            run_id,
+            _TODO_AT,
+        ),
+    )
+
+
+def _listed(connection: sqlite3.Connection, search_text: str = "") -> set[str]:
+    return {
+        item.stable_id for item in _read(connection, search_text=search_text).candidates
+    }
+
+
+def test_a_todos_conversation_leaves_the_dated_list_and_its_search(
+    history_connection: sqlite3.Connection,
+) -> None:
+    # Pantaray picks up a TODO: its first USER message names the TODO it serves.
+    _insert_action(
+        history_connection,
+        "action-pickup",
+        message=ActionUserMessageInput(
+            message_id="message-pickup",
+            content="Pantaray started this turn",
+            todo_handoff=TodoHandoffInput(todo_id="todo-picked", project=None),
+        ),
+        step_name="todo_pickup_request",
+        opening_text="Pickup needle",
+    )
+    # Replying to a Suggestion makes the reply's Action its conversation.
+    _insert_action(
+        history_connection,
+        "action-reply",
+        message=ActionUserMessageInput(message_id="message-reply", content="Go"),
+        opening_text="Reply needle",
+        reply_to="suggestion-message",
+    )
+    # An Action the user started that serves another TODO's id stays listed:
+    # only a TODO row in the list owns a conversation.
+    _insert_action(
+        history_connection,
+        "action-orphan-handoff",
+        message=ActionUserMessageInput(
+            message_id="message-orphan",
+            content="Orphan needle",
+            todo_handoff=TodoHandoffInput(todo_id="todo-purged", project=None),
+        ),
+    )
+    everything = {
+        "act-1",
+        "action-terminal",
+        "action-pickup",
+        "action-reply",
+        "action-orphan-handoff",
+        "suggestion-invalid",
+    }
+    assert _listed(history_connection) == everything
+    assert _listed(history_connection, "pickup needle") == {"action-pickup"}
+
+    _insert_todo(history_connection, "todo-picked", deleted=True)
+    # act-1 accepted sug-1; action-reply replied to suggestion-message.
+    _insert_todo(history_connection, "todo-accepted", suggestion_id="sug-1")
+    _insert_todo(history_connection, "todo-replied", suggestion_id="suggestion-message")
+    _insert_todo(
+        history_connection, "todo-unanswered", suggestion_id="suggestion-invalid"
+    )
+
+    assert _listed(history_connection) == {"action-terminal", "action-orphan-handoff"}
+    for search_text in ("pickup needle", "reply needle", "café", "standalone"):
+        assert _listed(history_connection, search_text) == set()
+    assert _listed(history_connection, "orphan needle") == {"action-orphan-handoff"}
+    assert _listed(history_connection, "terminal needle") == {"action-terminal"}
+
+    # A link to the conversation still names it.
+    for item in (
+        ("conversation", "action-pickup"),
+        ("conversation", "act-1"),
+        ("conversation", "action-reply"),
+        ("suggestion", "suggestion-invalid"),
+    ):
+        page = read_conversation_history_candidates_in_connection(
+            connection=history_connection,
+            user_id="user-1",
+            search_text="",
+            cursor=None,
+            limit=1,
+            item=item,
+        )
+        assert [candidate.stable_id for candidate in page.candidates] == [item[1]]
+
+
+def test_a_suggestion_added_to_a_todo_leaves_the_dated_list(
+    history_connection: sqlite3.Connection,
+) -> None:
+    # It is a message of the TODO's conversation, not a conversation of its own.
+    history_connection.execute(
+        """INSERT INTO agent_suggestions(suggestion_id,user_id,status,answer,
+           has_suggestion,interaction_contract,created_at,updated_at)
+           VALUES ('suggestion-added','user-1','success','Added needle',1,
+                   'message_only',?,?)""",
+        (_TODO_AT, _TODO_AT),
+    )
+    assert "suggestion-added" in _listed(history_connection)
+    _insert_todo(history_connection, "todo-written")
+    history_connection.execute(
+        """INSERT INTO todo_suggestion_appends(suggestion_id,user_id,todo_id,notify,
+           created_at) VALUES ('suggestion-added','user-1','todo-written',0,?)""",
+        (_TODO_AT,),
+    )
+
+    assert "suggestion-added" not in _listed(history_connection)
+    assert _listed(history_connection, "added needle") == set()
+
+
+def test_a_todos_conversation_is_a_dated_one_while_the_todo_list_is_off(
+    history_connection: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(todo_ux_feature, "TODO_UX_ENABLED", False)
+    _insert_action(
+        history_connection,
+        "action-pickup",
+        message=ActionUserMessageInput(
+            message_id="message-pickup",
+            content="Pantaray started this turn",
+            todo_handoff=TodoHandoffInput(todo_id="todo-picked", project=None),
+        ),
+        step_name="todo_pickup_request",
+        opening_text="Pickup needle",
+    )
+    before = _listed(history_connection)
+    # TODOs written while it was on keep their conversations, which nothing
+    # else would list.
+    _insert_todo(history_connection, "todo-picked")
+    _insert_todo(history_connection, "todo-accepted", suggestion_id="sug-1")
+    _insert_todo(
+        history_connection, "todo-unanswered", suggestion_id="suggestion-invalid"
+    )
+
+    assert {"act-1", "action-pickup", "suggestion-invalid"} <= before
+    assert _listed(history_connection) == before
+
+
+def test_a_deleted_todos_conversation_stays_out_while_the_todo_list_is_off(
+    history_connection: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(todo_ux_feature, "TODO_UX_ENABLED", False)
+    _insert_action(
+        history_connection,
+        "action-pickup",
+        message=ActionUserMessageInput(
+            message_id="message-pickup",
+            content="Pantaray started this turn",
+            todo_handoff=TodoHandoffInput(todo_id="todo-picked", project=None),
+        ),
+        step_name="todo_pickup_request",
+        opening_text="Pickup needle",
+    )
+    _insert_action(
+        history_connection,
+        "action-reply",
+        message=ActionUserMessageInput(message_id="message-reply", content="Go"),
+        opening_text="Reply needle",
+        reply_to="suggestion-message",
+    )
+    before = _listed(history_connection)
+    # Deleted TODOs wait for the purge, which erases their conversations too:
+    # work continued there would be lost, so none of them comes back.
+    _insert_todo(history_connection, "todo-picked", deleted=True)
+    _insert_todo(
+        history_connection, "todo-accepted", suggestion_id="sug-1", deleted=True
+    )
+    _insert_todo(
+        history_connection,
+        "todo-replied",
+        suggestion_id="suggestion-message",
+        deleted=True,
+    )
+    _insert_todo(
+        history_connection,
+        "todo-unanswered",
+        suggestion_id="suggestion-invalid",
+        deleted=True,
+    )
+
+    assert _listed(history_connection) == before - {
+        "action-pickup",
+        "act-1",
+        "action-reply",
+        "suggestion-invalid",
+    }
+
+
+def _insert_import_action(connection: sqlite3.Connection) -> None:
+    # An import's start names the import in its Action's first USER message.
+    _insert_action(
+        connection,
+        "action-import",
+        message=ActionUserMessageInput(
+            message_id="message-import",
+            content="Import needle",
+            todo_import_handoff=TodoImportHandoffInput(
+                import_id="import-1", scope="all", organization_name=None
+            ),
+        ),
+    )
+
+
+@pytest.mark.parametrize(("todo_ux", "listed"), [(True, False), (False, True)])
+def test_an_imports_conversation_leaves_the_dated_list_while_the_todo_list_is_on(
+    history_connection: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    todo_ux: bool,
+    listed: bool,
+) -> None:
+    monkeypatch.setattr(todo_ux_feature, "TODO_UX_ENABLED", todo_ux)
+    _insert_import_action(history_connection)
+
+    everything = _listed(history_connection)
+    assert {"act-1", "action-terminal"} <= everything
+    assert ("action-import" in everything) is listed
+    assert (_listed(history_connection, "import needle") == {"action-import"}) is (
+        listed
+    )
+    page = read_conversation_history_candidates_in_connection(
+        connection=history_connection,
+        user_id="user-1",
+        search_text="",
+        cursor=None,
+        limit=1,
+        item=("conversation", "action-import"),
+    )
+    assert [candidate.stable_id for candidate in page.candidates] == ["action-import"]

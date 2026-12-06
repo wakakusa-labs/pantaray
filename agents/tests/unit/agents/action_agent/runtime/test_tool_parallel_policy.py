@@ -45,6 +45,7 @@ from pantaray_agents.local_runtime.runtime.job_payload_models import (
     ActionSubagentJobPayload,
 )
 from pantaray_agents.tasks.internal_jobs.action_subagent_broker import (
+    ApprovalReviewer,
     build_action_subagent_broker_tools,
 )
 from pantaray_agents.tasks.internal_jobs.action_subagent_history import (
@@ -85,11 +86,12 @@ EXPECTED_CONCURRENCY: dict[str, ToolConcurrency] = {
             "remember",
             "apply_patch",
             "bash",
+            "read_process_output",
+            "stop_process",
             "run_python",
+            "browser",
             "capture_screen",
             "render_pdf_page",
-            "render_html_page",
-            "save_html_as_pdf",
             "write_session_memory",
             "spawn_subagent",
             "send_message_to_subagent",
@@ -99,6 +101,13 @@ EXPECTED_CONCURRENCY: dict[str, ToolConcurrency] = {
             "zanei_timeline",
             "integration_list_tools",
             "integration_run_tool",
+            "update_todo",
+            "request_todo_deletion",
+            "record_progress",
+            "write_todo_draft",
+            "create_hook",
+            "list_hooks",
+            "delete_hook",
         )
     },
 }
@@ -117,6 +126,7 @@ SUBAGENT_CONCURRENCY: dict[str, ToolConcurrency] = {
                 busy_timeout_ms=0,
                 payload=cast(ActionSubagentJobPayload, {}),
             ),
+            reviewer=cast(ApprovalReviewer, None),
         )
     },
     SUBMIT_SUBAGENT_REPORT_TOOL_ID: ToolConcurrency("run_ending"),
@@ -207,7 +217,7 @@ def _state_write_keys(handler: Callable[..., object]) -> set[str]:
 
 def test_every_action_tool_declares_its_former_placement() -> None:
     assert set(TOOL_CONCURRENCY) == set(
-        select_supervisor_act_tool_ids(integrations=True)
+        select_supervisor_act_tool_ids(integrations=True, todo=True, todo_import=True)
     )
     assert dict(TOOL_CONCURRENCY) == {
         tool_id: EXPECTED_CONCURRENCY[tool_id] for tool_id in TOOL_CONCURRENCY

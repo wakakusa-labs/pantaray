@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
@@ -23,6 +25,11 @@ from pantaray_agents.local_runtime.runtime import (
 )
 from pantaray_agents.local_runtime.runtime.action_job_runtime_repository import (
     ActionJobRuntimeRepository,
+)
+from pantaray_agents.local_runtime.runtime.action_message_models import (
+    ACTION_TODO_PICKUP_REQUEST_TEXT,
+    ActionMessageOrigin,
+    ActionMessageTarget,
 )
 from pantaray_agents.local_runtime.runtime.action_message_process_fence import (
     resolve_action_process_lineage_in_connection,
@@ -50,11 +57,7 @@ from pantaray_agents.local_runtime.runtime.suggestion_from_insight import (
     suggestion_id_for_insight,
 )
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
-from pantaray_agents.local_runtime.tooling.models import ApprovalMode
-from pantaray_agents.local_runtime.tooling.repository.action_approval_modes import (
-    load_action_approval_mode,
-    set_action_approval_mode,
-)
+from pantaray_agents.local_runtime.todos.db import TODO_COLUMNS
 from pantaray_agents.schema.agent.action import (
     ActionUserMessageInput,
     SuggestionApprovalInput,
@@ -104,12 +107,15 @@ def _create_schema(db_path: Path) -> None:
                 updated_at TEXT NOT NULL,
                 UNIQUE(user_id, suggestion_id)
             );
+            CREATE TABLE todo_suggestion_appends (
+                suggestion_id TEXT PRIMARY KEY,
+                todo_id TEXT NOT NULL
+            );
             CREATE TABLE agent_actions (
                 action_id TEXT PRIMARY KEY,
                 user_id TEXT NOT NULL,
                 suggestion_id TEXT UNIQUE,
                 initial_user_message_id TEXT NOT NULL,
-                initial_approval_mode TEXT,
                 execution_target_json TEXT NOT NULL,
                 status TEXT NOT NULL,
                 final_output TEXT NOT NULL,
@@ -122,13 +128,6 @@ def _create_schema(db_path: Path) -> None:
                 UNIQUE(user_id, initial_user_message_id),
                 FOREIGN KEY(user_id) REFERENCES users(user_id),
                 FOREIGN KEY(suggestion_id) REFERENCES agent_suggestions(suggestion_id)
-            );
-            CREATE TABLE action_approval_modes (
-                action_id TEXT PRIMARY KEY REFERENCES agent_actions(action_id),
-                user_id TEXT NOT NULL REFERENCES users(user_id),
-                approval_mode TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
             );
             CREATE TABLE agent_action_steps (
                 step_id TEXT PRIMARY KEY,
@@ -180,6 +179,7 @@ def _create_schema(db_path: Path) -> None:
                 terminal_event_id TEXT,
                 acknowledged_at TEXT,
                 current_job_id TEXT,
+                parent_process_id TEXT,
                 next_event_seq INTEGER NOT NULL,
                 FOREIGN KEY(user_id) REFERENCES users(user_id)
             );
@@ -260,9 +260,25 @@ def _create_schema(db_path: Path) -> None:
                 withdrawn_at TEXT NOT NULL,
                 PRIMARY KEY (user_id, message_id)
             );
+            -- Read by the submit that answers waiting approvals; none wait here.
+            CREATE TABLE approval_sessions (
+                approval_session_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                action_id TEXT,
+                tool_request_id TEXT NOT NULL,
+                tool_id TEXT NOT NULL,
+                intent_class TEXT NOT NULL,
+                command_summary_json TEXT NOT NULL,
+                review_reason TEXT,
+                status TEXT NOT NULL
+            );
             INSERT INTO users(user_id, ui_language, created_at, updated_at)
             VALUES ('user-1', 'ja', '2026-08-16T00:00:00Z', '2026-08-16T00:00:00Z');
             """
+        )
+        # Read by a reply, which reopens its Suggestion's TODO; none are written.
+        connection.execute(
+            f"CREATE TABLE todo_items (user_id TEXT, {', '.join(TODO_COLUMNS)})"
         )
 
 
@@ -285,12 +301,10 @@ def creation_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return db_path
 
 
-def _text_command(
-    *, text: str = "Do the work", approval_mode: ApprovalMode | None = None
-) -> SubmitActionMessageCommand:
+def _text_command(*, text: str = "Do the work") -> SubmitActionMessageCommand:
     return SubmitActionMessageCommand(
         user_id="user-1",
-        target=NewActionTarget(approval_mode=approval_mode),
+        target=NewActionTarget(),
         message=ActionUserMessageInput(
             message_id="message-1",
             content=text,
@@ -311,12 +325,8 @@ def _insert_reply_source(db_path: Path) -> None:
 
 
 def _reply_command() -> SubmitActionMessageCommand:
-    return _text_command(approval_mode="always_allow").model_copy(
-        update={
-            "target": NewActionTarget(
-                approval_mode="always_allow", reply_to_suggestion_id="comment-1"
-            )
-        }
+    return _text_command().model_copy(
+        update={"target": NewActionTarget(reply_to_suggestion_id="comment-1")}
     )
 
 
@@ -361,11 +371,7 @@ def test_reply_snapshots_assistant_before_user_and_replays_without_reading_sourc
         connection.execute("DELETE FROM agent_suggestions")
     assert submit_action_message(command) == replace(result, inserted=False)
     with pytest.raises(MessageIdentityConflictError, match="reply origin"):
-        submit_action_message(
-            command.model_copy(
-                update={"target": NewActionTarget(approval_mode="always_allow")}
-            )
-        )
+        submit_action_message(command.model_copy(update={"target": NewActionTarget()}))
     with sqlite3.connect(creation_db) as connection:
         assert (
             connection.execute("SELECT COUNT(*) FROM agent_action_steps").fetchone()[0]
@@ -385,6 +391,8 @@ def test_reply_snapshots_assistant_before_user_and_replays_without_reading_sourc
         """UPDATE agent_suggestions
            SET interaction_contract='action_offer',user_reaction='accepted'""",
         "UPDATE agent_suggestions SET answer='   '",
+        # Added to a TODO: its reply goes to that TODO's conversation.
+        "INSERT INTO todo_suggestion_appends VALUES ('comment-1', 'todo-1')",
     ],
 )
 def test_reply_rejects_unavailable_source_atomically(
@@ -441,6 +449,121 @@ def test_reply_to_a_dismissed_offer_starts_an_action_and_keeps_the_dismissal(
 def test_reply_cannot_also_approve_a_suggestion() -> None:
     with pytest.raises(ValidationError, match="cannot be combined"):
         NewActionTarget(suggestion_id="offer-1", reply_to_suggestion_id="comment-1")
+
+
+_TODO_TEXT = "週次の売上レポートの下書きを仕上げる"
+
+
+def _todo_pickup_command(
+    *,
+    origin: ActionMessageOrigin = "todo_pickup",
+    target: ActionMessageTarget | None = None,
+    content: str = ACTION_TODO_PICKUP_REQUEST_TEXT,
+) -> SubmitActionMessageCommand:
+    return SubmitActionMessageCommand(
+        user_id="user-1",
+        origin=origin,
+        target=target or NewActionTarget(todo_text=_TODO_TEXT),
+        message=ActionUserMessageInput(message_id="todo-pickup-1", content=content),
+    )
+
+
+def test_todo_pickup_opens_with_the_todo_text_and_replays_to_the_same_action(
+    creation_db: Path,
+) -> None:
+    command = _todo_pickup_command()
+    result = submit_action_message(command)
+    assert isinstance(result, StartedActionMessageResult)
+    with sqlite3.connect(creation_db) as connection:
+        assert connection.execute(
+            """SELECT step_type,step_number,short_step_id,step_name,llm_response_text,
+                      user_request_text,source_suggestion_id,adopted_process_id
+               FROM agent_action_steps ORDER BY step_number"""
+        ).fetchall() == [
+            (
+                "assistant_message",
+                1,
+                "S-1-ASSISTANT",
+                "assistant_message",
+                _TODO_TEXT,
+                None,
+                None,
+                result.process_id,
+            ),
+            (
+                "user_request",
+                2,
+                "S-2-USER",
+                "todo_pickup_request",
+                None,
+                ACTION_TODO_PICKUP_REQUEST_TEXT,
+                None,
+                result.process_id,
+            ),
+        ]
+    assert submit_action_message(command) == replace(result, inserted=False)
+    with sqlite3.connect(creation_db) as connection:
+        for table, count in (("agent_actions", 1), ("agent_action_steps", 2)):
+            assert connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (
+                count,
+            )
+        assert connection.execute("SELECT COUNT(*) FROM jobs").fetchone() == (1,)
+
+
+def test_concurrent_todo_pickups_start_one_action(creation_db: Path) -> None:
+    command = _todo_pickup_command()
+    # Both submits open their own connection and wait behind this write lock, so
+    # they contend for the same first write when it is released. The runtime
+    # store is already in WAL mode, as here, so opening a connection never waits.
+    with sqlite3.connect(creation_db, isolation_level=None) as blocker:
+        blocker.execute("PRAGMA journal_mode=WAL")
+        blocker.execute("BEGIN IMMEDIATE")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(submit_action_message, command) for _ in range(2)]
+            time.sleep(0.2)
+            blocker.execute("ROLLBACK")
+            results = [future.result() for future in futures]
+    first, second = sorted(results, key=lambda result: not result.inserted)
+    assert first.inserted and second == replace(first, inserted=False)
+    with sqlite3.connect(creation_db) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM agent_actions").fetchone() == (
+            1,
+        )
+        assert connection.execute("SELECT COUNT(*) FROM jobs").fetchone() == (1,)
+
+
+@pytest.mark.parametrize(
+    ("origin", "target", "content", "error"),
+    [
+        ("todo_pickup", None, "Do the work", "fixed request text"),
+        ("todo_pickup", NewActionTarget(), None, "opens a new Action"),
+        (
+            "todo_pickup",
+            ExistingActionTarget(action_id="action-1", expected_process_id=None),
+            None,
+            "continuation carries the fixed request text",
+        ),
+        # The user's reply to an AI-written TODO opens with it too.
+        ("resume", None, None, "Only a TODO pickup or reply"),
+    ],
+)
+def test_todo_pickup_shape_is_enforced_by_the_command(
+    origin: ActionMessageOrigin,
+    target: ActionMessageTarget | None,
+    content: str | None,
+    error: str,
+) -> None:
+    with pytest.raises(ValidationError, match=error):
+        _todo_pickup_command(
+            origin=origin,
+            target=target,
+            content=content or ACTION_TODO_PICKUP_REQUEST_TEXT,
+        )
+
+
+def test_todo_text_cannot_be_combined_with_a_suggestion_origin() -> None:
+    with pytest.raises(ValidationError, match="cannot be combined"):
+        NewActionTarget(reply_to_suggestion_id="comment-1", todo_text=_TODO_TEXT)
 
 
 def test_create_action_persists_one_atomic_creation_envelope(
@@ -742,6 +865,45 @@ def test_an_insight_sourced_suggestion_still_requires_typed_user_approval(
                 "SELECT user_reaction FROM agent_suggestions"
             ).fetchone()[0]
             is None
+        )
+
+
+def test_an_offer_added_to_a_todo_is_not_accepted_into_a_second_conversation(
+    creation_db: Path,
+) -> None:
+    with sqlite3.connect(creation_db) as connection:
+        connection.execute(
+            """INSERT INTO agent_suggestions(suggestion_id, user_id, status,
+               has_suggestion, interaction_contract, answer, created_at, updated_at)
+               VALUES ('suggestion-added', 'user-1', 'success', 1, 'action_offer',
+                       'Shall I update it?', '2026-08-16T00:00:00Z',
+                       '2026-08-16T00:00:00Z')"""
+        )
+        connection.execute(
+            "INSERT INTO todo_suggestion_appends VALUES ('suggestion-added', 'todo-1')"
+        )
+    command = SubmitActionMessageCommand(
+        user_id="user-1",
+        target=NewActionTarget(suggestion_id="suggestion-added"),
+        message=ActionUserMessageInput(
+            message_id="message-added-1",
+            content="Shall I update it?",
+            suggestion_approval=SuggestionApprovalInput(
+                suggestion_id="suggestion-added",
+                approved_at="2026-08-16T01:02:03.000Z",
+                summary=None,
+                organization_name=None,
+                project_name=None,
+            ),
+        ),
+    )
+
+    with pytest.raises(ActionMessageConflictError, match="not available"):
+        submit_action_message(command)
+
+    with sqlite3.connect(creation_db) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM agent_actions").fetchone() == (
+            0,
         )
 
 
@@ -1060,14 +1222,11 @@ def test_create_action_rolls_back_when_acceptance_event_append_fails(
     )
 
     with pytest.raises(RuntimeError, match="append failed"):
-        submit_action_message(
-            _reply_command() if reply else _text_command(approval_mode="always_allow")
-        )
+        submit_action_message(_reply_command() if reply else _text_command())
 
     with sqlite3.connect(creation_db) as connection:
         for table in (
             "agent_actions",
-            "action_approval_modes",
             "agent_action_steps",
             "processes",
             "jobs",
@@ -1508,46 +1667,6 @@ def test_submit_action_message_surfaces_corrupt_expected_process_envelope(
         )
 
 
-def test_submit_action_message_keeps_approval_paused_run_pending(
-    creation_db: Path,
-) -> None:
-    first = submit_action_message(_text_command())
-    with sqlite3.connect(creation_db) as connection:
-        connection.execute(
-            "UPDATE agent_actions SET status='processing' WHERE action_id=?",
-            (first.action_id,),
-        )
-        connection.execute(
-            "UPDATE processes SET status='paused' WHERE process_id=?",
-            (first.process_id,),
-        )
-        connection.execute(
-            "UPDATE jobs SET status='paused' WHERE job_id=?",
-            (first.job_id,),
-        )
-    command = SubmitActionMessageCommand(
-        user_id="user-1",
-        target=ExistingActionTarget(
-            action_id=first.action_id,
-            expected_process_id=first.process_id,
-        ),
-        message=ActionUserMessageInput(message_id="message-2", content="More work"),
-    )
-
-    pending = submit_action_message(command)
-
-    with sqlite3.connect(creation_db) as connection:
-        row = connection.execute(
-            "SELECT expected_process_id, adopted_process_id, step_number "
-            "FROM agent_action_steps WHERE step_id=?",
-            (pending.user_step_id,),
-        ).fetchone()
-    assert pending.disposition == "pending"
-    assert pending.action_status == "processing"
-    assert pending.process_id is None and pending.job_id is None
-    assert row == (first.process_id, None, None)
-
-
 def test_submit_action_message_records_canceled_fence_without_new_run(
     creation_db: Path,
 ) -> None:
@@ -1695,62 +1814,6 @@ def test_submit_action_message_rejects_message_identity_reused_for_another_actio
                 ),
             )
         )
-
-
-@pytest.mark.parametrize("mode", [None, "prompt_each_time", "always_allow"])
-def test_initial_approval_mode_is_committed_with_creation(
-    creation_db: Path, mode: ApprovalMode | None
-) -> None:
-    result = submit_action_message(_text_command(approval_mode=mode))
-    assert (
-        load_action_approval_mode(
-            db_path=creation_db,
-            busy_timeout_ms=1_000,
-            user_id="user-1",
-            action_id=result.action_id,
-        )
-        == mode
-    )
-    with sqlite3.connect(creation_db) as connection:
-        assert (
-            connection.execute(
-                "SELECT initial_approval_mode FROM agent_actions WHERE action_id = ?",
-                (result.action_id,),
-            ).fetchone()[0]
-            == mode
-        )
-
-
-def test_creation_replay_preserves_later_consent_and_rejects_changed_initial_mode(
-    creation_db: Path,
-) -> None:
-    command = _text_command(approval_mode="always_allow")
-    result = submit_action_message(command)
-    set_action_approval_mode(
-        db_path=creation_db,
-        busy_timeout_ms=1_000,
-        user_id="user-1",
-        action_id=result.action_id,
-        approval_mode="prompt_each_time",
-        updated_at="2026-08-16T02:00:00.000Z",
-    )
-    replay = submit_action_message(command)
-    assert replay.inserted is False
-    assert replay.action_id == result.action_id
-    for changed_mode in (None, "prompt_each_time"):
-        with pytest.raises(MessageIdentityConflictError, match="initial approval mode"):
-            submit_action_message(_text_command(approval_mode=changed_mode))
-    assert (
-        load_action_approval_mode(
-            db_path=creation_db,
-            busy_timeout_ms=1_000,
-            user_id="user-1",
-            action_id=result.action_id,
-        )
-        == "prompt_each_time"
-    )
-    with sqlite3.connect(creation_db) as connection:
-        assert connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
 
 
 def _checkpoint_run(db_path: Path, *, action_id: str, user_step_ids: list[str]) -> None:

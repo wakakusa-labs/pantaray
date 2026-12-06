@@ -38,6 +38,7 @@ from pantaray_agents.schema.agent.action_message import (
 )
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.agent.suggestion import (
+    SUGGESTION_GOAL_MAX_CHARS,
     SuggestionExtraction,
     SuggestionStructuredOutput,
 )
@@ -80,18 +81,13 @@ _SUBMIT_REQUIRED = (
 )
 # What a failed send's step keeps when the failure is not the model's output.
 _SEND_FAILED_MESSAGE = "LLM provider request failed."
-# Offered only while the user lets commands run without asking.
 SUGGESTION_COMMAND_TOOL_ID = "bash"
-# The make stage's, offered with bash.
+# The make stage's only.
 SUGGESTION_PYTHON_TOOL_ID = "run_python"
 # Offered only while an integration account is connected, for read tools only.
 SUGGESTION_INTEGRATION_TOOL_IDS = ("integration_list_tools", "integration_run_tool")
 _OFFERED_ONLY_TOOL_IDS = frozenset(
-    {
-        SUGGESTION_COMMAND_TOOL_ID,
-        SUGGESTION_PYTHON_TOOL_ID,
-        *SUGGESTION_INTEGRATION_TOOL_IDS,
-    }
+    {SUGGESTION_PYTHON_TOOL_ID, *SUGGESTION_INTEGRATION_TOOL_IDS}
 )
 SUGGESTION_TOOL_IDS: tuple[str, ...] = (
     "memory_search",
@@ -171,7 +167,13 @@ def _stored_activity_output(output: JSONValue) -> dict[str, JSONValue]:
     return stored
 
 
-def _terminal_tool() -> LlmToolDefinition:
+def _terminal_tool(project_names: Sequence[str]) -> LlmToolDefinition:
+    # The run may name only one of the user's projects, or none.
+    project_name: dict[str, object] = (
+        {"type": ["string", "null"], "enum": [*project_names, None]}
+        if project_names
+        else {"type": "null"}
+    )
     return LlmToolDefinition(
         name=SUBMIT_SUGGESTION_TOOL_NAME,
         description=(
@@ -185,6 +187,7 @@ def _terminal_tool() -> LlmToolDefinition:
                 "has_suggestion",
                 "interaction_contract",
                 "key_point",
+                "next_step",
                 "suggestion_summary",
                 "target_context",
                 "candidates",
@@ -205,7 +208,23 @@ def _terminal_tool() -> LlmToolDefinition:
                         "and, for an offer, what Pantaray would do."
                     ),
                 },
-                "suggestion_summary": {"type": ["string", "null"]},
+                "next_step": {
+                    "type": ["string", "null"],
+                    "maxLength": ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
+                    "description": (
+                        "For action_offer, required: what Pantaray does right "
+                        "after the user says yes, as the instructions set it. "
+                        "Null for message_only."
+                    ),
+                },
+                "suggestion_summary": {
+                    "type": ["string", "null"],
+                    "description": (
+                        "Markdown for the agent that would do the work. It opens "
+                        "with `### Target`: the goal and what shows it is reached, "
+                        f"in at most {SUGGESTION_GOAL_MAX_CHARS} characters."
+                    ),
+                },
                 "target_context": {
                     "oneOf": [
                         {"type": "null"},
@@ -215,7 +234,7 @@ def _terminal_tool() -> LlmToolDefinition:
                             "required": ["organization_name", "project_name"],
                             "properties": {
                                 "organization_name": {"type": ["string", "null"]},
-                                "project_name": {"type": ["string", "null"]},
+                                "project_name": project_name,
                             },
                         },
                     ]
@@ -262,7 +281,8 @@ def offered_tool_ids(
 
 @dataclass(slots=True)
 class SuggestionConversation:
-    """One lens run's conversation, which the make stage continues.
+    """One model conversation of a Suggestion: a lens run, which the make stage
+    continues, or the selector's.
 
     Every stage is sent behind the same head, counted on the same sink and
     judged against the same past Suggestions; a condition the run was sent
@@ -274,6 +294,9 @@ class SuggestionConversation:
     send_turn: SuggestionTurnSender
     past: PastSuggestions
     nudge_config: PromptConfig
+    # The bounds of each stage.
+    max_turns: int
+    max_tool_calls: int
     sink: CountingSink = field(default_factory=CountingSink)
     provider_turns: ProviderTurnStore = field(
         default_factory=lambda: ProviderTurnStore(identity=None)
@@ -336,8 +359,8 @@ class SuggestionConversation:
                 images=self.images,
                 provider_turns=self.provider_turns,
                 inference_profile=SUGGESTION_PROFILE_ID,
-                max_turns=SUGGESTION_MAX_LLM_TURNS,
-                max_tool_calls=SUGGESTION_MAX_RESEARCH_TOOL_CALLS,
+                max_turns=self.max_turns,
+                max_tool_calls=self.max_tool_calls,
                 max_parallel_tool_calls=tunables.max_parallel_tool_calls,
                 window=self.window
                 or WindowState(
@@ -385,6 +408,7 @@ async def run_suggestion_react(
     parse_output: SuggestionOutputParser,
     record_step: SuggestionStepRecorder,
     past: PastSuggestions,
+    project_names: tuple[str, ...],
 ) -> LensRunResult:
     """Research behind ``context`` for ``lens`` until a submission is accepted.
 
@@ -408,6 +432,8 @@ async def run_suggestion_react(
         send_turn=send_turn,
         past=past,
         nudge_config=nudge_config,
+        max_turns=SUGGESTION_MAX_LLM_TURNS,
+        max_tool_calls=SUGGESTION_MAX_RESEARCH_TOOL_CALLS,
     )
 
     def decide(turn: IdleTurn) -> Finish[SuggestionExtraction] | Continue:
@@ -418,6 +444,7 @@ async def run_suggestion_react(
         try:
             parsed = SuggestionStructuredOutput.model_validate(arguments)
             extraction = parse_output(raw_text=raw_text, parsed_output=parsed)
+            _check_project(extraction, project_names)
         except ValueError as exc:
             return Continue(
                 f"{SUBMIT_SUGGESTION_TOOL_NAME} was rejected: {str(exc)[:1200]}"
@@ -440,14 +467,29 @@ async def run_suggestion_react(
 
     extraction = await conversation.converse(
         tools=tool_definitions,
-        ending_tool=_terminal_tool(),
-        opening=(ConversationEntry(_user_text(lens)),),
+        ending_tool=_terminal_tool(project_names),
+        opening=(ConversationEntry(user_text_item(lens)),),
         steps=SuggestionRunSteps(
             run_id=suggestion_id, record=record_step, prompt=prompt_text
         ),
         decide=decide,
     )
     return LensRunResult(extraction, conversation)
+
+
+def _check_project(
+    extraction: SuggestionExtraction, project_names: tuple[str, ...]
+) -> None:
+    """Reject a project the user does not have; a provider may not enforce the enum."""
+
+    target = extraction["target_context"]
+    if target is None or target.project_name is None:
+        return
+    if target.project_name not in project_names:
+        raise ValueError(
+            f"project_name {target.project_name!r} is not one of the user's "
+            "projects; name one of them or null"
+        )
 
 
 @dataclass(slots=True)
@@ -534,7 +576,7 @@ async def _keep_out_of_steps(_notice: LlmTurnUserItem) -> None:
     """A notice is the loop's own text, which the next request carries."""
 
 
-def _user_text(text: str) -> LlmTurnUserItem:
+def user_text_item(text: str) -> LlmTurnUserItem:
     return LlmTurnUserItem(
         type="user", content=[LlmInputTextBlock(type="input_text", text=text)]
     )
@@ -556,4 +598,5 @@ __all__ = [
     "SUGGESTION_MAX_RESEARCH_TOOL_CALLS",
     "offered_tool_ids",
     "run_suggestion_react",
+    "user_text_item",
 ]

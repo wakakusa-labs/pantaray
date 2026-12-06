@@ -10,9 +10,6 @@ from pydantic import (
     model_validator,
 )
 
-from pantaray_agents.local_runtime.runtime.html_render_relay import (
-    BlockedRequestReason,
-)
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.tools.files.read_contract import (
     DiscoveryTruncationReason,
@@ -21,25 +18,25 @@ from pantaray_agents.tools.files.read_contract import (
     ListToolArgs,
     ReadToolArgs,
 )
-from pantaray_agents.tools.files.render_pages import (
-    RenderHtmlPageToolArgs,
-    RenderPdfPageToolArgs,
-    SaveHtmlAsPdfToolArgs,
-)
+from pantaray_agents.tools.files.render_pages import RenderPdfPageToolArgs
 
-from ..models import BrokerNetworkPolicy
+from ..models import ApprovalSource, BrokerNetworkPolicy
+from ..sandbox.egress_proxy import NetworkDestination
+from .browser_protocol import BrowserToolCall
+from .process_protocol import ReadProcessOutputToolArgs, StopProcessToolArgs
 
 BrokerExecutionPath = Literal[
     "broker_direct_read",
     "broker_direct_render_pdf",
-    "broker_direct_render_html",
     "broker_direct_list",
     "broker_direct_glob",
     "broker_direct_grep",
     "broker_direct_patch",
-    "broker_direct_save_pdf",
     "broker_sandbox_command",
     "broker_sandbox_python",
+    "broker_process_read",
+    "broker_process_stop",
+    "broker_browser",
 ]
 BrokerCapability = Literal["scoped_read", "scoped_write", "process_exec_local"]
 BrokerApprovalPolicy = Literal["none", "prompt_each_time", "durable_grant"]
@@ -140,6 +137,7 @@ class SandboxedBashToolArgs(_JustifiedCommandArgs):
     command: str = Field(min_length=1, pattern=r"\S")
     cwd: str | None = Field(default=None, min_length=1, pattern=r"\S")
     use_login_environment: bool = False
+    run_in_background: bool = False
 
 
 class BashToolArgs(SandboxedBashToolArgs):
@@ -159,6 +157,11 @@ class BashToolArgs(SandboxedBashToolArgs):
         if self.run_outside_sandbox and self.additional_write_folders:
             raise ValueError(
                 "additional_write_folders cannot be combined with run_outside_sandbox"
+            )
+        # A process left running is held to the sandbox it started in.
+        if self.run_outside_sandbox and self.run_in_background:
+            raise ValueError(
+                "run_in_background cannot be combined with run_outside_sandbox"
             )
         return self
 
@@ -215,36 +218,6 @@ class RenderPdfPageOutput(
     ]
 ):
     model_config = ConfigDict(strict=True)
-
-
-class HtmlBlockedRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    reason: BlockedRequestReason
-    url: str
-
-
-class RenderHtmlPageOutput(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    kind: Literal["html_pages"]
-    path: str
-    message: str
-    page_count: int
-    blocked_requests: list[HtmlBlockedRequest]
-    attachments: list[RenderedPdfPageAttachment]
-
-
-class SaveHtmlAsPdfOutput(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    status: Literal["saved"]
-    path: str
-    pdf_path: str
-    byte_size: int
-    replaced: bool
-    blocked_requests: list[HtmlBlockedRequest]
-    message: str
 
 
 class DiscoveryEntry(BaseModel):
@@ -351,6 +324,9 @@ class BashToolOutput(BaseModel):
     stderr: str
     signal: int | None = None
     error: ToolError | None = None
+    # Where the command connected through its egress lease; set once the lease
+    # has ended, and empty when its network is off.
+    network: list[NetworkDestination] = Field(default_factory=list)
 
 
 class RunPythonToolOutput(BaseModel):
@@ -362,19 +338,21 @@ class RunPythonToolOutput(BaseModel):
     stderr: str
     signal: int | None = None
     error: ToolError | None = None
+    network: list[NetworkDestination] = Field(default_factory=list)
 
 
 type BrokerToolArgs = (
     ReadToolArgs
     | RenderPdfPageToolArgs
-    | RenderHtmlPageToolArgs
-    | SaveHtmlAsPdfToolArgs
     | ListToolArgs
     | GlobToolArgs
     | GrepToolArgs
     | ApplyPatchToolArgs
     | BashToolArgs
     | RunPythonToolArgs
+    | ReadProcessOutputToolArgs
+    | StopProcessToolArgs
+    | BrowserToolCall
 )
 
 
@@ -415,18 +393,6 @@ class ValidatedRenderPdfPageRequest(BaseModel):
     requested_at: str
     path: str
     pages: list[int]
-
-
-class ValidatedRenderHtmlPageRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    tool_invocation_id: str | None = None
-    manifest_id: str
-    execution_session_id: str
-    action_id: str
-    tool_request_id: str
-    requested_at: str
-    args: RenderHtmlPageToolArgs
 
 
 class ValidatedListRequest(BaseModel):
@@ -473,25 +439,9 @@ class ValidatedPatchRequest(BaseModel):
     execution_session_id: str
     action_id: str
     approval_session_id: str | None = None
-    approval_source: Literal["settings", "prompt"] | None = None
+    approval_source: ApprovalSource | None = None
     changes: list[ApplyPatchChange]
     patch_paths: list[str]
-    command_summary_json: dict[str, JSONValue]
-    tool_request_id: str
-    requested_at: str
-    preflight_only: bool
-
-
-class ValidatedSaveHtmlAsPdfRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    tool_invocation_id: str
-    manifest_id: str
-    execution_session_id: str
-    action_id: str
-    approval_session_id: str | None = None
-    approval_source: Literal["settings", "prompt"] | None = None
-    args: SaveHtmlAsPdfToolArgs
     command_summary_json: dict[str, JSONValue]
     tool_request_id: str
     requested_at: str
@@ -506,7 +456,7 @@ class ValidatedCommandRequest(BaseModel):
     execution_session_id: str
     action_id: str
     approval_session_id: str | None = None
-    approval_source: Literal["settings", "prompt"] | None = None
+    approval_source: ApprovalSource | None = None
     private_storage_roots: list[str]
     action_workspace_root: str
     published_results_root: str
@@ -528,6 +478,8 @@ class ValidatedCommandRequest(BaseModel):
     use_login_environment: bool
     # Only an approved Action bash call sets it; see build_validated_command_request.
     run_outside_sandbox: bool
+    # Only a bash call sets it: the command is started as a process of the run.
+    run_in_background: bool
     generated_python_code: str | None = None
     real_read_roots: list[str]
     real_write_roots: list[str]

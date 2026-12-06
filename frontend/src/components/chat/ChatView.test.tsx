@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState, type ReactNode } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type {
@@ -20,6 +20,8 @@ import { ChatSessionProvider } from './ChatSessionProvider';
 import { ChatUnreadTracker } from './ChatUnreadTracker';
 import { ChatUnreadContext } from './chatUnread';
 
+// The chat's sidebar row and the conversation lists this covers are there without the TODO list.
+vi.mock('@/todos/todoUxFeature', () => ({ TODO_UX_ENABLED: false }));
 // The AI-connection notice reads the account; its own tests cover it.
 vi.mock('@/components/AiConnectionNotice', () => ({ AiConnectionNotice: () => null }));
 // The task panes have their own tests; here they only stand for the selected work.
@@ -119,8 +121,14 @@ const historyFetch = vi.fn(async () => ({
   error: null,
   errorCode: null,
 }));
+// The rows History names by key: a card reads its work's title and status one at a time.
+let historyRows: Map<string, ConversationHistoryListItem>;
+const readItem = vi.fn(
+  async ({ kind, id }: { kind: string; id: string }) => historyRows.get(`${kind}:${id}`) ?? null
+);
 
 beforeEach(() => {
+  historyRows = new Map([['conversation:A1', work('A1', '見積書のたたき台を作る', 'running')]]);
   localStorage.clear();
   // Every subscriber hears an appended item, as main's relay reaches them all.
   const appended = new Set<(item: ChatItem) => void>();
@@ -146,7 +154,7 @@ beforeEach(() => {
         return () => {};
       },
     },
-    history: { fetch: historyFetch, openConversation, openNewConversation: vi.fn() },
+    history: { fetch: historyFetch, readItem, openConversation, openNewConversation: vi.fn() },
     actions: { attachFile, attachImage: vi.fn(), discardAttachment },
     workspaceSettings: {
       get: async () => ({
@@ -169,8 +177,14 @@ afterEach(() => {
 
 const OWNER = { id: 'user-1', kind: 'account' } as const;
 
+// The shell's outlet context; the rail it feeds is not under test here.
+const SHELL = { publishOrganizations: () => undefined };
+
 const renderPage = (
-  entry: { pathname: string; search?: string; state?: unknown } = { pathname: '/history' }
+  entry: { pathname: string; search?: string; state?: unknown } = {
+    pathname: '/history',
+    search: '?item=chat',
+  }
 ) =>
   render(
     <MemoryRouter initialEntries={[entry]}>
@@ -178,7 +192,9 @@ const renderPage = (
         <LocalOwnerContext.Provider value={OWNER}>
           <ChatSessionProvider>
             <Routes>
-              <Route path="/history" element={<SuggestionHistoryPage />} />
+              <Route element={<Outlet context={SHELL} />}>
+                <Route path="/history" element={<SuggestionHistoryPage />} />
+              </Route>
             </Routes>
           </ChatSessionProvider>
         </LocalOwnerContext.Provider>
@@ -187,21 +203,13 @@ const renderPage = (
   );
 
 it('labels a suggestion’s card as a suggestion, as the task list does', async () => {
-  historyFetch.mockResolvedValueOnce({
-    data: [
-      {
-        kind: 'suggestion',
-        suggestion_id: 'S1',
-        title: '請求書の下書きを作る',
-        updated_at: at(0),
-        status: 'approval_pending',
-        artifact_names: [],
-      },
-    ],
-    nextCursor: null,
-    unreadActionIds: [],
-    error: null,
-    errorCode: null,
+  historyRows.set('suggestion:S1', {
+    kind: 'suggestion',
+    suggestion_id: 'S1',
+    title: '請求書の下書きを作る',
+    updated_at: at(0),
+    status: 'approval_pending',
+    artifact_names: [],
   });
   pages = [
     {
@@ -221,6 +229,49 @@ it('labels a suggestion’s card as a suggestion, as the task list does', async 
   const card = await screen.findByRole('button', { name: '請求書の下書きを作る を開く' });
   await waitFor(() => expect(within(card).getByText('提案')).toBeInTheDocument());
   expect(within(card).queryByText('確認待ち')).not.toBeInTheDocument();
+});
+
+it('labels a suggestion that became a task by the task’s status', async () => {
+  historyRows.set('suggestion:S2', work('A9', '請求書の下書きを作る', 'running'));
+  pages = [
+    {
+      items: [
+        item(1, {
+          kind: 'assistant_message',
+          text: '下書きを進めています。',
+          quote_item_id: null,
+          cards: [{ kind: 'suggestion', suggestion_id: 'S2', summary: '請求書の下書き' }],
+        }),
+      ],
+      next_cursor: null,
+    },
+  ];
+  renderPage();
+
+  const card = await screen.findByRole('button', { name: '請求書の下書きを作る を開く' });
+  await waitFor(() => expect(within(card).getByText('実行中')).toBeInTheDocument());
+  expect(within(card).queryByText('提案')).not.toBeInTheDocument();
+});
+
+it('shows the status of a work the dated list leaves out, such as a TODO’s conversation', async () => {
+  historyFetch.mockResolvedValueOnce({
+    data: [],
+    nextCursor: null,
+    unreadActionIds: [],
+    error: null,
+    errorCode: null,
+  });
+  historyRows.set('conversation:T1', work('T1', '販路の候補を洗い出す', 'running'));
+  pages = [
+    {
+      items: [reply(1, '進めています。', [{ action_id: 'T1', summary: '候補を集めています。' }])],
+      next_cursor: null,
+    },
+  ];
+  renderPage();
+
+  const card = await screen.findByRole('button', { name: '販路の候補を洗い出す を開く' });
+  expect(within(card).getByText('実行中')).toBeInTheDocument();
 });
 
 it('shows no quote on a reply that quoted a task event', async () => {
@@ -278,7 +329,10 @@ it('shows messages and cards, with a work’s status on its latest card only', a
   expect(within(mine).getByText('たたき台を作りますね。')).toBeInTheDocument();
   expect(screen.queryByText('できました')).not.toBeInTheDocument();
 
-  const cards = within(chat).getAllByRole('button', { name: '見積書のたたき台を作る を開く' });
+  // A card's title is read for the works the loaded cards name, after they are drawn.
+  const cards = await within(chat).findAllByRole('button', {
+    name: '見積書のたたき台を作る を開く',
+  });
   expect(cards).toHaveLength(2);
   await waitFor(() => expect(within(cards[1]).getByText('実行中')).toBeInTheDocument());
   expect(within(cards[0]).queryByText('実行中')).not.toBeInTheDocument();
@@ -303,7 +357,7 @@ it('shows messages and cards, with a work’s status on its latest card only', a
     'ファイルを追加',
     '送信',
     'メイン画面で新しい作業',
-    '小さく新しい作業',
+    '小さな画面で TODO を追加',
     'プロジェクトを追加',
   ]) {
     expectTooltipIsName(screen.getByRole('button', { name }));
@@ -447,12 +501,16 @@ it('the Chat row takes a reader who scrolled up back to the newest message, whic
   // One read for the chat, one for the unread count.
   pages = [page, page];
   render(
-    <MemoryRouter initialEntries={['/history']}>
+    <MemoryRouter initialEntries={['/history?item=chat']}>
       <UiLanguageProvider initialLanguage="ja">
         <LocalOwnerContext.Provider value={OWNER}>
           <ChatSessionProvider>
             <WithUnreadCount>
-              <SuggestionHistoryPage />
+              <Routes>
+                <Route element={<Outlet context={SHELL} />}>
+                  <Route path="/history" element={<SuggestionHistoryPage />} />
+                </Route>
+              </Routes>
             </WithUnreadCount>
           </ChatSessionProvider>
         </LocalOwnerContext.Provider>
@@ -507,26 +565,22 @@ it('the Chat row keeps the chat at the newest message when an older page lands a
 });
 
 it('stops loading older pages on its own after a failure until the reader asks again', async () => {
-  // The older-page button is always in view here, as on a chat shorter than the window.
-  const observed: (() => void)[] = [];
+  // The older-page button is always in view here, as on a chat shorter than the window, so
+  // every observer the chat sets up reports it at once.
+  const watching = new Set<object>();
   vi.stubGlobal(
     'IntersectionObserver',
     class {
-      private connected = true;
       constructor(private readonly callback: IntersectionObserverCallback) {}
       observe() {
-        const fire = () => {
-          if (!this.connected) return;
-          this.callback(
-            [{ isIntersecting: true } as IntersectionObserverEntry],
-            this as unknown as IntersectionObserver
-          );
-        };
-        observed.push(fire);
-        fire();
+        watching.add(this);
+        this.callback(
+          [{ isIntersecting: true } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver
+        );
       }
       disconnect() {
-        this.connected = false;
+        watching.delete(this);
       }
     }
   );
@@ -536,7 +590,8 @@ it('stops loading older pages on its own after a failure until the reader asks a
   try {
     renderPage();
     expect(await screen.findByRole('alert')).toHaveTextContent('チャットを読み込めませんでした。');
-    await act(async () => observed.forEach((fire) => fire()));
+    // The failure stops watching the button, so nothing loads until the reader asks.
+    await waitFor(() => expect(watching.size).toBe(0));
     expect(listItems).toHaveBeenCalledTimes(2);
 
     listItems.mockResolvedValueOnce({ items: [userMessage(4, '以前')], next_cursor: null });

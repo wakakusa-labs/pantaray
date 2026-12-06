@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,7 +18,10 @@ from pantaray_agents.orchestration.ws.suggestion_relay import (
     read_relayable_suggestion_processes,
 )
 from pantaray_agents.schema.agent.base import StatusType
-from pantaray_agents.schema.agent.suggestion import SuggestionAgentResponse
+from pantaray_agents.schema.agent.suggestion import (
+    SuggestionAgentResponse,
+    SuggestionTodo,
+)
 
 from .migrated_db import prepare_test_database
 
@@ -30,11 +33,6 @@ WELCOME = "まずはあなたの仕事を理解するところから始めます
 
 class _ActivityRepositoryStub:
     async def get_recent_activity_logs(self, *, user_id: str, limit: int):
-        return SimpleNamespace(data=[], error=None)
-
-    async def get_recent_activity_summary(
-        self, *, user_id: str, summary_type: str, limit: int
-    ):
         return SimpleNamespace(data=[], error=None)
 
 
@@ -237,6 +235,13 @@ async def test_the_suggestion_agent_does_not_see_the_welcome_as_a_past_suggestio
             thinking="thinking",
             status=StatusType.SUCCESS,
             has_suggestion=True,
+            todo=SuggestionTodo(
+                text="Reply",
+                outcome="open",
+                note=None,
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
             interaction_contract="message_only",
         ),
         prompt_name="suggestion",

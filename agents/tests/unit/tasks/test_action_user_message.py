@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import json
+from typing import Literal
 
 import pytest
 from pydantic import ValidationError
 
+from pantaray_agents import todo_ux_feature
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
+from pantaray_agents.repositories.action_runtime_resume_contract import (
+    parse_action_resume_user_step,
+)
 from pantaray_agents.schema.agent.action import (
     ActionUserMessageInput,
     SuggestionApprovalInput,
@@ -14,6 +19,9 @@ from pantaray_agents.schema.agent.action_message import (
     ActionProjectRef,
     ActionWorkRef,
     FileAttachmentInput,
+    TodoHandoffInput,
+    TodoHandoffProject,
+    TodoImportHandoffInput,
 )
 from pantaray_agents.schema.agent.action_message_codec import (
     parse_action_user_message as parse_action_user_message_codec,
@@ -121,6 +129,215 @@ def test_project_refs_render_one_line_per_project_and_round_trip() -> None:
     )
 
 
+def test_todo_handoff_names_the_todo_and_its_project_folders_and_round_trips() -> None:
+    message = ActionUserMessageInput(
+        message_id="message-1",
+        content="Send the Q3 report to Sato",
+        todo_handoff=TodoHandoffInput(
+            todo_id="todo-1",
+            project=TodoHandoffProject(
+                display_name="Demo App",
+                paths=("/workspace/demo-app", "/workspace/demo-api"),
+            ),
+        ),
+    )
+
+    request_text = render_action_user_request_text(message)
+
+    assert request_text == (
+        "Send the Q3 report to Sato\n\n"
+        "TODO this task works on: todo-1\n"
+        "Its workspace project:\n"
+        "- Demo App: /workspace/demo-app, /workspace/demo-api"
+    )
+    assert (
+        parse_stored_action_user_message(
+            message_id="message-1",
+            message_json=serialize_action_user_message(message),
+            user_request_text=request_text,
+        )
+        == message
+    )
+
+
+def test_todo_handoff_without_a_project_names_only_the_todo() -> None:
+    message = ActionUserMessageInput(
+        message_id="message-1",
+        content="Renew the passport",
+        todo_handoff=TodoHandoffInput(todo_id="todo-1", project=None),
+    )
+
+    request_text = render_action_user_request_text(message)
+
+    assert request_text == "Renew the passport\n\nTODO this task works on: todo-1"
+    assert (
+        parse_stored_action_user_message(
+            message_id="message-1",
+            message_json=serialize_action_user_message(message),
+            user_request_text=request_text,
+        )
+        == message
+    )
+
+
+def test_a_todo_the_user_wrote_asks_for_the_aim_and_older_rows_render_as_saved() -> (
+    None
+):
+    message = ActionUserMessageInput(
+        message_id="message-1",
+        content="Renew the passport",
+        todo_handoff=TodoHandoffInput(
+            todo_id="todo-1", project=None, written_by_user=True
+        ),
+    )
+
+    request_text = render_action_user_request_text(message)
+
+    assert request_text.startswith(
+        "Renew the passport\n\nTODO this task works on: todo-1\n"
+        "The user wrote this TODO on their list"
+    )
+    assert "`update_todo`" in request_text
+    # A row saved before the field has no key and was rendered without the note;
+    # it must still match its stored text.
+    stored = json.loads(serialize_action_user_message(message))
+    del stored["todo_handoff"]["written_by_user"]
+    assert parse_stored_action_user_message(
+        message_id="message-1",
+        message_json=json.dumps(stored),
+        user_request_text="Renew the passport\n\nTODO this task works on: todo-1",
+    ) == message.model_copy(
+        update={
+            "todo_handoff": TodoHandoffInput(todo_id="todo-1", project=None),
+        }
+    )
+
+
+def test_a_todo_handoff_saved_while_on_still_parses_and_resumes_while_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    message = ActionUserMessageInput(
+        message_id="message-1",
+        content="Renew the passport",
+        todo_handoff=TodoHandoffInput(todo_id="todo-1", project=None),
+    )
+    stored_text = render_action_user_request_text(message)
+    monkeypatch.setattr(todo_ux_feature, "TODO_UX_ENABLED", False)
+    message_json = serialize_action_user_message(message)
+
+    # The stored text is the canonical rendering, which the switch never changes.
+    assert (
+        parse_stored_action_user_message(
+            message_id="message-1",
+            message_json=message_json,
+            user_request_text=stored_text,
+        )
+        == message
+    )
+    step = parse_action_resume_user_step(
+        {
+            "step_id": "step-1",
+            "user_id": "user-1",
+            "action_id": "action-1",
+            "step_type": "user_request",
+            "status": "success",
+            "step_number": 1,
+            "local_step_number": 1,
+            "short_step_id": "S-1-USER",
+            "adopted_process_id": "process-1",
+            "user_message_id": "message-1",
+            "user_message_json": message_json,
+            "user_request_text": stored_text,
+            "created_at": "2026-11-08T00:00:00Z",
+        },
+        expected_user_id="user-1",
+        expected_action_id="action-1",
+    )
+    assert step.message == message
+
+
+@pytest.mark.parametrize(
+    "todo_handoff",
+    [
+        {"todo_id": " ", "project": None},
+        {"todo_id": "todo-1"},
+        {"todo_id": "todo-1", "project": {"display_name": "Demo", "paths": ["rel"]}},
+        {"todo_id": "todo-1", "project": {"display_name": " ", "paths": []}},
+        {"todo_id": "todo-1", "project": None, "project_id": "project-1"},
+    ],
+)
+def test_todo_handoff_rejects_an_invalid_shape(todo_handoff: dict[str, object]) -> None:
+    message = {
+        "version": 1,
+        "message_id": "message-1",
+        "content": "Do it",
+        "todo_handoff": todo_handoff,
+    }
+
+    with pytest.raises(ValueError):
+        parse_action_user_message_codec(json.dumps(message))
+
+
+@pytest.mark.parametrize(
+    ("scope", "organization_name", "scope_line"),
+    [
+        ("all", None, "any organization, and new organizations may be drafted"),
+        ("organization", "Acme", "only inside the organization Acme"),
+        ("no_organization", None, "only projects in no organization"),
+    ],
+)
+def test_todo_import_handoff_names_the_import_and_its_scope_and_round_trips(
+    scope: Literal["all", "organization", "no_organization"],
+    organization_name: str | None,
+    scope_line: str,
+) -> None:
+    message = ActionUserMessageInput(
+        message_id="message-1",
+        content="Call the bank\nRenew the passport",
+        todo_import_handoff=TodoImportHandoffInput(
+            import_id="import-1", scope=scope, organization_name=organization_name
+        ),
+    )
+
+    request_text = render_action_user_request_text(message)
+
+    assert request_text == (
+        "Call the bank\nRenew the passport\n\n"
+        "TODO import this task drafts: import-1\n"
+        f"Its scope: {scope_line}. Write the draft with `write_todo_draft`."
+    )
+    assert (
+        parse_stored_action_user_message(
+            message_id="message-1",
+            message_json=serialize_action_user_message(message),
+            user_request_text=request_text,
+        )
+        == message
+    )
+
+
+@pytest.mark.parametrize(
+    "handoff",
+    [
+        {"import_id": "import-1", "scope": "organization", "organization_name": None},
+        {"import_id": "import-1", "scope": "all", "organization_name": "Acme"},
+        {"import_id": " ", "scope": "all", "organization_name": None},
+    ],
+)
+def test_todo_import_handoff_rejects_an_invalid_shape(
+    handoff: dict[str, object],
+) -> None:
+    message = {
+        "version": 1,
+        "message_id": "message-1",
+        "content": "Do it",
+        "todo_import_handoff": handoff,
+    }
+
+    with pytest.raises(ValueError):
+        parse_action_user_message_codec(json.dumps(message))
+
+
 def test_work_refs_list_each_task_and_suggestion_once_and_round_trip() -> None:
     report = ActionWorkRef(
         kind="action", id="action-1", title="Q3 report", start=0, end=9
@@ -171,12 +388,11 @@ def test_a_message_without_work_refs_keeps_its_stored_request_text() -> None:
     message = ActionUserMessageInput(message_id="message-1", content="Plain")
 
     assert render_action_user_request_text(message) == "Plain"
-    assert (
-        parse_action_user_message(
-            '{"version":1,"message_id":"message-1","content":"Plain","images":[]}'
-        ).work_refs
-        == ()
+    stored = parse_action_user_message(
+        '{"version":1,"message_id":"message-1","content":"Plain","images":[]}'
     )
+    assert stored.work_refs == ()
+    assert stored.todo_handoff is None
 
 
 @pytest.mark.parametrize(
@@ -278,7 +494,7 @@ def test_attached_files_add_a_note_the_visible_text_does_not_carry() -> None:
 @pytest.mark.parametrize(
     "name",
     [
-        "notes.txt",
+        "notes.rtf",
         "legacy.doc",
         ".pdf",
         ".hidden.pdf",
@@ -296,6 +512,22 @@ def test_attached_file_name_must_be_one_safe_component_of_a_readable_type(
 ) -> None:
     with pytest.raises(ValidationError, match="attached file name is not allowed"):
         FileAttachmentInput(attachment_id=ATTACHMENT_ID, name=name, byte_size=1)
+
+
+@pytest.mark.parametrize(
+    ("name", "label"),
+    [("notes.txt", "Text file"), ("README.md", "Markdown file"), ("t.csv", "CSV file")],
+)
+def test_text_exports_attach_with_their_type_label(name: str, label: str) -> None:
+    message = ActionUserMessageInput(
+        message_id="message-1",
+        content="Import these",
+        files=(
+            FileAttachmentInput(attachment_id=ATTACHMENT_ID, name=name, byte_size=1),
+        ),
+    )
+
+    assert f"- {name} ({label}, 1 B): " in render_action_user_request_text(message)
 
 
 @pytest.mark.parametrize(

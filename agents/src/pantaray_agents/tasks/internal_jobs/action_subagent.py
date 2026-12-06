@@ -62,6 +62,7 @@ from pantaray_agents.local_runtime.runtime.action_subagent_cancel import (
 )
 from pantaray_agents.local_runtime.runtime.action_subagent_pause import (
     ActionSubagentApprovalPause,
+    park_action_subagent_for_approval,
     pause_action_subagent_for_approval,
 )
 from pantaray_agents.local_runtime.runtime.action_subagent_terminal import (
@@ -80,6 +81,7 @@ from pantaray_agents.local_runtime.runtime.db_execution_context import (
 from pantaray_agents.local_runtime.runtime.job_executor import (
     persist_local_job_transition_with_retry,
 )
+from pantaray_agents.local_runtime.runtime.run_end import end_run_resources
 from pantaray_agents.tasks.types import ActionSubagentJobPayload
 from pantaray_agents.tools.contract import (
     ReactToolCall,
@@ -93,6 +95,8 @@ from pantaray_llm.contracts.tool_use import LlmToolDefinition
 from pantaray_llm.errors import LlmProxyExecutionError
 
 from .action_subagent_broker import (
+    ApprovalReviewer,
+    approval_set_aside_result,
     build_action_subagent_broker_tools,
     execute_action_subagent_broker_tool,
 )
@@ -172,6 +176,7 @@ async def _execute_action_subagent_job(
     stop_watch: ActionStopWatch,
 ) -> ActionSubagentTerminalSuccess:
     sink = CountingSink()
+    reviewer = ApprovalReviewer(client=runner.client, sink=sink, stop_watch=stop_watch)
     tunables = load_local_runtime_tunables().action_agent
     check_cancel = functools.partial(
         _raise_if_cancellation_requested,
@@ -208,20 +213,25 @@ async def _execute_action_subagent_job(
     if resumed is not None:
         # The saved gated request settles exactly once: the broker either runs
         # the approved call or reports the denial, which answers the call left
-        # waiting.
-        settled = await stop_watch.run(
-            execute_action_subagent_broker_tool(
-                db_path=db_path,
-                busy_timeout_ms=busy_timeout_ms,
-                payload=payload,
-                authority=broker_authority,
-                tool_id=resumed.tool_id,
-                args=resumed.arguments,
-                tool_request_id=resumed.tool_request_id,
-                call_id=resumed.call_id,
-                agents_md=agents_md,
-            ),
-            cancellable=resumed.tool_id not in UNCANCELLABLE_TOOL_IDS,
+        # waiting. A request the user set aside by messaging instead never runs.
+        settled = (
+            approval_set_aside_result(resumed.tool_id)
+            if resumed.set_aside
+            else await stop_watch.run(
+                execute_action_subagent_broker_tool(
+                    db_path=db_path,
+                    busy_timeout_ms=busy_timeout_ms,
+                    payload=payload,
+                    authority=broker_authority,
+                    tool_id=resumed.tool_id,
+                    args=resumed.arguments,
+                    tool_request_id=resumed.tool_request_id,
+                    call_id=resumed.call_id,
+                    agents_md=agents_md,
+                    reviewer=reviewer,
+                ),
+                cancellable=resumed.tool_id not in UNCANCELLABLE_TOOL_IDS,
+            )
         )
         writer.answer_waiting_call(resumed.call_id, resumed.tool_id, settled)
         history = load_history()
@@ -277,6 +287,7 @@ async def _execute_action_subagent_job(
         payload=payload,
         authority=broker_authority,
         agents_md=agents_md,
+        reviewer=reviewer,
     )
     return await run_conversation(
         ConversationRun(
@@ -344,12 +355,30 @@ def run_action_subagent_job(payload: ActionSubagentJobPayload) -> None:
             )
         )
     except ActionSubagentApprovalPause as pause:
-        _persist_pause_until_success(
-            db_path=db_context.db_path,
-            busy_timeout_ms=db_context.busy_timeout_ms,
-            payload=payload,
-            pause=pause,
-        )
+        # The child's processes and browser page keep running while it waits
+        # for the decision. A cancel requested first makes the pause the
+        # terminal that releases the claims, so they end before it; a later
+        # cancel ends them itself.
+        db_path, busy_timeout_ms = db_context.db_path, db_context.busy_timeout_ms
+        if not _persist_pause_until_success(
+            functools.partial(
+                park_action_subagent_for_approval,
+                db_path=db_path,
+                busy_timeout_ms=busy_timeout_ms,
+                payload=payload,
+                pause=pause,
+            )
+        ):
+            _end_run(db_path=db_path, busy_timeout_ms=busy_timeout_ms, payload=payload)
+            _persist_pause_until_success(
+                functools.partial(
+                    pause_action_subagent_for_approval,
+                    db_path=db_path,
+                    busy_timeout_ms=busy_timeout_ms,
+                    payload=payload,
+                    pause=pause,
+                )
+            )
         return
     except _ActionSubagentCancellationObserved:
         _persist_terminal_until_success(
@@ -400,20 +429,9 @@ def _execution_error_code(exc: Exception) -> str:
     return ACTION_SUBAGENT_EXECUTION_FAILED
 
 
-def _persist_pause_until_success(
-    *,
-    db_path: Path,
-    busy_timeout_ms: int,
-    payload: ActionSubagentJobPayload,
-    pause: ActionSubagentApprovalPause,
-) -> None:
-    persist_local_job_transition_with_retry(
-        operation=lambda: pause_action_subagent_for_approval(
-            db_path=db_path,
-            busy_timeout_ms=busy_timeout_ms,
-            payload=payload,
-            pause=pause,
-        ),
+def _persist_pause_until_success[ResultT](operation: Callable[[], ResultT]) -> ResultT:
+    return persist_local_job_transition_with_retry(
+        operation=operation,
         retry_event="LOCAL_ACTION_SUBAGENT_APPROVAL_PAUSE_RETRYING",
     )
 
@@ -425,6 +443,9 @@ def _persist_terminal_until_success(
     payload: ActionSubagentJobPayload,
     result: ActionSubagentTerminalResult,
 ) -> ActionSubagentTerminalResult:
+    # The terminal releases the child's claims; nothing it started may still
+    # write there once they are released.
+    _end_run(db_path=db_path, busy_timeout_ms=busy_timeout_ms, payload=payload)
     return persist_local_job_transition_with_retry(
         operation=lambda: finalize_action_subagent_terminal(
             db_path=db_path,
@@ -433,6 +454,18 @@ def _persist_terminal_until_success(
             result=result,
         ),
         retry_event="LOCAL_ACTION_SUBAGENT_TERMINAL_RETRYING",
+    )
+
+
+def _end_run(
+    *, db_path: Path, busy_timeout_ms: int, payload: ActionSubagentJobPayload
+) -> None:
+    asyncio.run(
+        end_run_resources(
+            db_path=db_path,
+            busy_timeout_ms=busy_timeout_ms,
+            owner_process_ids=(payload["process_id"],),
+        )
     )
 
 

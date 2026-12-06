@@ -137,8 +137,8 @@ async def test_a_stopped_waiter_closes_its_request_before_electron_answers() -> 
 
 def test_an_answer_from_the_server_thread_wakes_the_waiting_loop_at_once() -> None:
     """The tool waits on its Action worker's loop; Electron's answer arrives on
-    the server's. Nothing else runs on the waiting loop here, so only the answer
-    itself can wake it before the deadline."""
+    the server's. The wait has no deadline and nothing else runs on the waiting
+    loop here, so only the answer itself can wake it."""
 
     broker = OneShotRequests[ScreenCaptureOutcome]()
     refusal = ScreenCaptureRefused(code="CAPTURE_REFUSED_URL_UNAVAILABLE", details={})
@@ -149,15 +149,15 @@ def test_an_answer_from_the_server_thread_wakes_the_waiting_loop_at_once() -> No
     async def _tool() -> None:
         request["id"] = broker.open(user_id="user-1")
         opened.set()
-        started = time.monotonic()
         waited["outcome"] = await broker.wait(
-            request_id=request["id"], timeout_seconds=5
+            request_id=request["id"], timeout_seconds=None
         )
-        waited["seconds"] = time.monotonic() - started
 
-    worker = threading.Thread(target=asyncio.run, args=(_tool(),))
+    # A daemon, so a waiter that is never woken cannot keep pytest from exiting.
+    worker = threading.Thread(target=asyncio.run, args=(_tool(),), daemon=True)
     worker.start()
     assert opened.wait(timeout=5)
+    # Lets the waiter block in its loop's select, where only a wake-up reaches it.
     time.sleep(0.05)
     statuses = [
         broker.answer(request_id=request["id"], user_id="user-1", outcome=refusal)
@@ -165,9 +165,27 @@ def test_an_answer_from_the_server_thread_wakes_the_waiting_loop_at_once() -> No
     ]
     worker.join(timeout=10)
 
-    assert statuses == ["accepted", "already_answered"]
+    assert not worker.is_alive(), "the answer did not wake the waiting loop"
+    # The woken waiter may close the request before the second answer arrives,
+    # so that answer finds it either answered or gone; never accepted twice.
+    assert statuses[0] == "accepted"
+    assert statuses[1] in ("already_answered", "unknown_request")
     assert waited["outcome"] is refusal
-    assert waited["seconds"] < 0.5  # type: ignore[operator]
+
+
+async def test_a_second_answer_to_a_waiting_request_is_refused() -> None:
+    broker = OneShotRequests[ScreenCaptureOutcome]()
+    refusal = ScreenCaptureRefused(code="CAPTURE_REFUSED_URL_UNAVAILABLE", details={})
+    request_id = broker.open(user_id="user-1")
+
+    # Both answers land before this loop runs the waiter, so it is still open.
+    statuses = [
+        broker.answer(request_id=request_id, user_id="user-1", outcome=refusal)
+        for _ in range(2)
+    ]
+
+    assert statuses == ["accepted", "already_answered"]
+    assert await broker.wait(request_id=request_id, timeout_seconds=1) is refusal
 
 
 async def test_an_answer_that_races_a_closing_waiter_is_dropped_quietly() -> None:

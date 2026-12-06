@@ -26,7 +26,6 @@ const MAIN_AND_OVERLAY_CHANNELS = new Set<IpcChannel>([
   'auth:getState',
   // Read-only: the overlay's permission control opens on the Settings default
   // before a conversation exists. The matching setter stays main-only.
-  'approval:getWorkspaceEditCommandPreference',
   // Read-only: the overlay composer lists workspace projects to reference.
   // Every workspaceSettings write stays main-only.
   'workspaceSettings:get',
@@ -53,14 +52,26 @@ const MAIN_AND_OVERLAY_CHANNELS = new Set<IpcChannel>([
   'action:withdrawMessage',
   'action:stop',
   'action:sendNow',
+  'action:openUserBrowser',
   'overlay:submitApprovalDecision',
-  'overlay:getActionApprovalMode',
-  'overlay:setActionApprovalMode',
   'history:markCompletionViewed',
   // Read-only: both windows' composers title a pasted task or suggestion link.
   'history:readItem',
   // Written by main, so a window without focus still copies.
   'clipboard:writeText',
+  // The Option+Space panel hands work over as a TODO, a suggestion's panel deletes the TODO the
+  // suggestion became, and an Action's panel answers its TODO's deletion request; the list's reads
+  // and every other TODO write stay main-only.
+  'todos:create',
+  'todos:delete',
+  'todos:answerDeletion',
+  // Wherever a suggestion's text shows, the user rates it.
+  'suggestion:readRating',
+  'suggestion:rate',
+  // The consent chip for a call is an Overlay panel: it reads the call and answers for it.
+  'meeting:getCall',
+  'meeting:record',
+  'meeting:decline',
 ]);
 
 const OVERLAY_ONLY_CHANNELS = new Set<IpcChannel>([
@@ -73,6 +84,8 @@ const OVERLAY_ONLY_CHANNELS = new Set<IpcChannel>([
   'overlay:dragEnd',
   'overlay:openWorkspaceSettings',
   'overlay:openTask',
+  // The deletion request of the TODO whose conversation the panel shows; the list has its own.
+  'todos:readDeletionRequest',
 ]);
 
 export class IpcSenderRejectedError extends Error {

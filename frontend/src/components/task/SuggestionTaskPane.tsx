@@ -1,20 +1,28 @@
 import { Check, CircleAlert, Clipboard, PictureInPicture2 } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import { DismissalReason } from '@/components/agent-overlay/DismissalReason';
 import { MarkdownBlock } from '@/components/agent-overlay/MarkdownRenderer';
-import { SuggestionDecisionButtons } from '@/components/agent-overlay/SuggestionDecisionButtons';
+import { SuggestionRating } from '@/components/agent-overlay/SuggestionRating';
+import { useRatingBoxOpen } from '@/components/agent-overlay/useRatingBoxOpen';
 import { useClipboardCopy } from '@/components/agent-overlay/useClipboardCopy';
 import { useCopyWorkLink } from '@/history/useCopyWorkLink';
 import {
   ComposerSubmissionStatus,
   OverlayComposer,
 } from '@/components/agent-overlay/OverlayComposer';
+import {
+  ConversationSchedulesButton,
+  ScheduleCards,
+} from '@/components/schedules/ConversationSchedules';
+import { todoSchedules } from '@/components/schedules/scheduleSelection';
 import { useI18n } from '@/context/useI18n';
+import type { TodoPlaceName } from '@/todos/groupTodosByProject';
 
 import { FileChips } from './FileChips';
 import { FilePreviewPane } from './FilePreviewPane';
 import { taskFileAt, type TaskFile, type TaskPreview } from './taskFiles';
+import { TaskTitle } from './TaskTitle';
 import { useSuggestionTask, type SuggestionStartFailure } from './useSuggestionTask';
 import './actionTaskPane.css';
 import './suggestionTaskPane.css';
@@ -26,7 +34,6 @@ const COPY = {
     starting: 'Starting',
     dismissed: 'You dismissed this suggestion.',
     notStarted: 'This could not be started. Try again.',
-    dismissFailed: 'Could not dismiss this suggestion. Try again.',
     copySuggestion: 'Copy suggestion',
     openSmallFailed: 'Could not open this suggestion in a small window.',
   },
@@ -36,7 +43,6 @@ const COPY = {
     starting: '開始しています',
     dismissed: 'この提案は見送りました。',
     notStarted: '開始できませんでした。もう一度お試しください。',
-    dismissFailed: 'この提案を見送れませんでした。もう一度お試しください。',
     copySuggestion: '提案をコピー',
     openSmallFailed: 'この提案を小さく開けませんでした。',
   },
@@ -48,30 +54,43 @@ type SuggestionTaskPaneProps = {
   suggestionId: string;
   /** The history row's title for this suggestion. */
   title: string;
+  /** Where the suggestion's TODO sits, named under the title; absent when it has no TODO. */
+  place?: TodoPlaceName | null;
   /** One of its files to preview, asked for by an Overlay chip; each new request opens it. */
   requestedFile: string | null;
   /**
-   * Called once an Action exists for the suggestion: accepted, or replied to. The file open in
-   * the preview goes with it, so the Action's pane taking over keeps it open.
+   * Called once an Action exists for the suggestion, started by a reply here or elsewhere. The
+   * file open in the preview goes with it, so the Action's pane taking over keeps it open.
    */
   onStarted: (actionId: string, preview: TaskPreview | null) => void;
-  /** Opens the chat, as the task pane's header button does. */
   /** The composer's @-mention "Add project" option. */
   onAddProject: () => void;
+  /** Told while a file is open beside the suggestion, and once it closes. */
+  onPreviewOpenChange?: (open: boolean) => void;
+  /** The page's controls for the pane (close), last in its header. */
+  pageControls?: ReactNode;
+  /** What follows the suggestion, such as Pantaray's comment on its TODO. */
+  conversationEnd?: ReactNode;
+  /** The suggestion's TODO, whose schedules it shows; absent when it has none. */
+  todoId?: string;
 };
 
 /**
- * An unanswered suggestion in the main window's detail pane: its text, and a composer whose
- * 承認 / 見送る take what the user wrote, as the approval's extra instruction or as the reason for
- * the dismissal. A message-only suggestion is answered by a reply, which starts a new Action; so
- * is a dismissed one, if the user writes after all.
+ * An unanswered suggestion in the main window's detail pane: its text, and a composer whose reply
+ * carries the work on, as the suggestion popup's does. A reply to an offer accepts it with the
+ * reply as what to do next; a reply to a message-only or dismissed suggestion starts a new Action.
  */
 export function SuggestionTaskPane({
   suggestionId,
   title,
+  place,
   requestedFile,
   onStarted,
   onAddProject,
+  onPreviewOpenChange,
+  pageControls,
+  conversationEnd,
+  todoId,
 }: SuggestionTaskPaneProps) {
   const { language, t } = useI18n();
   const copy = COPY[language];
@@ -80,7 +99,7 @@ export function SuggestionTaskPane({
   const columnRef = useRef<HTMLDivElement>(null);
   const submissionControlRef = useRef<HTMLButtonElement>(null);
   const task = useSuggestionTask(suggestionId);
-  const { snapshot, phase, failure, composer, approvalMode } = task;
+  const { snapshot, phase, failure, composer } = task;
   const { status: copyStatus, copy: copyToClipboard } = useClipboardCopy();
   const link = useCopyWorkLink('suggestion', suggestionId);
   const suggestionText = snapshot?.suggestionText ?? '';
@@ -94,8 +113,15 @@ export function SuggestionTaskPane({
     setTakenRequest(requestedFile);
     if (requestedFile !== null) setPreviewFile(taskFileAt(requestedFile));
   }
+  // Before paint, so the page's layout changes with the preview, not a frame after it.
+  const previewOpen = previewFile !== null;
+  useLayoutEffect(() => {
+    if (!previewOpen || !onPreviewOpenChange) return;
+    onPreviewOpenChange(true);
+    return () => onPreviewOpenChange(false);
+  }, [previewOpen, onPreviewOpenChange]);
   const files = (snapshot?.artifacts ?? []).map(taskFileAt);
-  // The small window shows it with its decision, as when it arrived; this pane stays.
+  // The small window shows it as when it arrived; this pane stays.
   const openSmall = () => {
     setOpenSmallFailed(false);
     window.electron?.agentOverlay
@@ -119,20 +145,17 @@ export function SuggestionTaskPane({
     if (task.actionId !== null) handOverRef.current(task.actionId);
   }, [task.actionId]);
 
+  const [ratingBoxOpen, showRatingBox] = useRatingBoxOpen(() => textareaRef.current);
+
   const dismissed = phase === 'dismissed';
-  // An offer's composer holds 承認 / 見送る until it is dismissed; while one of them is under way
-  // both stay in place, disabled.
-  const decides =
-    snapshot?.interactionContract === 'action_offer' &&
-    snapshot.reactionState !== 'rejected' &&
-    (phase === 'actionable' || phase === 'starting' || phase === 'dismissing');
+  // A reply to an unanswered offer is its acceptance; while that is under way the composer stays.
+  const repliesToOffer =
+    snapshot?.interactionContract === 'action_offer' && snapshot.reactionState !== 'rejected';
   const failureText = (current: SuggestionStartFailure) =>
     current.stage === 'accept_failed'
-      ? t('overlay.acceptFailed')
-      : current.stage === 'dismiss_failed'
-        ? copy.dismissFailed
-        : (current.message ??
-          (current.stage === 'start_failed' ? t('common.unexpectedError') : copy.notStarted));
+      ? t('overlay.replyFailed')
+      : (current.message ??
+        (current.stage === 'start_failed' ? t('common.unexpectedError') : copy.notStarted));
 
   return (
     <section
@@ -140,8 +163,9 @@ export function SuggestionTaskPane({
       aria-labelledby={titleId}
     >
       <header className="suggestion-task__header">
-        <h1 id={titleId}>{title}</h1>
+        <TaskTitle id={titleId} title={title} place={place} />
         <div className="action-task__header-actions">
+          {todoId ? <ConversationSchedulesButton select={todoSchedules(todoId)} /> : null}
           <button
             type="button"
             className="action-task__icon-button"
@@ -187,6 +211,7 @@ export function SuggestionTaskPane({
               {copy.openSmallFailed}
             </p>
           ) : null}
+          {pageControls}
         </div>
       </header>
       {previewFile ? (
@@ -211,10 +236,17 @@ export function SuggestionTaskPane({
             </p>
           ) : null}
           {snapshot && snapshot.suggestionText !== '' ? (
-            <MarkdownBlock
-              text={snapshot.suggestionText}
-              isStreamFinished={snapshot.interactionContract !== null}
-            />
+            <div>
+              <MarkdownBlock
+                text={snapshot.suggestionText}
+                isStreamFinished={snapshot.interactionContract !== null}
+              />
+              {/* The schedules it set up belong to its text; the rating closes the suggestion. */}
+              {todoId ? <ScheduleCards select={todoSchedules(todoId)} /> : null}
+              {snapshot.interactionContract !== null ? (
+                <SuggestionRating suggestionId={suggestionId} onBoxOpenChange={showRatingBox} />
+              ) : null}
+            </div>
           ) : null}
           <FileChips
             owner="suggestion"
@@ -238,17 +270,15 @@ export function SuggestionTaskPane({
               {failureText(failure)}
             </p>
           ) : null}
-          {(phase === 'actionable' || dismissed) && approvalMode.errorKey ? (
-            <p className="suggestion-task__alert" role="alert">
-              {t(approvalMode.errorKey)}
-            </p>
-          ) : null}
+          {conversationEnd}
         </div>
       </div>
       <div className="suggestion-task__dock">
-        {decides || phase === 'actionable' || dismissed ? (
+        {/* The suggestion's reason box is the only input while it is open. */}
+        {!ratingBoxOpen &&
+        (phase === 'actionable' || dismissed || (repliesToOffer && phase === 'starting')) ? (
           <OverlayComposer
-            approvalMode={approvalMode}
+            placeholder={t('overlay.composer.replyPlaceholder')}
             draft={draft.draft}
             mentions={draft.mentions}
             quoting={{ ...composer.quoting, sourceRef: columnRef }}
@@ -265,23 +295,10 @@ export function SuggestionTaskPane({
             retryAcceptance={failure?.stage === 'accept_failed'}
             attachments={draft.attachments}
             attachmentFailure={draft.attachmentFailure}
-            validationFailed={decides ? composer.supplementInvalid : draft.validationFailed}
+            validationFailed={repliesToOffer ? composer.supplementInvalid : draft.validationFailed}
             canAttach={composer.canAttach}
-            action={
-              decides
-                ? {
-                    decision: (
-                      <SuggestionDecisionButtons
-                        canDismiss={task.canDismiss}
-                        canAccept={task.canAccept}
-                        onDismiss={task.dismiss}
-                        onAccept={() => void task.accept()}
-                      />
-                    ),
-                  }
-                : 'send'
-            }
-            canSend={task.canReply}
+            action="send"
+            canSend={task.canSend}
             resumeFailed={false}
             sendSuperseded={draft.failureKind === 'superseded'}
             canResume={false}
@@ -297,7 +314,7 @@ export function SuggestionTaskPane({
             }
             onAttachFiles={(files) => void composer.attachFiles(files)}
             onRemoveAttachment={composer.removeAttachment}
-            onSubmit={task.reply}
+            onSubmit={task.send}
             onStop={noop}
             onResume={noop}
           />

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import cast
 
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
+from pantaray_agents.schema.agent.base import JSONValue
 
 from ...storage.migrations import MigrationError
 from ..action_session_temp_paths import create_private_temp_dir
@@ -30,13 +31,16 @@ from ..repository import (
     CommandInvocationAuditUpsertInput,
     upsert_command_invocation_audit,
 )
-from ..repository.command_invocation_audits import TerminalOutcome
+from ..repository.command_invocation_audits import (
+    BudgetExceededKind,
+    CommandAuditOutcome,
+    SandboxViolationKind,
+    TerminalOutcome,
+)
 from ..resources.cleanup import CleanupFailure, terminate_process_group
 from ..resources.resource_tracking import (
     mark_resource_cleaned_if_tracked,
     mark_resource_cleanup_failed_if_tracked,
-    register_path_resource,
-    register_process_group_resource,
 )
 from .command_sandbox_protocol import (
     BrokerToSandboxCommandRequest,
@@ -45,7 +49,8 @@ from .command_sandbox_protocol import (
     iter_decoded_messages,
 )
 from .command_sandbox_request import build_sandbox_request
-from .sandbox_denial import WRITE_FOLDER_REQUEST_HINT, is_likely_sandbox_denied
+from .egress_proxy import EgressLease
+from .sandbox_denial import sandbox_denial_hint
 
 SANDBOX_TEMP_DIR_PREFIX = "pantaray-command-sandbox-"
 type CreateSubprocessExec = Callable[..., Awaitable[asyncio.subprocess.Process]]
@@ -60,6 +65,8 @@ class CanceledCommandOutput:
 
     stdout: str
     stderr: str
+    # Where it had connected, when it ran with network on.
+    network: tuple[JSONValue, ...] = ()
 
 
 _CANCELED_OUTPUT_ATTR = "pantaray_canceled_command_output"
@@ -70,6 +77,7 @@ def attach_canceled_command_output(
     *,
     stdout: str,
     stderr: str,
+    network: tuple[JSONValue, ...] = (),
 ) -> None:
     """Carry the partial output out on the cancellation that ends the command.
 
@@ -81,7 +89,7 @@ def attach_canceled_command_output(
     setattr(
         error,
         _CANCELED_OUTPUT_ATTR,
-        CanceledCommandOutput(stdout=stdout, stderr=stderr),
+        CanceledCommandOutput(stdout=stdout, stderr=stderr, network=network),
     )
 
 
@@ -124,17 +132,17 @@ def _finalize_temp_dir_resource(
     )
 
 
-def _write_command_invocation_audit(
+def write_command_invocation_audit(
     *,
     context: BrokerContext,
     request: ValidatedCommandRequest,
-    terminal_outcome: str,
+    terminal_outcome: CommandAuditOutcome,
     exit_code: int | None,
     signal_value: int | None,
     stdout_bytes: int,
     stderr_bytes: int,
-    budget_exceeded_kind: str | None,
-    sandbox_violation_kind: str | None,
+    budget_exceeded_kind: BudgetExceededKind | None,
+    sandbox_violation_kind: SandboxViolationKind | None,
     sandbox_violation_summary: str | None,
     updated_at: str,
 ) -> None:
@@ -147,7 +155,7 @@ def _write_command_invocation_audit(
             execution_kind=request.execution_kind,
             executable_source_kind=request.executable_source_kind,
             resolved_executable_path=request.resolved_executable_path,
-            terminal_outcome=terminal_outcome,  # type: ignore[arg-type]
+            terminal_outcome=terminal_outcome,
             exit_code=exit_code,
             signal=signal_value,
             stdout_bytes=stdout_bytes,
@@ -157,8 +165,8 @@ def _write_command_invocation_audit(
             temp_storage_limit_bytes=request.temp_storage_limit_bytes,
             child_count_limit=request.child_count_limit,
             open_file_lease_limit=request.open_file_lease_limit,
-            budget_exceeded_kind=budget_exceeded_kind,  # type: ignore[arg-type]
-            sandbox_violation_kind=sandbox_violation_kind,  # type: ignore[arg-type]
+            budget_exceeded_kind=budget_exceeded_kind,
+            sandbox_violation_kind=sandbox_violation_kind,
             sandbox_violation_summary=sandbox_violation_summary,
             created_at=request.requested_at,
             updated_at=updated_at,
@@ -329,14 +337,17 @@ def classify_command_outcome(
     )
 
 
-async def run_command_via_sandbox(
+async def run_command_in_sandbox(
     *,
     context: BrokerContext,
     request: ValidatedCommandRequest,
-    create_subprocess_exec: CreateSubprocessExec = asyncio.create_subprocess_exec,
-    register_process_group_resource_fn: RegisterResource = register_process_group_resource,
-    register_path_resource_fn: RegisterResource = register_path_resource,
+    egress: EgressLease | None,
+    create_subprocess_exec: CreateSubprocessExec,
+    register_process_group_resource_fn: RegisterResource,
+    register_path_resource_fn: RegisterResource,
 ) -> UnprojectedBrokerToolOutcome:
+    """Run one Action command; ``egress`` is its network lease, if it has one."""
+
     tool_invocation_id = request.tool_invocation_id
     if tool_invocation_id is None:
         raise BrokerExecutionError("command execution requires an invocation id")
@@ -362,7 +373,9 @@ async def run_command_via_sandbox(
             ) from exc
         raise
     try:
-        sandbox_request = build_sandbox_request(request=request, temp_dir=temp_dir)
+        sandbox_request = build_sandbox_request(
+            request=request, temp_dir=temp_dir, egress=egress
+        )
     except (MigrationError, OSError, ValueError):
         _finalize_temp_dir_resource(
             context=context, temp_dir=temp_dir, temp_resource_id=temp_resource_id
@@ -371,7 +384,7 @@ async def run_command_via_sandbox(
     try:
         process = await spawn_sandbox_helper(create_subprocess_exec)
     except Exception as exc:
-        _write_command_invocation_audit(
+        write_command_invocation_audit(
             context=context,
             request=request,
             terminal_outcome="broker_failed",
@@ -410,7 +423,7 @@ async def run_command_via_sandbox(
             )
         except CleanupFailure as cleanup_exc:
             process_cleanup_error = str(cleanup_exc)
-        _write_command_invocation_audit(
+        write_command_invocation_audit(
             context=context,
             request=request,
             terminal_outcome="broker_failed",
@@ -466,7 +479,7 @@ async def run_command_via_sandbox(
         canceled_stdout = "".join(captured.stdout)
         canceled_stderr = "".join(captured.stderr)
         try:
-            _write_command_invocation_audit(
+            write_command_invocation_audit(
                 context=context,
                 request=request,
                 terminal_outcome="canceled",
@@ -516,18 +529,17 @@ async def run_command_via_sandbox(
     # command cannot, and a subagent is refused them without asking (its
     # failed call shows the error message alone, without this feedback). An
     # unsandboxed run was blocked by something other than the sandbox.
-    if (
-        output.error is not None
-        and not request.run_outside_sandbox
-        and is_likely_sandbox_denied(
+    if output.error is not None and not request.run_outside_sandbox:
+        output.error.llm_feedback = sandbox_denial_hint(
             terminal_outcome=terminal_outcome,
             exit_code=output.exit_code,
             stdout=stdout_text,
             stderr=stderr_text,
+            cwd=Path(request.cwd),
+            credentials_readable=request.use_login_environment,
+            network_allowed=request.network_policy == "allow",
         )
-    ):
-        output.error.llm_feedback = WRITE_FOLDER_REQUEST_HINT
-    _write_command_invocation_audit(
+    write_command_invocation_audit(
         context=context,
         request=request,
         terminal_outcome=terminal_outcome,

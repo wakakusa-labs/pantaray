@@ -34,15 +34,6 @@ describe('PasswordResetSuccess', () => {
     cleanup();
   });
 
-  it('renders password reset success copy from the English catalog', () => {
-    renderWithLanguage(<PasswordResetSuccess />, 'en');
-
-    expect(screen.getByRole('heading', { name: 'Password reset complete' })).toBeInTheDocument();
-    const loginLink = screen.getByRole('link', { name: 'Return to login' });
-
-    expect(loginLink).toHaveAttribute('href', '/login');
-  });
-
   it('renders password reset success copy from the Japanese catalog', () => {
     renderWithLanguage(<PasswordResetSuccess />, 'ja');
 

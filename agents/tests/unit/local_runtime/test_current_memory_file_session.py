@@ -66,7 +66,6 @@ def session(tmp_path: Path) -> current.CurrentMemoryFileSession:
         "user_id": "user",
         "enqueued_at": "2026-01-01T00:00:00Z",
         "short_insight_ids": ["insight"],
-        "summary_ids": [],
         "action_terminals": [],
     }
     with (

@@ -37,6 +37,8 @@ export const validReceiveChannels = [
   // Main window only: an item appended to the user's chat, and whether a turn is answering
   'chat:itemAppended',
   'chat:turnState',
+  // The user's TODOs changed; the main window's screen, and an Overlay's deletion request, read again
+  'todos:changed',
   // Main window only: select this work in History (a task a panel started)
   'history:showItem',
   // A task's shared draft as another window changed it
@@ -49,10 +51,14 @@ export const validReceiveChannels = [
   'recording:gateStateChanged',
   // Main window only: whether the recorder waits on a macOS permission
   'recording:permissionRequiredChanged',
+  // Main window only: the call the recorder offers or transcribes changed
+  'meeting:callChanged',
   // UI language change
   'ui:languageChanged',
   // A downloaded update became ready: re-read the notice
   'update:readyNoticeChanged',
+  // Main window only: the app's page an Action works on, to the window that watches it
+  'browserView:update',
 ] as const;
 
 export const validInvokeChannels = [
@@ -68,8 +74,6 @@ export const validInvokeChannels = [
   'auth:signOut',
   // Browser login start (PKCE attempt)
   'auth:startBrowserLogin',
-  'approval:getWorkspaceEditCommandPreference',
-  'approval:setWorkspaceEditCommandPreference',
   // Main window only: connected external apps' permissions
   'integrations:getStatus',
   'integrations:setAccountAccess',
@@ -79,15 +83,22 @@ export const validInvokeChannels = [
   'integrations:reconnect',
   'integrations:disconnect',
   'integrations:getConnectionState',
+  // Main window only: the schedules Actions set up, and their switches
+  'hooks:list',
+  'hooks:setEnabled',
   'shortcut:getState',
   'shortcut:setAccelerator',
   'overlayPlacement:get',
   'overlayPlacement:set',
+  // Main window only: ~/.pantaray/AGENTS.md, whose path main fixes
+  'agentsMd:read',
+  'agentsMd:write',
   'workspaceSettings:get',
   'workspaceSettings:getReadAccessScope',
   'workspaceSettings:getCommandNetwork',
   'workspaceSettings:updateCommandNetwork',
   'workspaceSettings:createOrganization',
+  'workspaceSettings:updateOrganization',
   'workspaceSettings:createProject',
   'workspaceSettings:renameProject',
   'workspaceSettings:createFolder',
@@ -117,8 +128,13 @@ export const validInvokeChannels = [
   'action:openConversation',
   // Both windows: stop the run they show
   'action:stop',
+  // Both windows: bring the browser an Action waits on to the front
+  'action:openUserBrowser',
   // Both windows: stop the run and resume it with the messages waiting for it
   'action:sendNow',
+  // Main window only: watch, view only, the app's page an Action works on, and stop watching
+  'browserView:watch',
+  'browserView:unwatch',
   // Composer image attachments (write) and "reveal in Finder" for a stored image
   'action:attachImage',
   'actionImage:reveal',
@@ -132,8 +148,36 @@ export const validInvokeChannels = [
   'chat:listItems',
   'chat:retryTurn',
   'chat:getTurnState',
+  // The TODO list and its progress (main window only, but the panel adds one)
+  'todos:list',
+  'todos:create',
+  'todos:setCheck',
+  'todos:setDue',
+  'todos:setStart',
+  'todos:setPlace',
+  'todos:delete',
+  'todos:answerDeletion',
+  'todos:readDeletionRequest',
+  'todos:reply',
+  'todos:restore',
+  'todos:listDeleted',
+  'todos:progress',
+  'todos:setGoal',
+  'todos:clearGoal',
+  'todos:addProgressRecord',
+  'todos:deleteProgressRecord',
+  // A TODO import's draft (main window only)
+  'todoImports:start',
+  'todoImports:listOpen',
+  'todoImports:read',
+  'todoImports:write',
+  'todoImports:register',
+  'todoImports:cancel',
   // Main window: read a suggestion into main's record without opening a panel
   'suggestion:read',
+  // Both windows: the user's rating of a suggestion they read
+  'suggestion:readRating',
+  'suggestion:rate',
   // Suggestion history (main SSOT)
   'history:fetch',
   'history:markCompletionViewed',
@@ -152,6 +196,15 @@ export const validInvokeChannels = [
   'recording:askForPermission',
   'recording:openPermissionSettings',
   'recording:getPermissionRequired',
+  // Call transcription: the offered call, the user's answer, and its settings
+  'meeting:getCall',
+  'meeting:getAvailability',
+  'meeting:getSettings',
+  'meeting:record',
+  'meeting:stop',
+  'meeting:decline',
+  'meeting:prepare',
+  'meeting:updateSettings',
   // Main window only: first-run setup progress
   'onboarding:getState',
   'onboarding:setState',
@@ -173,8 +226,6 @@ export const validInvokeChannels = [
   'privacy:setCaptureEditing',
   'ws:acceptAction',
   'overlay:submitApprovalDecision',
-  'overlay:getActionApprovalMode',
-  'overlay:setActionApprovalMode',
   // Main window → panel: a suggestion opens small
   'history:openOverlay',
   // Panel → main window: the panel closes and the main window opens its Action or suggestion

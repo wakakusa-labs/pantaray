@@ -21,10 +21,6 @@ from pantaray_agents.agents.action_agent.runtime.checkpoint import (
     build_runtime_state_checkpoint,
     restore_runtime_state_checkpoint,
 )
-from pantaray_agents.agents.action_agent.runtime.conversation_service import (
-    pause_goal_worker_turn,
-    start_goal_worker_turn,
-)
 from pantaray_agents.agents.action_agent.runtime.graph import (
     RESUME_ROUTE_TO_NODE,
     ActionGraphRuntime,
@@ -35,9 +31,6 @@ from pantaray_agents.agents.action_agent.runtime.handlers.nodes.user_request imp
     project_persisted_user_request_step,
 )
 from pantaray_agents.agents.action_agent.runtime.models import ExecutionContextModel
-from pantaray_agents.agents.action_agent.runtime.models.conversation import (
-    GoalConversationStateModel,
-)
 from pantaray_agents.agents.action_agent.runtime.state import (
     build_next_action,
     build_pending_approval_request,
@@ -53,7 +46,6 @@ from pantaray_agents.application.action.failure_recovery import (
 from pantaray_agents.application.action.persistence import (
     ActionAgentPersistence,
 )
-from pantaray_agents.application.action.resume_service import ResumeStateError
 from pantaray_agents.application.action.use_case_service import (
     ActionUseCaseDeps,
     ActionUseCaseService,
@@ -101,27 +93,6 @@ def _test_execution_context() -> ExecutionContextModel:
         app_runtime_python="/usr/bin/python3",
         read_access_scope=READ_ACCESS_SCOPE_WORKSPACE,
     )
-
-
-def _set_paused_goal_worker_turn(state, goal_id: str) -> None:
-    goals = state["context"].setdefault("goals", [])
-    if not any(goal.get("id") == goal_id for goal in goals):
-        goals.append(
-            {
-                "id": goal_id,
-                "check_item_id": "check-1",
-                "title": "Goal",
-                "status": "open",
-                "dependencies": [],
-            }
-        )
-    running = start_goal_worker_turn(
-        GoalConversationStateModel(goal_id=goal_id),
-        generation=1,
-        started_at="2026-03-20T10:00:00Z",
-        targeted=False,
-    )
-    state["goal_conversations"][goal_id] = pause_goal_worker_turn(running)
 
 
 @pytest.fixture(autouse=True)
@@ -440,137 +411,6 @@ def test_graph_route_from_resume_uses_action_for_persisted_supervisor_tool_call(
     assert route in RESUME_ROUTE_TO_NODE
 
 
-def test_graph_route_from_resume_rejects_persisted_goal_worker_dispatch(
-    action_agent: ActionAgent,
-    action_use_case: ActionUseCaseService,
-) -> None:
-    state = create_initial_state(
-        user_id="user-1",
-        suggestion_id="suggestion-1",
-        action_id="action-1",
-        started_at="2026-03-20T10:00:00Z",
-        max_steps=12,
-        max_tool_steps=8,
-        token_budget=None,
-    )
-    state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = True
-    state["next_action"] = build_next_action(
-        tool=build_tool_call(tool_id="run_next_goal", args={}),
-        decided_at="2026-03-20T10:00:05Z",
-    )
-
-    runtime = ActionGraphRuntime(
-        agent=action_agent,
-        request=build_action_request(
-            action_id="action-1",
-            suggestion_id="suggestion-1",
-            user_id="user-1",
-        ),
-        state_config={
-            "max_steps": 12,
-            "max_tool_steps": 8,
-            "token_budget": None,
-            "prompt_name": "action/executing",
-            "prompt_version": "1.0",
-            "max_parallel_memory_queries": 1,
-        },
-        emit_action_step=AsyncMock(),
-        emit_error=AsyncMock(),
-        services=_runtime_services(action_use_case),
-    )
-
-    with pytest.raises(ResumeStateError, match="parent-only graph"):
-        runtime.route_from_resume(state)
-
-
-def test_graph_route_from_resume_uses_action_for_run_next_goal_when_goal_workers_disabled(
-    action_agent: ActionAgent,
-    action_use_case: ActionUseCaseService,
-) -> None:
-    state = create_initial_state(
-        user_id="user-1",
-        suggestion_id="suggestion-1",
-        action_id="action-1",
-        started_at="2026-03-20T10:00:00Z",
-        max_steps=12,
-        max_tool_steps=8,
-        token_budget=None,
-    )
-    state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = False
-    state["next_action"] = build_next_action(
-        tool=build_tool_call(tool_id="run_next_goal", args={}),
-        decided_at="2026-03-20T10:00:05Z",
-    )
-
-    runtime = ActionGraphRuntime(
-        agent=action_agent,
-        request=build_action_request(
-            action_id="action-1",
-            suggestion_id="suggestion-1",
-            user_id="user-1",
-        ),
-        state_config={
-            "max_steps": 12,
-            "max_tool_steps": 8,
-            "token_budget": None,
-            "prompt_name": "action/executing",
-            "prompt_version": "1.0",
-            "max_parallel_memory_queries": 1,
-        },
-        emit_action_step=AsyncMock(),
-        emit_error=AsyncMock(),
-        services=_runtime_services(action_use_case),
-    )
-
-    assert runtime.route_from_resume(state) == "action"
-
-
-def test_graph_route_from_resume_rejects_malformed_goal_worker_mode(
-    action_agent: ActionAgent,
-    action_use_case: ActionUseCaseService,
-) -> None:
-    state = create_initial_state(
-        user_id="user-1",
-        suggestion_id="suggestion-1",
-        action_id="action-1",
-        started_at="2026-03-20T10:00:00Z",
-        max_steps=12,
-        max_tool_steps=8,
-        token_budget=None,
-    )
-    state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = "true"
-    state["next_action"] = build_next_action(
-        tool=build_tool_call(tool_id="run_next_goal", args={}),
-        decided_at="2026-03-20T10:00:05Z",
-    )
-
-    runtime = ActionGraphRuntime(
-        agent=action_agent,
-        request=build_action_request(
-            action_id="action-1",
-            suggestion_id="suggestion-1",
-            user_id="user-1",
-        ),
-        state_config={
-            "max_steps": 12,
-            "max_tool_steps": 8,
-            "token_budget": None,
-            "prompt_name": "action/executing",
-            "prompt_version": "1.0",
-            "max_parallel_memory_queries": 1,
-        },
-        emit_action_step=AsyncMock(),
-        emit_error=AsyncMock(),
-        services=_runtime_services(action_use_case),
-    )
-
-    with pytest.raises(ResumeStateError, match="parent-only graph"):
-        runtime.route_from_resume(state)
-
-
 def test_resume_route_map_does_not_include_pause() -> None:
     """resume ルート集合に pause が含まれないことを保証する。"""
 
@@ -593,7 +433,6 @@ def test_route_after_action_returns_halt_when_approval_pending(
         token_budget=None,
     )
     state["pending_approval_request"] = build_pending_approval_request(
-        owner="supervisor",
         tool_id="bash",
         args={"command": "pwd"},
         approval_session_id="approval-1",
@@ -639,7 +478,6 @@ def test_route_after_action_returns_halt_when_an_unselected_blocker_remains(
     )
     state["current_approval_blockers"] = [
         build_pending_approval_request(
-            owner="goal_worker",
             tool_id="bash",
             args={"command": "pwd"},
             approval_session_id="approval-2",
@@ -647,7 +485,6 @@ def test_route_after_action_returns_halt_when_an_unselected_blocker_remains(
             requested_at="2026-03-20T10:00:05Z",
             intent_class="process_exec_local",
             command_summary={"kind": "bash", "command": "pwd"},
-            goal_id="goal-2",
         )
     ]
     runtime = ActionGraphRuntime(
@@ -695,7 +532,6 @@ def test_resume_normalizer_consumes_only_the_selected_blocker(
     )
     state["current_approval_blockers"] = [
         build_pending_approval_request(
-            owner="goal_worker",
             tool_id="bash",
             args={"command": request_id},
             approval_session_id=session_id,
@@ -703,11 +539,10 @@ def test_resume_normalizer_consumes_only_the_selected_blocker(
             requested_at="2026-03-20T10:00:05Z",
             intent_class="process_exec_local",
             command_summary={"kind": "bash", "command": request_id},
-            goal_id=goal_id,
         )
-        for session_id, request_id, goal_id in (
-            ("approval-1", "request-1", "goal-1"),
-            ("approval-2", "request-2", "goal-2"),
+        for session_id, request_id in (
+            ("approval-1", "request-1"),
+            ("approval-2", "request-2"),
         )
     ]
 
@@ -774,7 +609,6 @@ async def test_execution_think_persists_checkpoint_matching_returned_state(
     )
     state = project_request_user_step(state, runtime.request)
     state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = False
     state["context"]["read_access_scope"] = READ_ACCESS_SCOPE_WORKSPACE
 
     updated_state = await runtime.think(state)
@@ -845,7 +679,6 @@ async def test_action_step_persists_checkpoint_matching_returned_state_on_succes
         allowed_tool_ids=("thinking",),
     )
     state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = False
     state["step"] = 1
     state["next_action"] = build_next_action(
         tool=build_tool_call(
@@ -930,7 +763,6 @@ async def test_action_step_persists_checkpoint_matching_returned_state_on_error(
         allowed_tool_ids=("thinking",),
     )
     state["phase"] = "executing"
-    state["context"]["use_goal_workers"] = False
     state["step"] = 1
     state["next_action"] = build_next_action(
         tool=build_tool_call(
@@ -1079,7 +911,7 @@ def test_state_to_response_uses_started_at_as_created_at() -> None:
 @pytest.mark.parametrize(
     ("error_code", "expected_failure_stage"),
     [
-        ("ACTION_ORCHESTRATION_MODE_RETIRED", "resume_failed"),
+        ("ACTION_RESUME_NOT_ALLOWED", "resume_failed"),
         ("ACTION_RESUME_FROM_FUTURE", "running_failed"),
     ],
 )
@@ -1093,9 +925,9 @@ def test_state_to_run_result_preserves_resume_error_without_failing(
         now_provider=lambda: "NOW",
     )
     state = {
-        "action_id": "act-retired",
+        "action_id": "act-resume-error",
         "suggestion_id": None,
-        "user_id": "user-retired",
+        "user_id": "user-resume-error",
         "status": "error",
         "final_output": "",
         "started_at": "START",
@@ -1105,7 +937,7 @@ def test_state_to_run_result_preserves_resume_error_without_failing(
             {
                 "error_type": "resume_error",
                 "error_code": error_code,
-                "error_message": "retired",
+                "error_message": "resume refused",
                 "severity": "error",
             }
         ],
@@ -1287,7 +1119,6 @@ def test_state_to_execution_result_allows_processing_pause_result() -> None:
         "execution_session_id": "session-paused",
         "errors": [],
         "pending_approval_request": {
-            "owner": "goal_worker",
             "tool_call": {
                 "tool_id": "bash",
                 "args": {},
@@ -1523,7 +1354,6 @@ def test_resolve_initial_state_opens_prior_checkpoint_for_persisted_next_user_tu
     )
     checkpoint_state["phase"] = "finalizing"
     checkpoint_state["status"] = checkpoint_status
-    checkpoint_state["context"]["use_goal_workers"] = True
     checkpoint_state["final_output"] = (
         "First answer" if checkpoint_status == "success" else None
     )
@@ -1591,7 +1421,6 @@ def test_resolve_initial_state_opens_prior_checkpoint_for_persisted_next_user_tu
     assert resolved["step"] == 3
     assert resolved["tokens_used"] == 7
     assert resolved["final_output"] is None
-    assert "use_goal_workers" not in resolved["context"]
     assert [entry["step_id"] for entry in resolved["history_by_scope"]["S"]] == [
         "user-step-1",
         "user-step-2",
@@ -1698,154 +1527,6 @@ def test_resolve_initial_state_rejects_v3_checkpoint_without_conversion(
     )
 
 
-def test_resolve_initial_state_rejects_goal_worker_tool_call_after_approval(
-    action_use_case: ActionUseCaseService,
-) -> None:
-    checkpoint_state = create_initial_state(
-        user_id="user-resume",
-        suggestion_id="sug-resume",
-        action_id="act-resume",
-        started_at="2026-03-20T10:00:00Z",
-        max_steps=3,
-        max_tool_steps=4,
-        token_budget=11,
-    )
-    pending_request = build_pending_approval_request(
-        owner="goal_worker",
-        tool_id="read",
-        args={"path": "/tmp/input.txt"},
-        approval_session_id="approval-1",
-        tool_request_id="request-1",
-        requested_at="2026-03-20T10:00:05Z",
-        intent_class="read_local",
-        command_summary={"kind": "read", "path": "/tmp/input.txt"},
-        thinking="thought",
-        thinking_summary="summary",
-        goal_id="goal-1",
-    )
-    checkpoint_state["pending_approval_request"] = pending_request
-    checkpoint_state["current_approval_blockers"] = [pending_request]
-    checkpoint_state["context"]["goal_worker_current_goal_id"] = "goal-1"
-    checkpoint_state["context"]["approval_resume_tool_request_id"] = "request-1"
-    _set_paused_goal_worker_turn(checkpoint_state, "goal-1")
-
-    with patch(
-        "pantaray_agents.agents.action_agent.agent.load_runtime_approval_session_by_request",
-        return_value=SimpleNamespace(
-            status="approved_once",
-            approval_session_id="approval-1",
-        ),
-    ):
-        resolved = action_use_case._resume_service.resolve_initial_state(  # noqa: SLF001
-            request=build_action_request(
-                action_id="act-resume",
-                suggestion_id="sug-resume",
-                user_id="user-resume",
-                approval_resume_session_id="approval-1",
-                approval_resume_tool_request_id="request-1",
-            ),
-            started_at="2026-03-21T09:00:00Z",
-            state_config={
-                "max_steps": 25,
-                "max_tool_steps": 26,
-                "token_budget": 99,
-                "prompt_name": "action/executing",
-                "prompt_version": "1.0",
-                "cancel_check_max_consecutive_failures": 3,
-                "cancel_check_failure_grace_seconds": 60,
-            },
-            token_budget=99,
-            checkpoint_row=RepositoryResult(
-                data={
-                    "runtime_state_checkpoint_version": (
-                        RUNTIME_STATE_CHECKPOINT_VERSION
-                    ),
-                    "runtime_state_checkpoint": build_runtime_state_checkpoint(
-                        checkpoint_state
-                    ),
-                }
-            ),
-        )
-
-    assert resolved["status"] == "error"
-    assert resolved["phase"] == "finalizing"
-    assert resolved["errors"][0]["error_code"] == "ACTION_RESUME_APPROVAL_STATE_INVALID"
-
-
-def test_resolve_initial_state_rejects_goal_worker_tool_call_after_denial(
-    action_use_case: ActionUseCaseService,
-) -> None:
-    checkpoint_state = create_initial_state(
-        user_id="user-resume",
-        suggestion_id="sug-resume",
-        action_id="act-resume",
-        started_at="2026-03-20T10:00:00Z",
-        max_steps=3,
-        max_tool_steps=4,
-        token_budget=11,
-    )
-    pending_request = build_pending_approval_request(
-        owner="goal_worker",
-        tool_id="read",
-        args={"path": "/tmp/input.txt"},
-        approval_session_id="approval-1",
-        tool_request_id="request-1",
-        requested_at="2026-03-20T10:00:05Z",
-        intent_class="read_local",
-        command_summary={"kind": "read", "path": "/tmp/input.txt"},
-        thinking="thought",
-        thinking_summary="summary",
-        goal_id="goal-1",
-    )
-    checkpoint_state["pending_approval_request"] = pending_request
-    checkpoint_state["current_approval_blockers"] = [pending_request]
-    checkpoint_state["context"]["goal_worker_current_goal_id"] = "goal-1"
-    checkpoint_state["context"]["approval_resume_tool_request_id"] = "request-1"
-    _set_paused_goal_worker_turn(checkpoint_state, "goal-1")
-
-    with patch(
-        "pantaray_agents.agents.action_agent.agent.load_runtime_approval_session_by_request",
-        return_value=SimpleNamespace(
-            status="denied",
-            approval_session_id="approval-1",
-        ),
-    ):
-        resolved = action_use_case._resume_service.resolve_initial_state(  # noqa: SLF001
-            request=build_action_request(
-                action_id="act-resume",
-                suggestion_id="sug-resume",
-                user_id="user-resume",
-                approval_resume_session_id="approval-1",
-                approval_resume_tool_request_id="request-1",
-            ),
-            started_at="2026-03-21T09:00:00Z",
-            state_config={
-                "max_steps": 25,
-                "max_tool_steps": 26,
-                "token_budget": 99,
-                "prompt_name": "action/executing",
-                "prompt_version": "1.0",
-                "cancel_check_max_consecutive_failures": 3,
-                "cancel_check_failure_grace_seconds": 60,
-            },
-            token_budget=99,
-            checkpoint_row=RepositoryResult(
-                data={
-                    "runtime_state_checkpoint_version": (
-                        RUNTIME_STATE_CHECKPOINT_VERSION
-                    ),
-                    "runtime_state_checkpoint": build_runtime_state_checkpoint(
-                        checkpoint_state
-                    ),
-                }
-            ),
-        )
-
-    assert resolved["status"] == "error"
-    assert resolved["phase"] == "finalizing"
-    assert resolved["errors"][0]["error_code"] == "ACTION_RESUME_APPROVAL_STATE_INVALID"
-
-
 def test_resolve_initial_state_does_not_restore_already_claimed_approval_request(
     action_agent: ActionAgent,
     action_use_case: ActionUseCaseService,
@@ -1860,7 +1541,6 @@ def test_resolve_initial_state_does_not_restore_already_claimed_approval_request
         token_budget=11,
     )
     claimed_pending_request = build_pending_approval_request(
-        owner="supervisor",
         tool_id="read",
         args={"path": "/tmp/input.txt"},
         approval_session_id="approval-1",
@@ -1921,145 +1601,6 @@ def test_resolve_initial_state_does_not_restore_already_claimed_approval_request
     assert resolved["next_action"] is None
 
 
-@pytest.mark.parametrize(
-    ("use_goal_workers", "phase"),
-    [(True, "executing"), (False, "planning")],
-)
-def test_resolve_initial_state_terminalizes_retired_orchestration_checkpoint(
-    action_use_case: ActionUseCaseService,
-    use_goal_workers: bool,
-    phase: str,
-) -> None:
-    checkpoint_state = create_initial_state(
-        user_id="user-resume",
-        suggestion_id="sug-resume",
-        action_id="act-resume",
-        started_at="2026-03-20T10:00:00Z",
-        max_steps=3,
-        max_tool_steps=4,
-        token_budget=11,
-    )
-    checkpoint_state = project_persisted_user_request_step(
-        checkpoint_state,
-        step_id="step:message:act-resume",
-        step_number=1,
-        local_step_number=1,
-        short_step_id="S-1-USER",
-        request_text="Test Action request.",
-        occurred_at="2026-03-20T10:00:00Z",
-        history_phase="init",
-    )
-    checkpoint_state["context"]["use_goal_workers"] = use_goal_workers
-    checkpoint_state["phase"] = phase
-
-    resolved = action_use_case._resume_service.resolve_initial_state(  # noqa: SLF001
-        request=build_action_request(
-            action_id="act-resume",
-            suggestion_id="sug-resume",
-            user_id="user-resume",
-        ),
-        started_at="2026-03-21T09:00:00Z",
-        state_config={
-            "max_steps": 25,
-            "max_tool_steps": 26,
-            "token_budget": 99,
-            "prompt_name": "action/executing",
-            "prompt_version": "1.0",
-            "cancel_check_max_consecutive_failures": 3,
-            "cancel_check_failure_grace_seconds": 60,
-        },
-        token_budget=99,
-        checkpoint_row=RepositoryResult(
-            data={
-                "runtime_state_checkpoint_version": RUNTIME_STATE_CHECKPOINT_VERSION,
-                "runtime_state_checkpoint": build_runtime_state_checkpoint(
-                    checkpoint_state
-                ),
-            }
-        ),
-    )
-
-    assert resolved["status"] == "error"
-    assert resolved["phase"] == "finalizing"
-    assert resolved["errors"][0]["error_code"] == "ACTION_ORCHESTRATION_MODE_RETIRED"
-
-
-@pytest.mark.parametrize(
-    ("status", "final_output", "run_authority", "skip_persist"),
-    [
-        ("success", "Completed answer", "authoritative", False),
-        ("processing", None, "superseded", False),
-        ("processing", None, "authoritative", True),
-    ],
-)
-def test_resolve_initial_state_preserves_nonresumable_retired_checkpoint(
-    action_use_case: ActionUseCaseService,
-    status: str,
-    final_output: str | None,
-    run_authority: str,
-    skip_persist: bool,
-) -> None:
-    checkpoint_state = create_initial_state(
-        user_id="user-resume",
-        suggestion_id="sug-resume",
-        action_id="act-resume",
-        started_at="2026-03-20T10:00:00Z",
-        max_steps=3,
-        max_tool_steps=4,
-        token_budget=11,
-    )
-    checkpoint_state = project_persisted_user_request_step(
-        checkpoint_state,
-        step_id="step:message:act-resume",
-        step_number=1,
-        local_step_number=1,
-        short_step_id="S-1-USER",
-        request_text="Test Action request.",
-        occurred_at="2026-03-20T10:00:00Z",
-        history_phase="init",
-    )
-    checkpoint_state["context"]["use_goal_workers"] = True
-    checkpoint_state["phase"] = "finalizing"
-    checkpoint_state["status"] = status  # type: ignore[typeddict-item]
-    checkpoint_state["final_output"] = final_output
-    checkpoint_state["run_authority"] = run_authority  # type: ignore[typeddict-item]
-    checkpoint_state["skip_persist"] = skip_persist
-
-    resolved = action_use_case._resume_service.resolve_initial_state(  # noqa: SLF001
-        request=build_action_request(
-            action_id="act-resume",
-            suggestion_id="sug-resume",
-            user_id="user-resume",
-        ),
-        started_at="2026-03-21T09:00:00Z",
-        state_config={
-            "max_steps": 25,
-            "max_tool_steps": 26,
-            "token_budget": 99,
-            "prompt_name": "action/executing",
-            "prompt_version": "1.0",
-            "cancel_check_max_consecutive_failures": 3,
-            "cancel_check_failure_grace_seconds": 60,
-        },
-        token_budget=99,
-        checkpoint_row=RepositoryResult(
-            data={
-                "runtime_state_checkpoint_version": RUNTIME_STATE_CHECKPOINT_VERSION,
-                "runtime_state_checkpoint": build_runtime_state_checkpoint(
-                    checkpoint_state
-                ),
-            }
-        ),
-    )
-
-    assert resolved["status"] == status
-    assert resolved["phase"] == "finalizing"
-    assert resolved["final_output"] == final_output
-    assert resolved["run_authority"] == run_authority
-    assert resolved["skip_persist"] is skip_persist
-    assert resolved["errors"] == []
-
-
 def test_resolve_execution_session_terminal_status_skips_processing_state(
     action_agent: ActionAgent,
     action_use_case: ActionUseCaseService,
@@ -2075,7 +1616,6 @@ def test_resolve_execution_session_terminal_status_skips_processing_state(
     )
     state["execution_session_id"] = "exec-1"
     state["pending_approval_request"] = build_pending_approval_request(
-        owner="supervisor",
         tool_id="bash",
         args={"command": "echo hi"},
         approval_session_id="approval-1",

@@ -5,7 +5,10 @@ import {
   INTEGRATION_MESSAGES,
   ONBOARDING_MESSAGES,
   OVERLAY_MESSAGES,
+  SCHEDULE_MESSAGES,
   SETTINGS_MESSAGES,
+  TODO_MESSAGES,
+  TODO_PROGRESS_MESSAGES,
 } from './messageCatalog';
 
 export const MESSAGES = {
@@ -17,6 +20,9 @@ export const MESSAGES = {
     ...AUTH_MESSAGES.en,
     ...OVERLAY_MESSAGES.en,
     ...ONBOARDING_MESSAGES.en,
+    ...TODO_MESSAGES.en,
+    ...TODO_PROGRESS_MESSAGES.en,
+    ...SCHEDULE_MESSAGES.en,
   },
   ja: {
     ...COMMON_MESSAGES.ja,
@@ -26,5 +32,8 @@ export const MESSAGES = {
     ...AUTH_MESSAGES.ja,
     ...OVERLAY_MESSAGES.ja,
     ...ONBOARDING_MESSAGES.ja,
+    ...TODO_MESSAGES.ja,
+    ...TODO_PROGRESS_MESSAGES.ja,
+    ...SCHEDULE_MESSAGES.ja,
   },
 } as const;

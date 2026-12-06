@@ -43,10 +43,14 @@ const ALLOWED_LOCAL_BACKEND_ROUTES: ReadonlyArray<{
   methods: ReadonlySet<HttpMethod>;
 }> = [
   { path: /^\/local\/action-screen-capture$/, methods: new Set(['POST']) },
-  { path: /^\/local\/action-html-render$/, methods: new Set(['POST']) },
+  { path: /^\/local\/action-browser$/, methods: new Set(['POST']) },
   { path: /^\/v1\/agents\/users\/[^/]+\/context-source$/, methods: new Set(['GET']) },
   { path: /^\/v1\/agents\/users\/[^/]+\/context-source\/transitions$/, methods: new Set(['POST']) },
   { path: /^\/v1\/agents\/users\/[^/]+\/suggestions\/welcome$/, methods: new Set(['POST']) },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/suggestions\/[^/]+\/rating$/,
+    methods: new Set(['GET', 'PUT']),
+  },
   { path: /^\/api\/agent\/history$/, methods: new Set(['GET']) },
   {
     path: /^\/api\/agent\/history\/items\/(conversation|suggestion)\/[^/]+$/,
@@ -59,10 +63,6 @@ const ALLOWED_LOCAL_BACKEND_ROUTES: ReadonlyArray<{
   {
     path: /^\/v1\/agents\/users\/[^/]+\/actions\/[^/]+\/approvals$/,
     methods: new Set(['POST']),
-  },
-  {
-    path: /^\/v1\/agents\/users\/[^/]+\/actions\/[^/]+\/approval-mode$/,
-    methods: new Set(['GET', 'PUT']),
   },
   {
     path: /^\/v1\/agents\/users\/[^/]+\/actions\/messages$/,
@@ -83,6 +83,47 @@ const ALLOWED_LOCAL_BACKEND_ROUTES: ReadonlyArray<{
   { path: /^\/v1\/agents\/users\/[^/]+\/chat\/messages$/, methods: new Set(['POST']) },
   { path: /^\/v1\/agents\/users\/[^/]+\/chat\/items$/, methods: new Set(['GET']) },
   { path: /^\/v1\/agents\/users\/[^/]+\/chat\/turns\/retry$/, methods: new Set(['POST']) },
+  { path: /^\/v1\/agents\/users\/[^/]+\/todos$/, methods: new Set(['GET', 'POST']) },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/todos\/(deleted|progress)$/,
+    methods: new Set(['GET']),
+  },
+  { path: /^\/v1\/agents\/users\/[^/]+\/todos\/[^/]+$/, methods: new Set(['DELETE']) },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/todos\/[^/]+\/(check|due|start|place)$/,
+    methods: new Set(['PUT']),
+  },
+  { path: /^\/v1\/agents\/users\/[^/]+\/todos\/[^/]+\/restore$/, methods: new Set(['POST']) },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/todos\/actions\/[^/]+\/deletion-request$/,
+    methods: new Set(['GET']),
+  },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/todos\/[^/]+\/deletion-requests\/[^/]+\/answer$/,
+    methods: new Set(['POST']),
+  },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/todos\/projects\/[^/]+\/goal$/,
+    methods: new Set(['PUT', 'DELETE']),
+  },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/todos\/[^/]+\/progress-records$/,
+    methods: new Set(['POST']),
+  },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/todos\/progress-records\/[^/]+$/,
+    methods: new Set(['DELETE']),
+  },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/todos\/suggestions\/[^/]+\/opened$/,
+    methods: new Set(['POST']),
+  },
+  { path: /^\/v1\/agents\/users\/[^/]+\/todo-imports$/, methods: new Set(['GET', 'POST']) },
+  { path: /^\/v1\/agents\/users\/[^/]+\/todo-imports\/[^/]+$/, methods: new Set(['GET', 'PUT']) },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/todo-imports\/[^/]+\/(register|cancel)$/,
+    methods: new Set(['POST']),
+  },
   {
     path: /^\/v1\/agents\/users\/[^/]+\/actions\/[^/]+\/state$/,
     methods: new Set(['GET']),
@@ -112,6 +153,10 @@ const ALLOWED_LOCAL_BACKEND_ROUTES: ReadonlyArray<{
     methods: new Set(['DELETE']),
   },
   {
+    path: /^\/v1\/agents\/users\/[^/]+\/workspace-settings\/organizations\/[^/]+$/,
+    methods: new Set(['PUT']),
+  },
+  {
     path: /^\/v1\/agents\/users\/[^/]+\/workspace-settings\/(projects|folders)\/[^/]+\/links$/,
     methods: new Set(['PUT']),
   },
@@ -119,10 +164,8 @@ const ALLOWED_LOCAL_BACKEND_ROUTES: ReadonlyArray<{
     path: /^\/v1\/agents\/users\/[^/]+\/workspace-settings\/projects\/[^/]+\/name$/,
     methods: new Set(['PUT']),
   },
-  {
-    path: /^\/v1\/agents\/users\/[^/]+\/approval-preferences\/workspace-edit-and-command$/,
-    methods: new Set(['GET', 'PUT']),
-  },
+  { path: /^\/v1\/agents\/users\/[^/]+\/hooks$/, methods: new Set(['GET']) },
+  { path: /^\/v1\/agents\/users\/[^/]+\/hooks\/[^/]+\/enabled$/, methods: new Set(['PUT']) },
   { path: /^\/v1\/agents\/users\/[^/]+\/integrations$/, methods: new Set(['GET']) },
   {
     path: /^\/v1\/agents\/users\/[^/]+\/integrations\/[^/]+\/(connect|accounts\/[^/]+\/reconnect)$/,

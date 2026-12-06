@@ -5,29 +5,21 @@ from pathlib import Path
 
 import pytest
 
-from pantaray_agents.local_runtime.storage.migrations import (
-    apply_migrations,
-    load_default_migrations,
-)
+from pantaray_agents.local_runtime.storage.migrations import load_default_migrations
 from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
 
-from .support import _insert_user, _migrations_through
+from ..migrated_db import prepare_test_database
+from .support import _insert_user
 
 BUSY_TIMEOUT_MS = 1_000
-V92_MIGRATION_NAME = "0092_action_history_recency_indexes.sql"
 TIMESTAMP = "2026-09-01T00:00:00Z"
-PRESERVED_PROCESS_OBJECTS = (
+PROCESS_INDEXES = {
     "idx_processes_kind_status",
     "idx_processes_terminal_event_id",
     "idx_processes_user_updated",
-    "trg_action_user_process_identity_insert",
-    "trg_action_user_process_identity_update",
-    "trg_action_user_referenced_process_kind",
-    "uq_processes_active_action",
-    "uq_processes_user_action_process",
-)
+}
 
 
 def _insert_action(
@@ -100,109 +92,27 @@ def _seed_parent_processes(connection: sqlite3.Connection) -> None:
         )
 
 
-def test_v93_preserves_existing_process_dependencies_and_schema_objects(
+def test_processes_keep_their_standalone_indexes(tmp_path: Path) -> None:
+    # A rebuild of processes drops these unless the migration recreates them.
+    db_path = tmp_path / "runtime.db"
+    prepare_test_database(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
+    with sqlite3.connect(db_path) as connection:
+        indexes = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='index' AND tbl_name='processes'"
+            )
+        }
+
+    assert PROCESS_INDEXES <= indexes
+
+
+def test_subagent_processes_enforce_lineage_capacity_and_collection(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "runtime.db"
-    migrations = load_default_migrations()
-    apply_migrations(
-        db_path,
-        BUSY_TIMEOUT_MS,
-        _migrations_through(migrations, V92_MIGRATION_NAME),
-    )
-    with sqlite3.connect(db_path) as connection:
-        configure_connection(connection, BUSY_TIMEOUT_MS)
-        with connection:
-            _insert_user(connection, "user-1")
-            _insert_action(connection, "action-1", "user-1")
-            connection.execute(
-                """
-                INSERT INTO processes(
-                    process_id,user_id,kind,status,action_id,started_at,
-                    updated_at,heartbeat_at,next_event_seq
-                ) VALUES ('process-1','user-1','action','running','action-1',
-                          ?,?,?,1)
-                """,
-                (TIMESTAMP, TIMESTAMP, TIMESTAMP),
-            )
-            connection.execute(
-                """
-                INSERT INTO jobs(
-                    job_id,user_id,job_type,process_id,status,scheduled_at,logical_key
-                ) VALUES ('job-1','user-1','execute_action','process-1',
-                          'queued',?,'action-1')
-                """,
-                (TIMESTAMP,),
-            )
-            connection.execute(
-                "INSERT INTO process_events(process_id,event_seq,event_id,event_name,"
-                "payload_json,created_at) VALUES "
-                "('process-1',1,'event-1','process_started','{}',?)",
-                (TIMESTAMP,),
-            )
-            connection.execute(
-                """
-                INSERT INTO agent_action_steps(
-                    step_id,action_id,user_id,step_number,local_step_number,
-                    short_step_id,step_type,step_name,status,goal_handle,
-                    user_request_text,user_message_id,user_message_json,
-                    accepted_sequence,adopted_process_id,created_at
-                ) VALUES (
-                    'step-1','action-1','user-1',1,1,'S-1-USER',
-                    'user_request','user_request','success','S','request',
-                    'message-1','{}',1,'process-1',?
-                )
-                """,
-                (TIMESTAMP,),
-            )
-
-    apply_migrations(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
-
-    with sqlite3.connect(db_path) as connection:
-        configure_connection(connection, BUSY_TIMEOUT_MS)
-        process = connection.execute(
-            "SELECT process_id,user_id,kind,status,action_id,parent_process_id,"
-            "result_collected_at FROM processes WHERE process_id='process-1'"
-        ).fetchone()
-        job = connection.execute(
-            "SELECT job_id,process_id FROM jobs WHERE job_id='job-1'"
-        ).fetchone()
-        event = connection.execute(
-            "SELECT event_id,process_id FROM process_events WHERE event_id='event-1'"
-        ).fetchone()
-        step = connection.execute(
-            "SELECT step_id,adopted_process_id FROM agent_action_steps "
-            "WHERE step_id='step-1'"
-        ).fetchone()
-        objects = tuple(
-            row[0]
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE name IN (?,?,?,?,?,?,?,?) "
-                "ORDER BY name",
-                PRESERVED_PROCESS_OBJECTS,
-            )
-        )
-        violations = connection.execute("PRAGMA foreign_key_check").fetchall()
-
-    assert process == (
-        "process-1",
-        "user-1",
-        "action",
-        "running",
-        "action-1",
-        None,
-        None,
-    )
-    assert job == ("job-1", "process-1")
-    assert event == ("event-1", "process-1")
-    assert step == ("step-1", "process-1")
-    assert objects == PRESERVED_PROCESS_OBJECTS
-    assert violations == []
-
-
-def test_v93_enforces_child_lineage_capacity_and_collection(tmp_path: Path) -> None:
-    db_path = tmp_path / "runtime.db"
-    apply_migrations(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
+    prepare_test_database(db_path, BUSY_TIMEOUT_MS, load_default_migrations())
     with sqlite3.connect(db_path) as connection:
         configure_connection(connection, BUSY_TIMEOUT_MS)
         with connection:

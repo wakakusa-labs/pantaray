@@ -1,10 +1,13 @@
 """Validate and normalize the Suggestion decision run's submitted output."""
 
 import json
+import re
 
 from pantaray_agents.schema.agent.suggestion import (
+    SUGGESTION_GOAL_MAX_CHARS,
     SuggestionDecidedContent,
     SuggestionExtraction,
+    SuggestionInteractionContract,
     SuggestionStructuredOutput,
     SuggestionTargetContext,
 )
@@ -25,6 +28,49 @@ def normalize_target_context(
         if isinstance(project_name, str)
         else None,
     )
+
+
+# The summary opens with this section, which states the goal the Suggestion
+# serves: the TODO line is written from it and the completion judge reads it.
+_GOAL_SECTION = re.compile(
+    r"\A### Target[ \t]*\n(?P<goal>.*?)(?=^### |\Z)", re.S | re.M
+)
+
+
+def suggestion_goal(suggestion_summary: str) -> str:
+    """The goal the summary's opening Target section states."""
+
+    match = _GOAL_SECTION.match(suggestion_summary.strip())
+    goal = "" if match is None else match["goal"].strip()
+    if not goal:
+        raise ValueError(
+            "suggestion_summary must open with `### Target` stating the goal "
+            "and what shows it is reached"
+        )
+    if len(goal) > SUGGESTION_GOAL_MAX_CHARS:
+        raise ValueError(
+            f"the goal under `### Target` has {len(goal)} characters; state it "
+            f"and what shows it is reached in at most {SUGGESTION_GOAL_MAX_CHARS}, "
+            "since later checks read no further"
+        )
+    return goal
+
+
+def checked_next_step(
+    contract: SuggestionInteractionContract, next_step: str | None
+) -> str | None:
+    """The offer's next step, which an offer must have and a notice must not."""
+
+    step = (next_step or "").strip()
+    if contract == "action_offer" and not step:
+        raise ValueError(
+            "next_step is required for action_offer: what Pantaray does right "
+            "after the user says yes. With no such step there is no suggestion: "
+            "submit has_suggestion=false"
+        )
+    if contract == "message_only" and step:
+        raise ValueError("next_step must be null for message_only")
+    return step or None
 
 
 def parse_suggestion_output(
@@ -60,6 +106,7 @@ def parse_suggestion_output(
             raise ValueError(
                 "suggestion_summary must be non-empty when has_suggestion=true"
             )
+        suggestion_goal(suggestion_summary)
         if target_context is None:
             raise ValueError(
                 "target_context must be an object when has_suggestion=true"
@@ -67,6 +114,9 @@ def parse_suggestion_output(
         decided: SuggestionDecidedContent = {
             "interaction_contract": parsed.interaction_contract,
             "key_point": key_point,
+            "next_step": checked_next_step(
+                parsed.interaction_contract, parsed.next_step
+            ),
         }
         return {
             "thinking": None,
@@ -79,10 +129,16 @@ def parse_suggestion_output(
             "has_suggestion": True,
             "interaction_contract": parsed.interaction_contract,
             "artifacts": [],
+            "todo_due": None,
+            "todo_append": None,
+            "followups": (),
+            "todo": None,
         }
 
-    if key_point:
-        raise ValueError("key_point must be empty when has_suggestion=false")
+    if key_point or parsed.next_step:
+        raise ValueError(
+            "key_point and next_step must be empty when has_suggestion=false"
+        )
     if parsed.interaction_contract is not None:
         raise ValueError("interaction_contract must be null when has_suggestion=false")
     if suggestion_summary:
@@ -100,4 +156,8 @@ def parse_suggestion_output(
         "has_suggestion": False,
         "interaction_contract": None,
         "artifacts": [],
+        "todo_due": None,
+        "todo_append": None,
+        "followups": (),
+        "todo": None,
     }

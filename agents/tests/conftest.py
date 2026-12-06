@@ -99,6 +99,15 @@ with open(_APP_RUNTIME_MANIFEST_PATH, "w", encoding="utf-8") as handle:
     )
 
 os.environ.update(_TEST_SESSION_PATHS)
+
+# pytest.ini's `pythonpath` reaches this interpreter only. A Python that a test
+# starts, such as the sandbox helper, would import whichever checkout the venv's
+# editable install points at, so it gets this checkout's sources too.
+_AGENTS_ROOT = Path(__file__).resolve().parents[1]
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    str(_AGENTS_ROOT / source) for source in ("src", "packages/pantaray-llm/src")
+)
+
 for env_key, env_value in _TEST_ENV_DEFAULTS.items():
     os.environ.setdefault(env_key, env_value)
 
@@ -112,11 +121,72 @@ os.environ.pop("AWS_REGION", None)
 os.environ["NODE_ENV"] = "test"
 os.environ["USE_MOCKS"] = "true"
 
+# Applying every migration to a new database costs about a second of CPU, and
+# the suite asks for hundreds of new databases. The package's apply_migrations
+# re-exports go to the test helper that copies a migrated database, except in
+# tests whose subject is migrating or bootstrapping. runner.apply_migrations
+# itself stays the real runner. The re-exports are replaced before the rest of
+# the suite imports them by name.
+from tests.unit.local_runtime.migrated_db import (  # noqa: E402
+    prepare_test_database,
+)
+
+from pantaray_agents.local_runtime import storage as _storage_package  # noqa: E402
+from pantaray_agents.local_runtime.storage import (  # noqa: E402
+    migrations as _migrations_package,
+)
+from pantaray_agents.local_runtime.storage.migrations import (  # noqa: E402
+    runner as _migration_runner,
+)
+
+_TESTS_ROOT = Path(__file__).resolve().parent
+_REAL_MIGRATION_TEST_PATHS = tuple(
+    _TESTS_ROOT / path
+    for path in (
+        "unit/local_runtime/migrations",
+        "unit/local_runtime/test_bootstrap.py",
+    )
+)
+_current_test_migrates_for_real = False
+
+
+def _apply_migrations_in_tests(
+    db_path: Path,
+    busy_timeout_ms: int,
+    migrations: tuple[_migrations_package.MigrationSpec, ...],
+) -> None:
+    if _current_test_migrates_for_real:
+        _migration_runner.apply_migrations(db_path, busy_timeout_ms, migrations)
+    else:
+        prepare_test_database(db_path, busy_timeout_ms, migrations)
+
+
+_migrations_package.apply_migrations = _apply_migrations_in_tests
+_storage_package.apply_migrations = _apply_migrations_in_tests
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_protocol(item: pytest.Item) -> None:
+    # Set per item, so module-scoped fixtures follow the test that set them up.
+    global _current_test_migrates_for_real
+    path = item.path.resolve()
+    _current_test_migrates_for_real = any(
+        path.is_relative_to(real) for real in _REAL_MIGRATION_TEST_PATHS
+    )
+
+
+from pantaray_agents.local_runtime.runtime import (  # noqa: E402
+    browser_relay,
+)
 from pantaray_agents.local_runtime.runtime.connection_store import (  # noqa: E402
     reset_connection_store,
 )
 from pantaray_agents.local_runtime.runtime.session_store import (  # noqa: E402
     reset_desktop_session_store,
+)
+from pantaray_agents.local_runtime.tooling import (  # noqa: E402
+    action_session_temp_paths,
+    outside_workspace_grant,
 )
 from pantaray_agents.local_runtime.tooling.brokering import (  # noqa: E402
     command_runtime,
@@ -172,6 +242,35 @@ def reset_local_desktop_session() -> None:
     yield
     reset_connection_store()
     reset_desktop_session_store()
+
+
+@pytest.fixture(autouse=True)
+def reset_browser_relay_owners(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A run end marks its owners ending in the relay's process-wide registry;
+    a later test reusing an owner id must not find it refused."""
+    monkeypatch.setattr(browser_relay, "_OWNERS", {})
+
+
+_REAL_HOME = Path.home().resolve()
+_SESSION_PRIVATE_TEMP_PARENT = _TEST_SESSION_ROOT.resolve() / "pantaray-command-temp"
+_app_private_temp_parent = action_session_temp_paths.private_temp_parent
+
+
+def _private_temp_parent_outside_real_home() -> Path:
+    # A test that stands in its own HOME keeps the app's layout under it.
+    if Path.home().resolve() == _REAL_HOME:
+        return _SESSION_PRIVATE_TEMP_PARENT
+    return _app_private_temp_parent()
+
+
+@pytest.fixture(autouse=True)
+def keep_command_temp_dirs_out_of_real_home(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every fresh test db makes its own command temp root; none may land in
+    the developer's ~/Library/Caches."""
+    for module in (action_session_temp_paths, outside_workspace_grant):
+        monkeypatch.setattr(
+            module, "private_temp_parent", _private_temp_parent_outside_real_home
+        )
 
 
 @pytest.fixture(autouse=True)

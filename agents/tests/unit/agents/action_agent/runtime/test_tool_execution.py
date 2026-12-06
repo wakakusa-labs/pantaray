@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sqlite3
 import stat
 from collections.abc import Iterator
@@ -28,6 +29,11 @@ from pantaray_agents.agents.action_agent.runtime.handlers.tools import (
     run_tool,
 )
 from pantaray_agents.agents.action_agent.runtime.state import create_initial_state
+from pantaray_agents.agents.action_agent.services.token_accounting_service import (
+    ActionTokenAccountingService,
+    StateTokenSink,
+    TokenAccountingDeps,
+)
 from pantaray_agents.agents.action_agent.tools import (
     APPLY_PATCH_TOOL,
     BASH_TOOL,
@@ -49,13 +55,8 @@ from pantaray_agents.local_runtime.tooling.bootstrap import (
 from pantaray_agents.local_runtime.tooling.brokering.broker_outcome import (
     UnprojectedBrokerToolOutcome,
 )
-from pantaray_agents.local_runtime.tooling.models import (
-    ApprovalPreferenceUpsertInput,
-    CapabilityGrantCreateInput,
-)
-from pantaray_agents.local_runtime.tooling.repository import (
-    create_capability_grant,
-    upsert_approval_preference,
+from pantaray_agents.local_runtime.tooling.resources.tool_invocation_recovery import (
+    cancel_inflight_tool_invocation,
 )
 from pantaray_agents.local_runtime.tooling.sandbox.runtime_policy import (
     BrokerLocalBudget,
@@ -64,13 +65,16 @@ from pantaray_agents.local_runtime.tooling.sandbox.runtime_policy import (
 )
 from pantaray_agents.local_runtime.tooling.tool_result_finalization import (
     FinalizedToolOutput,
+    ToolCallCanceled,
 )
 from pantaray_agents.local_runtime.tooling.tool_result_validation import (
     ToolOutputValidationError,
 )
 from pantaray_agents.schema.action_conversation import ActionStepEventData
+from pantaray_agents.schema.agent.base import AgentError
 from pantaray_agents.schema.repositories.repository import RepositoryErrorKind
 from pantaray_agents.utils.trace_context import TraceContextManager
+from pantaray_llm.errors import LlmProxyExecutionError
 
 
 @pytest.fixture(autouse=True)
@@ -333,7 +337,7 @@ async def test_thinking_budget_exceeded_finalizes_invocation_before_propagating(
         await run_tool(
             agent,
             THINKING_TOOL,
-            args={"query": "inspect the image"},
+            args={"viewpoints": ["a reviewer"], "question": "inspect the image"},
             state=state,  # type: ignore[arg-type]
             sink=sink,
             runtime=runtime,
@@ -395,7 +399,7 @@ async def test_run_tool_finalizes_invocation_when_cancelled(
         run_tool(
             agent,
             THINKING_TOOL,
-            args={"query": "inspect the state"},
+            args={"viewpoints": ["a reviewer"], "question": "inspect the state"},
             state=state,  # type: ignore[arg-type]
             sink=sink,
             runtime=_runtime(),
@@ -428,7 +432,7 @@ async def test_run_tool_finalizes_invocation_when_cancelled(
 
     assert invocation_row == ("canceled",)
     assert output_row is not None
-    assert json.loads(str(output_row[0]))["error"]["error_type"] == "CancelledError"
+    assert json.loads(str(output_row[0]))["error"]["error_type"] == "ToolCallCanceled"
 
 
 @pytest.mark.asyncio
@@ -1211,11 +1215,33 @@ async def test_run_tool_does_not_execute_broker_without_invocation_audit(
     executor.assert_not_called()
 
 
-@pytest.mark.asyncio
-async def test_run_tool_returns_processing_with_pending_approval_without_invocation(
-    tmp_path,
+def _review_client(answer: str | None) -> SimpleNamespace:
+    async def generate_content(**_kwargs: object) -> SimpleNamespace:
+        if answer is None:
+            raise LlmProxyExecutionError(
+                error_code="PROXY_UPSTREAM_UNAVAILABLE",
+                error_message="no review in this test",
+                retryable=False,
+            )
+        return SimpleNamespace(text=answer, usage_metadata=None)
+
+    return SimpleNamespace(
+        aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)),
+        files=None,
+    )
+
+
+_ASK = '{"decision": "ask_user", "reason": "You did not ask to write there."}'
+_ALLOW = '{"decision": "allow", "reason": "You asked to save notes there."}'
+
+
+async def _patch_outside_the_workspace(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
+    client: SimpleNamespace,
+    sink: StateTokenSink | None = None,
+) -> tuple[ToolExecutionResult, Path, Path]:
     db_path = tmp_path / "runtime.db"
     apply_migrations(
         db_path=db_path,
@@ -1237,71 +1263,121 @@ async def test_run_tool_returns_processing_with_pending_approval_without_invocat
         started_at="2025-01-01T00:00:00Z",
         allowed_tool_ids=("apply_patch",),
     )
-    upsert_approval_preference(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        preference=ApprovalPreferenceUpsertInput(
-            preference_id="pref-prompt",
-            user_id="user-123",
-            scope_type="global",
-            scope_ref=None,
-            approval_mode="prompt_each_time",
-            applies_to=("workspace_edit_and_command",),
-            created_at="2025-01-01T00:00:00Z",
-            updated_at="2025-01-01T00:00:00Z",
-        ),
-    )
-    target_file = context.workspace_path / "notes.txt"
-    target_file.write_text("line-1\n", encoding="utf-8")
+    outside = tmp_path_factory.mktemp("outside-folder").resolve()
     monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
     monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", "1000")
 
     agent = MagicMock()
-    runtime = MagicMock()
+    agent.client = client
     state = _base_state()
     state["manifest_id"] = context.manifest_id
     state["execution_session_id"] = context.execution_session_id
     state["execution_network_policy"] = context.network_policy
 
-    result = await run_tool(
-        agent,
-        APPLY_PATCH_TOOL,
-        args={
-            "changes": [
-                {
-                    "op": "update",
-                    "path": "notes.txt",
-                    "edits": [{"old_lines": ["line-1"], "new_lines": ["line-2"]}],
-                }
-            ]
-        },
-        state=state,  # type: ignore[arg-type]
-        sink=CountingSink(),
-        runtime=runtime,
-        step_number=1,
-        actor="goal_worker",
+    # A run of a local job, so a Stop can reach it.
+    with TraceContextManager(local_job_id="job-1"):
+        result = await run_tool(
+            agent,
+            APPLY_PATCH_TOOL,
+            args={
+                "changes": [
+                    {
+                        "op": "add",
+                        "path": str(outside / "notes.txt"),
+                        "new_lines": ["line-2"],
+                        "trailing_newline": True,
+                    }
+                ]
+            },
+            state=state,  # type: ignore[arg-type]
+            sink=sink or CountingSink(),
+            runtime=MagicMock(),
+            step_number=1,
+            actor="goal_worker",
+        )
+    return result, db_path, outside
+
+
+def _approval_row(db_path: Path) -> tuple[object, ...]:
+    with sqlite3.connect(db_path) as connection:
+        return connection.execute(
+            "SELECT status, approval_source, review_reason, "
+            "(SELECT COUNT(*) FROM tool_invocations), tool_request_id "
+            "FROM approval_sessions"
+        ).fetchone()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("review", "status", "session"),
+    [
+        # No verdict and ask_user both leave the call to the user.
+        (None, "processing", ("pending", "prompt", None, 0)),
+        (
+            _ASK,
+            "processing",
+            ("pending", "prompt", "You did not ask to write there.", 0),
+        ),
+        # An allow runs the call at once, as the user's approval would.
+        (
+            _ALLOW,
+            "success",
+            ("approved_once", "review", "You asked to save notes there.", 1),
+        ),
+    ],
+    ids=["no-verdict", "ask-user", "allow"],
+)
+async def test_run_tool_puts_a_write_outside_the_workspace_to_the_approval_review(
+    tmp_path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    review: str | None,
+    status: str,
+    session: tuple[object, ...],
+) -> None:
+    result, db_path, outside = await _patch_outside_the_workspace(
+        tmp_path, tmp_path_factory, monkeypatch, _review_client(review)
     )
 
+    assert result.status == status
+    assert (outside / "notes.txt").exists() == (status == "success")
+    approval_row = _approval_row(db_path)
+    assert approval_row[:4] == session
+    assert str(approval_row[4]).startswith("act-123:")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answers", [False, True], ids=["while-waiting", "as-it-allows"]
+)
+async def test_a_stop_during_the_approval_review_approves_and_writes_nothing(
+    tmp_path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    answers: bool,
+) -> None:
+    async def generate_content(**_kwargs: object) -> SimpleNamespace:
+        # The user presses Stop while the review is in flight.
+        with sqlite3.connect(tmp_path / "runtime.db") as connection:
+            connection.execute(
+                "UPDATE agent_actions SET status = 'canceled' WHERE action_id = 'act-123'"
+            )
+        if not answers:
+            await asyncio.Event().wait()
+        return SimpleNamespace(text=_ALLOW, usage_metadata=None)
+
+    client = SimpleNamespace(
+        aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)),
+        files=None,
+    )
+    async with asyncio.timeout(5):
+        result, db_path, outside = await _patch_outside_the_workspace(
+            tmp_path, tmp_path_factory, monkeypatch, client
+        )
+
     assert result.status == "processing"
-    assert result.finalized_output.output["kind"] == "approval_required"
-    assert result.finalized_output.output["approval_status"] == "pending"
-    with sqlite3.connect(db_path) as connection:
-        invocation_count = connection.execute(
-            "SELECT COUNT(*) FROM tool_invocations"
-        ).fetchone()
-        approval_row = connection.execute(
-            """
-            SELECT status, tool_request_id
-            FROM approval_sessions
-            ORDER BY requested_at DESC
-            LIMIT 1
-            """
-        ).fetchone()
-    assert invocation_count == (0,)
-    assert approval_row is not None
-    assert approval_row[0] == "pending"
-    assert approval_row[1].startswith("act-123:")
-    assert approval_row[1].endswith(":1")
+    assert not (outside / "notes.txt").exists()
+    assert _approval_row(db_path)[:4] == ("pending", "prompt", None, 0)
 
 
 @pytest.mark.asyncio
@@ -1335,34 +1411,6 @@ async def test_run_tool_records_actual_bash_cwd_and_runtime_timeout_in_local_aud
     executable_path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     executable_path.chmod(
         executable_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
-    )
-    upsert_approval_preference(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        preference=ApprovalPreferenceUpsertInput(
-            preference_id="pref-123",
-            user_id="user-123",
-            scope_type="global",
-            scope_ref=None,
-            approval_mode="always_allow",
-            applies_to=("workspace_edit_and_command",),
-            created_at="2025-01-01T00:00:00Z",
-            updated_at="2025-01-01T00:00:00Z",
-        ),
-    )
-    create_capability_grant(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        grant=CapabilityGrantCreateInput(
-            grant_id="grant-123",
-            user_id="user-123",
-            preference_id="pref-123",
-            capability="process_exec_local",
-            scope_type="global",
-            scope_ref=None,
-            grant_source="settings",
-            granted_at="2025-01-01T00:00:01Z",
-        ),
     )
     monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
     monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", "1000")
@@ -1426,3 +1474,174 @@ async def test_run_tool_records_actual_bash_cwd_and_runtime_timeout_in_local_aud
         ).fetchone()
 
     assert invocation_row == (str(executable_path.parent), 12_345)
+
+
+@pytest.mark.asyncio
+async def test_a_review_that_spends_the_token_budget_approves_and_runs_nothing(
+    tmp_path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def generate_content(**_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(
+            text=_ALLOW,
+            usage_metadata={"prompt_token_count": 500, "candidates_token_count": 20},
+        )
+
+    client = SimpleNamespace(
+        aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)),
+        files=None,
+    )
+    state = _base_state()
+    state["token_budget"] = 100
+    sink = StateTokenSink(
+        ActionTokenAccountingService(
+            TokenAccountingDeps(
+                build_agent_error=lambda **values: AgentError.model_validate(
+                    {"severity": "error", **values}
+                )
+            )
+        ),
+        state,  # type: ignore[arg-type]
+    )
+
+    def written() -> set[Path]:
+        return set(tmp_path_factory.getbasetemp().glob("outside-folder*/notes.txt"))
+
+    before = written()
+    with pytest.raises(TokenBudgetExceeded):
+        await _patch_outside_the_workspace(
+            tmp_path, tmp_path_factory, monkeypatch, client, sink
+        )
+
+    assert written() == before
+    assert _approval_row(tmp_path / "runtime.db")[:4] == ("pending", "prompt", None, 0)
+
+
+def _cancel_running_invocation_from_outside(db_path: Path) -> str:
+    """What cancelling the Action does to a call that is still running."""
+
+    with sqlite3.connect(db_path) as connection:
+        (invocation_id,) = connection.execute(
+            "SELECT invocation_id FROM tool_invocations WHERE status = 'running'"
+        ).fetchone()
+    assert cancel_inflight_tool_invocation(
+        db_path=db_path,
+        busy_timeout_ms=1_000,
+        invocation_id=invocation_id,
+        completed_at="2025-01-01T00:00:05Z",
+    ).canceled
+    return str(invocation_id)
+
+
+def _invocation_terminal(db_path: Path, invocation_id: str) -> tuple[str, str]:
+    with sqlite3.connect(db_path) as connection:
+        row = connection.execute(
+            """
+            SELECT invocation.status, output.output_json
+            FROM tool_invocations AS invocation
+            JOIN tool_outputs AS output USING (invocation_id)
+            WHERE invocation.invocation_id = ?
+            """,
+            (invocation_id,),
+        ).fetchone()
+    return str(row[0]), str(row[1])
+
+
+def _lose_the_race_to_an_outside_cancel(
+    monkeypatch: pytest.MonkeyPatch, *, db_path: Path, after_cancel: str
+) -> list[str]:
+    from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime import (
+        execution as execution_module,
+    )
+
+    run_impl = execution_module.run_validated_tool_impl
+    canceled_ids: list[str] = []
+
+    async def _run_then_find_it_canceled(*args, **kwargs):
+        result = await run_impl(*args, **kwargs)
+        canceled_ids.append(_cancel_running_invocation_from_outside(db_path))
+        if after_cancel == "raise":
+            raise RuntimeError("the tool's own failure after the cancel")
+        if after_cancel == "cancelled":
+            raise asyncio.CancelledError
+        return result
+
+    monkeypatch.setattr(
+        execution_module, "run_validated_tool_impl", _run_then_find_it_canceled
+    )
+    return canceled_ids
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after_cancel", ["return", "raise"])
+async def test_tool_finishing_after_an_outside_cancel_ends_canceled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    after_cancel: str,
+) -> None:
+    state = _install_local_runtime_context(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        allowed_tool_ids=(WRITE_SESSION_MEMORY_TOOL.tool_id,),
+    )
+    db_path = tmp_path / "runtime.db"
+    canceled_ids = _lose_the_race_to_an_outside_cancel(
+        monkeypatch, db_path=db_path, after_cancel=after_cancel
+    )
+
+    with pytest.raises(FinalizedToolExecutionError) as raised:
+        await run_tool(
+            MagicMock(),
+            WRITE_SESSION_MEMORY_TOOL,
+            args=_session_memory_args(),
+            state=state,  # type: ignore[arg-type]
+            sink=CountingSink(),
+            runtime=_runtime(),
+            step_number=1,
+            actor="supervisor",
+        )
+
+    assert raised.value.tool_invocation_id == canceled_ids[0]
+    if after_cancel == "return":
+        assert isinstance(raised.value.cause, ToolCallCanceled)
+    status, output_json = _invocation_terminal(db_path, canceled_ids[0])
+    assert status == "canceled"
+    assert "ActionCanceledToolInvocation" in output_json
+    # The error step is saved with the output the cancel stored, not a new one.
+    assert raised.value.finalized_output.output == json.loads(output_json)
+    assert raised.value.finalized_output.owner_kind == "tool_invocation"
+
+
+@pytest.mark.asyncio
+async def test_cancellation_after_an_outside_cancel_is_not_an_audit_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    state = _install_local_runtime_context(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        allowed_tool_ids=(WRITE_SESSION_MEMORY_TOOL.tool_id,),
+    )
+    db_path = tmp_path / "runtime.db"
+    canceled_ids = _lose_the_race_to_an_outside_cancel(
+        monkeypatch, db_path=db_path, after_cancel="cancelled"
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_tool(
+            MagicMock(),
+            WRITE_SESSION_MEMORY_TOOL,
+            args=_session_memory_args(),
+            state=state,  # type: ignore[arg-type]
+            sink=CountingSink(),
+            runtime=_runtime(),
+            step_number=1,
+            actor="supervisor",
+        )
+
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+    status, output_json = _invocation_terminal(db_path, canceled_ids[0])
+    assert status == "canceled"
+    assert "ActionCanceledToolInvocation" in output_json

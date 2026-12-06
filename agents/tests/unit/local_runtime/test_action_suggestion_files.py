@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import sqlite3
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,7 @@ from pantaray_agents.schema.agent.base import StatusType
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionAgentResponse,
     SuggestionInteractionContract,
+    SuggestionTodo,
 )
 
 from .migrated_db import prepare_test_database
@@ -49,9 +51,6 @@ LISTED = ["report.md", "drafts/plan.md", "escape.md"]
 
 class _NoActivity:
     async def get_recent_activity_logs(self, **_kwargs: object) -> None:
-        raise AssertionError("not used")
-
-    async def get_recent_activity_summary(self, **_kwargs: object) -> None:
         raise AssertionError("not used")
 
 
@@ -110,6 +109,13 @@ async def _save_suggestion(
             suggestion_summary="summary",
             status=StatusType.SUCCESS,
             has_suggestion=True,
+            todo=SuggestionTodo(
+                text="Reply",
+                outcome="open",
+                note=None,
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
             interaction_contract=contract,
             artifacts=artifacts,
         ),
@@ -125,7 +131,6 @@ async def _accept() -> SuggestionAccepted:
         user_id=USER_ID,
         suggestion_id=SUGGESTION_ID,
         command_id=COMMAND_ID,
-        approval_mode="prompt_each_time",
         language="en",
         supplement=None,
         supplement_project_refs=(),

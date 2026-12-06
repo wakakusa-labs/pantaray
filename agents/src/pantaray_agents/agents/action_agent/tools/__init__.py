@@ -2,11 +2,13 @@
 
 from collections.abc import Mapping
 
+from pantaray_agents import todo_ux_feature
 from pantaray_agents.tools.contract import ToolConcurrency
 
 from .apply_patch_tool import APPLY_PATCH_TOOL
 from .base import ToolDefinition
 from .bash_tool import BASH_TOOL
+from .browser_tool import BROWSER_TOOL
 from .capture_screen_tool import CAPTURE_SCREEN_TOOL, CAPTURE_SCREEN_TOOL_ID
 from .discovery_tools import GLOB_TOOL, GREP_TOOL, LIST_TOOL
 from .draft_final_answer_tool import (
@@ -14,6 +16,13 @@ from .draft_final_answer_tool import (
     DRAFT_FINAL_ANSWER_TOOL_ID,
 )
 from .history_fetch_tool import HISTORY_FETCH_TOOL
+from .hook_tools import (
+    CREATE_HOOK_TOOL,
+    CREATE_HOOK_TOOL_ID,
+    DELETE_HOOK_TOOL,
+    HOOK_TOOL_IDS,
+    LIST_HOOKS_TOOL,
+)
 from .integration_tools import (
     INTEGRATION_LIST_TOOLS_TOOL,
     INTEGRATION_LIST_TOOLS_TOOL_ID,
@@ -34,15 +43,14 @@ from .native_tool_use import (
     build_native_action_tools,
     split_step_note,
 )
+from .process_tools import READ_PROCESS_OUTPUT_TOOL, STOP_PROCESS_TOOL
 from .read_tool import READ_TOOL
 from .remember_tool import REMEMBER_TOOL, REMEMBER_TOOL_ID
-from .render_html_page_tool import RENDER_HTML_PAGE_TOOL
 from .render_pdf_page_tool import (
     RENDER_PDF_PAGE_TOOL,
     RENDER_PDF_PAGE_TOOL_ID,
 )
 from .run_python_tool import RUN_PYTHON_TOOL
-from .save_html_as_pdf_tool import SAVE_HTML_AS_PDF_TOOL
 from .session_memory_tool import (
     SESSION_MEMORY_MAX_BYTES,
     WRITE_SESSION_MEMORY_TOOL,
@@ -64,6 +72,16 @@ from .submit_final_answer_tool import (
     SUBMIT_FINAL_ANSWER_TOOL_ID,
 )
 from .thinking_tool import THINKING_TOOL
+from .todo_import_tool import WRITE_TODO_DRAFT_TOOL, WRITE_TODO_DRAFT_TOOL_ID
+from .todo_tools import (
+    RECORD_PROGRESS_TOOL,
+    RECORD_PROGRESS_TOOL_ID,
+    REQUEST_TODO_DELETION_TOOL,
+    REQUEST_TODO_DELETION_TOOL_ID,
+    TODO_TOOL_IDS,
+    UPDATE_TODO_TOOL,
+    UPDATE_TODO_TOOL_ID,
+)
 from .web_crawl_tool import WEB_CRAWL_TOOL
 from .web_extract_tool import WEB_EXTRACT_TOOL
 from .web_search_tool import WEB_SEARCH_TOOL
@@ -100,8 +118,13 @@ __all__ = [
     "WAIT_SUBAGENTS_TOOL_ID",
     "APPLY_PATCH_TOOL",
     "BASH_TOOL",
+    "BROWSER_TOOL",
+    "READ_PROCESS_OUTPUT_TOOL",
+    "STOP_PROCESS_TOOL",
     "CAPTURE_SCREEN_TOOL",
     "CAPTURE_SCREEN_TOOL_ID",
+    "CREATE_HOOK_TOOL_ID",
+    "HOOK_TOOL_IDS",
     "RUN_PYTHON_TOOL",
     "THINKING_TOOL",
     "MEMORY_SEARCH_TOOL",
@@ -124,6 +147,15 @@ __all__ = [
     "INTEGRATION_LIST_TOOLS_TOOL",
     "INTEGRATION_LIST_TOOLS_TOOL_ID",
     "INTEGRATION_TOOL_IDS",
+    "RECORD_PROGRESS_TOOL",
+    "RECORD_PROGRESS_TOOL_ID",
+    "REQUEST_TODO_DELETION_TOOL",
+    "REQUEST_TODO_DELETION_TOOL_ID",
+    "TODO_TOOL_IDS",
+    "UPDATE_TODO_TOOL",
+    "UPDATE_TODO_TOOL_ID",
+    "WRITE_TODO_DRAFT_TOOL",
+    "WRITE_TODO_DRAFT_TOOL_ID",
     "SUPERVISOR_SINGLE_REACT_TOOL_IDS",
     "SUPERVISOR_SINGLE_REACT_ACT_TOOL_IDS",
     "TOOL_REGISTRY",
@@ -135,7 +167,6 @@ __all__ = [
     "STEP_NOTE_DESCRIPTION",
     "STEP_NOTE_MAX_LENGTH",
     "select_supervisor_act_tool_ids",
-    "select_supervisor_act_tool_registry",
 ]
 
 TOOL_REGISTRY: dict[str, ToolDefinition] = {
@@ -153,14 +184,15 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         WEB_CRAWL_TOOL,
         READ_TOOL,
         RENDER_PDF_PAGE_TOOL,
-        RENDER_HTML_PAGE_TOOL,
-        SAVE_HTML_AS_PDF_TOOL,
         LIST_TOOL,
         GLOB_TOOL,
         GREP_TOOL,
         APPLY_PATCH_TOOL,
         BASH_TOOL,
+        READ_PROCESS_OUTPUT_TOOL,
+        STOP_PROCESS_TOOL,
         RUN_PYTHON_TOOL,
+        BROWSER_TOOL,
         CAPTURE_SCREEN_TOOL,
         WRITE_SESSION_MEMORY_TOOL,
         DRAFT_FINAL_ANSWER_TOOL,
@@ -174,6 +206,13 @@ TOOL_REGISTRY: dict[str, ToolDefinition] = {
         CANCEL_SUBAGENT_TOOL,
         INTEGRATION_LIST_TOOLS_TOOL,
         INTEGRATION_RUN_TOOL_TOOL,
+        UPDATE_TODO_TOOL,
+        REQUEST_TODO_DELETION_TOOL,
+        RECORD_PROGRESS_TOOL,
+        WRITE_TODO_DRAFT_TOOL,
+        CREATE_HOOK_TOOL,
+        LIST_HOOKS_TOOL,
+        DELETE_HOOK_TOOL,
     )
 }
 
@@ -194,14 +233,15 @@ SUPERVISOR_SINGLE_REACT_TOOL_IDS: tuple[str, ...] = (
     WEB_CRAWL_TOOL.tool_id,
     READ_TOOL.tool_id,
     RENDER_PDF_PAGE_TOOL.tool_id,
-    RENDER_HTML_PAGE_TOOL.tool_id,
-    SAVE_HTML_AS_PDF_TOOL.tool_id,
     LIST_TOOL.tool_id,
     GLOB_TOOL.tool_id,
     GREP_TOOL.tool_id,
     APPLY_PATCH_TOOL.tool_id,
     BASH_TOOL.tool_id,
+    READ_PROCESS_OUTPUT_TOOL.tool_id,
+    STOP_PROCESS_TOOL.tool_id,
     RUN_PYTHON_TOOL.tool_id,
+    BROWSER_TOOL.tool_id,
     CAPTURE_SCREEN_TOOL.tool_id,
     WRITE_SESSION_MEMORY_TOOL.tool_id,
     SPAWN_SUBAGENT_TOOL.tool_id,
@@ -213,6 +253,7 @@ SUPERVISOR_SINGLE_REACT_TOOL_IDS: tuple[str, ...] = (
     HISTORY_FETCH_TOOL.tool_id,
     ZANEI_TIMELINE_TOOL.tool_id,
     ZANEI_QUERY_TOOL.tool_id,
+    *HOOK_TOOL_IDS,
 )
 
 SUPERVISOR_SINGLE_REACT_ACT_TOOL_IDS: tuple[str, ...] = SUPERVISOR_SINGLE_REACT_TOOL_IDS
@@ -229,15 +270,17 @@ def select_tool_registry(tool_ids: tuple[str, ...]) -> dict[str, ToolDefinition]
     return {tool_id: TOOL_REGISTRY[tool_id] for tool_id in tool_ids}
 
 
-def select_supervisor_act_tool_ids(*, integrations: bool) -> tuple[str, ...]:
-    if integrations:
-        return (*SUPERVISOR_SINGLE_REACT_ACT_TOOL_IDS, *INTEGRATION_TOOL_IDS)
-    return SUPERVISOR_SINGLE_REACT_ACT_TOOL_IDS
+def select_supervisor_act_tool_ids(
+    *, integrations: bool, todo: bool, todo_import: bool
+) -> tuple[str, ...]:
+    """``todo``: the Action is a TODO's conversation, so its TODO tools are offered
+    while the TODO list is on. ``todo_import``: the Action drafts a TODO import,
+    so its draft tool is offered."""
 
-
-def select_supervisor_act_tool_registry(
-    *, integrations: bool
-) -> dict[str, ToolDefinition]:
-    return select_tool_registry(
-        select_supervisor_act_tool_ids(integrations=integrations)
+    todo_tools = todo and todo_ux_feature.TODO_UX_ENABLED
+    return (
+        *SUPERVISOR_SINGLE_REACT_ACT_TOOL_IDS,
+        *(INTEGRATION_TOOL_IDS if integrations else ()),
+        *(TODO_TOOL_IDS if todo_tools else ()),
+        *((WRITE_TODO_DRAFT_TOOL_ID,) if todo_import else ()),
     )

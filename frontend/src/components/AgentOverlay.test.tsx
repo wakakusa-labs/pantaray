@@ -18,8 +18,6 @@ import type { OrchestrationServerEvent } from '../../electron/src/orchestration/
 import type { OverlaySnapshotPayload } from './agent-overlay/model/overlayTypes';
 import { createTaskDraftBridge } from '@/tests/taskDraftBridge';
 
-type ElectronBridge = NonNullable<Window['electron']>;
-
 function createPendingSnapshot(): OverlaySnapshotPayload {
   return {
     snapshot: {
@@ -31,6 +29,7 @@ function createPendingSnapshot(): OverlaySnapshotPayload {
       reactionTimestamp: '2026-03-08T00:00:00Z',
       dismissReason: null,
       artifacts: [],
+      todo: null,
       actionPhase: 'processing',
       actionStatus: 'processing',
       actionErrorCode: null,
@@ -56,6 +55,7 @@ function createResumedSnapshot(): OverlaySnapshotPayload {
       reactionTimestamp: '2026-03-08T00:00:00Z',
       dismissReason: null,
       artifacts: [],
+      todo: null,
       actionPhase: 'processing',
       actionStatus: 'processing',
       actionErrorCode: null,
@@ -81,6 +81,7 @@ function createCommentOnlySnapshot(): OverlaySnapshotPayload {
       reactionTimestamp: null,
       dismissReason: null,
       artifacts: [],
+      todo: null,
       actionPhase: 'idle',
       actionStatus: null,
       actionErrorCode: null,
@@ -121,6 +122,8 @@ function createConversationUpdate(
       },
       transientToolSteps: [],
       approvalBlockers: [],
+      userBrowserWaits: [],
+      appBrowserLive: false,
       lifecycle: null,
     },
   };
@@ -159,6 +162,7 @@ function withApprovalBlocker(
           toolRequestId: 'tool-request-1',
           toolId,
           intentClass: 'process_exec_local',
+          reviewReason: null,
           commandSummary,
         },
       ],
@@ -258,20 +262,9 @@ describe('AgentOverlay broader E2E', () => {
   const acceptAction = vi.fn();
   const resizeOverlay = vi.fn();
   const observeOverlaySize = vi.fn();
-  const getActionApprovalMode = vi.fn();
   const openWorkspaceSettings = vi.fn();
   const hideOverlay = vi.fn();
   const openTask = vi.fn(async () => undefined);
-  const setActionApprovalMode =
-    vi.fn<NonNullable<NonNullable<ElectronBridge['agentOverlay']>['setActionApprovalMode']>>();
-  const getWorkspaceEditCommandPreference =
-    vi.fn<NonNullable<ElectronBridge['approval']>['getWorkspaceEditCommandPreference']>();
-  const defaultPermissions: Awaited<ReturnType<typeof getWorkspaceEditCommandPreference>> = {
-    scope_type: 'global',
-    scope_ref: null,
-    approval_mode: 'prompt_each_time',
-    applies_to: ['workspace_edit_and_command'],
-  };
   const [writeText, readConversationPage, submitMessage, stopAction, resumeAction] = [
     vi.fn(),
     vi.fn(),
@@ -331,17 +324,9 @@ describe('AgentOverlay broader E2E', () => {
     acceptAction.mockReset().mockResolvedValue(null);
     resizeOverlay.mockReset();
     observeOverlaySize.mockReset();
-    setActionApprovalMode.mockReset();
-    getWorkspaceEditCommandPreference.mockReset().mockResolvedValue(defaultPermissions);
     openWorkspaceSettings.mockReset();
     hideOverlay.mockReset();
     openTask.mockReset().mockResolvedValue(undefined);
-    getActionApprovalMode.mockReset();
-    getActionApprovalMode.mockResolvedValue({
-      action_id: 'act-1',
-      approval_mode: 'prompt_each_time',
-      source: 'user_default',
-    });
     snapshotListener = null;
     eventListener = null;
     conversationListener = null;
@@ -370,9 +355,6 @@ describe('AgentOverlay broader E2E', () => {
             };
           },
         },
-        approval: {
-          getWorkspaceEditCommandPreference,
-        },
         agentOverlay: {
           onSnapshot: (cb: (payload: unknown) => void) => {
             snapshotListener = cb;
@@ -384,8 +366,6 @@ describe('AgentOverlay broader E2E', () => {
           resize: resizeOverlay,
           hide: hideOverlay,
           openTask,
-          getActionApprovalMode,
-          setActionApprovalMode,
           openWorkspaceSettings,
         },
         orchestration: {
@@ -674,7 +654,7 @@ describe('AgentOverlay broader E2E', () => {
       limit: 25,
     });
     expect(composer).toHaveValue('');
-    expect(composer).toHaveFocus();
+    await waitFor(() => expect(composer).toHaveFocus());
     expect(submitMessage).toHaveBeenCalledTimes(1);
 
     submitMessage.mockResolvedValueOnce({ kind: 'action_conflict' });
@@ -690,58 +670,30 @@ describe('AgentOverlay broader E2E', () => {
     expect(submitMessage).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps the open approval mode menu out of the subtree the overlay measures', async () => {
-    render(
-      <UiLanguageProvider initialLanguage="en">
-        <AgentOverlay />
-      </UiLanguageProvider>
-    );
-    await act(async () => snapshotListener?.(createResumedSnapshot()));
-    await act(async () => conversationListener?.(createConversationUpdate(null, true)));
-    fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
-
-    const trigger = await screen.findByRole('button', { name: /permissions: Ask every time/ });
-    const measured = observeOverlaySize.mock.calls.map(([target]) => target as HTMLElement);
-    expect(measured.length).toBeGreaterThan(0);
-    // The trigger is inside what the overlay measures; the popover must not be,
-    // or opening it would grow the measured content and resize the window.
-    expect(measured.some((element) => element.contains(trigger))).toBe(true);
-
-    fireEvent.click(trigger);
-    const menu = screen.getByRole('menu');
-    expect(measured.some((element) => element.contains(menu))).toBe(false);
-  });
-
   it('keeps every composer control inside the input box, in reading order', async () => {
     render(
       <UiLanguageProvider initialLanguage="en">
-        <AgentOverlay />
+        <AgentOverlay entryMode="standalone" initialActionId="act-1" />
       </UiLanguageProvider>
     );
-    await act(async () => snapshotListener?.(createResumedSnapshot()));
     await act(async () => conversationListener?.(createConversationUpdate(null, true)));
     fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
 
     const message = await screen.findByLabelText('Message');
     const box = message.closest('form.overlay-composer');
     expect(box).not.toBeNull();
-    const permission = await within(box as HTMLElement).findByRole('button', {
-      name: /permissions: Ask every time/,
-    });
 
     // Tab order is document order, so this list is the keyboard order through the
-    // box: write, then attach, then permissions, then the primary control.
-    // Nothing is left below it.
+    // box: write, then attach, then the primary control. Nothing is left below it.
     const controls = Array.from((box as HTMLElement).querySelectorAll('textarea, button'));
-    expect(controls).toHaveLength(4);
+    expect(controls).toHaveLength(3);
     expect(controls[0]).toBe(message);
     expect(controls[1]).toBe(within(box as HTMLElement).getByRole('button', { name: 'Add files' }));
-    expect(controls[2]).toBe(permission);
-    expect(controls[3]).toBe(within(box as HTMLElement).getByRole('button', { name: 'Stop' }));
+    expect(controls[2]).toBe(within(box as HTMLElement).getByRole('button', { name: 'Stop' }));
 
     fireEvent.change(message, { target: { value: 'ready' } });
     const send = within(box as HTMLElement).getByRole('button', { name: 'Send' });
-    expect(Array.from((box as HTMLElement).querySelectorAll('textarea, button'))[3]).toBe(send);
+    expect(Array.from((box as HTMLElement).querySelectorAll('textarea, button'))[2]).toBe(send);
     expect(send).toBeEnabled();
   });
 
@@ -959,111 +911,6 @@ describe('AgentOverlay broader E2E', () => {
     });
   });
 
-  it('uses the standalone response identity for retained replay and fences a reset', async () => {
-    const firstMessageId = '00000000-0000-4000-8000-000000000003';
-    const secondMessageId = '00000000-0000-4000-8000-000000000004';
-    vi.spyOn(crypto, 'randomUUID')
-      .mockReturnValueOnce(firstMessageId)
-      .mockReturnValueOnce(secondMessageId);
-    let resolveFirst!: (response: ActionMessageSubmitResult) => void;
-    let resolveSecond!: (response: ActionMessageSubmitResult) => void;
-    submitMessage
-      .mockReturnValueOnce(
-        new Promise<ActionMessageSubmitResult>((resolve) => {
-          resolveFirst = resolve;
-        })
-      )
-      .mockReturnValueOnce(
-        new Promise<ActionMessageSubmitResult>((resolve) => {
-          resolveSecond = resolve;
-        })
-      );
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-      bottom: 200,
-      height: 200,
-      left: 0,
-      right: 380,
-      top: 0,
-      width: 380,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-    const computedStyleSpy = vi.spyOn(window, 'getComputedStyle').mockReturnValue({
-      borderBottomWidth: '0px',
-      borderTopWidth: '0px',
-      fontSize: '16px',
-      marginBottom: '0px',
-      marginTop: '0px',
-      paddingBottom: '0px',
-      paddingTop: '0px',
-    } as CSSStyleDeclaration);
-    render(
-      <UiLanguageProvider initialLanguage="en">
-        <button type="button">Outside focus</button>
-        <AgentOverlay entryMode="standalone" />
-      </UiLanguageProvider>
-    );
-
-    const firstComposer = screen.getByLabelText('Message');
-    expect(firstComposer).toHaveFocus();
-    await waitFor(() => {
-      expect(observeOverlaySize).toHaveBeenCalled();
-      // header + 会話本文 + composer の 3 ブロック（各 200px モック）+ action バッファ 32px。
-      expect(resizeOverlay).toHaveBeenCalledWith(632, { settled: true });
-    });
-    computedStyleSpy.mockRestore();
-    const outsideFocus = screen.getByRole('button', { name: 'Outside focus' });
-    outsideFocus.focus();
-    act(() => focusComposerListener?.());
-    expect(firstComposer).toHaveFocus();
-    fireEvent.change(firstComposer, { target: { value: 'Start here' } });
-    fireEvent.click(screen.getByRole('button', { name: /permissions: Ask every time/ }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /Auto-approve/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(submitMessage.mock.calls[0][0].target).toEqual({
-      kind: 'new',
-      approval_mode: 'always_allow',
-    });
-    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
-    outsideFocus.focus();
-
-    retainedConversationUpdate = withUserMessage(
-      createConversationUpdate(null, true, 'standalone-action'),
-      firstMessageId,
-      'Start here',
-      'pending'
-    );
-    await act(async () => conversationListener?.(retainedConversationUpdate!));
-    expect(screen.getByText('Sending')).toBeInTheDocument();
-    expect(screen.queryByText('Pending')).toBeNull();
-
-    await act(async () => resolveFirst(createSubmittedResult('standalone-action', firstMessageId)));
-    expect(await screen.findByText('Pending')).toBeInTheDocument();
-    expect(outsideFocus).toHaveFocus();
-    expect(screen.getByLabelText('Message')).toBeInTheDocument();
-
-    retainedConversationUpdate = null;
-    await act(async () => conversationListener?.({ kind: 'reset' }));
-    const resetComposer = screen.getByLabelText('Message');
-    fireEvent.change(resetComposer, { target: { value: 'Discard after reset' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(submitMessage.mock.calls[1][0].target).toEqual({
-      kind: 'new',
-      approval_mode: 'prompt_each_time',
-    });
-
-    await act(async () => conversationListener?.({ kind: 'reset' }));
-    expect(screen.queryByText('Discard after reset')).toBeNull();
-    expect(screen.getByLabelText('Message')).toHaveValue('');
-    await act(async () =>
-      resolveSecond(createSubmittedResult('standalone-action', secondMessageId))
-    );
-
-    expect(screen.queryByText('Sent, updating')).toBeNull();
-    expect(screen.getByLabelText('Message')).toHaveValue('');
-  });
-
   it('keeps displayed answers but uses the live process for Stop and failure feedback without a page', async () => {
     render(
       <UiLanguageProvider initialLanguage="en">
@@ -1085,6 +932,8 @@ describe('AgentOverlay broader E2E', () => {
           page: null,
           transientToolSteps: [],
           approvalBlockers: [],
+          userBrowserWaits: [],
+          appBrowserLive: false,
           lifecycle: null,
         },
       })
@@ -1159,8 +1008,9 @@ describe('AgentOverlay broader E2E', () => {
     await act(async () => conversationListener?.(createConversationUpdate('older-cursor')));
     fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Load older messages' }));
+    // Between pages the button reads "Loading older messages"; it goes once the history is whole.
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Load older messages' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /older messages/ })).toBeNull()
     );
     expect(scroll.scrollTop).toBe(0);
     expect(readConversationScrollPosition('act-1')).toEqual({
@@ -1197,6 +1047,90 @@ describe('AgentOverlay broader E2E', () => {
     await act(async () => finish(olderPage!));
     expect(screen.queryByRole('button', { name: 'Load older messages' })).toBeNull();
     expect(document.activeElement).toHaveTextContent('canonical final output');
+  });
+
+  // Catches: the panel not showing its Action's wait, naming the wrong browser, or a button that
+  // opens another browser than the one that asks.
+  it("shows its Action's wait for the user in their browser, with a button to open it", async () => {
+    const openUserBrowser = vi.fn().mockResolvedValue(undefined);
+    Object.assign(window.electron!.actions!, { openUserBrowser });
+    render(
+      <UiLanguageProvider initialLanguage="en">
+        <AgentOverlay />
+      </UiLanguageProvider>
+    );
+    await act(async () => snapshotListener?.(createPendingSnapshot()));
+    const running = createConversationUpdate(null, true);
+    await act(async () =>
+      conversationListener?.({
+        ...running,
+        snapshot: { ...running.snapshot, userBrowserWaits: [{ browser: 'edge', kind: 'allow' }] },
+      })
+    );
+
+    expect(screen.getByText('Waiting for you to allow Pantaray in Microsoft Edge')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Microsoft Edge' }));
+    expect(openUserBrowser).toHaveBeenCalledWith({ browser: 'edge', kind: 'allow' });
+
+    await act(async () => conversationListener?.(createConversationUpdate(null, true)));
+    expect(screen.queryByRole('button', { name: 'Open Microsoft Edge' })).toBeNull();
+  });
+
+  // Catches: the panel not asking at the end of its Action's conversation, asking about another
+  // Action's TODO, answering another request, or still asking once the main window answered.
+  it("asks whether to delete its Action's TODO at the end of the conversation, until answered", async () => {
+    let request: { todo_id: string; request_id: string; reason: string } | null = {
+      todo_id: 'todo-1',
+      request_id: 'req-1',
+      reason: 'You said Takahashi handles this now.',
+    };
+    let todosChanged: () => void = () => undefined;
+    const readDeletionRequest = vi.fn(async () => request);
+    const answerDeletion = vi.fn(async () => ({ kind: 'refused', code: 'TODO_BUSY' }));
+    Object.assign(window.electron!, {
+      todos: {
+        readDeletionRequest,
+        answerDeletion,
+        onChanged: (listener: () => void) => {
+          todosChanged = listener;
+          return () => undefined;
+        },
+      },
+    });
+    render(
+      <UiLanguageProvider initialLanguage="en">
+        <AgentOverlay />
+      </UiLanguageProvider>
+    );
+    await act(async () => snapshotListener?.(createPendingSnapshot()));
+    await act(async () => conversationListener?.(createConversationUpdate()));
+
+    const question = await screen.findByRole('region', { name: 'Question from Pantaray' });
+    expect(readDeletionRequest).toHaveBeenCalledWith({ action_id: 'act-1' });
+    expect(question).toHaveTextContent('You said Takahashi handles this now. Delete this TODO?');
+    expect(screen.getByText('canonical final output').compareDocumentPosition(question)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+    fireEvent.click(within(question).getByRole('button', { name: 'Delete' }));
+    expect(answerDeletion).toHaveBeenCalledExactlyOnceWith({
+      todo_id: 'todo-1',
+      request_id: 'req-1',
+      answer: 'approve',
+    });
+    expect(await within(question).findByRole('alert')).toHaveTextContent(
+      "can't be deleted while its conversation is going"
+    );
+
+    request = null;
+    vi.useFakeTimers();
+    try {
+      act(() => todosChanged());
+      await act(async () => vi.runAllTimers());
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(screen.queryByRole('region', { name: 'Question from Pantaray' })).toBeNull();
   });
 
   it('renders approval panel and resumes naturally after approval', async () => {
@@ -1380,9 +1314,10 @@ describe('AgentOverlay broader E2E', () => {
 
     expect(screen.getByText('Just a comment, nothing to approve')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
-    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Reply to this suggestion' }));
-    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveAttribute(
+      'placeholder',
+      'Reply'
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
     const composer = screen.getByLabelText('Message');
 
@@ -1392,7 +1327,6 @@ describe('AgentOverlay broader E2E', () => {
     expect(submitMessage).toHaveBeenCalledWith({
       target: {
         kind: 'new',
-        approval_mode: 'prompt_each_time',
         reply_to_suggestion_id: 'sug-comment',
       },
       message: {
@@ -1451,179 +1385,195 @@ describe('AgentOverlay broader E2E', () => {
     expect(screen.queryByText('Just a comment, nothing to approve')).toBeNull();
   });
 
-  it('closes the panel once a dismissal is recorded; the composer of a dismissed suggestion replies to it', async () => {
-    const messageId = '00000000-0000-4000-8000-000000000043';
-    vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(messageId);
-    submitMessage.mockResolvedValueOnce(createStartedResult('act-after-dismissal', messageId));
+  it('continues an unanswered offer opened from the main window with the reply, under its TODO', async () => {
     render(
       <UiLanguageProvider initialLanguage="en">
         <AgentOverlay />
       </UiLanguageProvider>
     );
     const offer = createCommentOnlySnapshot();
+    offer.openedFromMainWindow = true;
     Object.assign(offer.snapshot, {
       suggestionId: 'sug-offer',
       interactionContract: 'action_offer',
-      suggestionText: 'Draft the invoice?',
+      suggestionText: 'The deck is drafted. Shall I add the charts?',
+      todo: { text: 'Draft the deck', state: 'waiting', project_id: null, organization_id: null },
     });
     await act(async () => snapshotListener?.(offer));
-    // The offer's composer answers with its decisions, in place of the send button.
-    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
-    expect(
-      screen.getByRole('button', { name: 'Accept' }).closest('form.overlay-composer')
-    ).not.toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss suggestion' }));
-    expect(sendOrchestration).toHaveBeenCalledWith({
-      event: 'dismiss_suggestion',
-      data: { suggestion_id: 'sug-offer' },
-    });
-    // The panel waits for the dismissal to be recorded; one that fails stays to be decided again.
-    expect(hideOverlay).not.toHaveBeenCalled();
-    await act(async () =>
-      eventListener?.({
-        event: 'suggestion_reaction_committed',
-        data: {
-          suggestion_id: 'sug-offer',
-          reaction: 'rejected',
-          committed_at: '2026-03-08T00:00:01Z',
-        },
-        meta: { suggestion_id: 'sug-offer' },
-        sequence: 4,
-      })
-    );
-
-    // A decided suggestion keeps no panel.
-    expect(hideOverlay).toHaveBeenCalledTimes(1);
-
-    // Nothing written yet: the dismissal stands, and the composer waits for words.
+    expect(screen.getByRole('heading', { level: 1, name: 'Draft the deck' })).toBeInTheDocument();
+    expect(screen.getByText('Your reply')).toBeInTheDocument();
+    // There is nothing to decide: the reply is the answer, sent as the TODO list sends it.
     expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Dismiss suggestion' })).toBeNull();
-    expect(screen.getByText('Draft the invoice?')).toBeInTheDocument();
-    const composer = screen.getByRole('textbox', { name: 'Message' });
-    expect(composer).toHaveAttribute('placeholder', 'Send a message');
+    const field = screen.getByRole('textbox', { name: 'Message' });
+    expect(field).toHaveAttribute('placeholder', 'Reply');
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-    expect(submitMessage).not.toHaveBeenCalled();
-    expect(sendOrchestration).toHaveBeenCalledTimes(1);
+    fireEvent.change(field, { target: { value: ' Add the charts ' } });
+    await act(async () => fireEvent.keyDown(field, { key: 'Enter' }));
 
-    fireEvent.change(composer, { target: { value: 'Only the summary, please' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(submitMessage).toHaveBeenCalledWith({
-      target: {
-        kind: 'new',
-        approval_mode: 'prompt_each_time',
-        reply_to_suggestion_id: 'sug-offer',
-      },
-      message: {
-        version: 1,
-        message_id: messageId,
-        content: 'Only the summary, please',
-        images: [],
-        language: 'en',
-        project_refs: [],
-        work_refs: [],
-        files: [],
-      },
-    });
-    expect(acceptAction).not.toHaveBeenCalled();
-  });
-
-  it('dismisses with the words as the reason, closes the panel once recorded, and starts nothing', async () => {
-    render(
-      <UiLanguageProvider initialLanguage="en">
-        <AgentOverlay />
-      </UiLanguageProvider>
-    );
-    const offer = createCommentOnlySnapshot();
-    Object.assign(offer.snapshot, {
+    expect(acceptAction).toHaveBeenCalledExactlyOnceWith({
       suggestionId: 'sug-offer',
-      interactionContract: 'action_offer',
+      commandId: null,
+      supplement: 'Add the charts',
+      supplementProjectRefs: [],
+      supplementWorkRefs: [],
+      images: [],
+      files: [],
     });
-    await act(async () => snapshotListener?.(offer));
-    const field = screen.getByRole('textbox', { name: 'Additional instructions (optional)' });
-    expect(field).toHaveAttribute(
-      'placeholder',
-      "Conditions to approve with, or why you're passing (optional)"
-    );
-    fireEvent.change(field, { target: { value: 'Only the summary, please' } });
-
-    // Enter decides nothing; only the buttons do.
-    fireEvent.keyDown(field, { key: 'Enter' });
-    expect(acceptAction).not.toHaveBeenCalled();
+    expect(submitMessage).not.toHaveBeenCalled();
     expect(sendOrchestration).not.toHaveBeenCalled();
-    expect(field).toHaveValue('Only the summary, please');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss suggestion' }));
-    expect(sendOrchestration).toHaveBeenCalledWith({
-      event: 'dismiss_suggestion',
-      data: { suggestion_id: 'sug-offer', reason: 'Only the summary, please' },
-    });
-    expect(screen.getByRole('button', { name: 'Accept' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Dismiss suggestion' })).toBeDisabled();
-    expect(hideOverlay).not.toHaveBeenCalled();
-    await act(async () =>
-      eventListener?.({
-        event: 'suggestion_reaction_committed',
-        data: {
-          suggestion_id: 'sug-offer',
-          reaction: 'rejected',
-          committed_at: '2026-03-08T00:00:01Z',
-          reason: 'Only the summary, please',
-        },
-        meta: { suggestion_id: 'sug-offer' },
-        sequence: 4,
-      })
-    );
-
-    expect(screen.getByRole('article', { name: 'Your reason for dismissing' })).toHaveTextContent(
-      'Only the summary, please'
-    );
-    expect(screen.getByText('Dismissed')).toBeInTheDocument();
-    // The reason was recorded, not sent: the composer is empty, and no run started.
-    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
-    expect(submitMessage).not.toHaveBeenCalled();
-    expect(acceptAction).not.toHaveBeenCalled();
-    expect(sendOrchestration).toHaveBeenCalledTimes(1);
-    expect(hideOverlay).toHaveBeenCalledTimes(1);
+    // Once the reply carries the work on, its conversation tells how it stands.
+    const accepted = createPendingSnapshot();
+    Object.assign(accepted.snapshot, { suggestionId: 'sug-offer', todo: offer.snapshot.todo });
+    await act(async () => snapshotListener?.(accepted));
+    expect(screen.getByRole('heading', { level: 1, name: 'Draft the deck' })).toBeInTheDocument();
+    expect(screen.queryByText('Your reply')).toBeNull();
   });
 
-  it('keeps the panel when a dismissal with words is not recorded', async () => {
+  it('names a TODO handed over to the user with no state word', async () => {
     render(
       <UiLanguageProvider initialLanguage="en">
         <AgentOverlay />
       </UiLanguageProvider>
     );
+    const advice = createCommentOnlySnapshot();
+    Object.assign(advice.snapshot, {
+      suggestionId: 'sug-advice',
+      todo: {
+        text: 'Cancel the design tool plan',
+        state: 'handed_over',
+        project_id: null,
+        organization_id: null,
+      },
+    });
+    await act(async () => snapshotListener?.(advice));
+    const heading = screen.getByRole('heading', { level: 1, name: 'Cancel the design tool plan' });
+    expect(heading.parentElement).toHaveTextContent(/^Cancel the design tool plan$/);
+  });
+
+  it('names where the TODO sits under it, as the workspace names it now', async () => {
+    const workspace = (projectName: string) => ({
+      organizations: [{ organization_id: 'org-1', display_name: 'Acme', icon_data_url: null }],
+      projects: [
+        {
+          project_id: 'p-1',
+          display_name: projectName,
+          sort_order: 0,
+          organization_ids: ['org-1'],
+        },
+      ],
+    });
+    const get = vi.fn(async () => workspace('Decks'));
+    Object.assign(window.electron!, { workspaceSettings: { get } });
+    render(
+      <UiLanguageProvider initialLanguage="en">
+        <AgentOverlay />
+      </UiLanguageProvider>
+    );
+    const todo = { state: 'waiting', project_id: 'p-1', organization_id: null };
     const offer = createCommentOnlySnapshot();
     Object.assign(offer.snapshot, {
-      suggestionId: 'sug-offer',
-      interactionContract: 'action_offer',
+      suggestionId: 'sug-placed',
+      todo: { ...todo, text: 'Draft the deck' },
     });
     await act(async () => snapshotListener?.(offer));
-    const field = screen.getByRole('textbox', { name: 'Additional instructions (optional)' });
-    fireEvent.change(field, { target: { value: 'Too long to read' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss suggestion' }));
-    await act(async () =>
-      eventListener?.({
-        event: 'error',
-        data: {
-          error_type: 'internal_error',
-          error_code: 'WS_DEPENDENCY_UNAVAILABLE',
-          error_message: 'Failed to persist suggestion state.',
-          severity: 'error',
-        },
-        meta: {
-          kind: 'suggestion',
-          suggestion_id: 'sug-offer',
-          stage: 'dismiss',
-          error_code: 'WS_DEPENDENCY_UNAVAILABLE',
-        },
-        sequence: 4,
-      })
-    );
+    expect(await screen.findByText('Acme › Decks')).toBeInTheDocument();
 
-    expect(hideOverlay).not.toHaveBeenCalled();
-    expect(screen.queryByText('Dismissed')).toBeNull();
-    expect(field).toHaveValue('Too long to read');
+    // The reused panel's next suggestion, in the same project since renamed.
+    get.mockImplementation(async () => workspace('Slides'));
+    const next = createCommentOnlySnapshot();
+    Object.assign(next.snapshot, {
+      suggestionId: 'sug-next',
+      todo: { ...todo, text: 'Add the charts' },
+    });
+    await act(async () => snapshotListener?.(next));
+    expect(await screen.findByText('Acme › Slides')).toBeInTheDocument();
+  });
+
+  describe('a suggestion Pantaray raises shows only its TODO', () => {
+    const deleteTodo = vi.fn();
+    const raised = () => {
+      const payload = createCommentOnlySnapshot();
+      Object.assign(payload.snapshot, {
+        interactionContract: 'action_offer',
+        // prettier-ignore
+        todo: { todo_id: 'todo-1', text: 'Draft the deck', state: 'waiting', project_id: null, organization_id: null, appended: null },
+      });
+      return payload;
+    };
+    const renderRaised = async () => {
+      Object.assign(window.electron!, { todos: { delete: deleteTodo } });
+      render(
+        <UiLanguageProvider initialLanguage="en">
+          <AgentOverlay />
+        </UiLanguageProvider>
+      );
+      await act(async () => snapshotListener?.(raised()));
+    };
+    beforeEach(() => deleteTodo.mockReset());
+
+    it('names the TODO with no message or reply, and opens its details in the main window', async () => {
+      await renderRaised();
+      expect(screen.getByRole('heading', { level: 1, name: 'Draft the deck' })).toBeInTheDocument();
+      expect(screen.getByText('Your reply')).toBeInTheDocument();
+      expect(screen.queryByText('Just a comment, nothing to approve')).toBeNull();
+      expect(screen.queryByRole('textbox')).toBeNull();
+      for (const name of ['Open in main window', 'Collapse', 'Expand']) {
+        expect(screen.queryByRole('button', { name })).toBeNull();
+      }
+      expect(screen.getByRole('button', { name: 'Hide Notification' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+      expect(openTask).toHaveBeenCalledExactlyOnceWith({ kind: 'suggestion', id: 'sug-comment' });
+
+      // An Action taking the suggestion over shows its conversation, as before.
+      await act(async () =>
+        snapshotListener?.({
+          snapshot: { ...createPendingSnapshot().snapshot, suggestionId: 'sug-comment' },
+        })
+      );
+      expect(screen.queryByRole('button', { name: 'View details' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Open in main window' })).toBeInTheDocument();
+    });
+
+    // Catches news added to a TODO hiding its text, deleting the TODO it joined, or opening
+    // a lone suggestion whose reply would be refused.
+    it('shows news added to a TODO with no delete, and opens that TODO', async () => {
+      Object.assign(window.electron!, { todos: { delete: deleteTodo } });
+      render(
+        <UiLanguageProvider initialLanguage="en">
+          <AgentOverlay />
+        </UiLanguageProvider>
+      );
+      const payload = raised();
+      Object.assign(payload.snapshot, {
+        todo: { ...payload.snapshot.todo, appended: 'notified' },
+      });
+      await act(async () => snapshotListener?.(payload));
+
+      expect(screen.getByRole('heading', { level: 1, name: 'Draft the deck' })).toBeInTheDocument();
+      expect(screen.getByText('Just a comment, nothing to approve')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+      expect(openTask).toHaveBeenCalledExactlyOnceWith({ kind: 'todo', id: 'todo-1' });
+    });
+
+    it('deletes the TODO and closes, or stays saying so when the delete fails', async () => {
+      deleteTodo.mockResolvedValueOnce({ kind: 'refused', code: 'TODO_BUSY' });
+      await renderRaised();
+      const remove = screen.getByRole('button', { name: 'Delete' });
+      await act(async () => fireEvent.click(remove));
+      expect(deleteTodo).toHaveBeenCalledExactlyOnceWith({ todo_id: 'todo-1' });
+      expect(screen.getByRole('alert')).toHaveTextContent(/./);
+      expect(hideOverlay).not.toHaveBeenCalled();
+
+      deleteTodo.mockResolvedValueOnce({ kind: 'ok', result: {} });
+      await act(async () => fireEvent.click(remove));
+      expect(deleteTodo).toHaveBeenCalledTimes(2);
+      expect(hideOverlay).toHaveBeenCalledOnce();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
   });
 
   it('stays open when the suggestion it shows is dismissed in the main window', async () => {
@@ -1695,6 +1645,11 @@ describe('AgentOverlay broader E2E', () => {
     submitMessage.mockResolvedValueOnce({ kind: 'reply_exists', actionId: 'act-existing' });
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Also this' } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send' })));
+    // A dismissed offer is replied to in a new conversation that opens with it.
+    expect(submitMessage.mock.calls[0][0].target).toEqual({
+      kind: 'new',
+      reply_to_suggestion_id: 'sug-comment',
+    });
 
     // That conversation opens, and the draft waits to be sent into it.
     await act(async () =>
@@ -1703,7 +1658,7 @@ describe('AgentOverlay broader E2E', () => {
     expect(screen.getByText('canonical final output')).toBeInTheDocument();
     const composer = screen.getByRole('textbox', { name: 'Message' });
     expect(composer).toHaveValue('Also this');
-    expect(composer).toHaveAttribute('placeholder', 'Send a message');
+    expect(composer).toHaveAttribute('placeholder', 'Reply');
     submitMessage.mockResolvedValueOnce(createSubmittedResult('act-existing', 'follow-up'));
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(submitMessage.mock.calls[1][0].target).toEqual({
@@ -1728,7 +1683,7 @@ describe('AgentOverlay broader E2E', () => {
     await act(async () => snapshotListener?.(dismissed));
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveAttribute(
       'placeholder',
-      'Send a message'
+      'Reply'
     );
 
     const replied = structuredClone(dismissed);
@@ -1742,12 +1697,12 @@ describe('AgentOverlay broader E2E', () => {
     expect(screen.getByText('canonical final output')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveAttribute(
       'placeholder',
-      'Send a message'
+      'Reply'
     );
     expect(submitMessage).not.toHaveBeenCalled();
   });
 
-  it('approves with images and consent, blocks pending uploads and invalid instructions, and preserves a failed request', async () => {
+  it('replies to an offer with images once they are stored and the words fit, and retries a failed reply as sent', async () => {
     render(
       <UiLanguageProvider initialLanguage="en">
         <AgentOverlay />
@@ -1756,13 +1711,11 @@ describe('AgentOverlay broader E2E', () => {
     const snapshot = createCommentOnlySnapshot();
     snapshot.snapshot.interactionContract = 'action_offer';
     await act(async () => snapshotListener?.(snapshot));
-    const input = screen.getByRole('textbox', { name: 'Additional instructions (optional)' });
+    const input = screen.getByRole('textbox', { name: 'Message' });
     fireEvent.change(input, { target: { value: '😀'.repeat(8_001) } });
-    expect(screen.getByRole('button', { name: 'Accept' })).toBeDisabled();
-    expect(screen.getByRole('alert')).toHaveTextContent('8,000');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a valid message.');
     fireEvent.change(input, { target: { value: '  Use this image  ' } });
-    fireEvent.click(screen.getByRole('button', { name: /permissions: Ask every time/ }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /Auto-approve/ }));
     let finishUpload!: (result: ActionImageAttachResult) => void;
     attachImage.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -1772,28 +1725,27 @@ describe('AgentOverlay broader E2E', () => {
     fireEvent.change(document.querySelector('input[type="file"]')!, {
       target: { files: [new File(['png'], 'image.png', { type: 'image/png' })] },
     });
-    expect(screen.getByRole('button', { name: 'Accept' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(acceptAction).not.toHaveBeenCalled();
     const storagePath = 'user-1/2026-09-11/11111111-1111-4111-8111-111111111111.png';
     // prettier-ignore
     await act(async () => finishUpload({ kind: 'attached', storagePath, mimeType: 'image/png', byteSize: 3, sha256: 'abc', widthPx: 1, heightPx: 1 }));
     acceptAction.mockRejectedValueOnce(new Error('Disconnected'));
-    fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
-    await screen.findByText('Could not confirm this action. Try approving again.');
-    const restored = screen.getByRole('textbox', { name: 'Additional instructions (optional)' });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByText('Your reply could not be sent. Send it again.');
+    const restored = screen.getByRole('textbox', { name: 'Message' });
     expect(restored).toHaveValue('  Use this image  ');
     expect(screen.getByRole('img', { name: 'Attached image 1 of 1' })).toBeInTheDocument();
     expect(restored).toHaveAttribute('readonly');
     expect(screen.queryByRole('button', { name: 'Add files' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(acceptAction).toHaveBeenLastCalledWith({
       suggestionId: 'sug-comment',
       commandId: null,
       supplement: 'Use this image',
       supplementProjectRefs: [],
       supplementWorkRefs: [],
-      approvalMode: 'always_allow',
       images: [{ kind: 'image', storage_path: storagePath }],
       files: [],
     });
@@ -1828,18 +1780,11 @@ describe('AgentOverlay broader E2E', () => {
         reactionState: 'rejected',
         isLive: false,
       });
-      const phases = [
-        { snapshot: offer(), shown: () => screen.getByRole('button', { name: 'Accept' }) },
-        {
-          snapshot: createCommentOnlySnapshot(),
-          shown: () => screen.getByRole('button', { name: 'Reply to this suggestion' }),
-        },
-        { snapshot: dismissed, shown: () => screen.getByRole('textbox', { name: 'Message' }) },
-      ];
-      for (const { snapshot, shown } of phases) {
+      const phases = [offer(), createCommentOnlySnapshot(), dismissed];
+      for (const snapshot of phases) {
         renderPanel();
         await act(async () => snapshotListener?.(snapshot));
-        expect(shown()).toBeInTheDocument();
+        expect(screen.getByRole('textbox', { name: 'Message' })).toBeInTheDocument();
         fireEvent.click(openInMain()!);
         cleanup();
       }
@@ -1856,7 +1801,8 @@ describe('AgentOverlay broader E2E', () => {
     it('keeps an approved suggestion in the panel, which then offers to move its Action', async () => {
       renderPanel();
       await act(async () => snapshotListener?.(offer()));
-      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Accept' })));
+      fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Go ahead' } });
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send' })));
       // prettier-ignore
       await emit({ event: 'process_started', data: { kind: 'action', process_id: 'run-9', suggestion_id: 'sug-comment', action_id: 'act-1', command_id: 'cmd-9', accepted_at: '2026-10-10T00:00:01Z', started_at: '2026-10-10T00:00:02Z' }, meta: { ...actionMeta, process_id: 'run-9', action_id: 'act-1' }, sequence: 5 } as OrchestrationServerEvent);
       await act(async () => conversationListener?.(createConversationUpdate(null, true)));
@@ -1868,23 +1814,16 @@ describe('AgentOverlay broader E2E', () => {
       expect(hideOverlay).not.toHaveBeenCalled();
     });
 
-    it('keeps the task a new-task panel or a reply starts in that panel', async () => {
+    it('keeps the task a reply starts in that panel', async () => {
       const messageId = '00000000-0000-4000-8000-0000000000a1';
       vi.spyOn(crypto, 'randomUUID').mockReturnValue(messageId);
       submitMessage.mockResolvedValue(createStartedResult('act-new', messageId));
-      renderPanel({ entryMode: 'standalone' });
-      await screen.findByRole('button', { name: /permissions: Ask every time/ });
-      fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Tidy the notes' } });
-      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send' })));
-      cleanup();
-
       renderPanel();
       await act(async () => snapshotListener?.(createCommentOnlySnapshot()));
-      fireEvent.click(screen.getByRole('button', { name: 'Reply to this suggestion' }));
       fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Do it then' } });
       await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send' })));
 
-      expect(submitMessage).toHaveBeenCalledTimes(2);
+      expect(submitMessage).toHaveBeenCalledOnce();
       expect(openTask).not.toHaveBeenCalled();
       expect(hideOverlay).not.toHaveBeenCalled();
     });
@@ -1919,7 +1858,7 @@ describe('AgentOverlay broader E2E', () => {
     });
   });
 
-  it('keeps a reply open on snapshot refresh and collapses it for the next Suggestion', async () => {
+  it('keeps a reply on snapshot refresh and starts the next Suggestion empty', async () => {
     render(
       <UiLanguageProvider initialLanguage="en">
         <AgentOverlay />
@@ -1927,7 +1866,6 @@ describe('AgentOverlay broader E2E', () => {
     );
     const snapshot = createCommentOnlySnapshot();
     await act(async () => snapshotListener?.(snapshot));
-    fireEvent.click(screen.getByRole('button', { name: 'Reply to this suggestion' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
       target: { value: 'Keep this reply' },
     });
@@ -1942,8 +1880,6 @@ describe('AgentOverlay broader E2E', () => {
     await waitFor(() => expect(attachImage).toHaveBeenCalled());
     snapshot.snapshot.suggestionId = 'sug-next';
     await act(async () => snapshotListener?.(snapshot));
-    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Reply to this suggestion' }));
     // prettier-ignore
     await act(async () => finishUpload({ kind: 'attached', storagePath: 'user-1/2026-09-11/11111111-1111-4111-8111-111111111111.png', mimeType: 'image/png', byteSize: 3, sha256: 'abc', widthPx: 1, heightPx: 1 }));
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
@@ -2249,7 +2185,7 @@ describe('AgentOverlay broader E2E', () => {
     // ツールは一瞬で終わる。最初のツールが出たら、以降は作業の件数が進みを示す。
     const withTool = createConversationUpdate(null, true);
     // prettier-ignore
-    withTool.snapshot.page.runs[0].entries.push({ step_kind: 'tool', step_id: 'step-2', step_number: 2, label: 'Read file', status: 'success', outcome: 'completed', output_available: false, images: [], subject: null, output_preview: null, file_edit: null });
+    withTool.snapshot.page.runs[0].entries.push({ step_kind: 'tool', step_id: 'step-2', step_number: 2, label: 'Read file', status: 'success', outcome: 'completed', output_available: false, images: [], subject: null, output_preview: null, file_edit: null, network_hosts: [], hook_id: null });
     await act(async () => conversationListener?.(withTool));
     expect(screen.queryByText('Thinking')).toBeNull();
 
@@ -2274,7 +2210,7 @@ describe('AgentOverlay broader E2E', () => {
     const update = createConversationUpdate();
     update.snapshot.page.runs[0].entries.push(
       // prettier-ignore
-      { step_kind: 'tool', step_id: 'step-2', step_number: 2, label: 'Read file', status: 'success', outcome: 'completed', output_available: false, images: [], subject: null, output_preview: null, file_edit: null },
+      { step_kind: 'tool', step_id: 'step-2', step_number: 2, label: 'Read file', status: 'success', outcome: 'completed', output_available: false, images: [], subject: null, output_preview: null, file_edit: null, network_hosts: [], hook_id: null },
       // prettier-ignore
       { step_kind: 'user',
     chat_note: null, approved_suggestion: null, step_id: 'step-1', step_number: 1, message_id: '00000000-0000-4000-8000-000000000044', accepted_sequence: 1, content: 'Do the thing', images: [], project_refs: [], status: 'adopted' }
@@ -2311,7 +2247,7 @@ describe('AgentOverlay broader E2E', () => {
       update.snapshot.page.action.latest_run_id = runId;
       update.snapshot.page.runs[0].run_id = runId;
       // prettier-ignore
-      update.snapshot.page.runs[0].entries.push({ step_kind: 'tool', step_id: `step-${label}`, step_number: 2, label, status: 'success', outcome: 'completed', output_available: false, images: [], subject: null, output_preview: null, file_edit: null });
+      update.snapshot.page.runs[0].entries.push({ step_kind: 'tool', step_id: `step-${label}`, step_number: 2, label, status: 'success', outcome: 'completed', output_available: false, images: [], subject: null, output_preview: null, file_edit: null, network_hosts: [], hook_id: null });
       Object.defineProperty(scroll, 'scrollHeight', { ...scrollHeight, value: 1000 + pageVersion });
       return act(async () => conversationListener?.(update));
     };
@@ -2463,11 +2399,11 @@ describe('AgentOverlay broader E2E', () => {
 
     await act(async () => {
       fireEvent.paste(composer, {
-        clipboardData: fileClipboard([new File(['x'], 'notes.txt', { type: 'text/plain' })]),
+        clipboardData: fileClipboard([new File(['x'], 'notes.rtf', { type: 'text/rtf' })]),
       });
     });
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'You can attach PNG, JPEG, GIF, and WebP images, and PDF, Word, Excel, PowerPoint, and notebook files.'
+      'You can attach PNG, JPEG, GIF, and WebP images, and PDF, Word, Excel, PowerPoint, notebook, text, Markdown, and CSV files.'
     );
     expect(attachImage).not.toHaveBeenCalled();
     expect(attachFile).not.toHaveBeenCalled();
@@ -2570,7 +2506,7 @@ describe('AgentOverlay broader E2E', () => {
       fireEvent.paste(composer, { clipboardData: fileClipboard([oversized]) });
     });
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Each PDF, Word, Excel, PowerPoint, or notebook file must be 20 MB or smaller.'
+      'Each file other than an image must be 20 MB or smaller.'
     );
     expect(attachFile).not.toHaveBeenCalled();
 
@@ -2598,7 +2534,7 @@ describe('AgentOverlay broader E2E', () => {
     expect(screen.getByRole('list', { name: 'Attachments, 9' })).toBeVisible();
   });
 
-  it('carries an attached document with the approval', async () => {
+  it('carries an attached document with the reply to an offer', async () => {
     render(
       <UiLanguageProvider initialLanguage="en">
         <AgentOverlay />
@@ -2613,8 +2549,9 @@ describe('AgentOverlay broader E2E', () => {
       });
     });
     await screen.findByRole('button', { name: 'Remove brief.docx' });
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Use the brief' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
     expect(acceptAction).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -2642,7 +2579,6 @@ describe('AgentOverlay broader E2E', () => {
     );
     const snapshot = createCommentOnlySnapshot();
     await act(async () => snapshotListener?.(snapshot));
-    fireEvent.click(screen.getByRole('button', { name: 'Reply to this suggestion' }));
     await act(async () => {
       fireEvent.change(document.querySelector('input[type="file"]')!, {
         target: { files: [documentFile('notes.pdf')] },
@@ -2658,7 +2594,6 @@ describe('AgentOverlay broader E2E', () => {
     await waitFor(() => expect(kept()?.attachments).toMatchObject([{ name: 'notes.pdf' }]));
 
     // A document still being staged when the composer is replaced is discarded when it lands.
-    fireEvent.click(screen.getByRole('button', { name: 'Reply to this suggestion' }));
     let finishAttach!: (result: unknown) => void;
     attachFile.mockReturnValueOnce(new Promise((resolve) => (finishAttach = resolve)));
     fireEvent.change(document.querySelector('input[type="file"]')!, {
@@ -2681,7 +2616,6 @@ describe('AgentOverlay broader E2E', () => {
     );
     const snapshot = createCommentOnlySnapshot();
     await act(async () => snapshotListener?.(snapshot));
-    fireEvent.click(screen.getByRole('button', { name: 'Reply to this suggestion' }));
     await act(async () => {
       fireEvent.change(document.querySelector('input[type="file"]')!, {
         target: { files: [documentFile('notes.pdf')] },
@@ -3081,79 +3015,5 @@ describe('AgentOverlay broader E2E', () => {
       within(fresh).queryByText('The conversation could not be resumed. Try again.')
     ).toBeNull();
     expect(within(fresh).getByRole('button', { name: 'Resume' })).toBeEnabled();
-  });
-
-  it('sends the chosen initial permissions and retains them on a transport retry', async () => {
-    submitMessage.mockRejectedValue(new Error('response lost'));
-    render(
-      <UiLanguageProvider initialLanguage="en">
-        <AgentOverlay entryMode="standalone" />
-      </UiLanguageProvider>
-    );
-    fireEvent.click(await screen.findByRole('button', { name: /permissions: Ask every time/ }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /Auto-approve/ }));
-    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Run the command' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    const retry = await screen.findByRole('button', { name: 'Retry sending' });
-    const request = submitMessage.mock.calls[0][0];
-    expect(request.target).toEqual({ kind: 'new', approval_mode: 'always_allow' });
-    await act(async () => fireEvent.click(retry));
-    expect(submitMessage.mock.calls[1][0]).toEqual(request);
-  });
-  it('recovers initial permission loading without losing the draft or submitting unknown consent', async () => {
-    submitMessage.mockResolvedValue(createStartedResult('new-action', 'message-id'));
-    getWorkspaceEditCommandPreference
-      .mockRejectedValueOnce(new Error('connection interrupted'))
-      .mockResolvedValue(defaultPermissions);
-    render(
-      <UiLanguageProvider initialLanguage="en">
-        <AgentOverlay entryMode="standalone" />
-      </UiLanguageProvider>
-    );
-    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Keep this draft' } });
-    const retry = await screen.findByRole('button', { name: 'Retry loading permissions' });
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-    fireEvent.submit(screen.getByLabelText('Message').closest('form')!);
-    expect(submitMessage).not.toHaveBeenCalled();
-    retry.focus();
-    fireEvent.click(retry);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
-    expect(screen.getByLabelText('Message')).toHaveValue('Keep this draft');
-    expect(screen.getByRole('button', { name: /permissions: Ask every time/ })).toHaveFocus();
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(submitMessage.mock.calls[0][0].target).toEqual({
-      kind: 'new',
-      approval_mode: 'prompt_each_time',
-    });
-  });
-  it('blocks existing sends and resumes after an ambiguous permission downgrade until re-read', async () => {
-    getActionApprovalMode.mockResolvedValue({ approval_mode: 'always_allow' });
-    setActionApprovalMode.mockRejectedValue(new Error('save response lost'));
-    render(
-      <UiLanguageProvider initialLanguage="en">
-        <AgentOverlay />
-      </UiLanguageProvider>
-    );
-    await act(async () => snapshotListener?.(createResumedSnapshot()));
-    await act(async () => conversationListener?.(createStoppedUpdate()));
-    fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
-    fireEvent.click(await screen.findByRole('button', { name: /permissions: Auto-approve/ }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /Ask every time/ }));
-    const retry = await screen.findByRole('button', { name: 'Retry loading permissions' });
-    expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
-    expect(resumeAction).not.toHaveBeenCalled();
-    const input = screen.getByLabelText('Message');
-    fireEvent.change(input, { target: { value: 'Wait for consent' } });
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-    fireEvent.submit(input.closest('form')!);
-    expect(submitMessage).not.toHaveBeenCalled();
-    getActionApprovalMode.mockResolvedValue({ approval_mode: 'prompt_each_time' });
-    fireEvent.click(retry);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
-    fireEvent.change(input, { target: { value: '' } });
-    expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
-    await waitFor(() => expect(resumeAction).toHaveBeenCalledOnce());
   });
 });

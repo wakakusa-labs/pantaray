@@ -1,8 +1,4 @@
-"""The tool call identity migration must not disturb an installed store.
-
-These use the production migration list rather than `support.load_default_migrations`,
-which stops below the reset version and would never reach this migration.
-"""
+"""The tool call identity migration must not disturb an installed store."""
 
 from __future__ import annotations
 

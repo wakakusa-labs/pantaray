@@ -39,9 +39,11 @@
 
 .history-projects__add:focus-visible,
 .history-project__handle:focus-visible,
-.history-project__toggle:focus-visible,
+.history-project__select:focus-visible,
+.history-project__name-toggle:focus-visible,
 .history-project__folder-action:focus-visible,
 .history-project__path:focus-visible,
+.project-folders__add:focus-visible,
 .history-project-menu__item:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
@@ -85,7 +87,8 @@
   opacity: 1;
 }
 
-.history-project__toggle {
+/* Without the TODO list, the name, chevron and all, opens the folders. */
+.history-project__name-toggle {
   display: flex;
   flex: 1;
   align-items: center;
@@ -101,12 +104,46 @@
   text-align: left;
 }
 
+/* The name selects the project's TODOs; the selected one is the row's current. */
+.history-project__select {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 4px 6px 2px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.history-project:has(> .history-project__select[aria-current='true']) {
+  background: var(--fog-mist-strong);
+}
+
+.history-project__select[aria-current='true'] .history-project__name {
+  color: var(--fog-text);
+  font-weight: var(--weight-semibold);
+}
+
+/* How many TODOs are open: a count in the meta tone, not a chip. */
+.history-project__count {
+  flex: none;
+  color: var(--fog-text-3);
+  font-size: var(--text-meta-size);
+  font-variant-numeric: tabular-nums;
+}
+
 .history-project__name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   color: var(--fog-text-2);
-  font-size: 13px;
+  font-size: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -132,7 +169,7 @@
   padding: 0 4px 6px 34px;
 }
 
-.history-project__details ul {
+.project-folders ul {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -223,7 +260,7 @@
   padding: 4px;
   border: 1px solid var(--border-color);
   border-radius: 10px;
-  background: #20252d;
+  background: #24262a;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
 }
 
@@ -235,7 +272,7 @@
   color: var(--text-primary);
   cursor: pointer;
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   text-align: left;
 }
 
@@ -259,7 +296,7 @@
 .history-project-organizations__choices legend {
   margin-bottom: 8px;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .history-project-organizations__choice {
@@ -269,7 +306,7 @@
   padding: 6px 8px;
   border-radius: 8px;
   color: var(--fog-text);
-  font-size: 13px;
+  font-size: 14px;
   cursor: pointer;
 }
 
@@ -300,21 +337,44 @@
   box-shadow: var(--focus-ring);
 }
 
-.history-project-organizations__new {
-  display: flex;
-  gap: var(--space-sm);
-  margin-top: 14px;
-}
-
-.history-project-organizations__new input {
-  flex: 1;
-  min-width: 0;
-}
-
 .history-project--new {
   padding-left: 16px;
 }
 
-.history-project__add-folder {
+.project-folders__add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   margin: 2px 0 4px;
+  padding: 2px 6px 2px 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fog-text-3);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-meta-size);
+}
+
+.project-folders__add:hover {
+  color: var(--fog-text);
+}
+
+/* In the dialog the folders read at the body's size, one a line, wide enough for a full path. */
+.project-folders-dialog {
+  max-width: min(640px, calc(100vw - 32px));
+}
+
+.project-folders-dialog .history-project__path,
+.project-folders-dialog .project-folders__add {
+  font-size: 14px;
+}
+
+.project-folders-dialog .history-project__path {
+  padding: 4px 0;
+  color: var(--text-secondary);
+}
+
+.project-folders-dialog .project-folders__add {
+  margin-top: 8px;
 }

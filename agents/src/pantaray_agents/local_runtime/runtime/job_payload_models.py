@@ -9,7 +9,6 @@ from pantaray_agents.tasks.types import (
     ActionContinuationRef,
     ActionJobRuntimePayload,
     ActionSubagentJobPayload,
-    ActivitySummaryJobPayload,
     InsightJobPayload,
     LanguageCode,
     MemoryUpdateActionTerminal,
@@ -129,22 +128,6 @@ def parse_suggestion_job_payload_json(
     }
 
 
-def parse_activity_summary_job_payload_json(
-    payload_json: str,
-) -> ActivitySummaryJobPayload:
-    payload = _load_payload_object(payload_json)
-    return {
-        "job_id": _require_string(payload, "job_id"),
-        "process_id": _require_string(payload, "process_id"),
-        "summary_id": _require_string(payload, "summary_id"),
-        "user_id": _require_string(payload, "user_id"),
-        "enqueued_at": _require_string(payload, "enqueued_at"),
-        "summary_type": _require_string(payload, "summary_type"),
-        "period_start": _require_string(payload, "period_start"),
-        "period_end": _require_string(payload, "period_end"),
-    }
-
-
 def parse_insight_job_payload_json(payload_json: str) -> InsightJobPayload:
     payload = _load_payload_object(payload_json)
     return {
@@ -170,10 +153,10 @@ def parse_memory_update_job_payload_json(
             "user_id",
             "enqueued_at",
             "short_insight_ids",
-            "summary_ids",
             "action_terminals",
             "chat",
             "dismissed_suggestion_ids",
+            "rated_suggestion_ids",
         },
         payload_name="Memory update job payload",
     )
@@ -183,25 +166,36 @@ def parse_memory_update_job_payload_json(
         "user_id": _require_string(payload, "user_id"),
         "enqueued_at": _require_string(payload, "enqueued_at"),
         "short_insight_ids": _require_source_ids(payload, "short_insight_ids"),
-        "summary_ids": _require_source_ids(payload, "summary_ids"),
         "action_terminals": _require_action_terminals(payload),
     }
     if "chat" in payload:
         parsed["chat"] = _require_chat_range(payload["chat"])
     if "dismissed_suggestion_ids" in payload:
-        dismissed = _require_source_ids(payload, "dismissed_suggestion_ids")
-        if not dismissed:
-            raise MigrationError("Memory update dismissed_suggestion_ids is empty")
-        parsed["dismissed_suggestion_ids"] = dismissed
+        parsed["dismissed_suggestion_ids"] = _require_pinned_suggestion_ids(
+            payload, "dismissed_suggestion_ids"
+        )
+    if "rated_suggestion_ids" in payload:
+        parsed["rated_suggestion_ids"] = _require_pinned_suggestion_ids(
+            payload, "rated_suggestion_ids"
+        )
     if not (
         parsed["short_insight_ids"]
-        or parsed["summary_ids"]
         or parsed["action_terminals"]
         or "chat" in parsed
         or "dismissed_suggestion_ids" in parsed
+        or "rated_suggestion_ids" in parsed
     ):
         raise MigrationError("Memory update job payload has no source")
     return parsed
+
+
+def _require_pinned_suggestion_ids(
+    payload: Mapping[str, object], key: str
+) -> list[str]:
+    ids = _require_source_ids(payload, key)
+    if not ids:
+        raise MigrationError(f"Memory update {key} is empty")
+    return ids
 
 
 def _require_chat_range(value: object) -> MemoryUpdateChatRange:

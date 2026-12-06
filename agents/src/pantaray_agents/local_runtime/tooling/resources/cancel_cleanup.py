@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -54,22 +53,6 @@ class ActionCleanupPassResult:
             f"failed to clean up {self.failure_count} post-terminal action resources "
             f"(kinds: {kinds}; {count_summary}{abandoned_suffix})"
         )
-
-
-async def cancel_action_runtime_resources(
-    *,
-    db_path: Path,
-    busy_timeout_ms: int,
-    action_id: str,
-    execution_session_id: str,
-) -> ActionCleanupPassResult:
-    return await asyncio.to_thread(
-        cleanup_action_runtime_resources,
-        db_path=db_path,
-        busy_timeout_ms=busy_timeout_ms,
-        action_id=action_id,
-        execution_session_id=execution_session_id,
-    )
 
 
 def cleanup_action_runtime_resources(
@@ -172,6 +155,5 @@ def cleanup_action_runtime_resources(
 
 __all__ = [
     "ActionCleanupPassResult",
-    "cancel_action_runtime_resources",
     "cleanup_action_runtime_resources",
 ]

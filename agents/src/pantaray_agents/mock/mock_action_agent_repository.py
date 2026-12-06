@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from .action_agent_repository import (
-    MockActionAgentMemoryMixin,
     MockActionAgentMutationMixin,
     MockActionAgentQueryMixin,
 )
@@ -13,7 +12,6 @@ from .mock_repository import MockRepository
 class MockActionAgentRepository(
     MockActionAgentMutationMixin,
     MockActionAgentQueryMixin,
-    MockActionAgentMemoryMixin,
     MockRepository,
 ):
     """ActionAgentRepository のモック実装。"""

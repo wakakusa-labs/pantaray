@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -14,7 +15,12 @@ from pantaray_agents.agents.action_agent.runtime.handlers.tools import (
     _run_memory_search,
 )
 from pantaray_agents.agents.action_agent.runtime.state import create_initial_state
-from pantaray_agents.agents.action_agent.tools import MEMORY_SEARCH_TOOL
+from pantaray_agents.agents.action_agent.tools import (
+    MEMORY_SEARCH_TOOL,
+    build_native_action_tools,
+    select_supervisor_act_tool_ids,
+    select_tool_registry,
+)
 from pantaray_agents.local_runtime.memory_catalog.checkpoint import (
     deserialize_memory_epoch,
     serialize_memory_epoch,
@@ -38,6 +44,45 @@ from pantaray_agents.mock.mock_llm_client import MockLLMClient
 from pantaray_agents.repositories.action_support.memory_search_helpers import (
     MEMORY_SEARCH_MAX_TIME_HINT_RADIUS_HOURS,
 )
+from pantaray_agents.schema.agent.base import JSONValue
+from pantaray_agents.tools.memory.retrieval import (
+    MEMORY_EDITOR_RETRIEVAL_POLICY,
+    MemoryContextSession,
+    MemoryRetrievalSession,
+)
+from pantaray_llm.contracts.action_turn import LlmActionTurnRequest
+from pantaray_llm.contracts.tool_use import LlmToolDefinition
+from pantaray_llm.providers.anthropic.tool_use import build_anthropic_tools
+
+# What Anthropic strict tool use answers with a 400, and its per-request limits:
+# https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+_STRICT_UNSUPPORTED_KEYWORDS = frozenset(
+    {
+        "contains",
+        "dependentRequired",
+        "dependentSchemas",
+        "else",
+        "exclusiveMaximum",
+        "exclusiveMinimum",
+        "if",
+        "maxItems",
+        "maxLength",
+        "maximum",
+        "minLength",
+        "minimum",
+        "multipleOf",
+        "not",
+        "oneOf",
+        "patternProperties",
+        "propertyNames",
+        "then",
+        "uniqueItems",
+    }
+)
+_STRICT_UNSUPPORTED_PATTERN = re.compile(r"\\[bB1-9]|\(\?")
+_MAX_STRICT_TOOLS = 20
+_MAX_STRICT_OPTIONAL_PARAMETERS = 24
+_MAX_STRICT_UNION_PARAMETERS = 16
 
 
 @pytest.fixture()
@@ -69,6 +114,122 @@ def _base_state(action_agent: ActionAgent) -> dict:
 
 def _tool_runtime_context() -> ToolRuntimeContext:
     return ToolRuntimeContext(max_parallel_memory_queries=4)
+
+
+def _strict_schema_problems(node: JSONValue, path: str) -> list[str]:
+    if isinstance(node, list):
+        return [
+            problem
+            for index, item in enumerate(node)
+            for problem in _strict_schema_problems(item, f"{path}[{index}]")
+        ]
+    if not isinstance(node, dict):
+        return []
+    problems = [
+        f"{path}.{keyword}"
+        for keyword in sorted(node.keys() & _STRICT_UNSUPPORTED_KEYWORDS)
+    ]
+    if node.get("type") == "object" and node.get("additionalProperties") is not False:
+        problems.append(f"{path}.additionalProperties")
+    if node.get("minItems", 0) not in (0, 1):
+        problems.append(f"{path}.minItems")
+    pattern = node.get("pattern")
+    if isinstance(pattern, str) and _STRICT_UNSUPPORTED_PATTERN.search(pattern):
+        problems.append(f"{path}.pattern")
+    for key, value in node.items():
+        if key == "properties" and isinstance(value, dict):
+            # Property names are data; only their schemas are checked.
+            for name, schema in value.items():
+                problems += _strict_schema_problems(schema, f"{path}.{name}")
+        elif key not in ("enum", "const", "required", "default"):
+            problems += _strict_schema_problems(value, f"{path}.{key}")
+    return problems
+
+
+def _parameter_counts(node: JSONValue) -> tuple[int, int]:
+    """Optional and union-typed parameters, as the strict limits count them."""
+
+    if isinstance(node, list):
+        counts = [_parameter_counts(item) for item in node]
+        return sum(c[0] for c in counts), sum(c[1] for c in counts)
+    if not isinstance(node, dict):
+        return 0, 0
+    optional = union = 0
+    properties = node.get("properties")
+    if isinstance(properties, dict):
+        required = node.get("required", [])
+        assert isinstance(required, list)
+        optional += sum(1 for name in properties if name not in required)
+        union += sum(
+            1
+            for schema in properties.values()
+            if isinstance(schema, dict)
+            and ("anyOf" in schema or isinstance(schema.get("type"), list))
+        )
+    for key, value in node.items():
+        if key not in ("enum", "const", "required", "default"):
+            nested = _parameter_counts(
+                list(value.values())
+                if key == "properties" and isinstance(value, dict)
+                else value
+            )
+            optional += nested[0]
+            union += nested[1]
+    return optional, union
+
+
+def _retrieval_definitions(tmp_path: Path) -> tuple[LlmToolDefinition, ...]:
+    session = MemoryRetrievalSession(
+        db_path=tmp_path / "runtime.sqlite3",
+        busy_timeout_ms=1_000,
+        context=MemoryContextSession(
+            user_id="user-1",
+            run_id="run-1",
+            epoch=MemoryContextEpoch("epoch-1", "run-1", "user-1", ()),
+        ),
+        policy=MEMORY_EDITOR_RETRIEVAL_POLICY,
+    )
+    return tuple(tool.llm_definition() for tool in session.definitions())
+
+
+def _every_action_tool() -> tuple[LlmToolDefinition, ...]:
+    tool_ids = select_supervisor_act_tool_ids(
+        integrations=True, todo=True, todo_import=True
+    )
+    return build_native_action_tools(select_tool_registry(tuple(sorted(tool_ids))))
+
+
+@pytest.mark.parametrize("source", ["action", "retrieval"])
+def test_memory_search_alone_is_sent_strict_with_a_schema_strict_mode_accepts(
+    source: str, tmp_path: Path
+) -> None:
+    # Fails when an edit to a strict tool's schema brings in something the API
+    # rejects, or when strict tools outgrow the per-request limits.
+    tools = (
+        _every_action_tool() if source == "action" else _retrieval_definitions(tmp_path)
+    )
+    wire = build_anthropic_tools(
+        LlmActionTurnRequest(mode="action_turn", tools=list(tools))
+    )
+
+    strict = [tool for tool in wire if isinstance(tool, dict) and tool.get("strict")]
+    assert [tool["name"] for tool in strict] == ["memory_search"]
+    assert len(strict) <= _MAX_STRICT_TOOLS
+    optional, union = _parameter_counts([tool["input_schema"] for tool in strict])
+    assert optional <= _MAX_STRICT_OPTIONAL_PARAMETERS
+    assert union <= _MAX_STRICT_UNION_PARAMETERS
+    for tool in strict:
+        assert _strict_schema_problems(tool["input_schema"], "$") == []
+    # Every other tool goes exactly as declared.
+    declared = {tool.name: tool.parameters for tool in tools}
+    for tool in wire:
+        assert isinstance(tool, dict)
+        if not tool.get("strict"):
+            assert tool == {
+                "name": tool["name"],
+                "description": tool["description"],
+                "input_schema": declared[str(tool["name"])],
+            }
 
 
 def test_memory_search_time_hint_schema_requires_complete_hint() -> None:

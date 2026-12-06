@@ -7,8 +7,12 @@ import sqlite3
 from dataclasses import dataclass
 from typing import ClassVar, Final, Literal, cast
 
+from pantaray_agents import todo_ux_feature
 from pantaray_agents.local_runtime.runtime.action_message_models import (
-    ACTION_RESUME_STEP_NAME,
+    ACTION_HOST_STEP_NAMES_SQL,
+)
+from pantaray_agents.local_runtime.runtime.action_suggestion_reply import (
+    opening_assistant_text_sql,
 )
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
 from pantaray_agents.schema.conversation_history import ConversationHistoryStatus
@@ -39,8 +43,9 @@ class ActionHistoryCandidate:
     matched_terminal_root_run_id: str | None
     updated_at: str
     matched_assistant_text: str | None
-    # The text of the Suggestion this conversation replied to, when it opens with one.
-    opening_suggestion_text: str | None
+    # The assistant message this conversation opens with, when it opens with one:
+    # the Suggestion it replied to, or the AI-written TODO it picked up.
+    opening_assistant_text: str | None
     kind: ClassVar[Literal["conversation"]] = "conversation"
 
     @property
@@ -97,15 +102,66 @@ class ConversationHistoryCandidatePage:
     next_cursor: str | None
 
 
-def _candidate_query(*, cursor_bound: bool, item_bound: bool) -> str:
-    action_item, suggestion_item = (
-        (
-            "AND :item_kind='conversation' AND action.action_id=:item_id",
-            "AND :item_kind='suggestion' AND suggestion.suggestion_id=:item_id",
-        )
-        if item_bound
-        else ("", "")
+# A TODO's conversation is listed under that TODO, a deleted one's too, so the
+# dated list and its search leave it out; one row read by its key, as a link to
+# the conversation names it, still finds it. The pickup's first USER message
+# names the TODO it serves; a Suggestion's TODO owns the Action that accepted or
+# replied to it, and a TODO owns the Suggestions added to it. ``todos`` narrows which TODOs count. An import's Action is its
+# import screen's, which only the TODO list opens: its first USER message names
+# the import, which only the import's start writes. ``imports`` leaves it out.
+def _not_todo_scopes(todos: str, *, imports: bool) -> tuple[str, str]:
+    import_scope = (
+        """
+    AND json_extract(initial.user_message_json,'$.todo_import_handoff.import_id')
+      IS NULL"""
+        if imports
+        else ""
     )
+    action = f"""{import_scope}
+    AND NOT EXISTS (SELECT 1 FROM todo_items AS todo
+      WHERE todo.todo_id=json_extract(initial.user_message_json,'$.todo_handoff.todo_id')
+        AND todo.user_id=action.user_id {todos})
+    AND NOT EXISTS (SELECT 1 FROM todo_items AS todo
+      WHERE todo.user_id=action.user_id AND todo.suggestion_id=action.suggestion_id
+        {todos})
+    AND action.action_id NOT IN (SELECT reply.action_id FROM todo_items AS todo
+      JOIN agent_action_steps AS reply
+        ON reply.user_id=todo.user_id AND reply.source_suggestion_id=todo.suggestion_id
+      WHERE todo.user_id=:user_id {todos})"""
+    suggestion = f"""
+    AND NOT EXISTS (SELECT 1 FROM todo_items AS todo
+      WHERE todo.user_id=suggestion.user_id
+        AND todo.suggestion_id=suggestion.suggestion_id {todos})
+    AND NOT EXISTS (SELECT 1 FROM todo_suggestion_appends AS added
+      JOIN todo_items AS todo
+        ON todo.user_id=added.user_id AND todo.todo_id=added.todo_id
+      WHERE added.user_id=suggestion.user_id
+        AND added.suggestion_id=suggestion.suggestion_id {todos})"""
+    return action, suggestion
+
+
+_NOT_TODO_SCOPES: Final = _not_todo_scopes("", imports=True)
+# Off, nothing lists the TODOs or opens an import, so a live TODO's
+# conversation and an import's are dated ones again. A deleted TODO's stays
+# out: the purge erases it with its TODO, which would take any work continued
+# in it.
+_NOT_DELETED_TODO_SCOPES: Final = _not_todo_scopes(
+    "AND todo.deleted_at IS NOT NULL", imports=False
+)
+
+
+def _candidate_query(*, cursor_bound: bool, item_bound: bool) -> str:
+    if item_bound:
+        action_scope = "AND :item_kind='conversation' AND action.action_id=:item_id"
+        suggestion_scope = (
+            "AND :item_kind='suggestion' AND suggestion.suggestion_id=:item_id"
+        )
+    else:
+        action_scope, suggestion_scope = (
+            _NOT_TODO_SCOPES
+            if todo_ux_feature.TODO_UX_ENABLED
+            else _NOT_DELETED_TODO_SCOPES
+        )
     cursor_predicate = (
         """AND (raw_updated_at<:before_updated_at
       OR (raw_updated_at=:before_updated_at
@@ -169,14 +225,7 @@ WITH action_source AS (
         AND {CONVERSATION_HISTORY_CASEFOLD_SQL_FUNCTION}(assistant.llm_response_text)
           LIKE :search_pattern ESCAPE '\'
       ORDER BY assistant.step_number DESC LIMIT 1) AS matched_assistant_text,
-    (SELECT CASE WHEN opening.source_suggestion_id IS NOT NULL
-                 THEN opening.llm_response_text END
-      FROM agent_action_steps AS opening
-        INDEXED BY idx_agent_action_steps_action_timeline
-      WHERE opening.action_id=action.action_id AND opening.user_id=action.user_id
-        AND opening.step_number IS NOT NULL
-        AND opening.step_type IN ('user_request','assistant_message','tool_execution')
-      ORDER BY opening.step_number,opening.step_id LIMIT 1) AS opening_suggestion_text
+    {opening_assistant_text_sql("action")} AS opening_assistant_text
   FROM agent_actions AS action INDEXED BY idx_agent_actions_user_history_recency
   LEFT JOIN agent_suggestions AS suggestion
     ON suggestion.suggestion_id=action.suggestion_id
@@ -200,7 +249,7 @@ WITH action_source AS (
     WHERE :search_text<>'' AND searched_user.user_id=action.user_id
       AND searched_user.action_id=action.action_id
       AND searched_user.step_type='user_request' AND searched_user.status='success'
-      AND searched_user.step_name<>:hidden_step_name
+      AND searched_user.step_name NOT IN {ACTION_HOST_STEP_NAMES_SQL}
       AND searched_user.accepted_sequence IS NOT NULL
       AND ((searched_user.user_message_id IS NULL AND searched_user.user_message_json IS NULL
             AND {CONVERSATION_HISTORY_CASEFOLD_SQL_FUNCTION}(
@@ -217,7 +266,7 @@ WITH action_source AS (
                        THEN json_extract(searched_user.user_message_json,'$.chat_handoff.note') ELSE '' END)
                    LIKE :search_pattern ESCAPE '\')))
     ORDER BY searched_user.accepted_sequence DESC,searched_user.step_id DESC LIMIT 1)
-  WHERE action.user_id=:user_id {action_item}
+  WHERE action.user_id=:user_id {action_scope}
 ), action_evidence AS (
   SELECT 'conversation' AS kind,action_id AS stable_id,
     action_updated_at AS raw_updated_at,
@@ -239,7 +288,7 @@ WITH action_source AS (
     step_name,matched_user_step_name,
     CASE WHEN matched_user_step_id IS NULL AND matched_terminal_root_run_id IS NULL
       THEN matched_assistant_text END AS matched_assistant_text,
-    opening_suggestion_text,NULL AS artifacts_json
+    opening_assistant_text,NULL AS artifacts_json
   FROM action_source
 ), suggestion_evidence AS (
   SELECT 'suggestion' AS kind,suggestion.suggestion_id AS stable_id,
@@ -265,13 +314,13 @@ WITH action_source AS (
         CASE WHEN typeof(suggestion.answer)='text' THEN suggestion.answer ELSE '' END)
         LIKE :search_pattern ESCAPE '\' AS search_match,
     NULL AS step_name,NULL AS matched_user_step_name,NULL AS matched_assistant_text,
-    NULL AS opening_suggestion_text,suggestion.artifacts_json
+    NULL AS opening_assistant_text,suggestion.artifacts_json
   FROM agent_suggestions AS suggestion
     INDEXED BY idx_agent_suggestions_user_history_recency
   LEFT JOIN agent_actions AS linked
     ON linked.suggestion_id=suggestion.suggestion_id
   WHERE suggestion.user_id=:user_id AND suggestion.has_suggestion=1
-    {suggestion_item}
+    {suggestion_scope}
     AND linked.action_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM agent_action_steps AS reply
       WHERE reply.user_id=suggestion.user_id
@@ -298,7 +347,7 @@ SELECT kind,stable_id,raw_updated_at,status_hint,action_id,suggestion_id,status,
  matched_user_message_id,matched_user_message_json,matched_user_request_text,
  matched_user_adopted_process_id,matched_user_expected_process_id,
  matched_user_adoption_canceled_at,matched_terminal_root_run_id,
- step_name,matched_user_step_name,matched_assistant_text,opening_suggestion_text,
+ step_name,matched_user_step_name,matched_assistant_text,opening_assistant_text,
  artifacts_json
 FROM candidates
 ORDER BY raw_updated_at DESC,kind,stable_id LIMIT :fetch_limit
@@ -338,7 +387,6 @@ def read_conversation_history_candidates_in_connection(
             "user_id": user_id,
             "search_text": normalized_search,
             "search_pattern": f"%{escaped_search}%",
-            "hidden_step_name": ACTION_RESUME_STEP_NAME,
             "before_updated_at": anchor.updated_at if anchor else None,
             "before_kind": anchor.kind if anchor else None,
             "before_id": anchor.stable_id if anchor else None,
@@ -470,7 +518,7 @@ def _candidate(row: tuple[object, ...]) -> ConversationHistoryCandidate:
         matched_terminal_root_run_id=cast("str | None", row[32]),
         updated_at=cast("str", row[2]),
         matched_assistant_text=cast("str | None", row[35]),
-        opening_suggestion_text=cast("str | None", row[36]),
+        opening_assistant_text=cast("str | None", row[36]),
     )
 
 

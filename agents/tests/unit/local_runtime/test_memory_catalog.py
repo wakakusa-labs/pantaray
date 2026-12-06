@@ -57,9 +57,6 @@ from pantaray_agents.local_runtime.memory_catalog.resolver import (
 from pantaray_agents.local_runtime.memory_references.reference_parser import (
     extract_markdown_references,
 )
-from pantaray_agents.local_runtime.runtime.activity_source_db import (
-    with_activity_source_connection,
-)
 from pantaray_agents.local_runtime.storage.migrations import (
     load_default_migrations,
 )
@@ -109,38 +106,6 @@ def test_publication_success_events_run_only_after_commit(
             source_record_id="committed-log",
             content="This revision is durably committed.",
         )
-
-    assert events.count("memory_revision_activated") == 1
-
-
-def test_activity_source_transaction_emits_publication_success(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    connection = _connection(tmp_path)
-    connection.close()
-    events: list[str] = []
-
-    monkeypatch.setattr(
-        "pantaray_agents.local_runtime.memory_catalog.observability."
-        "emit_memory_catalog_event",
-        lambda event, **_fields: events.append(event),
-    )
-
-    def publish(connection: sqlite3.Connection) -> None:
-        register_inline_domain_memory(
-            connection=connection,
-            user_id="user-1",
-            source="activity_log",
-            source_record_id="activity-source-log",
-            content="Activity source publication.",
-        )
-
-    with_activity_source_connection(
-        db_path=tmp_path / "runtime.db",
-        busy_timeout_ms=BUSY_TIMEOUT_MS,
-        operation=publish,
-    )
 
     assert events.count("memory_revision_activated") == 1
 
@@ -258,8 +223,8 @@ def test_link_publication_resolves_exact_observed_fragment(tmp_path: Path) -> No
         _, resolved = follow_memory_reference(
             connection=connection,
             epoch=source_epoch,
-            source_handle=source_epoch.items[0].item.context_handle,
             local_ref_id=command.local_ref_id,
+            pinned_revisions=None,
             enqueue_repair_on_failure=True,
         )
 

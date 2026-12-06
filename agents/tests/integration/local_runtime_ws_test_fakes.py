@@ -57,7 +57,25 @@ def keep_decision(contract: str, key_point: str) -> dict[str, object]:
             "has_suggestion": True,
             "interaction_contract": contract,
             "key_point": key_point,
+            "next_step": "Pantaray continues it."
+            if contract == "action_offer"
+            else None,
             "artifacts": [],
+            # Any day the tests run on is before it.
+            "todo_due": "2099-12-31",
+        },
+    }
+
+
+def writer_reply(message: str) -> dict[str, object]:
+    """The writer's tool call: the message and its TODO, waiting for the go-ahead."""
+
+    return {
+        "tool_id": "write_suggestion",
+        "args": {
+            "message": message,
+            "todo": "Follow up",
+            "todo_note": "Not started yet.",
         },
     }
 
@@ -229,6 +247,7 @@ class LocalWsSuggestionRepository(MockSuggestionAgentRepository):
         request_images_count: int = 0,
         used_images_count: int = 0,
         on_committed: Any = None,
+        others: Any = (),
     ) -> RepositoryResult[dict[str, Any]]:
         result = await super().save_suggestion(
             suggestion=suggestion,
@@ -238,6 +257,7 @@ class LocalWsSuggestionRepository(MockSuggestionAgentRepository):
             response_text=response_text,
             request_images_count=request_images_count,
             used_images_count=used_images_count,
+            others=others,
         )
         row = result.data if isinstance(result.data, dict) else None
         if row is not None:

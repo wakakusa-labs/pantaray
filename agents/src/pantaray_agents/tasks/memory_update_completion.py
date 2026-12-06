@@ -11,7 +11,6 @@ from __future__ import annotations
 import logging
 import sqlite3
 
-from pantaray_agents.local_runtime.context import store
 from pantaray_agents.local_runtime.memory_catalog.agent_experience import (
     AgentExperiencePublication,
     publish_agent_experience_artifact,
@@ -38,6 +37,7 @@ from pantaray_agents.local_runtime.memory_catalog.memory_run_binding import (
     MemoryRunBinding,
     consolidated_experience_ids,
     derived_experience_ids,
+    look_back_experience_ids,
     memory_run_binding_from_payload,
 )
 from pantaray_agents.local_runtime.memory_catalog.models import (
@@ -50,14 +50,18 @@ from pantaray_agents.local_runtime.runtime.memory_update_progress import (
     memory_update_is_complete,
 )
 from pantaray_agents.local_runtime.runtime.suggestion_from_insight import (
-    enqueue_suggestion_for_insight,
+    request_suggestion_in_connection,
 )
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
 from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     LocalMemoryFileEditorRuntime,
+    MemoryDraftRouter,
 )
-from pantaray_agents.tasks.memory_update_context import PreparedMemoryUpdateRun
+from pantaray_agents.tasks.memory_update_context import (
+    PreparedMemoryUpdateRun,
+    without_retired_document,
+)
 from pantaray_agents.tasks.types import MemoryUpdateJobPayload
 
 logger = logging.getLogger(__name__)
@@ -72,22 +76,15 @@ def publish_memory_update_run(
     prompt_version: str,
     applied_memory_request_ids: tuple[str, ...],
 ) -> None:
-    for route in prepared.router.routes:
-        base = prepared.base_draft(route.source)
-        draft = route.session.draft
-        if draft.draft_revision == base.draft_revision:
-            _discard_unpublished_node(runtime=runtime, draft=draft)
-            continue
-        publish_memory_draft(
-            runtime=runtime,
-            payload=payload,
-            source=route.source,
-            fact_id=prepared.fact_id,
-            base=base,
-            draft=draft,
-            prompt_name=prompt_name,
-            prompt_version=prompt_version,
-        )
+    publish_memory_drafts(
+        runtime=runtime,
+        payload=payload,
+        router=prepared.router,
+        base_drafts=prepared.base_drafts,
+        fact_id=prepared.fact_id,
+        prompt_name=prompt_name,
+        prompt_version=prompt_version,
+    )
     complete_memory_update_run(
         runtime=runtime,
         payload=payload,
@@ -98,6 +95,40 @@ def publish_memory_update_run(
             if request.request_id in applied_memory_request_ids
         ),
     )
+
+
+def publish_memory_drafts(
+    *,
+    runtime: LocalMemoryFileEditorRuntime,
+    payload: MemoryUpdateJobPayload,
+    router: MemoryDraftRouter,
+    base_drafts: tuple[tuple[MemorySource, MemoryDraftCheckpoint], ...],
+    fact_id: str,
+    prompt_name: str,
+    prompt_version: str,
+) -> None:
+    """Publish each category draft the run changed from its base."""
+
+    bases = dict(base_drafts)
+    for route in router.routes:
+        base = bases[route.source]
+        # Dropped again before the unchanged check: a run that wrote the file
+        # back as it was would otherwise match the current revision and leave
+        # it current.
+        draft = without_retired_document(route.session.draft)
+        if draft.draft_revision == base.draft_revision:
+            _discard_unpublished_node(runtime=runtime, draft=draft)
+            continue
+        publish_memory_draft(
+            runtime=runtime,
+            payload=payload,
+            source=route.source,
+            fact_id=fact_id,
+            base=base,
+            draft=draft,
+            prompt_name=prompt_name,
+            prompt_version=prompt_version,
+        )
 
 
 def publish_memory_draft(
@@ -173,6 +204,7 @@ def _publish_agent_experience(
         allowed_new_experience_ids=(
             *derived_experience_ids(binding.job_id),
             *consolidated_experience_ids(binding.job_id),
+            *look_back_experience_ids(binding.job_id),
         ),
     )
     publish_agent_experience_artifact(
@@ -263,15 +295,12 @@ def complete_memory_update_run(
                 user_id=payload["user_id"],
                 note_record_ids=applied_note_record_ids,
             )
-            if payload["short_insight_ids"] and not store.is_capture_paused(
-                connection, payload["user_id"]
-            ):
-                enqueue_suggestion_for_insight(
-                    connection=connection,
-                    user_id=payload["user_id"],
-                    insight_id=payload["short_insight_ids"][-1],
-                    now=completed_at,
-                )
+            request_suggestion_in_connection(
+                connection,
+                user_id=payload["user_id"],
+                insight_ids=payload["short_insight_ids"],
+                requested_at=completed_at,
+            )
 
 
 def _archive_applied_notes(
@@ -294,5 +323,6 @@ def _archive_applied_notes(
 __all__ = [
     "complete_memory_update_run",
     "publish_memory_draft",
+    "publish_memory_drafts",
     "publish_memory_update_run",
 ]

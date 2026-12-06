@@ -1,18 +1,51 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 
+from pantaray_agents import todo_ux_feature
 from pantaray_agents.action_status import FinalizeActionTerminalCommand
 from pantaray_agents.local_runtime.agent_state import LocalSuggestionRepository
+from pantaray_agents.local_runtime.agent_state import (
+    suggestion_repository as suggestion_repository_module,
+)
+from pantaray_agents.local_runtime.runtime.identity import (
+    register_logged_out_owner,
+    reset_logged_out_owner,
+)
 from pantaray_agents.local_runtime.storage.migrations import (
     load_default_migrations,
 )
+from pantaray_agents.local_runtime.todos.clock import TodoClock
+from pantaray_agents.local_runtime.todos.display import (
+    HandedOver,
+    Partial,
+    Waiting,
+    display_state,
+)
+from pantaray_agents.local_runtime.todos.model import (
+    SuggestionConversation,
+    SuggestionOrigin,
+    TodoCheck,
+)
+from pantaray_agents.local_runtime.todos.reads import read_todo
+from pantaray_agents.local_runtime.todos.writes import (
+    open_suggestion_todo,
+    set_todo_check,
+    suggestion_todo_id,
+)
 from pantaray_agents.schema.agent.base import StatusType
-from pantaray_agents.schema.agent.suggestion import SuggestionAgentResponse
+from pantaray_agents.schema.agent.suggestion import (
+    SuggestionAgentResponse,
+    SuggestionFollowup,
+    SuggestionTargetContext,
+    SuggestionTodo,
+)
 
 from .migrated_db import prepare_test_database
 
@@ -26,15 +59,6 @@ class _ActivityRepositoryStub:
         self,
         *,
         user_id: str,
-        limit: int,
-    ) -> SimpleNamespace:
-        return SimpleNamespace(data=[], error=None)
-
-    async def get_recent_activity_summary(
-        self,
-        *,
-        user_id: str,
-        summary_type: str,
         limit: int,
     ) -> SimpleNamespace:
         return SimpleNamespace(data=[], error=None)
@@ -86,6 +110,13 @@ def _success_response(*, answer: str) -> SuggestionAgentResponse:
         status=StatusType.SUCCESS,
         has_suggestion=True,
         interaction_contract="action_offer",
+        todo=SuggestionTodo(
+            text="Reply",
+            outcome="continue",
+            note="Not sent yet.",
+            due_on=date(2026, 12, 31),
+            completion="work",
+        ),
     )
 
 
@@ -99,6 +130,13 @@ def _message_only_response(*, answer: str) -> SuggestionAgentResponse:
         status=StatusType.SUCCESS,
         has_suggestion=True,
         interaction_contract="message_only",
+        todo=SuggestionTodo(
+            text="Read the notice",
+            outcome="open",
+            note=None,
+            due_on=date(2026, 12, 31),
+            completion="work",
+        ),
     )
 
 
@@ -190,6 +228,21 @@ async def test_mark_user_reaction_normalizes_dismiss_to_stored_rejected(
     assert result.data is not None
     assert result.data["user_reaction"] == "rejected"
     assert result.data["rejected_at"] == "2026-03-24T00:00:01Z"
+    # The dismissal reaches the Memory update inbox; taking it back does not.
+    await repo.mark_user_reaction(
+        user_id=USER_ID, suggestion_id=SUGGESTION_ID, user_reaction="accepted"
+    )
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute(
+            "SELECT event_name, payload_json, occurred_at FROM hook_inbox"
+            " WHERE hook_id = 'builtin.memory_update'"
+        ).fetchall() == [
+            (
+                "suggestion.dismissed",
+                f'{{"suggestion_id": "{SUGGESTION_ID}"}}',
+                "2026-03-24T00:00:01Z",
+            )
+        ]
 
 
 @pytest.mark.asyncio
@@ -837,3 +890,439 @@ async def test_recent_suggestions_carry_the_users_later_instructions_in_the_acti
         "Investigate only, do not update",
         "Keep going",
     ]
+
+
+TOKYO = ZoneInfo("Asia/Tokyo")
+# Wednesday in Tokyo; its week starts on Monday 2026-11-02.
+NOW = TodoClock(now="2026-11-04T03:00:00.000Z", zone=TOKYO)
+
+
+def _todo_rows(db_path: Path) -> list[dict[str, object]]:
+    with sqlite3.connect(db_path) as connection:
+        connection.row_factory = sqlite3.Row
+        return [
+            dict(row)
+            for row in connection.execute(
+                "SELECT * FROM todo_items WHERE user_id = ?", (USER_ID,)
+            )
+        ]
+
+
+def _todo_revision(db_path: Path) -> int:
+    with sqlite3.connect(db_path) as connection:
+        row = connection.execute(
+            "SELECT revision FROM todo_revisions WHERE user_id = ?", (USER_ID,)
+        ).fetchone()
+    return 0 if row is None else int(row[0])
+
+
+async def _save_with_todo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    response: SuggestionAgentResponse,
+) -> tuple[Path, LocalSuggestionRepository]:
+    """Save `response` as the job does, in a database with the project Pantaray."""
+
+    db_path = _bootstrap_db(tmp_path)
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "INSERT INTO workspace_projects(project_id, user_id, display_name, "
+            "created_at, updated_at) VALUES ('project-p', ?, 'Pantaray', ?, ?)",
+            (USER_ID, NOW.now, NOW.now),
+        )
+    monkeypatch.setattr(suggestion_repository_module, "read_todo_clock", lambda: NOW)
+    monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
+    monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", str(BUSY_TIMEOUT_MS))
+    repo = _repo(db_path)
+    await repo.create_processing_suggestion_row(
+        user_id=USER_ID, suggestion_id=SUGGESTION_ID, created_at=NOW.now
+    )
+    saved = await repo.save_suggestion(
+        response, prompt_name="suggestion", prompt_version="1.0"
+    )
+    assert saved.error is None
+    return db_path, repo
+
+
+def _offer(todo: SuggestionTodo) -> SuggestionAgentResponse:
+    return _success_response(answer="Send the reply?").model_copy(update={"todo": todo})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("todo", "expected"),
+    [
+        (
+            SuggestionTodo(
+                text="Send the reply",
+                outcome="open",
+                note=None,
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
+            HandedOver(),
+        ),
+        (
+            SuggestionTodo(
+                text="Send the reply",
+                outcome="partial",
+                note="Drafted.",
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
+            Partial(note="Drafted."),
+        ),
+        # Continued work waits for the user's answer to the offer.
+        (
+            SuggestionTodo(
+                text="Send the reply",
+                outcome="continue",
+                note="Not sent.",
+                due_on=date(2026, 12, 31),
+                completion="work",
+            ),
+            Waiting(reason="approval", note="Not sent."),
+        ),
+    ],
+)
+async def test_an_offer_is_saved_with_exactly_one_ai_todo_in_its_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    todo: SuggestionTodo,
+    expected: object,
+) -> None:
+    db_path, repo = await _save_with_todo(tmp_path, monkeypatch, _offer(todo))
+
+    # A retried save finds the row finished and writes nothing again.
+    again = await repo.save_suggestion(
+        _offer(todo), prompt_name="suggestion", prompt_version="1.0"
+    )
+
+    assert again.error is None
+    [row] = _todo_rows(db_path)
+    assert _todo_revision(db_path) == 1
+    assert (
+        row["todo_id"],
+        row["text"],
+        row["author"],
+        row["origin_kind"],
+        row["suggestion_id"],
+        row["project_id"],
+        row["starts_on"],
+        row["due_date"],
+    ) == (
+        suggestion_todo_id(SUGGESTION_ID),
+        "Send the reply",
+        "ai",
+        "suggestion",
+        SUGGESTION_ID,
+        "project-p",
+        "2026-11-04",
+        "2026-12-31",
+    )
+    entry = read_todo(user_id=USER_ID, todo_id=str(row["todo_id"]))
+    assert entry is not None
+    assert entry.conversation == SuggestionConversation(
+        suggestion_id=SUGGESTION_ID, answered=False
+    )
+    assert display_state(entry.todo, entry.conversation, "2026-11-02") == expected
+
+
+@pytest.mark.asyncio
+async def test_an_offers_follow_ups_are_saved_as_its_todos_tasks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Catches follow-ups lost on save, saved without the TODO that switches
+    # them off and deletes them, or saved again by a retried save.
+    followups = tuple(
+        SuggestionFollowup(
+            trigger_json=trigger,
+            until=None,
+            message=message,
+            first_run=None,
+        )
+        for trigger, message in (
+            ('{"at": "2999-01-07T00:00:00Z"}', "Draft the agenda."),
+            ('{"every": "day", "offset": "510m"}', "Check for the venue's reply."),
+        )
+    )
+    todo = SuggestionTodo(
+        text="Send the reply",
+        outcome="continue",
+        note="Not sent.",
+        due_on=date(2026, 12, 31),
+        completion="work",
+        followups=followups,
+    )
+    db_path, repo = await _save_with_todo(tmp_path, monkeypatch, _offer(todo))
+    await repo.save_suggestion(
+        _offer(todo), prompt_name="suggestion", prompt_version="1.0"
+    )
+
+    with sqlite3.connect(db_path) as connection:
+        rows = connection.execute(
+            """SELECT origin_todo_id, origin_action_id, trigger_json, message,
+                 enabled, next_fire_at IS NOT NULL
+               FROM user_hooks ORDER BY message"""
+        ).fetchall()
+    todo_id = suggestion_todo_id(SUGGESTION_ID)
+    assert rows == [
+        (todo_id, None, followups[1].trigger_json, followups[1].message, 1, 1),
+        (todo_id, None, followups[0].trigger_json, followups[0].message, 1, 1),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_message_only_suggestion_is_an_unchecked_ai_todo_without_a_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, _ = await _save_with_todo(
+        tmp_path, monkeypatch, _message_only_response(answer="FYI")
+    )
+
+    [row] = _todo_rows(db_path)
+    # Only the user checks it off, after looking at the work.
+    assert (
+        row["author"],
+        row["checked_by"],
+        row["checked_at"],
+        row["report_kind"],
+    ) == ("ai", None, None, None)
+    # No target project was named, so the TODO has none.
+    assert row["project_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_todo_that_opening_completes_is_checked_only_the_first_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    todo = SuggestionTodo(
+        text="Check the new rate",
+        outcome="open",
+        note=None,
+        due_on=date(2026, 12, 31),
+        completion="opening",
+    )
+    response = _message_only_response(answer="FYI").model_copy(update={"todo": todo})
+    await _save_with_todo(tmp_path, monkeypatch, response)
+    todo_id = suggestion_todo_id(SUGGESTION_ID)
+    register_logged_out_owner(USER_ID)
+    request.addfinalizer(reset_logged_out_owner)
+
+    open_suggestion_todo(user_id=USER_ID, suggestion_id=SUGGESTION_ID, clock=NOW)
+
+    entry = read_todo(user_id=USER_ID, todo_id=todo_id)
+    assert entry is not None
+    assert entry.todo.origin == SuggestionOrigin(SUGGESTION_ID, "opened")
+    assert entry.todo.check == TodoCheck(by="user", at=NOW.now)
+    # Once the user unchecks it, opening it again leaves it unchecked.
+    set_todo_check(
+        user_id=USER_ID, todo_id=todo_id, by="user", checked=False, clock=NOW
+    )
+    open_suggestion_todo(user_id=USER_ID, suggestion_id=SUGGESTION_ID, clock=NOW)
+    entry = read_todo(user_id=USER_ID, todo_id=todo_id)
+    assert entry is not None and entry.todo.check is None
+
+
+@pytest.mark.asyncio
+async def test_a_notice_asking_the_user_waits_on_their_reply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    todo = SuggestionTodo(
+        text="Reply to A",
+        outcome="needs_user",
+        note="Is Friday ok?",
+        due_on=date(2026, 12, 31),
+        completion="work",
+    )
+    response = _message_only_response(answer="Is Friday ok?").model_copy(
+        update={"todo": todo}
+    )
+    await _save_with_todo(tmp_path, monkeypatch, response)
+
+    entry = read_todo(user_id=USER_ID, todo_id=suggestion_todo_id(SUGGESTION_ID))
+    assert entry is not None
+    assert display_state(entry.todo, entry.conversation, "2026-11-02") == Waiting(
+        reason="reply", note="Is Friday ok?"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_project_name_that_is_not_exactly_a_project_leaves_the_todo_without_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    response = _offer(
+        SuggestionTodo(
+            text="Send the reply",
+            outcome="open",
+            note=None,
+            due_on=date(2026, 12, 31),
+            completion="work",
+        )
+    ).model_copy(
+        update={
+            "target_context": SuggestionTargetContext(
+                organization_name=None, project_name="pantaray"
+            )
+        }
+    )
+
+    db_path, _ = await _save_with_todo(tmp_path, monkeypatch, response)
+
+    [row] = _todo_rows(db_path)
+    assert row["project_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_todo_the_list_cannot_hold_fails_the_whole_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = _bootstrap_db(tmp_path)
+    monkeypatch.setattr(suggestion_repository_module, "read_todo_clock", lambda: NOW)
+    repo = _repo(db_path)
+    await repo.create_processing_suggestion_row(
+        user_id=USER_ID, suggestion_id=SUGGESTION_ID, created_at=NOW.now
+    )
+
+    saved = await repo.save_suggestion(
+        _offer(
+            SuggestionTodo(
+                text="Send\nthe reply",
+                outcome="open",
+                note=None,
+                due_on=date(2026, 12, 31),
+                completion="work",
+            )
+        ),
+        prompt_name="suggestion",
+        prompt_version="1.0",
+        on_committed=lambda: pytest.fail("nothing was committed"),
+    )
+
+    assert saved.error == "the Suggestion's TODO is invalid_text"
+    assert _todo_rows(db_path) == []
+    row = await repo.get_suggestion(user_id=USER_ID, suggestion_id=SUGGESTION_ID)
+    assert row.data is not None
+    assert (row.data["status"], row.data["answer"]) == ("processing", None)
+
+
+@pytest.mark.asyncio
+async def test_off_a_shown_suggestion_is_saved_without_a_todo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(todo_ux_feature, "TODO_UX_ENABLED", False)
+    response = _success_response(answer="Send the reply?").model_copy(
+        update={"todo": None}
+    )
+
+    db_path, repo = await _save_with_todo(tmp_path, monkeypatch, response)
+
+    assert _todo_rows(db_path) == []
+    assert _todo_revision(db_path) == 0
+    row = await repo.get_suggestion(user_id=USER_ID, suggestion_id=SUGGESTION_ID)
+    assert row.data is not None
+    assert (row.data["status"], row.data["answer"]) == ("success", "Send the reply?")
+
+
+@pytest.mark.asyncio
+async def test_on_a_shown_suggestion_without_its_todo_is_not_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = _bootstrap_db(tmp_path)
+    monkeypatch.setattr(suggestion_repository_module, "read_todo_clock", lambda: NOW)
+    repo = _repo(db_path)
+    await repo.create_processing_suggestion_row(
+        user_id=USER_ID, suggestion_id=SUGGESTION_ID, created_at=NOW.now
+    )
+
+    saved = await repo.save_suggestion(
+        _success_response(answer="Send the reply?").model_copy(update={"todo": None}),
+        prompt_name="suggestion",
+        prompt_version="1.0",
+    )
+
+    assert saved.error == "a shown Suggestion needs its TODO"
+    assert _todo_rows(db_path) == []
+
+
+@pytest.mark.asyncio
+async def test_a_runs_goals_are_saved_and_delivered_all_or_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pantaray_agents.orchestration.ws.suggestion_relay import (
+        read_relayable_suggestion_processes,
+    )
+    from pantaray_agents.repositories.runtime_ports import OtherGoalSuggestion
+
+    db_path = _bootstrap_db(tmp_path)
+    monkeypatch.setattr(suggestion_repository_module, "read_todo_clock", lambda: NOW)
+    monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
+    monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", str(BUSY_TIMEOUT_MS))
+    repo = _repo(db_path)
+    await repo.create_processing_suggestion_row(
+        user_id=USER_ID, suggestion_id=SUGGESTION_ID, created_at=NOW.now
+    )
+    own = _message_only_response(answer="First goal")
+    others = [
+        OtherGoalSuggestion(
+            suggestion=_message_only_response(answer=answer).model_copy(
+                update={"suggestion_id": suggestion_id}
+            ),
+            response_text=answer,
+            process_id=f"process-{suggestion_id}",
+            lens="take_over",
+        )
+        for suggestion_id, answer in (("sug-2", "Second goal"), ("sug-3", "Third"))
+    ]
+
+    async def save() -> None:
+        saved = await repo.save_suggestion(
+            own, prompt_name="suggestion", prompt_version="1.0", others=others
+        )
+        assert saved.error is None
+
+    def delivered() -> list[tuple[str, str]]:
+        return read_relayable_suggestion_processes(
+            db_path=db_path,
+            busy_timeout_ms=BUSY_TIMEOUT_MS,
+            user_id=USER_ID,
+            since="2000-01-01T00:00:00.000Z",
+        )
+
+    # The last goal's delivery fails, as a crash or lock partway would: nothing
+    # of the run is kept, so the retry still finds its own row open.
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "INSERT INTO processes(process_id, user_id, kind, status, started_at, "
+            "updated_at, heartbeat_at, next_event_seq) VALUES "
+            "('process-sug-3', ?, 'insight', 'success', ?, ?, ?, 1)",
+            (USER_ID, NOW.now, NOW.now, NOW.now),
+        )
+    with pytest.raises(sqlite3.IntegrityError):
+        await save()
+    assert _todo_rows(db_path) == []
+    assert delivered() == []
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("DELETE FROM processes WHERE process_id = 'process-sug-3'")
+
+    await save()
+    # A save replayed after the run finished writes none of it again.
+    await save()
+
+    assert sorted(str(row["suggestion_id"]) for row in _todo_rows(db_path)) == [
+        SUGGESTION_ID,
+        "sug-2",
+        "sug-3",
+    ]
+    assert sorted(delivered()) == [
+        ("process-sug-2", "sug-2"),
+        ("process-sug-3", "sug-3"),
+    ]
+    # Later runs see which angle found each.
+    recent = await repo.get_recent_suggestions(USER_ID)
+    assert recent.data is not None
+    assert sorted(
+        (row["answer"], row["lens"])
+        for row in recent.data
+        if row["answer"] != "First goal"
+    ) == [("Second goal", "take_over"), ("Third", "take_over")]

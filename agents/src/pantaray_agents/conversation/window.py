@@ -40,12 +40,10 @@ OMITTED_OUTPUT_MARK = "…"
 # take up to 512 MB a request, so this one cap holds for every provider.
 MAX_WINDOW_IMAGE_BYTES: Final[int] = 16 * 1024 * 1024
 # The images one request may show. Above 20, Anthropic refuses every image
-# larger than 2000 px a side, which most screenshots are. It also keeps drawn
-# PDF pages (about 1.74 MP each, 35 MP for 20) well under the 64 MP of decoded
-# pixels the OpenAI route's media projection accepts in one request.
-# Design limit: 20 Retina screenshots (about 5.6 MP each) still pass 64 MP, and
-# the window cannot see dimensions; record them when the shared loop logs a
-# real media_references_too_large or decoded-pixel rejection.
+# larger than 2000 px a side, which most screenshots are. The window cannot see
+# dimensions, so the 64 MP of decoded pixels the OpenAI route accepts in one
+# request is kept where they are read: past it, the media projection sends the
+# oldest history images by their reference.
 MAX_WINDOW_IMAGES: Final[int] = 20
 
 logger = logging.getLogger(__name__)

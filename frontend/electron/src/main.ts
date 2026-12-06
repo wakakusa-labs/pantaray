@@ -35,6 +35,7 @@ import { createTrayController } from './main_runtime/trayController';
 import { installDesktopApplicationLifecycle } from './main_runtime/applicationLifecycle';
 import { openNewWindowsInDefaultBrowser } from './security/windowOpenPolicy';
 import { showEditContextMenus } from './ui/editContextMenu';
+import { isBrowserSessionPage } from './browser/browserSession';
 import { startDesktopBackgroundRuntime } from './main_runtime/backgroundStartup';
 import { createDesktopRuntime, loadDevelopmentEnvironment } from './main_runtime/desktopRuntime';
 import { createDesktopFeatureRuntime } from './main_runtime/featureRuntime';
@@ -302,6 +303,8 @@ const localBackendHelperManager = createLocalBackendHelperManager({
     featureRuntime.ensureOrchestrationConnected();
   },
   onUnexpectedExit: () => supabaseWiring.reportRuntimeUnavailable(),
+  // Also on quit: shutdown stops the helper.
+  onGenerationEnded: () => featureRuntime.closeBrowserSessions(),
   logger,
 });
 
@@ -410,11 +413,11 @@ const updateUi = createUpdateUiManager({
   },
   getTray: () => trayController.getTray(),
   getMainWindow: () => mainWindow,
-  openNewConversationOverlay: () => {
+  openAddTodoPanel: () => {
     try {
       featureRuntime.openNewConversationOverlay();
     } catch (error) {
-      logger?.error?.('NEW_CONVERSATION_TRAY_ERR', { err: error });
+      logger?.error?.('ADD_TODO_TRAY_ERR', { err: error });
     }
   },
   getGlobalShortcutAccelerator: () => {
@@ -426,6 +429,8 @@ const updateUi = createUpdateUiManager({
   startScreenshots: () => featureRuntime.startScreenshots(),
   stopScreenshots: () => featureRuntime.stopScreenshots(),
   setTrayStatusVisual: (visual) => trayController.setStatusVisual(visual),
+  recordCall: (callId) => featureRuntime.recordCall(callId),
+  stopCall: (callId) => featureRuntime.stopCall(callId),
   onQuitRequested: () => {
     (app as AppWithQuitFlag).isQuitting = true;
   },
@@ -518,6 +523,7 @@ showEditContextMenus({
   menu: Menu,
   windowFor: (contents) => BrowserWindow.fromWebContents(contents),
   getUiLanguage: () => uiLanguage,
+  excludes: isBrowserSessionPage,
 });
 
 installDesktopApplicationLifecycle({

@@ -2,14 +2,20 @@ from __future__ import annotations
 
 import dataclasses
 import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 import pytest
 
 import pantaray_agents.local_runtime.memory_catalog.memory_indexes as memory_indexes_module
 import pantaray_agents.local_runtime.tooling.suggestion_research.snapshot as snapshot_module
+from pantaray_agents.agents.suggestion_agent.context_types import (
+    SuggestionOpenTodo,
+    SuggestionOpenTodos,
+)
 from pantaray_agents.local_runtime.memory_catalog.agent_experience_content import (
     AgentExperienceContent,
     AgentExperienceScope,
@@ -70,9 +76,25 @@ from pantaray_agents.local_runtime.memory_catalog.search_service import (
 from pantaray_agents.local_runtime.memory_catalog.semantic_index import (
     store_embedding_success,
 )
+from pantaray_agents.local_runtime.runtime.identity import (
+    register_logged_out_owner,
+    reset_logged_out_owner,
+)
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
+from pantaray_agents.local_runtime.todos import core as todo_core
+from pantaray_agents.local_runtime.todos.clock import (
+    TodoClock,
+)
+from pantaray_agents.local_runtime.todos.conversation import todo_message_id
+from pantaray_agents.local_runtime.todos.model import Todo, TodoDue
+from pantaray_agents.local_runtime.todos.writes import (
+    create_todo_item,
+    set_todo_check,
+    update_todo,
+)
 from pantaray_agents.local_runtime.tooling.repository.workspace_settings import (
     create_workspace_folder,
+    create_workspace_project,
     list_workspace_settings,
 )
 from pantaray_agents.local_runtime.tooling.repository.workspace_settings_models import (
@@ -102,8 +124,11 @@ from .test_memory_artifact_publication import (
 from .test_read_document_broker import PIXEL_PNG
 from .test_workspace_settings_repository import TIMESTAMP
 from .test_workspace_settings_repository import _bootstrap_db as _bootstrap_app_db
+from .todos.store_support import seed_action
 
 BUSY_TIMEOUT_MS = 1_000
+# Wednesday 2026-11-04, noon in Tokyo; the week starts on Monday 2026-11-02.
+TODO_CLOCK = TodoClock(now="2026-11-04T03:00:00.000Z", zone=ZoneInfo("Asia/Tokyo"))
 QUERY_EMBEDDING = (1.0, *(0.0 for _ in range(511)))
 
 
@@ -180,13 +205,48 @@ def _workspace_settings(db_path: Path) -> WorkspaceSettings:
 
 
 def _snapshot(*, db_path: Path, artifact_root: Path | None = None):
-    return build_suggestion_research_snapshot(
-        db_path=db_path,
-        busy_timeout_ms=BUSY_TIMEOUT_MS,
-        artifact_root=artifact_root or db_path.parent / "artifacts",
+    # The TODO store reads the runtime database the environment names.
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("LOCAL_DB_PATH", str(db_path))
+        return build_suggestion_research_snapshot(
+            db_path=db_path,
+            busy_timeout_ms=BUSY_TIMEOUT_MS,
+            artifact_root=artifact_root or db_path.parent / "artifacts",
+            user_id="user-1",
+            workspace_settings=_workspace_settings(db_path),
+        )
+
+
+@pytest.fixture
+def todo_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    db_path = _bootstrap_db(tmp_path)
+    monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
+    monkeypatch.setattr(snapshot_module, "read_todo_clock", lambda: TODO_CLOCK)
+    register_logged_out_owner("user-1")
+    yield db_path
+    reset_logged_out_owner()
+
+
+def _create_todo(
+    text: str,
+    *,
+    at: str,
+    project_id: str | None = None,
+    starts_on: str = "2026-11-04",
+    due: TodoDue | None = None,
+) -> Todo:
+    created = create_todo_item(
         user_id="user-1",
-        workspace_settings=_workspace_settings(db_path),
+        client_todo_id=text,
+        project_id=project_id,
+        organization_id=None,
+        text=text,
+        starts_on=starts_on,
+        due=due,
+        clock=dataclasses.replace(TODO_CLOCK, now=at),
     )
+    assert isinstance(created, Todo)
+    return created
 
 
 def test_fact_snapshot_seeds_index_and_reads_leaf_from_immutable_revision(
@@ -283,11 +343,87 @@ def test_published_insight_snapshot_seeds_index_and_reads_leaf(
     assert "Insight leaf detail" not in snapshot.stable_memory.prompt
 
 
-def test_pending_work_bound_includes_truncation_marker() -> None:
-    bounded = snapshot_module._bounded("x" * 1_000, limit=650)  # noqa: SLF001
+def test_snapshot_lists_open_todos_of_the_week_with_project_due_and_state(
+    todo_db: Path,
+) -> None:
+    project = create_workspace_project(
+        db_path=todo_db,
+        busy_timeout_ms=BUSY_TIMEOUT_MS,
+        user_id="user-1",
+        display_name="Website",
+        organization_ids=(),
+        now=TIMESTAMP,
+    )
+    weekly = TodoDue(date="2026-11-06", repeat="weekly")
+    venue = _create_todo(
+        "Book the venue", at="2026-10-28T03:00:00.000Z", starts_on="2026-10-28"
+    )
+    quote = _create_todo(
+        "Send the quote",
+        at="2026-11-02T01:00:00.000Z",
+        project_id=project.project_id,
+        due=weekly,
+    )
+    running = _create_todo("Draft the report", at="2026-11-02T02:00:00.000Z")
+    seed_action(
+        todo_db,
+        "todo-action",
+        message_id=todo_message_id(running.todo_id),
+        status="processing",
+        run="running",
+    )
+    checked = _create_todo("Pay the invoice", at="2026-11-02T03:00:00.000Z")
+    set_todo_check(
+        user_id="user-1",
+        todo_id=checked.todo_id,
+        by="user",
+        checked=True,
+        clock=TODO_CLOCK,
+    )
+    deleted = _create_todo("Call the bank", at="2026-11-02T04:00:00.000Z")
+    update_todo(
+        user_id="user-1",
+        todo_id=deleted.todo_id,
+        step=lambda todo: todo_core.delete_by_user(todo, now=TODO_CLOCK.now),
+    )
 
-    assert len(bounded) <= 650
-    assert bounded.endswith("[truncated; find the rest with memory_search]")
+    snapshot = _snapshot(db_path=todo_db)
+
+    assert snapshot.stable_memory.open_todos == SuggestionOpenTodos(
+        items=(
+            # Carried from last week, still open.
+            SuggestionOpenTodo(
+                venue.todo_id, "Book the venue", None, None, "not_started"
+            ),
+            SuggestionOpenTodo(
+                quote.todo_id, "Send the quote", "Website", weekly, "not_started"
+            ),
+            SuggestionOpenTodo(
+                running.todo_id, "Draft the report", None, None, "working"
+            ),
+        ),
+        omitted=0,
+    )
+    # The only projects the run's target may name.
+    assert snapshot.stable_memory.project_names == ("Website",)
+
+
+def test_snapshot_keeps_the_newest_open_todos_and_counts_the_rest(
+    todo_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(snapshot_module, "OPEN_TODOS_MAX", 2)
+    monkeypatch.setattr(snapshot_module, "OPEN_TODO_TEXT_MAX_CHARS", 10)
+    _create_todo("Oldest", at="2026-11-02T01:00:00.000Z")
+    _create_todo("Middle", at="2026-11-02T02:00:00.000Z")
+    _create_todo("Newest with a long text", at="2026-11-02T03:00:00.000Z")
+
+    open_todos = _snapshot(db_path=todo_db).stable_memory.open_todos
+
+    assert [todo.text for todo in open_todos.items] == [
+        "Middle",
+        "Newest wit [truncated]",
+    ]
+    assert open_todos.omitted == 1
 
 
 def test_snapshot_search_remains_pinned_after_fact_head_update(
@@ -619,8 +755,7 @@ async def test_suggestion_research_tool_set_is_read_only(
         "web_extract",
         "zanei_timeline",
         "zanei_query",
-        # The read-only sandboxed command, offered under the unsaved
-        # always_allow default; it is not the Action's bash.
+        # The read-only sandboxed command; it is not the Action's bash.
         "bash",
     }
     assert names.isdisjoint({"thinking", "apply_patch", "run_python"})
@@ -692,7 +827,8 @@ async def test_suggestion_memory_search_keeps_prior_handles_available(
     def follow_reference(**kwargs):
         epoch = kwargs["epoch"]
         assert [item.fragment_id for item in epoch.items] == ["first", "second"]
-        assert kwargs["source_handle"] == first_rows[0]["context_handle"]
+        # The ref is looked up in the memory the run's searches stay on.
+        assert kwargs["pinned_revisions"] == snapshot.memory_revisions
         return epoch, {
             "local_ref_id": "ref-1",
             "reference_note": "supports",
@@ -715,10 +851,11 @@ async def test_suggestion_memory_search_keeps_prior_handles_available(
         "pantaray_agents.tools.memory.retrieval.follow_memory_reference",
         follow_reference,
     )
+    snapshot = _snapshot(db_path=db_path)
     definitions = await LocalSuggestionResearchTools(
         db_path=db_path,
         busy_timeout_ms=BUSY_TIMEOUT_MS,
-        snapshot=_snapshot(db_path=db_path),
+        snapshot=snapshot,
         activity_start=None,
     ).build_tool_definitions(user_id="user-1", run_id="suggestion-1")
     registry = ReactToolRegistry(definitions)
@@ -741,10 +878,7 @@ async def test_suggestion_memory_search_keeps_prior_handles_available(
     reference = await registry.execute(
         _tool_call(
             "get_memory_reference",
-            {
-                "source_handle": first_rows[0]["context_handle"],
-                "local_ref_id": "ref-1",
-            },
+            {"local_ref_id": "ref-1"},
         ),
         3,
     )
@@ -884,7 +1018,7 @@ async def test_suggestion_reads_memory_through_memory_search_not_read(
         _tool_call("read", {"path": search_row["context_handle"]}), 2
     )
     by_memory_path = await registry.execute(
-        _tool_call("read", {"path": "insights/todos.md"}), 3
+        _tool_call("read", {"path": "insights/index.md"}), 3
     )
 
     # memory_search is where memory is read: the passage comes back whole.
@@ -1187,89 +1321,6 @@ def _publish_second_fact_revision(
     )
 
 
-@pytest.mark.parametrize("has_direction", [False, True])
-def test_todo_file_does_not_invent_long_term_context(
-    tmp_path: Path,
-    has_direction: bool,
-) -> None:
-    db_path, artifact_root = _runtime(tmp_path)
-    todo = (
-        "# Pending work\n"
-        + "- Observed: a concrete pending commitment.\n" * 180
-        + "- Other project: submit the estimate.\n"
-    )
-    _publish_insight_tree(
-        db_path=db_path,
-        artifact_root=artifact_root,
-        documents=(
-            MemoryDocument(
-                "insights/index.md",
-                "# Direction\nBuild sustainably.\n" if has_direction else "",
-            ),
-            MemoryDocument("insights/todos.md", todo),
-        ),
-    )
-    snapshot = _snapshot(db_path=db_path, artifact_root=artifact_root)
-    assert snapshot.stable_memory.has_insights is has_direction
-    # A file within the bound reaches the prompt whole.
-    assert snapshot.stable_memory.pending_work == todo.strip()
-
-
-def test_oversized_todo_file_is_cut_and_does_not_block_the_suggestion_prompt(
-    tmp_path: Path,
-) -> None:
-    from pantaray_agents.agents.suggestion_agent import SuggestionAgent
-    from pantaray_agents.agents.suggestion_agent.agent import (
-        SUGGESTION_INITIAL_PROMPT_MAX_CHARS,
-    )
-    from pantaray_agents.mock.mock_agent_repository import (
-        MockSuggestionAgentRepository,
-    )
-    from pantaray_agents.mock.mock_llm_client import MockLLMClient
-    from pantaray_agents.mock.suggestion_research import (
-        build_mock_suggestion_research_tools,
-    )
-
-    db_path, artifact_root = _runtime(tmp_path)
-    todo = "# TODOs\n" + "- **Item**: next step and evidence.\n" * 5_000
-    _publish_insight_tree(
-        db_path=db_path,
-        artifact_root=artifact_root,
-        documents=(
-            MemoryDocument("insights/index.md", "# Direction\n"),
-            MemoryDocument("insights/todos.md", todo),
-        ),
-    )
-    snapshot = _snapshot(db_path=db_path, artifact_root=artifact_root)
-    pending = snapshot.stable_memory.pending_work
-    assert len(pending) <= snapshot_module.PENDING_WORK_MAX_CHARS < len(todo)
-    assert pending.endswith("[truncated; find the rest with memory_search]")
-
-    agent = SuggestionAgent(
-        config={"llm_client": MockLLMClient()},
-        repository=MockSuggestionAgentRepository(),
-        research_tools=build_mock_suggestion_research_tools(),
-        stable_memory=snapshot.stable_memory,
-    )
-    # The rest of the prompt near the old 64k budget, which no real run reached.
-    prompt = agent._build_prompt(  # noqa: SLF001
-        {
-            "short_term_insight": "insight",
-            "reconsideration_reason": "reason",
-            "stable_memory_context": snapshot.stable_memory.prompt,
-            "action_agent_capabilities": "capabilities",
-            "recent_suggestions": "suggestions",
-            "recent_activity_descriptions": "activities",
-            "recent_activity_summary_1h": "hourly",
-            "recent_activity_summaries_24h_1w_1m": "summaries",
-            "context_density_signal": "context_density: high",
-            "workspace_context_prompt": "w" * 50_000,
-        }
-    )
-    assert len(prompt) <= SUGGESTION_INITIAL_PROMPT_MAX_CHARS
-    assert "[truncated; find the rest with memory_search]" in prompt
-
-
 _NO_SUGGESTION = {
     "has_suggestion": False,
     "interaction_contract": None,
@@ -1349,6 +1400,7 @@ async def test_a_suggestion_run_reads_back_a_spilled_folder_listing(
         parse_output=parse_suggestion_output,
         record_step=record_step,
         past=PastSuggestions((), datetime(2026, 10, 12, tzinfo=UTC)),
+        project_names=(),
     )
 
     assert run.extraction["has_suggestion"] is False

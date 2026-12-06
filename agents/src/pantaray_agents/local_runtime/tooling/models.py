@@ -33,8 +33,9 @@ EXECUTION_SESSION_TERMINAL_STATUSES: tuple[ExecutionSessionTerminalStatus, ...] 
     "canceled",
     "expired",
 )
-ApprovalMode = Literal["prompt_each_time", "always_allow"]
 ApprovalSessionStatus = Literal["pending", "approved_once", "denied"]
+# Who approved a request: Pantaray's defaults, the user, or the approval review.
+ApprovalSource = Literal["prompt", "settings", "review"]
 ToolRiskLevel = Literal["low", "medium", "high"]
 ToolInvocationStartStatus = Literal["queued", "running"]
 ToolInvocationTerminalStatus = Literal["completed", "failed", "canceled", "timed_out"]
@@ -170,6 +171,9 @@ class ToolRuntimeResourceCreateInput(InternalStrictModel):
     process_start_signature: str | None
     resource_path: str | None
     lock_id: str | None = None
+    # The run (actor process) that owns the resource instead of the call that
+    # started it; see migration 0145. Requires ``tool_invocation_id``.
+    owner_process_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +194,7 @@ class StoredToolRuntimeResource:
     cleanup_error: str | None
     cleanup_attempts: int
     lock_id: str | None = None
+    owner_process_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,16 +271,6 @@ class StoredExecutionSession:
 
 
 @dataclass(frozen=True, slots=True)
-class StoredApprovalPreference:
-    # None for the built-in default, which the user has not saved.
-    preference_id: str | None
-    scope_type: Literal["global"]
-    scope_ref: str | None
-    approval_mode: ApprovalMode
-    applies_to: tuple[str, ...]
-
-
-@dataclass(frozen=True, slots=True)
 class StoredApprovalSession:
     approval_session_id: str
     user_id: str
@@ -285,7 +280,9 @@ class StoredApprovalSession:
     tool_invocation_id: str | None
     tool_id: str
     intent_class: ToolIntentClass
-    approval_source: Literal["prompt", "settings"]
+    approval_source: ApprovalSource
+    # The approval review's one sentence: why it approved, or why it asked.
+    review_reason: str | None
     tool_request_id: str
     status: ApprovalSessionStatus
     approved_capabilities_json: JSONStringMap
@@ -302,17 +299,6 @@ ApprovalSessionMutationStatus = Literal[
 class ApprovalSessionMutationResult:
     status: ApprovalSessionMutationStatus
     approval_session: StoredApprovalSession | None
-
-
-class ApprovalPreferenceUpsertInput(InternalStrictModel):
-    preference_id: str
-    user_id: str
-    scope_type: Literal["global"]
-    scope_ref: str | None
-    approval_mode: ApprovalMode
-    applies_to: tuple[str, ...]
-    created_at: str
-    updated_at: str
 
 
 class CapabilityGrantCreateInput(InternalStrictModel):

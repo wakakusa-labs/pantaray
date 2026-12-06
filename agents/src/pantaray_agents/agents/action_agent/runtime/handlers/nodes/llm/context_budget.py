@@ -16,6 +16,9 @@ from pantaray_agents.agents.action_agent.runtime.state.types import (
     ActionAgentContext,
     ActionAgentState,
 )
+from pantaray_agents.agents.action_agent.support.formatter_parts.history import (
+    resolve_image_omission_boundary,
+)
 from pantaray_agents.agents.core.llm_file_inputs import LlmFileInput
 from pantaray_agents.agents.core.mixins.llm_usage import LlmUsage
 from pantaray_agents.config_tunables import load_local_runtime_tunables
@@ -81,7 +84,14 @@ def prepare_window(
     assemble: Callable[[int], PreparedWindow],
 ) -> PreparedWindow:
     context = state["context"]
-    boundary = stored_body_omission(context)
+    stored = stored_body_omission(context)
+    # The budget leaves media out of its measure, so the images the window
+    # sends are brought within their own caps first, as the shared window does.
+    boundary = resolve_image_omission_boundary(
+        rendering.history_entries(state), omit_before_step_number=stored
+    )
+    if boundary > stored:
+        context["context_body_omitted_before_step"] = boundary
     try:
         fitted = read_budget(context).fit(
             assemble,

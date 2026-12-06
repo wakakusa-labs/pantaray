@@ -8,6 +8,8 @@ ACTION_AGENT_CAPABILITY_ENVELOPE = "\n".join(
         "- Create or modify files and durable workspace artifacts within authorized scopes.",
         "- Run local commands and Python for implementation, data processing, tests, and verification.",
         "- Complete coherent multi-stage work before returning the final handoff.",
+        "- Once the user agrees, set up a later turn of the work: at a time, on a "
+        "repeating schedule, or when the user starts using a matching window.",
     )
 )
 

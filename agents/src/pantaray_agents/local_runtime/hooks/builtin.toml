@@ -1,0 +1,60 @@
+# Built-in hooks, parsed by pantaray_agents.hooks.definitions at worker start.
+#
+# The short Insight window must stay 15 minutes: `insight_queue` derives each
+# run's identity from its window, so another length needs a new identity
+# namespace there.
+[[hooks]]
+id = "builtin.insight"
+trigger = { every = "15m", align = true, tz = "utc" }
+requires = ["owner_settled", "recording_ready"]
+run = { job = "generate_insight" }
+
+# A Memory update runs once the oldest unhandled event has waited an hour, and
+# takes every short Insight, finished Action turn, chat message, dismissal and
+# rating that piled up: updating after each Insight cost most of the daily
+# tokens without recording more. A dismissal undone or answered before the run
+# is not handed: an answer reaches memory as an Action. Nor is a rating taken
+# back before the run.
+[[hooks]]
+id = "builtin.memory_update"
+trigger = { on = [
+    "insight.recorded",
+    "action.turn_ended",
+    "chat.message_recorded",
+    "suggestion.dismissed",
+    "suggestion.rated",
+] }
+if = { "suggestion.dismissed" = "still_dismissed_without_reply", "suggestion.rated" = "still_rated" }
+deliver = { max_wait = "60m", collapse = "all" }
+requires = ["owner_settled"]
+run = { job = "memory_update" }
+
+# A Memory update that took a short Insight asks for a Suggestion. One runs at
+# a time; requests that pile up meanwhile leave only the newest. Each
+# generation start, retries included, sets the earliest next one,
+# and a request waits for that moment (`suggestion_start_due`); the Suggestion
+# job holds its own retries to the same moment (`reserve_suggestion_start`).
+[[hooks]]
+id = "builtin.suggestion"
+trigger = { on = ["suggestion.requested"] }
+deliver = { immediate = ["suggestion.requested"], collapse = "latest" }
+requires = ["owner_settled", "suggestion_start_due"]
+run = { job = "generate_suggestion" }
+
+# A TODO starts its Action once its start date has come: when it is saved with
+# one, and when the local date reaches one. A pass starts every TODO that is
+# ready, so a submit that failed leaves the hook due for the next tick. Nobody
+# waits on a pickup and its Action fails for good without a connection, so it
+# runs only when background work could send.
+[[hooks]]
+id = "builtin.todo_pickup"
+trigger = { on = ["todo.saved"] }
+deliver = { immediate = ["todo.saved"], collapse = "latest" }
+requires = ["owner_settled", "background_can_send", "todo_ux_enabled"]
+run = { job = "todo_pickup" }
+
+[[hooks]]
+id = "builtin.todo_pickup_daily"
+trigger = { every = "day", tz = "local" }
+requires = ["owner_settled", "background_can_send", "todo_ux_enabled"]
+run = { job = "todo_pickup" }

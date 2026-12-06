@@ -67,6 +67,7 @@ from .call_slots import (
     ToolCallSlot,
 )
 from .failures import (
+    STOPPED_BEFORE_ISSUE,
     finalize_tool_call_interrupted,
     finalize_tool_call_not_executed,
     finalize_tool_call_timeout,
@@ -185,6 +186,7 @@ async def execute_tool_call(
             step_id=tool_step_id,
             args_payload=args_payload,
             started_at=started_at,
+            cause=STOPPED_BEFORE_ISSUE,
         )
         return state
     if isolate_state:
@@ -334,7 +336,7 @@ async def execute_tool_call(
         completed_at=completed_at,
         result_line=build_outcome_line(
             tool_def.tool_id,
-            formal_result.output.output,
+            formal_result.output,
             status=(
                 "awaiting_approval"
                 if approval_required
@@ -362,10 +364,6 @@ async def execute_tool_call(
 
     if approval_required:
         assert approval_control is not None
-        if state.get("phase") == "planning":
-            raise RuntimeError(
-                "Planning tool allowlist must not require interactive approval."
-            )
         context = _ensure_context(state)
         context["tool_validation_error_streak"] = 0
         # preflight が承認要と判定した時点で、この呼び出しの本体はまだ実行されていない。
@@ -375,7 +373,6 @@ async def execute_tool_call(
         await persist_approval_pause_checkpoint(
             agent,
             state,
-            owner="supervisor",
             tool_id=tool_def.tool_id,
             args=args_payload,
             requested_at=completed_at,

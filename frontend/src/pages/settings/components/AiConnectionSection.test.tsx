@@ -148,6 +148,8 @@ it('offers only selectable Codex models for ChatGPT', () => {
   expect([...picker.querySelectorAll('option')].map((option) => option.value)).toEqual([
     '',
     'gpt-6.1-sol',
+    'gpt-6.2-sol',
+    'gpt-6.2-astra',
     'gpt-6-luna',
     'gpt-6-astra',
     'gpt-6-sol',
@@ -156,6 +158,21 @@ it('offers only selectable Codex models for ChatGPT', () => {
   expect(screen.queryByRole('button', { name: /model/ })).toBeNull();
   fireEvent.change(picker, { target: { value: 'gpt-6-sol' } });
   expect(actions.saveModel).toHaveBeenCalledWith('gpt-6-sol');
+});
+
+it.each([
+  { method: 'chatgpt' as const, model: 'gpt-6.2-sol' },
+  { method: 'chatgpt' as const, model: 'gpt-6.2-astra' },
+  { method: 'api_key' as const, model: 'gpt-6.2-sol' },
+  { method: 'api_key' as const, model: 'gpt-6.2-astra' },
+])('selects and saves $model with $method', async ({ method, model }) => {
+  const actions = renderSection({ method, model: 'gpt-6.1-sol' });
+  const picker = screen.getByRole('combobox', { name: 'settings.aiConnection.modelLabel' });
+  expect(screen.getByRole('option', { name: model })).toBeInTheDocument();
+  fireEvent.change(picker, { target: { value: model } });
+  expect(actions.saveModel).toHaveBeenCalledWith(model);
+  expect(await screen.findByText('settings.aiConnection.model.saved')).toBeInTheDocument();
+  expect(picker).toHaveValue(model);
 });
 
 const MODEL_PICKER = { name: 'settings.aiConnection.modelLabel' };
@@ -202,6 +219,8 @@ it('lists every OpenAI model and offers to type another, saved on Enter', async 
   const picker = screen.getByRole('combobox', MODEL_PICKER);
   expect(optionLabels(picker)).toEqual([
     'gpt-6.1-sol',
+    'gpt-6.2-sol',
+    'gpt-6.2-astra',
     'gpt-6-luna',
     'settings.aiConnection.modelOther',
   ]);
@@ -249,7 +268,7 @@ it('keeps the chosen Codex model available for retry after apply fails', async (
   expect(picker).toBeDisabled();
   expect(await screen.findByText('settings.aiConnection.model.saveFailed')).toBeInTheDocument();
   expect(picker).toHaveValue('gpt-6-sol');
-  expect(picker).toHaveFocus();
+  await waitFor(() => expect(picker).toHaveFocus());
   fireEvent.click(screen.getByText('settings.aiConnection.model.retry'));
   expect(save).toHaveBeenLastCalledWith('gpt-6-sol');
   expect(await screen.findByText('settings.aiConnection.model.saved')).toBeInTheDocument();
@@ -459,7 +478,7 @@ for (const credential of ['api', 'search'] as const) {
     expect(document.body.textContent).not.toContain('private path');
     fireEvent.click(removeButton);
     expect(await screen.findByText('settings.aiConnection.key.removed')).toBeInTheDocument();
-    expect(screen.getByLabelText(label)).toHaveFocus();
+    await waitFor(() => expect(screen.getByLabelText(label)).toHaveFocus());
   });
 }
 
@@ -506,7 +525,7 @@ it('focuses Replace after a newly saved key hides the input', async () => {
   expect(screen.getByLabelText('settings.aiConnection.key.label')).toBeDisabled();
   finishSave();
   expect(await screen.findByText('settings.aiConnection.key.saveSuccess')).toBeInTheDocument();
-  expect(screen.getByText('settings.aiConnection.key.replace')).toHaveFocus();
+  await waitFor(() => expect(screen.getByText('settings.aiConnection.key.replace')).toHaveFocus());
   expect(screen.queryByDisplayValue('secret')).toBeNull();
 });
 
@@ -540,7 +559,7 @@ it('edits a model as a draft and preserves it when applying fails', async () => 
   expect(save).toHaveBeenCalledWith('new-model');
   expect(await screen.findByText('settings.aiConnection.model.saveFailed')).toBeInTheDocument();
   expect(input).toHaveValue(' new-model ');
-  expect(input).toHaveFocus();
+  await waitFor(() => expect(input).toHaveFocus());
 });
 
 it('keeps credential editing available when the runtime status is unavailable', () => {
@@ -679,7 +698,7 @@ for (const credential of ['api', 'search'] as const) {
     );
     expect(await screen.findByText('settings.aiConnection.key.saveFailed')).toBeInTheDocument();
     expect(input).toHaveValue('key-to-retry');
-    expect(input).toHaveFocus();
+    await waitFor(() => expect(input).toHaveFocus());
     fireEvent.click(
       screen.getByRole('button', { name: `${label}: settings.aiConnection.key.cancel` })
     );
@@ -687,7 +706,7 @@ for (const credential of ['api', 'search'] as const) {
       screen.getByRole('button', { name: `${label}: settings.aiConnection.key.remove` })
     );
     expect(await screen.findByText('settings.aiConnection.key.removeFailed')).toBeInTheDocument();
-    expect(screen.getByLabelText(label)).toHaveFocus();
+    await waitFor(() => expect(screen.getByLabelText(label)).toHaveFocus());
   });
 }
 

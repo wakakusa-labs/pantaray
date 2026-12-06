@@ -2,9 +2,17 @@ import { useId, useRef, useState, type ReactNode } from 'react';
 import { Check, CircleAlert, Clipboard, PictureInPicture2 } from 'lucide-react';
 
 import type { ActionConversationView as ActionConversationViewModel } from '../../../electron/src/actions/actionConversationModel';
-import { ActionConversationView } from '@/components/action-conversation/ActionConversationView';
+import {
+  ActionConversationView,
+  type ConversationInterlude,
+} from '@/components/action-conversation/ActionConversationView';
+import { UserBrowserWaitLine } from '@/components/action-conversation/UserBrowserWaitLine';
+import { lastScheduleSteps } from '@/components/action-conversation/scheduleSteps';
+import { WatchBrowserContext } from '@/components/action-conversation/watchBrowserContext';
 import { ApprovalPanel } from '@/components/agent-overlay/ApprovalPanel';
 import { MarkdownBlock } from '@/components/agent-overlay/MarkdownRenderer';
+import { SuggestionRating } from '@/components/agent-overlay/SuggestionRating';
+import { useRatingBoxOpen } from '@/components/agent-overlay/useRatingBoxOpen';
 import {
   ComposerSubmissionStatus,
   OverlayComposer,
@@ -13,10 +21,17 @@ import { useConversationCopy } from '@/components/agent-overlay/conversationCopy
 import { useCompletionViewed } from '@/components/agent-overlay/useCompletionViewed';
 import { useConversationScroll } from '@/components/agent-overlay/useConversationScroll';
 import { useI18n } from '@/context/useI18n';
+import type { TodoPlaceName } from '@/todos/groupTodosByProject';
 import { useCopyWorkLink } from '@/history/useCopyWorkLink';
 import { useLiveStageText } from '@/components/history/liveStageText';
+import {
+  ConversationSchedulesButton,
+  ScheduleCards,
+} from '@/components/schedules/ConversationSchedules';
+import { conversationSchedules } from '@/components/schedules/scheduleSelection';
 import { useHistoryLiveStages } from '@/hooks/useHistoryLiveStages';
 
+import { TaskTitle } from './TaskTitle';
 import { useActionTask } from './useActionTask';
 import './actionTaskPane.css';
 
@@ -25,6 +40,8 @@ type ActionTaskPaneProps = {
   actionId: string;
   /** The history row's title for this Action. */
   title: string;
+  /** Where the Action's TODO sits, named under the title; absent when it has no TODO. */
+  place?: TodoPlaceName | null;
   /**
    * A file's preview, shown left of the conversation, which narrows to a column. It sits below
    * the header and beside the conversation, so opening and closing it keeps the conversation
@@ -32,25 +49,44 @@ type ActionTaskPaneProps = {
    * can follow the Action's later edits.
    */
   renderPreview?: (view: ActionConversationViewModel | null) => ReactNode;
+  /** Shows the app's page the Action works on in the preview; its browser rows offer it. */
+  onWatchBrowser?: () => void;
   /** Where projects are added: the composer's @-mention option and an approval's folder hint. */
   onAddProject: () => void;
   /** Content under the latest answer, such as the files it produced. */
   renderFileChips?: (view: ActionConversationViewModel) => ReactNode;
-  /** Where the composer waits while the pane is not shown. */
+  /**
+   * Content under the conversation whatever its state, such as what the Action drafts for the
+   * user to confirm; it is told whether a run is going (or waits on an approval).
+   */
+  renderUnderConversation?: (running: boolean) => ReactNode;
+  /** The page's controls for the pane (close), last in its header. */
+  pageControls?: ReactNode;
+  /** What the conversation opens with, above its messages, such as what started it. */
+  conversationStart?: ReactNode;
+  /** Messages from outside the Action shown among its turns, such as what Pantaray added. */
+  interludes?: readonly ConversationInterlude[];
 };
 
 /**
- * One Action in the main window's detail pane: its conversation (steps, diffs, answers), the
- * approvals it waits on, and the composer that continues, stops or resumes it.
+ * One Action in the main window's detail pane: its conversation (steps, diffs, answers, and the
+ * schedules set in it), the approvals it waits on, and the composer that continues, stops or
+ * resumes it. Its header opens all of its schedules.
  */
 export function ActionTaskPane({
   actionId,
   title,
+  place,
   renderPreview,
+  onWatchBrowser,
   onAddProject,
   renderFileChips,
+  renderUnderConversation,
+  pageControls,
+  conversationStart,
+  interludes,
 }: ActionTaskPaneProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const titleId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -122,10 +158,23 @@ export function ActionTaskPane({
     if (page?.next_cursor === null && document.activeElement === button) answerRef.current?.focus();
   };
 
+  const [ratingBoxOpen, showRatingBox] = useRatingBoxOpen(() => textareaRef.current);
   const preview = renderPreview?.(view) ?? null;
   // An Action started from a suggestion opens with it, as the Overlay does.
   const approvedSuggestion = view?.action?.approved_suggestion ?? null;
   const suggestionLabel = t('history.status.suggestion');
+  // The schedules a suggestion set up with its TODO, which this conversation continues, open it
+  // under the suggestion; one a later step changed shows there instead.
+  const scheduleSteps = lastScheduleSteps(view?.items ?? []);
+  const todoCards = (
+    <ScheduleCards
+      select={(hook) =>
+        hook.todo_id !== null &&
+        hook.target_action_id === actionId &&
+        !scheduleSteps.has(hook.hook_id)
+      }
+    />
+  );
 
   return (
     <section
@@ -133,7 +182,7 @@ export function ActionTaskPane({
       aria-labelledby={titleId}
     >
       <header className="action-task__header">
-        <h1 id={titleId}>{title}</h1>
+        <TaskTitle id={titleId} title={title} place={place} />
         {status.kind === 'approval_pending' ? (
           <p className="action-task__state">{t('history.status.approvalPending')}</p>
         ) : liveText !== null ? (
@@ -143,6 +192,7 @@ export function ActionTaskPane({
           </p>
         ) : null}
         <div className="action-task__header-actions">
+          <ConversationSchedulesButton select={conversationSchedules(actionId)} />
           <button
             type="button"
             className="action-task__icon-button"
@@ -194,22 +244,28 @@ export function ActionTaskPane({
               {t('history.openSmallFailed')}
             </p>
           ) : null}
+          {pageControls}
         </div>
       </header>
       {preview}
       <div className="action-task__scroll" ref={scrollRef}>
         <div className="action-task__column" ref={contentRef}>
           <div className="action-task__conversation" ref={answerRef} tabIndex={-1}>
+            {conversationStart}
+            {/* A conversation a schedule or a reply opened has no suggestion shown above it. */}
+            {approvedSuggestion ? null : todoCards}
             {approvedSuggestion ? (
               <section className="action-task__suggestion" aria-label={suggestionLabel}>
                 <span className="action-task__suggestion-label" aria-hidden="true">
                   {suggestionLabel}
                 </span>
                 <MarkdownBlock text={approvedSuggestion.content} isStreamFinished />
-                <span className="action-task__suggestion-status">
-                  <Check size={14} aria-hidden="true" />
-                  {t('overlay.suggestionAccepted')}
-                </span>
+                {/* Under its text, before its rating, which closes the suggestion. */}
+                {todoCards}
+                <SuggestionRating
+                  suggestionId={approvedSuggestion.suggestion_id}
+                  onBoxOpenChange={showRatingBox}
+                />
               </section>
             ) : null}
             {view?.action &&
@@ -230,11 +286,16 @@ export function ActionTaskPane({
               </p>
             ) : null}
             {view ? (
-              <ActionConversationView
-                view={view}
-                lifecycle={lifecycle}
-                toolOutputLoader={task.toolOutputLoader}
-              />
+              <WatchBrowserContext.Provider
+                value={task.appBrowserLive && onWatchBrowser ? onWatchBrowser : null}
+              >
+                <ActionConversationView
+                  view={view}
+                  lifecycle={lifecycle}
+                  toolOutputLoader={task.toolOutputLoader}
+                  interludes={interludes}
+                />
+              </WatchBrowserContext.Provider>
             ) : null}
             {status.thinking ? (
               // Screen readers already hear "Running" from the conversation.
@@ -255,6 +316,9 @@ export function ActionTaskPane({
                 {view && renderFileChips ? renderFileChips(view) : null}
               </>
             ) : null}
+            {renderUnderConversation?.(
+              status.kind === 'running' || status.kind === 'approval_pending'
+            )}
             {completionReadFailed ? (
               <p className="action-task__alert" role="alert">
                 {t('history.failedToMarkCompletionViewed')}
@@ -275,6 +339,7 @@ export function ActionTaskPane({
         </div>
       </div>
       <div className="action-task__dock">
+        <UserBrowserWaitLine waits={task.userBrowserWaits} />
         {status.kind === 'approval_pending' && approval.blockers.length > 0 ? (
           <div className="action-task__approvals">
             {approval.blockers.map((blocker) => (
@@ -286,47 +351,50 @@ export function ActionTaskPane({
                 onDecide={(decision) => void approval.decide(decision, blocker)}
                 onOpenWorkspaceSettings={onAddProject}
                 t={t}
+                language={language}
               />
             ))}
           </div>
         ) : null}
-        <OverlayComposer
-          approvalMode={task.approvalMode}
-          draft={draft.draft}
-          mentions={draft.mentions}
-          quoting={{ ...composer.quoting, sourceRef: contentRef }}
-          submissionControls={
-            draft.submission ? (
-              <ComposerSubmissionStatus
-                composer={draft}
-                controlRef={submissionControlRef}
-                onRetry={composer.retrySubmission}
-                onRefresh={(button) => void composer.refreshSubmission(button)}
-                onStop={composer.stopShown ? task.stop : undefined}
-                stopState={composer.stopState}
-              />
-            ) : null
-          }
-          retryAcceptance={false}
-          attachments={draft.attachments}
-          attachmentFailure={draft.attachmentFailure}
-          validationFailed={draft.validationFailed}
-          canAttach={composer.canAttach}
-          action={composer.action}
-          canSend={composer.canSend}
-          resumeFailed={draft.resume?.state === 'failed'}
-          stopState={composer.stopState}
-          sendSuperseded={draft.failureKind === 'superseded'}
-          canResume={composer.canResume}
-          textareaRef={textareaRef}
-          onAddProject={onAddProject}
-          onDraftChange={composer.changeDraft}
-          onAttachFiles={(files) => void composer.attachFiles(files)}
-          onRemoveAttachment={composer.removeAttachment}
-          onSubmit={task.send}
-          onStop={task.stop}
-          onResume={task.resume}
-        />
+        {/* The suggestion's reason box is the only input while it is open. */}
+        {ratingBoxOpen ? null : (
+          <OverlayComposer
+            draft={draft.draft}
+            mentions={draft.mentions}
+            quoting={{ ...composer.quoting, sourceRef: contentRef }}
+            submissionControls={
+              draft.submission ? (
+                <ComposerSubmissionStatus
+                  composer={draft}
+                  controlRef={submissionControlRef}
+                  onRetry={composer.retrySubmission}
+                  onRefresh={(button) => void composer.refreshSubmission(button)}
+                  onStop={composer.stopShown ? task.stop : undefined}
+                  stopState={composer.stopState}
+                />
+              ) : null
+            }
+            retryAcceptance={false}
+            attachments={draft.attachments}
+            attachmentFailure={draft.attachmentFailure}
+            validationFailed={draft.validationFailed}
+            canAttach={composer.canAttach}
+            action={composer.action}
+            canSend={composer.canSend}
+            resumeFailed={draft.resume?.state === 'failed'}
+            stopState={composer.stopState}
+            sendSuperseded={draft.failureKind === 'superseded'}
+            canResume={composer.canResume}
+            textareaRef={textareaRef}
+            onAddProject={onAddProject}
+            onDraftChange={composer.changeDraft}
+            onAttachFiles={(files) => void composer.attachFiles(files)}
+            onRemoveAttachment={composer.removeAttachment}
+            onSubmit={task.send}
+            onStop={task.stop}
+            onResume={task.resume}
+          />
+        )}
       </div>
     </section>
   );

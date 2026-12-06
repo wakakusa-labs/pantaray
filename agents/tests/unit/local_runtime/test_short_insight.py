@@ -16,7 +16,6 @@ from pantaray_agents.agents.insight_agent.record_verification import (
     SourceRecordClaim,
     VerifiedRecord,
 )
-from pantaray_agents.local_runtime.activity_summary_schedule import iso_z, parse_iso_z
 from pantaray_agents.local_runtime.context import store
 from pantaray_agents.local_runtime.context.source_control import SourceControl
 from pantaray_agents.local_runtime.context.source_gate import (
@@ -39,17 +38,10 @@ from pantaray_agents.local_runtime.memory_catalog.connection import (
     open_memory_catalog_connection,
 )
 from pantaray_agents.local_runtime.runtime import identity, short_insight
-from pantaray_agents.local_runtime.runtime.activity_local_repository import (
-    SQLiteActivityRuntimeRepository,
-)
-from pantaray_agents.local_runtime.runtime.activity_summary_scheduler import (
-    calculate_summary_window,
-)
 from pantaray_agents.local_runtime.runtime.insight_queue import (
     SHORT_INSIGHT_WINDOW_SECONDS,
     build_local_insight_enqueue_request,
     build_short_insight_job_payload,
-    short_insight_window_start,
 )
 from pantaray_agents.local_runtime.runtime.job_claim import claim_next_pending_job
 from pantaray_agents.local_runtime.runtime.job_control import DeferredLocalJob
@@ -67,10 +59,6 @@ from pantaray_agents.local_runtime.runtime.session_store import (
 from pantaray_agents.local_runtime.runtime.short_insight import (
     _source_record_id,
     run_short_insight,
-)
-from pantaray_agents.local_runtime.runtime.suggestion_from_insight import (
-    enqueue_suggestion_for_insight,
-    suggestion_id_for_insight,
 )
 from pantaray_agents.local_runtime.storage.migrations import (
     load_default_migrations,
@@ -92,6 +80,7 @@ from pantaray_agents.tools.zanei import (
     PAGE_TOOL,
     ZaneiTools,
 )
+from pantaray_agents.utils.timestamps import iso_z, parse_iso_z
 
 from .migrated_db import prepare_test_database
 from .test_integration_change_probe import _account, _FakeGateway, _gmail
@@ -318,7 +307,8 @@ def _stored(db_path: Path, *, run_id: str = RUN) -> dict[str, object]:
         ).fetchall()
         jobs = connection.execute("SELECT job_type, logical_key FROM jobs").fetchall()
         triggers = connection.execute(
-            "SELECT trigger_kind, source_id, status FROM memory_agent_triggers"
+            "SELECT event_name, json_extract(payload_json, '$.insight_id') "
+            "FROM hook_inbox"
         ).fetchall()
         records = connection.execute(
             "SELECT record_id, run_id, event_id, observed_at, app_name, bundle_id, "
@@ -418,7 +408,7 @@ async def test_a_read_that_does_not_prove_absence_runs_the_insight(
     assert agent.calls == 1
     stored = _stored(db_path)
     assert stored["cursor"] == cursor
-    assert stored["triggers"] == [("memory_from_short_insight", RUN, "pending")]
+    assert stored["triggers"] == [("insight.recorded", RUN)]
 
 
 async def test_an_unreadable_timeline_fails_the_run_instead_of_skipping_it(
@@ -471,7 +461,7 @@ async def test_successful_run_commits_outputs_catalog_and_cursor(
     assert stored["cursor"] == "cursor-2"
     assert stored["suggestions"] == []
     assert stored["jobs"] == []
-    assert stored["triggers"] == [("memory_from_short_insight", RUN, "pending")]
+    assert stored["triggers"] == [("insight.recorded", RUN)]
 
 
 async def test_catalog_failure_rolls_back_the_cursor_and_every_output(
@@ -652,7 +642,7 @@ async def test_recorder_changes_during_inference_preserve_range_and_publication(
     )
     assert stored["activity"][0] == "success"
     assert stored["catalog"] == ["activity_log", "short_term_insight"]
-    assert stored["triggers"] == [("memory_from_short_insight", RUN, "pending")]
+    assert stored["triggers"] == [("insight.recorded", RUN)]
 
 
 async def test_a_revoked_source_fails_the_run_without_publishing(db_path: Path) -> None:
@@ -727,46 +717,6 @@ async def test_a_replayed_run_is_a_no_op_and_another_users_run_is_rejected(
         )
 
 
-async def test_a_stored_run_is_selected_by_the_hourly_activity_summary(
-    db_path: Path,
-) -> None:
-    gate = SourceGate()
-    await _active_source(gate)
-    reader = _FakeReader(pages=[_page(observations=1, next_cursor="cursor-2")])
-    payload = build_short_insight_job_payload(
-        user_id=USER,
-        window_start=short_insight_window_start(
-            datetime(2026, 9, 7, 10, 58, 30, tzinfo=UTC)
-        ),
-    )
-
-    await run_short_insight(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        user_id=USER,
-        run_id=payload["insight_id"],
-        period_start=payload["period_start"],
-        period_end=payload["period_end"],
-        gate=gate,
-        reader=reader,  # type: ignore[arg-type]
-        agent=_FakeAgent(output=_output()),
-    )
-
-    window = calculate_summary_window(
-        summary_type="1h", now=datetime(2026, 9, 7, 11, 5, tzinfo=UTC)
-    )
-    repository = SQLiteActivityRuntimeRepository(db_path=db_path, busy_timeout_ms=1_000)
-    selected = await repository.get_source_data_for_summary(
-        USER,
-        "1h",
-        iso_z(window.period_start),
-        iso_z(window.period_end),
-    )
-
-    assert selected.data is not None
-    assert [row["log_id"] for row in selected.data] == [payload["insight_id"]]
-
-
 @pytest.mark.parametrize("reason", [None, ""])
 async def test_an_unchanged_insight_still_requests_memory_review(
     db_path: Path, reason: str | None
@@ -785,30 +735,9 @@ async def test_an_unchanged_insight_still_requests_memory_review(
     stored = _stored(db_path)
     assert stored["cursor"] == "cursor-2"
     assert stored["catalog"] == ["activity_log", "short_term_insight"]
-    assert stored["triggers"] == [("memory_from_short_insight", RUN, "pending")]
+    assert stored["triggers"] == [("insight.recorded", RUN)]
     assert stored["suggestions"] == []
     assert stored["jobs"] == []
-
-
-async def test_a_repeated_enqueue_for_one_insight_stays_a_single_suggestion(
-    db_path: Path,
-) -> None:
-    with open_memory_catalog_connection(
-        db_path=db_path, busy_timeout_ms=1_000
-    ) as connection:
-        with immediate_transaction(connection):
-            for enqueued_at in (PERIOD_END, "2026-09-07T12:00:00Z"):
-                enqueue_suggestion_for_insight(
-                    connection=connection,
-                    user_id=USER,
-                    insight_id=RUN,
-                    now=enqueued_at,
-                )
-
-    suggestion_id = suggestion_id_for_insight(RUN)
-    stored = _stored(db_path)
-    assert stored["suggestions"] == [(suggestion_id, "processing")]
-    assert stored["jobs"] == [("generate_suggestion", suggestion_id)]
 
 
 async def test_an_insight_produced_on_a_replaced_route_is_never_published(
@@ -967,7 +896,7 @@ async def test_records_the_fetched_text_cannot_prove_never_reach_the_store(
     assert stored["cursor"] == "cursor-2"
     assert stored["activity"] is not None
     assert stored["insight"] is not None
-    assert stored["triggers"] == [("memory_from_short_insight", RUN, "pending")]
+    assert stored["triggers"] == [("insight.recorded", RUN)]
 
 
 def test_a_record_id_separates_fields_a_joined_string_would_blur() -> None:
@@ -1195,3 +1124,46 @@ async def test_a_record_quoting_an_external_change_never_reaches_the_store(
     (block,) = agent.external_changes
     assert block is not None and mail_body in block
     assert [record[-1] for record in _stored(db_path)["records"]] == [QUOTE]
+
+
+@dataclass
+class _FailingJudgeAgent(_FakeAgent):
+    judged: int = 0
+
+    async def generate_structured(self, **_kwargs: object) -> object:
+        self.judged += 1
+        raise RuntimeError("upstream down")
+
+
+async def test_a_failed_todo_judgement_leaves_the_insight_saved_and_nothing_checked(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
+    monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", "1000")
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "INSERT INTO todo_items(todo_id, user_id, text, author, origin_kind, "
+            "created_at) VALUES ('todo-1', ?, 'Fix the parser', 'user', 'written', "
+            "'2026-09-06T00:00:00.000Z')",
+            (USER,),
+        )
+    gate = SourceGate()
+    await _active_source(gate)
+    agent = _FailingJudgeAgent(output=_output())
+
+    await _run(
+        db_path=db_path,
+        gate=gate,
+        reader=_FakeReader(pages=[_page(observations=2, next_cursor="cursor-2")]),
+        agent=agent,
+    )
+
+    assert agent.judged == 1
+    assert _stored(db_path)["insight"] is not None
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute(
+            "SELECT checked_at FROM todo_items WHERE todo_id = 'todo-1'"
+        ).fetchone() == (None,)
+        assert connection.execute(
+            "SELECT COUNT(*) FROM todo_auto_completions"
+        ).fetchone() == (0,)

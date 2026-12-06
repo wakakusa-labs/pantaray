@@ -31,6 +31,16 @@ def _args(tool_id: str, **args: JSONValue) -> str:
         ),
         pytest.param("grep", _args("grep", pattern="retrieval"), "retrieval"),
         pytest.param(
+            "browser",
+            _args("browser", action="navigate", url="http://localhost:5173/"),
+            "http://localhost:5173/",
+        ),
+        pytest.param(
+            "browser",
+            _args("browser", action="print", pdf_path="out/deck.pdf"),
+            "out/deck.pdf",
+        ),
+        pytest.param(
             "bash",
             _args("bash", command="PYTHONPATH=src python - <<'PY'\nprint(1)\nPY"),
             "PYTHONPATH=src python - <<'PY'…",
@@ -99,7 +109,7 @@ def _args(tool_id: str, **args: JSONValue) -> str:
             "get_memory_reference",
             _args("get_memory_reference", local_ref_id="ref-1"),
             "ref-1",
-            id="memory-reference-falls-back-to-the-local-ref",
+            id="memory-reference-names-its-local-ref",
         ),
         pytest.param(
             "history_fetch", _args("history_fetch", refs=["h1", "h2"]), "h1, h2"
@@ -129,6 +139,22 @@ def _args(tool_id: str, **args: JSONValue) -> str:
         pytest.param(
             "cancel_subagent", _args("cancel_subagent", child_process_id="p-1"), "p-1"
         ),
+        pytest.param(
+            "integration_list_tools",
+            _args("integration_list_tools", toolkit="gmail", access="write"),
+            "gmail",
+        ),
+        # The slug names the app and the action; the account and arguments do not.
+        pytest.param(
+            "integration_run_tool",
+            _args(
+                "integration_run_tool",
+                slug="GMAIL_SEND_EMAIL",
+                account="ca_1",
+                arguments='{"to": "a@example.com"}',
+            ),
+            "GMAIL_SEND_EMAIL",
+        ),
     ],
 )
 def test_projects_the_one_salient_argument(
@@ -145,6 +171,12 @@ def test_projects_the_one_salient_argument(
             "draft_final_answer",
             _args("draft_final_answer", answer="長い回答"),
             id="the-answer-is-not-a-subject",
+        ),
+        pytest.param(
+            # Every action but navigate and print acts on the page already open.
+            "browser",
+            _args("browser", action="type", ref="e3", text="hello"),
+            id="browser-action-on-the-open-page",
         ),
         pytest.param("read", None, id="row-without-arguments"),
         pytest.param("read", _args("read"), id="missing-named-argument"),

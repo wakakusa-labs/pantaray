@@ -9,6 +9,7 @@ from pantaray_agents.agents.action_agent.support.world_state import (
     WORLD_STATE_SECTIONS,
 )
 from pantaray_agents.agents.action_agent.tools import (
+    CREATE_HOOK_TOOL_ID,
     SUPERVISOR_SINGLE_REACT_TOOL_IDS,
     TOOL_CONCURRENCY,
     WRITE_SESSION_MEMORY_TOOL_ID,
@@ -49,30 +50,6 @@ def _supervisor_rules() -> str:
     return rule
 
 
-def _shared_system_instruction() -> str:
-    instruction = _executing_config().get("system_instruction")
-    assert isinstance(instruction, str)
-    return instruction
-
-
-def test_executing_prompt_defines_supervisor_final_answer_flow() -> None:
-    text = _read_text(
-        Path(__file__).parents[3]
-        / "src"
-        / "pantaray_agents"
-        / "prompts"
-        / "action"
-        / "executing.yaml"
-    )
-    assert "<final_answer>" not in text
-    assert "## Final Answer Flow" in text
-    assert "Pending Final Answer Draft" not in text
-    assert "latest `draft_final_answer` call" in text
-    assert "call `draft_final_answer` first" in text
-    assert "call `submit_final_answer`" in text
-    assert "Do not restate its internal details in the final answer" in text
-
-
 def test_executing_prompt_defines_one_parent_tool_use_rule() -> None:
     text = _read_text(
         Path(__file__).parents[3]
@@ -98,43 +75,9 @@ def test_executing_prompt_names_the_session_memory_tool_the_supervisor_has() -> 
     assert WRITE_SESSION_MEMORY_TOOL_ID in SUPERVISOR_SINGLE_REACT_TOOL_IDS
 
 
-def test_executing_prompt_reconciles_plan_and_reports_against_current_evidence() -> (
-    None
-):
-    section = _supervisor_rules()
-
-    evidence_inputs = (
-        "latest user instructions",
-        "your session memory",
-        "subagent reports",
-        "actual tool results and current DB/file state",
-    )
-    assert all(input_name in section for input_name in evidence_inputs)
-    assert "latest user instructions and verified evidence take precedence" in section
-    assert "Update stale session memory" in section
-    assert "evidence candidates, not truth" in section
-    assert "instead of accepting it blindly" in section
-    assert "call `history_fetch`" in section
-    # Checking a change is not tied to the role, so subagents get it too.
-    shared = _shared_system_instruction()
-    assert "inspect the resulting current state" in shared
-    assert "mutation tool's success" in shared
-    assert "or a subagent's report) instead of claiming full completion" in shared
-    # What a deliverable contains is the user's to set, so it lives only in the
-    # default AGENTS.md, which their own AGENTS.md overrides.
-    assert "deliverable" not in shared
-
-
-def test_executing_prompt_briefs_subagents() -> None:
-    section = _supervisor_rules()
-
-    assert "Request all their `spawn_subagent` calls in the same turn" in section
-    assert "Brief each subagent in detail so it does not redo your work" in section
-    assert "quote content you have already read" in section
-    assert "it knows nothing of this conversation" in section
-    assert "a colleague who just walked in" in section
-    assert "exactly what to return" in section
-    assert "Parallel subagents must not write the same files" in section
+def test_executing_prompt_names_the_hook_tool_the_supervisor_has() -> None:
+    assert f"`{CREATE_HOOK_TOOL_ID}`" in _supervisor_rules()
+    assert CREATE_HOOK_TOOL_ID in SUPERVISOR_SINGLE_REACT_TOOL_IDS
 
 
 def test_executing_prompt_states_the_tool_batch_rules() -> None:
@@ -149,24 +92,10 @@ def test_executing_prompt_states_the_tool_batch_rules() -> None:
         / "executing.yaml"
     )
 
-    assert "exactly one provided tool" not in text
     assert "One turn runs at most {max_parallel_tool_calls} tool calls" in text
     for tool_id, declared in TOOL_CONCURRENCY.items():
         if declared.placement != "sequential":
             assert f"`{tool_id}`" in text
-    assert "must be the only call of their turn" in text
-    assert "Do not request two changing tools" in text
-    assert "says which ones it did not run and why" in text
-    assert "Every call needs its own internal `step_note`" in text
-
-
-def test_action_prompts_treat_request_summary_as_handoff_note() -> None:
-    base = Path(__file__).parents[3] / "src" / "pantaray_agents" / "prompts" / "action"
-    text = _read_text(base / "executing.yaml")
-
-    assert "Suggestion Summary as the" in text
-    assert "handoff note" in text
-    assert "work surface" in text
 
 
 # The head is rendered once per Action. These change while it lasts, so they

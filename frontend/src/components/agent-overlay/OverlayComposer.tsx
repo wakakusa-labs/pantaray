@@ -4,10 +4,8 @@ import styled from 'styled-components';
 import { ArrowUp, Play, Plus, Square } from 'lucide-react';
 
 import { useI18n } from '@/context/useI18n';
-import { ApprovalModeMenu } from './ApprovalModeMenu';
 import { ComposerMessageField } from './ComposerMessageField';
 import type { ComposerMention } from './composerMentions';
-import type { ActionApprovalModeControl } from './useActionApprovalMode';
 import { ComposerAlert, ComposerAttachments } from './ComposerAttachments';
 import { ComposerQuotes, type ComposerQuoting } from './ComposerQuotes';
 import type { ActionStopState } from './useActionStop';
@@ -27,9 +25,9 @@ import type { ComposerState } from './useOverlayComposerController';
  *
  * 高さは中身が決める。本文欄が伸びれば枠も上へ伸び、操作の行は常に下端に残る。
  */
-const ComposerForm = styled.form`
+export const ComposerForm = styled.form`
   /* Also the tones of the quote popover opened from inside this form. */
-  --composer-surface: rgba(10, 14, 20, 0.34);
+  --composer-surface: rgba(13, 14, 17, 0.34);
   --composer-border: var(--border-color);
   display: grid;
   gap: 8px;
@@ -54,20 +52,13 @@ const ComposerForm = styled.form`
 
 /**
  * 枠の下端に残る操作の行。追加と権限が左に並び、送信だけが反対の端へ寄る。
- * 決定ボタンの並びは送信の円より幅を取るので、狭い枠では次の行の右端へ折り返す。
+ * 狭い枠では入りきらない操作が次の行へ折り返す。
  */
-const ComposerActions = styled.div`
+export const ComposerActions = styled.div`
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-`;
-
-/** 送信の円の代わりに右端へ寄せる、ホスト側の決定ボタンの並び。 */
-const ComposerDecision = styled.div`
-  display: flex;
-  gap: 8px;
-  margin-left: auto;
 `;
 
 /**
@@ -120,7 +111,7 @@ export const ComposerIconButton = styled.button`
  * 動いているものの停止か、直前に止めたものの再開）が、位置も大きさも変えない。
  * 押せない間は不透明度だけを落とす。
  */
-const ComposerPrimaryButton = styled.button`
+export const ComposerPrimaryButton = styled.button`
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -131,7 +122,7 @@ const ComposerPrimaryButton = styled.button`
   /* 行の他の操作から離し、枠の右端へ寄せる。 */
   margin-left: auto;
   border-radius: 50%;
-  color: #12161c;
+  color: #141518;
   background: rgba(255, 255, 255, 0.92);
   cursor: pointer;
   transition: background-color 120ms ease;
@@ -175,7 +166,8 @@ const ScreenReaderOnly = styled.label`
 `;
 
 type OverlayComposerProps = {
-  approvalMode: ActionApprovalModeControl;
+  /** The words shown in the empty field, in place of the default. */
+  placeholder?: string;
   draft: string;
   mentions: readonly ComposerMention[];
   /** Quotes picked from the conversation above; absent where there is no conversation. */
@@ -190,10 +182,9 @@ type OverlayComposerProps = {
   canAttach: boolean;
   /**
    * 右端のボタンが担う操作。本文があれば送信、空でエージェントが動いていれば
-   * 停止、空で直前に止めたままなら再開。`decision` はホストのボタン（承認の可否など）が
-   * 送信の代わりに右端へ並び、本文はそのボタンが使う。Enter ではどれも押さない。
+   * 停止、空で直前に止めたままなら再開。
    */
-  action: 'send' | 'stop' | 'resume' | { decision: ReactNode };
+  action: 'send' | 'stop' | 'resume';
   canSend: boolean;
   /** 「再開」の要求が通らなかった。次の入力で消える。 */
   resumeFailed: boolean;
@@ -305,7 +296,7 @@ export function ComposerSubmissionStatus({
 }
 
 export function OverlayComposer({
-  approvalMode,
+  placeholder,
   draft,
   mentions,
   quoting,
@@ -333,14 +324,23 @@ export function OverlayComposer({
   const { t } = useI18n();
   const attachInputRef = useRef<HTMLInputElement>(null);
   const isReadOnly = retryAcceptance || Boolean(submissionControls);
-  const decides = typeof action === 'object';
+  const sendButton = (
+    <ComposerPrimaryButton
+      type="submit"
+      disabled={!canSend}
+      aria-label={t('overlay.composer.send')}
+      data-tooltip={t('overlay.composer.send')}
+    >
+      <ArrowUp strokeWidth={2.25} aria-hidden />
+    </ComposerPrimaryButton>
+  );
 
   return (
     <ComposerForm
       className="overlay-composer"
       onSubmit={(event) => {
         event.preventDefault();
-        if (canSend && !decides) onSubmit();
+        if (canSend) onSubmit();
       }}
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
@@ -348,9 +348,7 @@ export function OverlayComposer({
         if (!isReadOnly) onAttachFiles(Array.from(event.dataTransfer.files));
       }}
     >
-      <ScreenReaderOnly htmlFor={MESSAGE_FIELD_ID}>
-        {t(decides ? 'overlay.supplement.label' : 'overlay.composer.label')}
-      </ScreenReaderOnly>
+      <ScreenReaderOnly htmlFor={MESSAGE_FIELD_ID}>{t('overlay.composer.label')}</ScreenReaderOnly>
       {quoting ? (
         <ComposerQuotes quoting={quoting} readOnly={isReadOnly} textareaRef={textareaRef} />
       ) : null}
@@ -360,17 +358,16 @@ export function OverlayComposer({
         value={draft}
         mentions={mentions}
         readOnly={isReadOnly}
-        placeholder={t(decides ? 'overlay.supplement.placeholder' : 'overlay.composer.placeholder')}
+        placeholder={placeholder ?? t('overlay.composer.placeholder')}
         invalid={validationFailed}
         describedBy={validationFailed ? MESSAGE_ERROR_ID : undefined}
         onChange={onDraftChange}
         onAddProject={onAddProject}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' || event.shiftKey) return;
-          // 改行は Shift+Enter だけが入れる。送れない状態でも Enter で改行させない。決定は
-          // どちらを選ぶかを本人が押して決めるので、Enter は何もしない。
+          // 改行は Shift+Enter だけが入れる。送れない状態でも Enter で改行させない。
           event.preventDefault();
-          if (canSend && !decides) onSubmit();
+          if (canSend) onSubmit();
         }}
         onPasteFiles={onAttachFiles}
       />
@@ -383,7 +380,7 @@ export function OverlayComposer({
       />
       {validationFailed ? (
         <ComposerAlert id={MESSAGE_ERROR_ID} role="alert">
-          {t(decides ? 'overlay.supplement.invalid' : 'overlay.composer.invalid')}
+          {t('overlay.composer.invalid')}
         </ComposerAlert>
       ) : null}
       {resumeFailed ? (
@@ -400,11 +397,8 @@ export function OverlayComposer({
       ) : null}
       {submissionControls ??
         (retryAcceptance ? (
-          typeof action === 'object' && (
-            <ComposerActions>
-              <ComposerDecision>{action.decision}</ComposerDecision>
-            </ComposerActions>
-          )
+          // A failed acceptance is retried as it was sent: nothing can be added to it.
+          <ComposerActions>{sendButton}</ComposerActions>
         ) : (
           <ComposerActions>
             <input
@@ -429,18 +423,8 @@ export function OverlayComposer({
             >
               <Plus strokeWidth={1.75} aria-hidden />
             </ComposerIconButton>
-            <ApprovalModeMenu approvalMode={approvalMode} />
-            {typeof action === 'object' ? (
-              <ComposerDecision>{action.decision}</ComposerDecision>
-            ) : action === 'send' ? (
-              <ComposerPrimaryButton
-                type="submit"
-                disabled={!canSend}
-                aria-label={t('overlay.composer.send')}
-                data-tooltip={t('overlay.composer.send')}
-              >
-                <ArrowUp strokeWidth={2.25} aria-hidden />
-              </ComposerPrimaryButton>
+            {action === 'send' ? (
+              sendButton
             ) : action === 'stop' ? (
               <ComposerStopButton onStop={onStop} stopping={stopState === 'stopping'} />
             ) : (

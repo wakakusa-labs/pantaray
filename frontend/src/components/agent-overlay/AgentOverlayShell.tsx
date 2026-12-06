@@ -2,13 +2,19 @@ import { useEffect, useRef } from 'react';
 import type { PointerEvent, ReactNode, RefObject } from 'react';
 import overlayBackground from '@/assets/images/agentoverlay_back.png';
 import { useI18n } from '@/context/useI18n';
+import type { MessageKey } from '@/i18n/types';
 import { OpenWorkContext } from '@/components/action-conversation/sentMessageRefs';
+import { UserBrowserWaitLine } from '@/components/action-conversation/UserBrowserWaitLine';
 import type { WorkKey } from '@/components/chat/chatTimeline';
 import { splitWorkKey } from '@/history/historySelection';
 import { useCopyWorkLink } from '@/history/useCopyWorkLink';
 import type { WorkRefKind } from '@/history/workRefLink';
 import type { OverlayOpenTaskRequest } from '../../../electron/src/ipc/schemas/overlay';
+import { TodoPlace } from '@/components/todo/TodoPlace';
+import type { TodoPlaceName } from '@/todos/groupTodosByProject';
+import type { SuggestionTodoView } from '../../../electron/src/orchestration/eventContracts';
 import { PopupContainer } from './OverlayBackground';
+import { COLORS } from './Styled';
 import HeaderRow, { HeaderButtonGroup } from './HeaderBar';
 import { ApprovalPanel as ApprovalPanelView } from './ApprovalPanel';
 import type { ApprovalDecision } from './approvalDisplayModel';
@@ -24,6 +30,8 @@ import {
 import { MarkdownBlock } from './MarkdownRenderer';
 import { DismissalReason } from './DismissalReason';
 import { SuggestionArtifactChips } from './SuggestionArtifactChips';
+import { SuggestionRating } from './SuggestionRating';
+import { useRatingBoxOpen } from './useRatingBoxOpen';
 import { HeaderIconButton } from './IconButton';
 import {
   Check,
@@ -35,7 +43,10 @@ import {
   Minus,
 } from 'lucide-react';
 import styled, { keyframes } from 'styled-components';
-import type { ActionApprovalBlocker } from '../../../electron/src/actions/actionLiveCore';
+import type {
+  ActionApprovalBlocker,
+  ActionUserBrowserWait,
+} from '../../../electron/src/actions/actionLiveCore';
 import { useCollapsedFocusBoundary } from './useCollapsedFocusBoundary';
 import type { ClipboardCopyStatus } from './useClipboardCopy';
 
@@ -49,6 +60,60 @@ const SuggestionDecisionStatus = styled.span`
   color: var(--text-secondary);
   font-size: var(--text-meta-size);
 `;
+
+/** The suggestion's TODO, named above its text; how it stands follows, small and quiet. */
+const TodoHeading = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+
+  h1 {
+    margin: 0;
+    color: ${COLORS.text};
+    font-size: 15px;
+    font-weight: var(--weight-semibold);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+`;
+
+/** Its own line under the TODO, quiet as the list's organization names are. */
+const TodoPlaceLine = styled(TodoPlace)`
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--fog-text-3);
+  font-size: var(--text-meta-size);
+  overflow-wrap: anywhere;
+`;
+
+const TodoState = styled.span<{ $waiting: boolean }>`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--text-meta-size);
+  white-space: nowrap;
+
+  /* Waiting on the user's reply: the one state that asks for something. */
+  &::before {
+    content: '';
+    display: ${(props) => (props.$waiting ? 'block' : 'none')};
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+`;
+
+// A TODO handed over to the user has nothing to say, like an ordinary one.
+const TODO_STATE_LABEL = {
+  waiting: 'todo.state.waiting',
+  partial: 'todo.state.partial',
+  done: 'todo.state.done',
+  handed_over: null,
+} as const satisfies Record<NonNullable<SuggestionTodoView['state']>, MessageKey | null>;
 
 const SCROLL_INDICATOR_HIDE_DELAY_MS = 700;
 
@@ -106,6 +171,10 @@ type AgentOverlayShellProps = {
   suggestionText: string;
   isSuggestionStreamFinished: boolean;
   isSuggestionAccepted?: boolean;
+  /** The TODO the suggestion became; `state` is null while it is not shown. */
+  todo?: SuggestionTodoView | null;
+  /** Where that TODO sits, named under it; null until the workspace is read. */
+  todoPlace?: TodoPlaceName | null;
   /** A dismissed offer, with the reason the user gave, if any. */
   dismissal?: { reason: string | null } | null;
   /** The suggestion's files, until an Action takes the suggestion over. */
@@ -117,6 +186,8 @@ type AgentOverlayShellProps = {
   isActionStreamFinished: boolean;
   approvalUiState: 'hidden' | 'approval_pending';
   approvalBlockers?: readonly ActionApprovalBlocker[];
+  /** What the run waits on the user for in their browsers. */
+  userBrowserWaits?: readonly ActionUserBrowserWait[];
   isSubmittingApproval?: boolean;
   approvalErrorMessage?: string | null;
   /**
@@ -189,6 +260,8 @@ const AgentOverlayShell = ({
   suggestionText,
   isSuggestionStreamFinished,
   isSuggestionAccepted = false,
+  todo = null,
+  todoPlace = null,
   dismissal = null,
   artifacts = [],
   actionText,
@@ -197,6 +270,7 @@ const AgentOverlayShell = ({
   isActionStreamFinished,
   approvalUiState,
   approvalBlockers = [],
+  userBrowserWaits = [],
   isSubmittingApproval = false,
   approvalErrorMessage = null,
   showBusyIndicator,
@@ -226,7 +300,8 @@ const AgentOverlayShell = ({
   const resolvedScrollableRef = scrollableRef ?? internalScrollableRef;
   const expandButtonRef = useRef<HTMLButtonElement>(null);
   useCollapsedFocusBoundary(resolvedScrollableRef, !isExpanded, expandButtonRef);
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const todoStateLabel = todo?.state ? TODO_STATE_LABEL[todo.state] : null;
   // The work this panel stands for: its Action, or the suggestion until one exists.
   const work: { kind: WorkRefKind; id: string } | null =
     actionId !== null
@@ -238,6 +313,9 @@ const AgentOverlayShell = ({
     ? (key: WorkKey) => onOpenInMainWindow(splitWorkKey(key))
     : null;
   const showApprovalPanel = approvalUiState === 'approval_pending' && approvalBlockers.length > 0;
+  const [ratingBoxOpen, showRatingBox] = useRatingBoxOpen(() =>
+    composerRef?.current?.querySelector('textarea')
+  );
   const copyConversationFailed =
     conversationCopy?.status === 'failed' ? t('overlay.copyConversationFailed') : null;
   const suppressNextCloseClickRef = useRef(false);
@@ -372,6 +450,15 @@ const AgentOverlayShell = ({
           data-overlay-scroll="true"
         >
           <ContentInner ref={contentInnerRef}>
+            {todo ? (
+              <TodoHeading>
+                <h1>{todo.text}</h1>
+                {todoStateLabel ? (
+                  <TodoState $waiting={todo.state === 'waiting'}>{t(todoStateLabel)}</TodoState>
+                ) : null}
+                {todoPlace ? <TodoPlaceLine place={todoPlace} /> : null}
+              </TodoHeading>
+            ) : null}
             {typeof content === 'string' && content.trim().length > 0 ? (
               <ContentWrapper>
                 <NotificationContent>
@@ -387,6 +474,9 @@ const AgentOverlayShell = ({
                     text={suggestionText}
                     isStreamFinished={isSuggestionStreamFinished}
                   />
+                  {suggestionId !== null && isSuggestionStreamFinished ? (
+                    <SuggestionRating suggestionId={suggestionId} onBoxOpenChange={showRatingBox} />
+                  ) : null}
                   {suggestionId !== null && onOpenInMainWindow && artifacts.length > 0 ? (
                     <SuggestionArtifactChips
                       suggestionId={suggestionId}
@@ -439,6 +529,7 @@ const AgentOverlayShell = ({
       </ContentFade>
 
       <ComposerDock ref={composerRef}>
+        <UserBrowserWaitLine waits={userBrowserWaits} />
         {showApprovalPanel ? (
           <ApprovalDock>
             {approvalBlockers.map((blocker) => (
@@ -452,6 +543,7 @@ const AgentOverlayShell = ({
                 }
                 onOpenWorkspaceSettings={onOpenWorkspaceSettings}
                 t={t}
+                language={language}
               />
             ))}
           </ApprovalDock>
@@ -465,7 +557,8 @@ const AgentOverlayShell = ({
             )}
           </p>
         ) : null}
-        {composer}
+        {/* The suggestion's reason box is the only input while it is open. */}
+        {ratingBoxOpen ? null : composer}
       </ComposerDock>
     </PopupContainer>
   );

@@ -59,14 +59,26 @@ test('subject ごとに read state を分離し、reload と sign-out を反映�
 
   reloaded.setSubject(null);
   assert.equal(reloaded.snapshotCompletionUnread()('action-1', 'event-a'), false);
-  assert.throws(
-    () => markViewed(reloaded, 'user-a', 'action-1', 'event-a'),
-    /does not match/
-  );
+  assert.throws(() => markViewed(reloaded, 'user-a', 'action-1', 'event-a'), /does not match/);
   assert.equal(
     fs.existsSync(path.join(root, 'settings', '__logged_out__', 'action-read-state.json')),
     false
   );
+});
+
+test('TODO baseline は subject ごとに一度だけ記録し、先の記録より新しい完了は未読のまま', () => {
+  const state = createActionReadState({ userDataDir: createTemporaryRoot() });
+  state.setSubject('user-a');
+  assert.equal(state.todoBaselinePending('user-a'), true);
+  state.recordTodoBaseline('user-a', [{ actionId: 'action-1', completionEventId: 'event-a' }]);
+  state.recordTodoBaseline('user-a', [{ actionId: 'action-1', completionEventId: 'event-b' }]);
+  assert.equal(state.todoBaselinePending('user-a'), false);
+  assert.equal(state.snapshotCompletionUnread()('action-1', 'event-a'), false);
+  assert.equal(state.snapshotCompletionUnread()('action-1', 'event-b'), true);
+
+  state.setSubject('user-b');
+  assert.equal(state.todoBaselinePending('user-b'), true);
+  assert.throws(() => state.recordTodoBaseline('user-a', []), /does not match/);
 });
 
 test('malformed JSON・不正 shape・Action 重複は全体を未読として扱い、読み取りで書き換えない', () => {

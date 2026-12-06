@@ -12,19 +12,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from .activity_summary_scheduler import (
-    _SCHEDULER_INTERVAL_SECONDS,
-    run_activity_summary_scheduler_once,
+from ..context.source_control import context_source_control
+from ..context.source_reader import SourceReader
+from ..hooks.activity_watch import (
+    ACTIVITY_WATCH_INTERVAL_SECONDS,
+    run_activity_watch_once,
 )
-from .admission import admission_is_open
-from .insight_queue import (
-    SHORT_INSIGHT_WINDOW_SECONDS,
-    enqueue_due_short_insight_job,
-)
-from .memory_agent_dispatcher import (
-    MEMORY_AGENT_DISPATCH_INTERVAL_SECONDS,
-    dispatch_memory_agent_triggers_once,
-)
+from ..hooks.builtin import builtin_hooks
+from ..hooks.gates import owner_is_settled, recording_is_ready
+from ..hooks.runner import run_hooks_once
+from ..todos.retention import purge_expired_todos
+from .browser_relay import sweep_browser_sessions
 from .memory_embedding_scheduler import (
     MemoryEmbeddingProjectionResult,
     run_memory_embedding_projection,
@@ -34,12 +32,20 @@ from .memory_repair_scheduler import (
     run_memory_catalog_repair_once,
 )
 from .reaper import run_local_periodic_reaper_once
-from .session_store import read_configured
+from .utc_timestamps import now_utc_iso
 
 logger = logging.getLogger(__name__)
 
 LOCAL_RUNTIME_PERIODIC_REAPER_INTERVAL_SECONDS: Final[float] = 30.0
+# How late after its time or its event a hook fires, and how often a hook kept
+# due by a closed gate, a waiting summary window or a failed TODO submit is
+# looked at again. A TODO saved with today's start waits this long for its
+# Action. A tick reads each on hook's inbox; a TODO pickup pass runs only on
+# a save or a new local day.
+HOOKS_TICK_INTERVAL_SECONDS: Final[float] = 3.0
 MEMORY_EMBEDDING_IDLE_INTERVAL_SECONDS: Final[float] = 1.0
+# Deleted TODOs are kept for 30 days, so an hour late is nothing.
+TODO_PURGE_INTERVAL_SECONDS: Final[float] = 3_600.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,43 +98,29 @@ class MemoryEmbeddingProjectionSlot:
 
 
 def _owner_is_settled(_context: PeriodicTaskContext) -> bool:
-    """Whether ``owner_user_id`` already names the owner the work belongs to.
-
-    Until Electron main applies ``configure`` the helper has not been told about
-    the cloud session, so ``current_owner_id`` still answers the logged-out
-    owner; while an identity change is at the barrier that owner is being
-    replaced. Work created in either state is bound to an owner the worker stops
-    claiming for milliseconds later -- ``claim_next_pending_job`` selects by
-    ``user_id`` and nothing reclaims another owner's queue -- so the job stays
-    queued for good while what it recorded is spent all the same: the summary
-    cursor advanced past the window, the memory trigger marked dispatched. This
-    is the enqueue side of the gate ``claimable_specs`` already holds on the
-    claim side (design 6.2).
-    """
-    return admission_is_open() and read_configured()
+    return owner_is_settled()
 
 
-def _run_short_insight_enqueue(context: PeriodicTaskContext) -> None:
-    asyncio.run(
-        enqueue_due_short_insight_job(
-            db_path=context.db_path,
-            busy_timeout_ms=context.busy_timeout_ms,
-            user_id=context.owner_user_id,
-        )
-    )
-
-
-def _run_memory_agent_dispatch(context: PeriodicTaskContext) -> None:
-    dispatch_memory_agent_triggers_once(
+def _watch_activity(context: PeriodicTaskContext) -> None:
+    gate = context_source_control.gate
+    run_activity_watch_once(
         db_path=context.db_path,
         busy_timeout_ms=context.busy_timeout_ms,
         user_id=context.owner_user_id,
+        reader=SourceReader(gate),
+        gate=gate,
+        recording_ready=lambda: recording_is_ready(
+            db_path=context.db_path,
+            busy_timeout_ms=context.busy_timeout_ms,
+            user_id=context.owner_user_id,
+        ),
     )
 
 
 def build_periodic_schedule(
     *, embedding_slot: MemoryEmbeddingProjectionSlot
 ) -> tuple[PeriodicTask, ...]:
+    builtin_hooks()  # A broken built-in definition fails the worker at start.
     return (
         PeriodicTask(
             name="reaper",
@@ -140,14 +132,22 @@ def build_periodic_schedule(
             ),
         ),
         PeriodicTask(
-            name="activity_summary",
-            interval_seconds=float(_SCHEDULER_INTERVAL_SECONDS),
+            name="activity_watch",
+            interval_seconds=ACTIVITY_WATCH_INTERVAL_SECONDS,
+            # Before the hooks, which fire what it finds in the same tick. It
+            # reads Zanei only for an activity hook and while recording.
             is_ready=_owner_is_settled,
-            run=lambda context: asyncio.run(
-                run_activity_summary_scheduler_once(
-                    db_path=context.db_path,
-                    busy_timeout_ms=context.busy_timeout_ms,
-                )
+            run=_watch_activity,
+        ),
+        PeriodicTask(
+            name="hooks",
+            interval_seconds=HOOKS_TICK_INTERVAL_SECONDS,
+            # Each hook names its own gates.
+            is_ready=lambda _context: True,
+            run=lambda context: run_hooks_once(
+                db_path=context.db_path,
+                busy_timeout_ms=context.busy_timeout_ms,
+                user_id=context.owner_user_id,
             ),
         ),
         PeriodicTask(
@@ -159,18 +159,6 @@ def build_periodic_schedule(
                 busy_timeout_ms=context.busy_timeout_ms,
                 artifact_root=context.artifact_root,
             ),
-        ),
-        PeriodicTask(
-            name="short_insight",
-            interval_seconds=float(SHORT_INSIGHT_WINDOW_SECONDS),
-            is_ready=_owner_is_settled,
-            run=_run_short_insight_enqueue,
-        ),
-        PeriodicTask(
-            name="memory_agent_dispatch",
-            interval_seconds=MEMORY_AGENT_DISPATCH_INTERVAL_SECONDS,
-            is_ready=_owner_is_settled,
-            run=_run_memory_agent_dispatch,
         ),
         PeriodicTask(
             name="memory_embedding_projection",
@@ -185,6 +173,25 @@ def build_periodic_schedule(
                 and not embedding_slot.is_busy()
             ),
             run=embedding_slot.submit,
+        ),
+        PeriodicTask(
+            name="todo_purge",
+            interval_seconds=TODO_PURGE_INTERVAL_SECONDS,
+            is_ready=_owner_is_settled,
+            run=lambda context: purge_expired_todos(
+                user_id=context.owner_user_id, now=now_utc_iso()
+            ),
+        ),
+        PeriodicTask(
+            name="browser_sessions",
+            interval_seconds=LOCAL_RUNTIME_PERIODIC_REAPER_INTERVAL_SECONDS,
+            is_ready=lambda _context: True,
+            run=lambda context: asyncio.run(
+                sweep_browser_sessions(
+                    db_path=context.db_path,
+                    busy_timeout_ms=context.busy_timeout_ms,
+                )
+            ),
         ),
     )
 
@@ -216,8 +223,10 @@ def run_due_periodic_tasks(
 
 
 __all__ = [
+    "HOOKS_TICK_INTERVAL_SECONDS",
     "LOCAL_RUNTIME_PERIODIC_REAPER_INTERVAL_SECONDS",
     "MEMORY_EMBEDDING_IDLE_INTERVAL_SECONDS",
+    "TODO_PURGE_INTERVAL_SECONDS",
     "MemoryEmbeddingProjectionSlot",
     "PeriodicTask",
     "PeriodicTaskContext",

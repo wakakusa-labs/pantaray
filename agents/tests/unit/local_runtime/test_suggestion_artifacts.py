@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from datetime import date
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -27,6 +28,7 @@ from pantaray_agents.schema.agent.base import StatusType
 from pantaray_agents.schema.agent.suggestion import (
     SUGGESTION_ARTIFACTS_MAX_COUNT,
     SuggestionAgentResponse,
+    SuggestionTodo,
 )
 
 BUSY_TIMEOUT_MS = 1_000
@@ -44,6 +46,13 @@ def _response(artifacts: list[str]) -> SuggestionAgentResponse:
         answer="The draft is ready.",
         status=StatusType.SUCCESS,
         has_suggestion=True,
+        todo=SuggestionTodo(
+            text="Reply",
+            outcome="open",
+            note=None,
+            due_on=date(2026, 12, 31),
+            completion="work",
+        ),
         interaction_contract="message_only",
         artifacts=artifacts,
     )
@@ -135,6 +144,8 @@ async def test_the_list_survives_save_relay_and_bootstrap(
     )
     assert saved.error is None
 
+    # The relay and the bootstrap read the Suggestion's TODO from the runtime DB.
+    monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
     monkeypatch.setattr(deps, "is_mock_mode", lambda: False)
     monkeypatch.setattr(
         suggestion_job_timing, "SUGGESTION_JOB_POLL_INTERVAL_SECONDS", 0.01

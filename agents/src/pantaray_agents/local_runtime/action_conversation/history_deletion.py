@@ -30,6 +30,9 @@ from pantaray_agents.local_runtime.storage.transactions import (
     immediate_transaction,
     register_after_commit,
 )
+from pantaray_agents.local_runtime.todos.action_link import (
+    conversation_has_open_todo,
+)
 from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
     ActionStoragePaths,
     resolve_action_storage_paths,
@@ -44,6 +47,10 @@ type HistoryItemKind = Literal["conversation", "suggestion"]
 
 class ConversationBusyError(RuntimeError):
     """The conversation's own Action is still queued, running or paused."""
+
+
+class ConversationOfTodoError(RuntimeError):
+    """The conversation is a TODO's that is not deleted; it goes with its TODO."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,8 +105,9 @@ _DELETE_STATEMENTS = (
     # Fragments, FTS rows, embeddings and parents cascade from the revisions.
     f"DELETE FROM memory_revisions WHERE user_id = :user_id AND node_id IN ({_COPY_NODES})",
     f"DELETE FROM memory_nodes WHERE user_id = :user_id AND node_id IN ({_COPY_NODES})",
-    """DELETE FROM memory_agent_triggers
-       WHERE user_id = :user_id AND action_id = :action_id""",
+    """DELETE FROM hook_inbox WHERE user_id = :user_id
+         AND event_name = 'action.turn_ended'
+         AND json_extract(payload_json, '$.action_id') = :action_id""",
     # Audits RESTRICT the approval sessions that cascade from the Action.
     """DELETE FROM command_invocation_audits WHERE invocation_id IN (
          SELECT invocation_id FROM tool_invocations
@@ -112,6 +120,7 @@ _DELETE_STATEMENTS = (
     f"""DELETE FROM jobs WHERE process_id IN (
           SELECT process_id FROM processes
           WHERE user_id = :user_id AND {_CONVERSATION_PROCESS})""",
+    # The hooks it asked for or continues cascade, with their inboxes.
     "DELETE FROM agent_actions WHERE user_id = :user_id AND action_id = :action_id",
     f"DELETE FROM processes WHERE user_id = :user_id AND {_CONVERSATION_PROCESS}",
     """DELETE FROM agent_suggestions WHERE user_id = :user_id
@@ -168,6 +177,7 @@ def delete_history_item(
 
     Raises:
         ConversationBusyError: the conversation's own run is still active.
+        ConversationOfTodoError: a TODO that is not deleted has it as its own.
     """
 
     with open_memory_catalog_connection(
@@ -186,6 +196,13 @@ def delete_history_item(
             }
             if connection.execute(_BUSY_SQL, params).fetchone()[0]:
                 raise ConversationBusyError("conversation is running")
+            if conversation_has_open_todo(
+                connection,
+                user_id=user_id,
+                action_id=conversation.action_id,
+                suggestion_ids=conversation.suggestion_ids,
+            ):
+                raise ConversationOfTodoError("conversation belongs to a TODO")
             storage = (
                 resolve_action_storage_paths(
                     db_path=db_path, user_id=user_id, action_id=conversation.action_id
@@ -275,6 +292,7 @@ def _remove_conversation_files(
 
 __all__ = [
     "ConversationBusyError",
+    "ConversationOfTodoError",
     "HistoryItemKind",
     "delete_history_item",
 ]

@@ -63,6 +63,15 @@ from .worker_daemon_test_support import (
     start_worker,
 )
 
+# Bounds each wait for the daemon to act. A wait returns once it acts, so the
+# bound only says when a broken daemon fails; seconds-long pauses of a busy CI
+# machine must not.
+WAIT_TIMEOUT_S = 20
+# A job held to prove that other work runs beside it outlasts every wait for
+# that work: one that gave up first would free its place, and serialized work
+# would pass. The bound still ends a stop that waits for the held job.
+HOLD_TIMEOUT_S = 3 * WAIT_TIMEOUT_S
+
 
 @pytest.fixture(autouse=True)
 def _reset_session_store() -> Generator[None]:
@@ -106,51 +115,6 @@ def _activate_session(db_path: Path, *, user_id: str) -> None:
     mark_configured()
 
 
-def test_worker_daemon_polls_memory_agent_triggers_for_active_user(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    db_path = tmp_path / "runtime.db"
-    prepare_test_database(db_path, 1_000, load_default_migrations())
-    set_minimum_local_runtime_env(
-        monkeypatch=monkeypatch,
-        db_path=db_path,
-        tmp_path=tmp_path,
-    )
-    _activate_session(db_path, user_id="user-daemon")
-    dispatched = threading.Event()
-
-    def _repair(**_kwargs: object) -> None:
-        return None
-
-    def _dispatch(**kwargs: object) -> None:
-        assert kwargs["db_path"] == db_path
-        assert kwargs["user_id"] == "user-daemon"
-        dispatched.set()
-
-    async def _run_activity_summary(**_kwargs: object) -> None:
-        return None
-
-    monkeypatch.setattr(
-        "pantaray_agents.local_runtime.runtime.periodic_schedule.dispatch_memory_agent_triggers_once",
-        _dispatch,
-    )
-    monkeypatch.setattr(
-        "pantaray_agents.local_runtime.runtime.periodic_schedule.run_activity_summary_scheduler_once",
-        _run_activity_summary,
-    )
-    monkeypatch.setattr(
-        "pantaray_agents.local_runtime.runtime.periodic_schedule.run_memory_catalog_repair_once",
-        _repair,
-    )
-
-    start_worker()
-    try:
-        assert dispatched.wait(timeout=2.0) is True
-    finally:
-        stop_local_action_worker_daemon()
-
-
 def test_worker_daemon_withholds_owner_scoped_periodic_work_until_configure(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -164,7 +128,6 @@ def test_worker_daemon_withholds_owner_scoped_periodic_work_until_configure(
     again -- while the summary cursor it advanced is spent all the same.
     """
     from pantaray_agents.local_runtime.runtime import periodic_schedule
-    from pantaray_agents.local_runtime.runtime.identity import current_owner_id
 
     db_path = tmp_path / "runtime.db"
     prepare_test_database(db_path, 1_000, load_default_migrations())
@@ -187,11 +150,8 @@ def test_worker_daemon_withholds_owner_scoped_periodic_work_until_configure(
             ticked_twice.set()
         return 0
 
-    async def _run_activity_summary(**_kwargs: object) -> None:
-        owner_scoped_calls.append(("activity_summary", current_owner_id()))
-
-    def _dispatch(*, user_id: str, **_kwargs: object) -> None:
-        owner_scoped_calls.append(("memory_agent_dispatch", user_id))
+    def _purge(*, user_id: str, **_kwargs: object) -> None:
+        owner_scoped_calls.append(("todo_purge", user_id))
         dispatched.set()
 
     monkeypatch.setattr(
@@ -200,14 +160,9 @@ def test_worker_daemon_withholds_owner_scoped_periodic_work_until_configure(
         0.0,
     )
     monkeypatch.setattr(periodic_schedule, "run_local_periodic_reaper_once", _reaper)
-    monkeypatch.setattr(
-        periodic_schedule,
-        "run_activity_summary_scheduler_once",
-        _run_activity_summary,
-    )
-    monkeypatch.setattr(
-        periodic_schedule, "dispatch_memory_agent_triggers_once", _dispatch
-    )
+    # Each hook holds its own owner gate (tests/unit/local_runtime/hooks).
+    monkeypatch.setattr(periodic_schedule, "run_hooks_once", lambda **_kwargs: None)
+    monkeypatch.setattr(periodic_schedule, "purge_expired_todos", _purge)
     monkeypatch.setattr(
         periodic_schedule, "run_memory_catalog_repair_once", lambda **_kwargs: None
     )
@@ -223,14 +178,13 @@ def test_worker_daemon_withholds_owner_scoped_periodic_work_until_configure(
         # the helper waits to be told who the user is. Its second run proves the
         # owner-scoped tasks of the first tick had their chance: within a tick
         # they run after it.
-        assert ticked_twice.wait(timeout=2.0) is True
+        assert ticked_twice.wait(timeout=WAIT_TIMEOUT_S) is True
         assert owner_scoped_calls == []
 
         _activate_session(db_path, user_id="user-daemon")
 
-        assert dispatched.wait(timeout=2.0) is True
-        assert owner_scoped_calls[0] == ("activity_summary", "user-daemon")
-        assert ("memory_agent_dispatch", "user-daemon") in owner_scoped_calls
+        assert dispatched.wait(timeout=WAIT_TIMEOUT_S) is True
+        assert owner_scoped_calls[0] == ("todo_purge", "user-daemon")
     finally:
         stop_local_action_worker_daemon()
 
@@ -284,7 +238,7 @@ def test_local_action_worker_daemon_executes_pending_job(
                 ),
             )
         )
-        assert executed.wait(timeout=2.0) is True
+        assert executed.wait(timeout=WAIT_TIMEOUT_S) is True
     finally:
         stop_local_action_worker_daemon()
 
@@ -330,7 +284,7 @@ def test_worker_daemon_runs_memory_projection_only_while_idle(
 
     start_worker()
     try:
-        assert projection_ran.wait(timeout=2.0) is True
+        assert projection_ran.wait(timeout=WAIT_TIMEOUT_S) is True
     finally:
         stop_local_action_worker_daemon()
 
@@ -358,7 +312,7 @@ def test_worker_daemon_keeps_runtime_lock_until_projection_finishes(
 
     def _run_projection(**_kwargs: object) -> MemoryEmbeddingProjectionResult:
         projection_started.set()
-        assert release_projection.wait(timeout=5.0) is True
+        assert release_projection.wait(timeout=WAIT_TIMEOUT_S) is True
         return MemoryEmbeddingProjectionResult(0, 0, 0)
 
     def _consume_projection(
@@ -378,14 +332,14 @@ def test_worker_daemon_keeps_runtime_lock_until_projection_finishes(
     )
 
     start_worker()
-    assert projection_started.wait(timeout=2.0) is True
+    assert projection_started.wait(timeout=WAIT_TIMEOUT_S) is True
     reset_desktop_session_store()
     stop_local_action_worker_daemon()
     with pytest.raises(MigrationError, match="LOCAL_RUNTIME_ALREADY_ACTIVE"):
         acquire_runtime_process_lock(db_path=db_path)
 
     release_projection.set()
-    assert projection_consumed.wait(timeout=2.0) is True
+    assert projection_consumed.wait(timeout=WAIT_TIMEOUT_S) is True
     stop_local_action_worker_daemon()
     release_runtime_process_lock(
         runtime_lock=acquire_runtime_process_lock(db_path=db_path)
@@ -422,12 +376,9 @@ def test_worker_drain_does_not_run_periodic_tasks_after_stop(
         periodic_ran.set()
         return 0
 
-    async def run_activity_summary(**_kwargs: object) -> None:
-        return None
-
     def run_action(_payload: object) -> None:
         action_started.set()
-        assert release_action.wait(timeout=5.0) is True
+        assert release_action.wait(timeout=HOLD_TIMEOUT_S) is True
 
     monkeypatch.setattr(
         periodic_schedule,
@@ -441,17 +392,12 @@ def test_worker_drain_does_not_run_periodic_tasks_after_stop(
     )
     monkeypatch.setattr(
         periodic_schedule,
-        "run_activity_summary_scheduler_once",
-        run_activity_summary,
-    )
-    monkeypatch.setattr(
-        periodic_schedule,
-        "run_memory_catalog_repair_once",
+        "run_hooks_once",
         lambda **_kwargs: None,
     )
     monkeypatch.setattr(
         periodic_schedule,
-        "dispatch_memory_agent_triggers_once",
+        "run_memory_catalog_repair_once",
         lambda **_kwargs: None,
     )
     monkeypatch.setattr(
@@ -477,8 +423,8 @@ def test_worker_drain_does_not_run_periodic_tasks_after_stop(
                 ),
             )
         )
-        assert action_started.wait(timeout=2.0) is True
-        assert periodic_ran.wait(timeout=2.0) is True
+        assert action_started.wait(timeout=WAIT_TIMEOUT_S) is True
+        assert periodic_ran.wait(timeout=WAIT_TIMEOUT_S) is True
 
         stop_local_action_worker_daemon()
         count_after_stop = periodic_run_count
@@ -516,7 +462,7 @@ def test_worker_daemon_runs_insight_while_memory_update_job_is_active(
         assert context is not None
         assert context.db_path == db_path
         memory_started.set()
-        assert release_memory.wait(timeout=5.0) is True
+        assert release_memory.wait(timeout=HOLD_TIMEOUT_S) is True
 
     def _run_insight(_payload: object) -> None:
         context = get_local_runtime_db_execution_context()
@@ -544,7 +490,6 @@ def test_worker_daemon_runs_insight_while_memory_update_job_is_active(
                 "user_id": "user-daemon",
                 "enqueued_at": "2026-03-22T00:00:01Z",
                 "short_insight_ids": ["insight-1"],
-                "summary_ids": [],
                 "action_terminals": [],
             }
         )
@@ -553,7 +498,7 @@ def test_worker_daemon_runs_insight_while_memory_update_job_is_active(
             db_path=str(db_path),
             busy_timeout_ms=1_000,
         )
-        assert memory_started.wait(timeout=2.0) is True
+        assert memory_started.wait(timeout=WAIT_TIMEOUT_S) is True
         insight_payload = build_short_insight_job_payload(
             user_id="user-daemon",
             window_start=datetime(2026, 3, 22, tzinfo=UTC),
@@ -563,7 +508,7 @@ def test_worker_daemon_runs_insight_while_memory_update_job_is_active(
             db_path=str(db_path),
             busy_timeout_ms=1_000,
         )
-        assert insight_executed.wait(timeout=2.0) is True
+        assert insight_executed.wait(timeout=WAIT_TIMEOUT_S) is True
     finally:
         release_memory.set()
         stop_local_action_worker_daemon()
@@ -599,7 +544,7 @@ def test_worker_daemon_runs_general_job_while_action_job_is_active(
 
     def _run_action(_payload: object) -> None:
         action_started.set()
-        assert release_action.wait(timeout=5.0) is True
+        assert release_action.wait(timeout=HOLD_TIMEOUT_S) is True
 
     def _run_insight(_payload: object) -> None:
         assert action_started.is_set()
@@ -628,7 +573,7 @@ def test_worker_daemon_runs_general_job_while_action_job_is_active(
                 ),
             )
         )
-        assert action_started.wait(timeout=2.0) is True
+        assert action_started.wait(timeout=WAIT_TIMEOUT_S) is True
         enqueue_local_job_with_connection(
             request=build_local_insight_enqueue_request(
                 build_short_insight_job_payload(
@@ -639,7 +584,7 @@ def test_worker_daemon_runs_general_job_while_action_job_is_active(
             db_path=str(db_path),
             busy_timeout_ms=1_000,
         )
-        assert insight_executed.wait(timeout=2.0) is True
+        assert insight_executed.wait(timeout=WAIT_TIMEOUT_S) is True
     finally:
         release_action.set()
         stop_local_action_worker_daemon()
@@ -683,7 +628,7 @@ def test_worker_daemon_runs_actions_concurrently_and_one_turn_per_action(
                 all_started.set()
         try:
             # No runner returns before release, so all_started proves overlap.
-            release_actions.wait(timeout=5.0)
+            release_actions.wait(timeout=HOLD_TIMEOUT_S)
         finally:
             with lock:
                 running_by_action[action_id] -= 1
@@ -709,7 +654,7 @@ def test_worker_daemon_runs_actions_concurrently_and_one_turn_per_action(
             )
             for index in range(action_count)
         ]
-        assert all_started.wait(timeout=5.0) is True
+        assert all_started.wait(timeout=WAIT_TIMEOUT_S) is True
 
         first = results[0]
         assert first.process_id is not None

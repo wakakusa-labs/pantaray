@@ -1,24 +1,26 @@
-"""The Action's render tools: a document's pages, drawn, so the model can look.
+"""The Action's ``render_pdf_page``: a document's pages, drawn, so the model can look.
 
 ``tools.files.render_pages`` draws them and decides which file may be opened.
-What this module owns, for ``render_html_page`` as well, is where the Action
-keeps them: the converted PDF with the Action, so the same file is converted
-once, and the images where the conversation page and the next turn can both
-find them again. The bytes ride
-the attachment path ``capture_screen`` puts a screenshot on, never the output,
-which is durable history the memory tools read.
+What this module owns is where the Action keeps them: the converted PDF with the
+Action, in the folder ``browser``'s printed pages convert into as well, so the
+same file is converted once, and the images where the conversation page and the
+next turn can both find them again. The bytes ride the attachment path
+``capture_screen`` puts a screenshot on, never the output, which is durable
+history the memory tools read.
 """
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
 
 from pantaray_agents.local_runtime.runtime.local_image_store import (
     write_local_image_blob,
+)
+from pantaray_agents.local_runtime.runtime.tool_image_attachments import (
+    ToolImageAttachment,
+    assemble_tool_image,
 )
 from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
     resolve_action_storage_paths,
@@ -29,11 +31,6 @@ from pantaray_agents.local_runtime.tooling.documents import (
 )
 from pantaray_agents.schema.action_conversation import RENDERER_PREPARING_OUTPUT_KIND
 from pantaray_agents.schema.agent.base import JSONValue
-from pantaray_agents.tools.files.attachment_reference import (
-    ATTACHMENT_BLOB_REF_PREFIX,
-    ATTACHMENT_ID_HEX_LENGTH,
-    TOOL_ATTACHMENT_REF_PREFIX,
-)
 from pantaray_agents.tools.files.read_target import (
     ReadTarget,
     action_reference_paths,
@@ -58,19 +55,6 @@ from .broker_protocol import ValidatedRenderPdfPageRequest
 RENDERED_DOCUMENTS_DIRNAME: Final = "rendered_documents"
 
 
-@dataclass(frozen=True, slots=True)
-class _StoredPage:
-    """One drawn page, once it has a name and a place to live."""
-
-    number: int
-    display_path: str
-    ref: str
-    blob_ref: str
-    storage_path: str
-    byte_size: int
-    sha256: str
-
-
 async def run_render_pdf_page_executor(
     *, context: BrokerContext, request: ValidatedRenderPdfPageRequest
 ) -> UnprojectedBrokerToolOutcome:
@@ -84,7 +68,7 @@ async def run_render_pdf_page_executor(
     )
     if isinstance(drawn, RendererPreparing):
         return _preparing(drawn.target)
-    return rendered_pages_outcome(
+    return _rendered_pages_outcome(
         user_id=context.execution_session.user_id,
         target=drawn.target,
         pages=drawn.pages,
@@ -115,7 +99,7 @@ def rendered_documents_dir(context: BrokerContext) -> Path:
     )
 
 
-def rendered_pages_outcome(
+def _rendered_pages_outcome(
     *,
     user_id: str,
     target: ReadTarget,
@@ -126,49 +110,27 @@ def rendered_pages_outcome(
     """Store a render's drawn pages and attach them to its ``output``."""
 
     stored = [_store(user_id=user_id, page=page) for page in pages]
-    output = {
-        **output,
-        # The refs are in the message as well as in the attachments: on the
-        # string prompt path, the prompt text says where each image goes.
-        "message": " ".join(
-            [message, *(f"Page {page.number}: {page.ref}" for page in stored)]
-        ),
-        # Durable history keeps this output, so an attachment names the image
-        # by its user-scoped storage_path, never by path or by bytes.
-        "attachments": [
-            {
-                "type": "file",
-                "source_kind": "local_image_blob",
-                "mime_type": RENDERED_PAGE_MEDIA_TYPE,
-                "page_number": page.number,
-                "path": page.display_path,
-                "storage_path": page.storage_path,
-                "ref": page.ref,
-                "byte_size": page.byte_size,
-            }
-            for page in stored
-        ],
-    }
     return UnprojectedBrokerToolOutcome(
         status="success",
-        output=output,
+        output={
+            **output,
+            # The refs are in the message as well as in the attachments: on the
+            # string prompt path, the prompt text says where each image goes.
+            "message": " ".join(
+                [
+                    message,
+                    *(
+                        f"Page {page.number}: {image.ref}"
+                        for page, image in zip(pages, stored, strict=True)
+                    ),
+                ]
+            ),
+            "attachments": [image.output_entry for image in stored],
+        },
         search_text=None,
         file_paths=(target.display_path,),
         file_reference_paths=action_reference_paths(target),
-        attachments=tuple(
-            {
-                "type": "file",
-                "source_kind": "local_image_blob",
-                "ref": page.ref,
-                "blob_ref": page.blob_ref,
-                "display_path": page.display_path,
-                "mime_type": RENDERED_PAGE_MEDIA_TYPE,
-                "byte_size": page.byte_size,
-                "sha256": page.sha256,
-                "storage_path": page.storage_path,
-            }
-            for page in stored
-        ),
+        attachments=tuple(image.attachment for image in stored),
     )
 
 
@@ -192,29 +154,21 @@ def _preparing(target: ReadTarget) -> UnprojectedBrokerToolOutcome:
     )
 
 
-def _store(*, user_id: str, page: RenderedPage) -> _StoredPage:
-    """Name one page and store it, as ``capture_screen`` does a screenshot."""
+def _store(*, user_id: str, page: RenderedPage) -> ToolImageAttachment:
+    """Store one page and name it, as ``capture_screen`` does a screenshot."""
 
-    sha256 = hashlib.sha256(page.payload).hexdigest()
-    attachment_id = sha256[:ATTACHMENT_ID_HEX_LENGTH]
     blob = write_local_image_blob(
         user_id=user_id, payload=page.payload, mime_type=RENDERED_PAGE_MEDIA_TYPE
     )
-    return _StoredPage(
-        number=page.number,
-        display_path=(
-            f"page-{page.number}-{attachment_id}{Path(blob.storage_path).suffix}"
-        ),
-        ref=f"{TOOL_ATTACHMENT_REF_PREFIX}{attachment_id}",
-        blob_ref=f"{ATTACHMENT_BLOB_REF_PREFIX}{attachment_id}",
-        storage_path=blob.storage_path,
-        byte_size=len(page.payload),
-        sha256=sha256,
+    suffix = Path(blob.storage_path).suffix
+    return assemble_tool_image(
+        blob,
+        display_name=lambda image_id: f"page-{page.number}-{image_id}{suffix}",
+        output_fields={"page_number": page.number},
     )
 
 
 __all__ = [
     "rendered_documents_dir",
-    "rendered_pages_outcome",
     "run_render_pdf_page_executor",
 ]

@@ -10,6 +10,7 @@ import type {
 } from '../../../electron/src/actions/actionConversationModel';
 import type { ActionToolOutputLoader } from '../../../electron/src/actions/actionToolOutputLoader';
 
+import { hook } from '@/components/schedules/scheduleFixtures';
 import { UiLanguageProvider } from '@/context/UiLanguageContext';
 
 import { ActionConversationView } from './ActionConversationView';
@@ -67,6 +68,8 @@ const tool = (
     output_available: status !== 'processing',
     images,
     file_edit: null,
+    network_hosts: [],
+    hook_id: null,
   },
 });
 
@@ -193,6 +196,79 @@ describe('ActionConversationView', () => {
       );
     }
   );
+
+  // Catches a schedule the user said yes to hidden in the folded work, or a card for one the step
+  // did not save.
+  it('shows the schedule a step saved after its work, while the work stays folded', async () => {
+    window.electron = {
+      hooks: {
+        list: async () => ({
+          hooks: [hook({ hook_id: 'task.saved', offset: '9h' }), hook({ hook_id: 'task.other' })],
+          recording_ready: true,
+          watched_message_services: [],
+        }),
+      },
+    } as unknown as Window['electron'];
+    const saved = tool('hook', 'create_hook', 'success', 2);
+    const run: ActionConversationRunItem = {
+      kind: 'run',
+      runId: 'run-1',
+      status: 'success',
+      startedAt: '2026-08-30T00:00:00.000000Z',
+      completedAt: '2026-08-30T00:01:00.000000Z',
+      lines: [
+        canonicalUser('request', 'Remind me every morning'),
+        { ...saved, entry: { ...saved.entry, hook_id: 'task.saved' } },
+      ],
+    };
+    renderView(viewWith([run], 'success'), 'ja');
+
+    const cards = await screen.findByRole('list', { name: 'この会話の予定' });
+    expect(within(cards).getByRole('listitem')).toHaveTextContent(/^毎日 9:00/);
+    expect(screen.getByRole('button', { name: /^Pantarayの作業/ })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+    delete window.electron;
+  });
+
+  // Catches a schedule shown twice once a later step changed it, the older card with what it no
+  // longer is.
+  it('shows a schedule once, after the last work that set it', async () => {
+    window.electron = {
+      hooks: {
+        list: async () => ({
+          hooks: [hook({ hook_id: 'task.saved', offset: '10h' })],
+          recording_ready: true,
+          watched_message_services: [],
+        }),
+      },
+    } as unknown as Window['electron'];
+    const saving = (key: string, step: number): ActionConversationToolItem => {
+      const line = tool(key, 'create_hook', 'success', step);
+      return { ...line, entry: { ...line.entry, hook_id: 'task.saved' } };
+    };
+    const run: ActionConversationRunItem = {
+      kind: 'run',
+      runId: 'run-1',
+      status: 'success',
+      startedAt: '2026-08-30T00:00:00.000000Z',
+      completedAt: '2026-08-30T00:01:00.000000Z',
+      lines: [
+        canonicalUser('request', 'Remind me every morning'),
+        saving('first', 2),
+        canonicalUser('reply', 'Make it ten'),
+        saving('changed', 4),
+      ],
+    };
+    renderView(viewWith([run], 'success'), 'ja');
+
+    const cards = await screen.findAllByRole('list', { name: 'この会話の予定' });
+    expect(cards).toHaveLength(1);
+    const text = screen.getByRole('article', { name: /^実行 1/ }).textContent!;
+    expect(text.indexOf('毎日 10:00')).toBeGreaterThan(text.indexOf('Make it ten'));
+    delete window.electron;
+  });
 
   it.each(['work', 'commentary', 'tool'] as const)(
     'keeps work chronological and restores %s focus when final work folds around user replies',
@@ -418,6 +494,50 @@ describe('ActionConversationView', () => {
       'true'
     );
     expect(screen.getByText('Work 4', { selector: TOOL_TEXT })).toBeVisible();
+  });
+
+  // Catches a message added to the conversation landing after the reply it came before, or
+  // before a reply that was sent ahead of it.
+  it('places each interlude before the message that carried it, or last', () => {
+    const run = (runId: string, messageKey: string): ActionConversationRunItem => ({
+      kind: 'run',
+      runId,
+      status: 'success',
+      startedAt: '2026-08-30T00:00:00.000000Z',
+      completedAt: '2026-08-30T00:00:00.000000Z',
+      lines: [canonicalUser(messageKey, `text ${messageKey}`)],
+    });
+    const interlude = (key: string, beforeMessageId: string | null) => ({
+      beforeMessageId,
+      key,
+      node: <p>{key}</p>,
+    });
+    const { container } = render(
+      <UiLanguageProvider initialLanguage="en">
+        <ActionConversationView
+          view={viewWith(
+            [
+              run('run-1', 'first'),
+              run('run-2', 'second'),
+              canonicalUser('waiting', 'text waiting'),
+            ],
+            'success'
+          )}
+          toolOutputLoader={EMPTY_TOOL_OUTPUT_LOADER}
+          interludes={[
+            interlude('before second', 'message-second'),
+            interlude('not carried yet', null),
+          ]}
+        />
+      </UiLanguageProvider>
+    );
+
+    const order = [...container.querySelectorAll('.action-conversation__items > li')].map(
+      (item) => item.querySelector('p')?.textContent ?? item.textContent
+    );
+    expect(order.map((text) => text?.match(/before second|not carried yet|text \w+/)?.[0])).toEqual(
+      ['text first', 'before second', 'text second', 'text waiting', 'not carried yet']
+    );
   });
 
   it("moves only inner Tool focus to Pantaray's work before terminal auto-collapse", async () => {
@@ -1363,9 +1483,35 @@ describe('ActionConversationView', () => {
     expect(screen.getByText('ウェブを検索しました 日本語の情報検索')).toBeVisible();
     // 引数を持たない行だけが結果の頭を添える。
     expect(screen.getByText('回答案を作成しました')).toBeVisible();
-    expect(screen.getByText('Drafted 3 sections')).toHaveClass('action-conversation__tool-preview');
-    // 実行中の行は進行形で、コマンドはそのまま等幅で出る。
-    expect(command).toHaveClass('action-conversation__tool-text--mono');
+    expect(screen.getByText('Drafted 3 sections')).toBeVisible();
+  });
+
+  it('names where each step sent data on its row and the app an integration ran', async () => {
+    const reached = (key: string, stepNumber: number, hosts: string[]) => {
+      const line = tool(key, 'render_html_page', 'success', stepNumber, [], 'deck.html');
+      return { ...line, entry: { ...line.entry, network_hosts: hosts } };
+    };
+    const run: ActionConversationRunItem = {
+      kind: 'run',
+      runId: 'run-1',
+      status: 'success',
+      startedAt: '2026-08-30T00:00:00.000000Z',
+      completedAt: '2026-08-30T00:00:30.000000Z',
+      lines: [
+        reached('p1', 1, ['fonts.googleapis.com']),
+        // 同じツールが続いても、送り先を持つ行は畳んだまとまりに隠さない。
+        reached('p2', 2, ['a.example', 'b.example', 'c.example:8443', 'd.example', 'e.example']),
+        tool('i1', 'integration_run_tool', 'success', 3, [], 'GMAIL_SEND_EMAIL'),
+      ],
+    };
+    renderView(viewWith([run], 'success'), 'ja');
+    await userEvent.click(screen.getByRole('button', { name: /^Pantarayの作業 3, 実行 1:/ }));
+
+    expect(screen.getByText('通信先: fonts.googleapis.com')).toBeVisible();
+    expect(
+      screen.getByText('通信先: a.example, b.example, c.example:8443 ほか 2 件')
+    ).toBeVisible();
+    expect(screen.getByText('GMAIL_SEND_EMAIL を実行しました')).toBeVisible();
   });
 
   it('keeps a captured screenshot inside the expanded tool step, never on the collapsed line', async () => {

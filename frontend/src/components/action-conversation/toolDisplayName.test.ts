@@ -22,12 +22,15 @@ const REGISTERED_TOOL_IDS = [
   'render_pdf_page',
   'render_html_page',
   'save_html_as_pdf',
+  'browser',
   'list',
   'glob',
   'grep',
   'apply_patch',
   'bash',
   'run_python',
+  'read_process_output',
+  'stop_process',
   'capture_screen',
   'write_session_memory',
   'draft_final_answer',
@@ -39,6 +42,8 @@ const REGISTERED_TOOL_IDS = [
   'send_message_to_subagent',
   'wait_subagents',
   'cancel_subagent',
+  'integration_list_tools',
+  'integration_run_tool',
 ] as const;
 
 describe('resolveToolDisplay', () => {
@@ -77,6 +82,7 @@ describe('resolveToolDisplay', () => {
     ['Look At Document Pages', 'ページを見る', 'Look at pages'],
     ['Look At HTML Pages', 'HTML のページを見る', 'Look at HTML pages'],
     ['Save HTML As PDF', 'HTML を PDF に保存', 'Save HTML as PDF'],
+    ['Browser', 'ブラウザで確認', 'Check in the browser'],
   ])('resolves %s to the same tool in both languages', (label, ja, en) => {
     expect(resolveToolDisplay(label, 'ja')).toEqual({
       key: expect.any(String),
@@ -197,6 +203,20 @@ describe('resolveToolLine', () => {
       ).toEqual({ text: expected, mono: false });
     }
   );
+
+  // 承認を待つあいだにユーザーがメッセージを送ると、その呼び出しも同じまとまりの残りも
+  // 走らない。停止の文を借りると、押していない停止を押したことになる。
+  it.each([
+    ['ja', 'approval_set_aside', 'ls は確認の前にメッセージが届いたため実行していません'],
+    ['en', 'approval_set_aside', 'ls was not run: your message arrived before you answered'],
+    ['ja', 'message_arrived', 'ls はメッセージが届いたため実行していません'],
+    ['en', 'message_arrived', 'ls was not run because your message arrived'],
+  ] as const)('says in %s that a %s call did not run', (language, outcome, expected) => {
+    expect(resolveToolLine('bash', language, { subject: 'ls', running: false, outcome })).toEqual({
+      text: expected,
+      mono: false,
+    });
+  });
 
   // 描く準備を待っているページは失敗でも「見ました」でもない。
   it.each([

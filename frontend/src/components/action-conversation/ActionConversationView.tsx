@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import type {
   ActionConversationRunItem,
@@ -11,15 +11,18 @@ import type { ActionToolOutputLoader } from '../../../electron/src/actions/actio
 
 import { MarkdownBlock } from '@/components/agent-overlay/MarkdownRenderer';
 import { useLiveStageText } from '@/components/history/liveStageText';
+import { ScheduleCards } from '@/components/schedules/ConversationSchedules';
 import { useI18n } from '@/context/useI18n';
 
 import type { ImageGridCopy } from './AttachedImages';
 import { UserItem } from './UserMessage';
 import { CopyTextButton } from './CopyTextButton';
 import { ToolRow, type ToolRowStatus } from './ToolRow';
+import { lastScheduleSteps } from './scheduleSteps';
 import { terminalOutcomeText } from './terminalOutcomeText';
 import { resolveToolDisplay, resolveToolLine } from './toolDisplayName';
 import { useUnadoptedMessages } from './useUnadoptedMessages';
+import { WatchBrowserButton } from './WatchBrowserButton';
 import {
   foldsCommentary,
   groupAgentWork,
@@ -65,13 +68,20 @@ type LabeledToolStatus = Exclude<ToolStatus, 'success'>;
 
 /**
  * 承認されなかった呼び出しと、記録がオフのまま呼ばれた読み取りは、成功したステップとして
- * 残る。停止が届いたとき発行前だった呼び出しは、失敗したステップとして残る。どれも
+ * 残る。停止や、承認の代わりに送られたメッセージが届いたとき発行前だった呼び出しは、
+ * 失敗したステップとして残る。どれも
  * 走らなかったことに変わりはないので、状態語より先に「未実行」を出す。行を眺めるだけの
  * 人にも分かるよう、失敗の色は使わない。描く準備を待っているページと、編集の前に読ませる
  * ため中身だけを返したパッチも失敗ではなく、行の文がそう言うので状態語は出さない。
  */
 function toolRowStatus(entry: ToolEntry, copy: Copy): ToolRowStatus | null {
-  if (entry.outcome === 'not_executed') return { label: copy.toolNotRun, failed: false };
+  if (
+    entry.outcome === 'not_executed' ||
+    entry.outcome === 'approval_set_aside' ||
+    entry.outcome === 'message_arrived'
+  ) {
+    return { label: copy.toolNotRun, failed: false };
+  }
   if (entry.status !== 'success') {
     return { label: copy.toolStatus[entry.status], failed: entry.status !== 'processing' };
   }
@@ -217,6 +227,7 @@ export function StepItem({
         // 引数を持たないツールは、結果の頭を添えて何が返ったかだけでも見せる。
         preview={entry.subject === null ? entry.output_preview : null}
         fileEdit={entry.file_edit}
+        networkHosts={entry.network_hosts}
         stepNumber={entry.step_number}
         runLabel={runLabel}
         status={
@@ -232,6 +243,7 @@ export function StepItem({
         imagesCopy={copy.toolImages}
         outputKey={readableOutput && actionId !== null ? { actionId, stepId: entry.step_id } : null}
         loader={toolOutputLoader}
+        browserRow={display.key === 'browser'}
         onFocusedContentUnmount={handleFocusedUnmount}
       />
     );
@@ -328,6 +340,7 @@ function WorkSection({
   liveToolKey,
   awaitingApproval,
   toolOutputLoader,
+  scheduleSteps,
   onFocusedContentUnmount,
   registerDisclosure,
 }: {
@@ -340,6 +353,8 @@ function WorkSection({
   liveToolKey: string | undefined;
   awaitingApproval: boolean;
   toolOutputLoader: ActionToolOutputLoader;
+  /** Each schedule's last saving step; only that step shows it. */
+  scheduleSteps: ReadonlyMap<string, string>;
   onFocusedContentUnmount: (key: string) => void;
   registerDisclosure: (key: string, element: HTMLButtonElement | null) => void;
 }) {
@@ -349,13 +364,18 @@ function WorkSection({
   const [expansion, setExpansion] = useState({ key: expansionKey, expanded: false });
   const expanded = expansion.key === expansionKey && expansion.expanded;
   const count = section.lines.filter((line) => line.kind === 'tool').length;
-  // The section holding the run's latest Tool is live: it shimmers, the on-screen sign of progress.
-  const liveTool = awaitingApproval
-    ? undefined
-    : section.lines.find(
-        (line): line is ActionConversationToolItem =>
-          line.kind === 'tool' && line.key === liveToolKey
-      );
+  // The schedules this work saved once the user said yes, shown under it whether it is open or not.
+  const hookIds = section.lines.flatMap((line) =>
+    line.kind === 'tool' && line.entry.hook_id && scheduleSteps.get(line.entry.hook_id) === line.key
+      ? [line.entry.hook_id]
+      : []
+  );
+  // The section holding the run's latest Tool is in progress, and while not waiting on an
+  // approval it is live: it shimmers, the on-screen sign of progress.
+  const currentTool = section.lines.find(
+    (line): line is ActionConversationToolItem => line.kind === 'tool' && line.key === liveToolKey
+  );
+  const liveTool = awaitingApproval ? undefined : currentTool;
   // While live, the label says what is happening now in the words the Tool's own row uses. The
   // accessible name stays fixed, so the label does not announce every step.
   const label =
@@ -378,25 +398,29 @@ function WorkSection({
   );
   return (
     <div ref={rootRef} className="action-conversation__work">
-      <button
-        ref={disclosureRef}
-        className="action-conversation__disclosure"
-        type="button"
-        aria-label={`${copy.agentWork}${count ? ` ${count}` : ''}, ${runLabel}, ${copy.section} ${position}`}
-        aria-expanded={expanded}
-        onClick={() => setExpansion({ key: expansionKey, expanded: !expanded })}
-      >
-        <span
-          className={`action-conversation__work-label${liveTool ? ' action-conversation__shimmer' : ''}`}
+      <div className="action-conversation__work-header">
+        <button
+          ref={disclosureRef}
+          className="action-conversation__disclosure"
+          type="button"
+          aria-label={`${copy.agentWork}${count ? ` ${count}` : ''}, ${runLabel}, ${copy.section} ${position}`}
+          aria-expanded={expanded}
+          onClick={() => setExpansion({ key: expansionKey, expanded: !expanded })}
         >
-          {label}
-        </span>
-        {count > 0 ? (
-          <span className="action-conversation__count" aria-hidden>
-            {count}
+          <span
+            className={`action-conversation__work-label${liveTool ? ' action-conversation__shimmer' : ''}`}
+          >
+            {label}
           </span>
-        ) : null}
-      </button>
+          {count > 0 ? (
+            <span className="action-conversation__count" aria-hidden>
+              {count}
+            </span>
+          ) : null}
+        </button>
+        {/* Reachable while the section stays folded; finished sections offer nothing. */}
+        {currentTool ? <WatchBrowserButton /> : null}
+      </div>
       {expanded
         ? (settled ? groupRunLines(section.lines, language) : section.lines).map((line) =>
             line.kind === 'tool_group' ? (
@@ -423,6 +447,9 @@ function WorkSection({
             )
           )
         : null}
+      {hookIds.length > 0 ? (
+        <ScheduleCards select={(hook) => hookIds.includes(hook.hook_id)} />
+      ) : null}
     </div>
   );
 }
@@ -434,6 +461,7 @@ export function RunItem({
   stopped,
   position,
   toolOutputLoader,
+  scheduleSteps,
   onFocusedRunUnmount,
 }: {
   run: ActionConversationRunItem;
@@ -442,6 +470,7 @@ export function RunItem({
   stopped: boolean;
   position: number;
   toolOutputLoader: ActionToolOutputLoader;
+  scheduleSteps: ReadonlyMap<string, string>;
   onFocusedRunUnmount: () => void;
 }) {
   const { language, formatDateTime } = useI18n();
@@ -501,6 +530,7 @@ export function RunItem({
             liveToolKey={liveToolKey}
             awaitingApproval={awaitingApproval}
             toolOutputLoader={toolOutputLoader}
+            scheduleSteps={scheduleSteps}
             onFocusedContentUnmount={requestWorkFocus}
             registerDisclosure={registerDisclosure}
           />
@@ -522,14 +552,61 @@ export function RunItem({
   );
 }
 
+/**
+ * A message from outside the Action, shown before the user's message that carried it to the
+ * Action (`beforeMessageId`), or after everything while no message has.
+ */
+export type ConversationInterlude = Readonly<{
+  beforeMessageId: string | null;
+  key: string;
+  node: ReactNode;
+}>;
+
+type ConversationItem = ActionConversationViewModel['items'][number];
+
+/** The ids of the user's messages an item holds. */
+function messageIds(item: ConversationItem | ActionConversationRunLine): string[] {
+  if (item.kind === 'run') return item.lines.flatMap(messageIds);
+  if (item.kind !== 'user') return [];
+  if (item.source === 'optimistic') return [item.submission.request.message.message_id];
+  return item.entry.message_id === null ? [] : [item.entry.message_id];
+}
+
+/**
+ * The items with each interlude before the item holding the message that carried it; one whose
+ * message is on an older page than the ones read goes first, and one no message carried yet last.
+ */
+function placeInterludes(
+  items: readonly ConversationItem[],
+  interludes: readonly ConversationInterlude[]
+): (ConversationItem | ConversationInterlude)[] {
+  const ids = items.map(messageIds);
+  const at = (interlude: ConversationInterlude) =>
+    interlude.beforeMessageId === null
+      ? items.length
+      : Math.max(
+          ids.findIndex((held) => held.includes(interlude.beforeMessageId as string)),
+          0
+        );
+  return [
+    ...items.flatMap((item, index) => [
+      ...interludes.filter((interlude) => at(interlude) === index),
+      item,
+    ]),
+    ...interludes.filter((interlude) => at(interlude) === items.length),
+  ];
+}
+
 export function ActionConversationView({
   view,
   lifecycle = null,
   toolOutputLoader,
+  interludes = [],
 }: {
   view: ActionConversationViewModel;
   lifecycle?: ActionLiveSnapshot['lifecycle'];
   toolOutputLoader: ActionToolOutputLoader;
+  interludes?: readonly ConversationInterlude[];
 }) {
   const { language } = useI18n();
   const copy = COPY[language];
@@ -537,6 +614,7 @@ export function ActionConversationView({
   const actionId = view.action?.action_id ?? null;
   const { items, withdraw, sendNow } = useUnadoptedMessages(view, lifecycle);
   const runs = items.filter((item): item is ActionConversationRunItem => item.kind === 'run');
+  const scheduleSteps = lastScheduleSteps(items);
   const restoreConversationFocus = useCallback(() => conversationRef.current?.focus(), []);
   const latestRun = runs.find((run) => run.runId === view.action?.latest_run_id) ?? null;
   // 実行が始まったことと、確認を待っていることは、ツール行が 1 つも出ていなくても伝わらないと
@@ -561,9 +639,19 @@ export function ActionConversationView({
         {announcedRunStatus}
       </span>
       <ol className="action-conversation__items">
-        {items.map((item) => (
-          <li key={item.kind === 'run' ? `run:${item.runId}` : item.key}>
-            {item.kind === 'run' ? (
+        {placeInterludes(items, interludes).map((item) => (
+          <li
+            key={
+              'node' in item
+                ? `interlude:${item.key}`
+                : item.kind === 'run'
+                  ? `run:${item.runId}`
+                  : item.key
+            }
+          >
+            {'node' in item ? (
+              item.node
+            ) : item.kind === 'run' ? (
               <RunItem
                 run={item}
                 actionId={actionId}
@@ -574,6 +662,7 @@ export function ActionConversationView({
                 }
                 position={runs.indexOf(item) + 1}
                 toolOutputLoader={toolOutputLoader}
+                scheduleSteps={scheduleSteps}
                 onFocusedRunUnmount={restoreConversationFocus}
               />
             ) : (

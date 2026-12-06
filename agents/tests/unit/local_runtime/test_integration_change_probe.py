@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -61,6 +62,10 @@ class _FakeGateway:
     can_execute: bool = True
     failing_toolkits: set[str] = field(default_factory=set)
     hung: set[str] = field(default_factory=set)
+    # Accounts whose grant lacks the probe tool's scopes.
+    denied: set[str] = field(default_factory=set)
+    # Called as each account's call starts, as the user may act meanwhile.
+    on_execute: Callable[[str], None] | None = None
     executed: Counter[str] = field(default_factory=Counter)
     arguments: list[dict[str, JSONValue]] = field(default_factory=list)
 
@@ -89,7 +94,9 @@ class _FakeGateway:
         raise AssertionError("the probe does not list tools")
 
     def api_denied_reason(self, *, slug: str, account: str) -> ApiDenial | None:
-        return None
+        if account not in self.denied:
+            return None
+        return ApiDenial(source="account_grant", capability="tool", detail="scope")
 
     async def execute(
         self,
@@ -101,6 +108,8 @@ class _FakeGateway:
     ) -> ToolOutcome:
         self.executed[account] += 1
         self.arguments.append(arguments)
+        if self.on_execute is not None:
+            self.on_execute(account)
         if account in self.hung:
             await asyncio.Event().wait()
         result = self.results.get(account, ToolSucceeded(data=NEW_MAIL))
@@ -328,6 +337,7 @@ def test_placeholders_are_filled_from_the_window_start() -> None:
     filled = substitute_window(
         {
             "query": "in:inbox after:{window_start_epoch}",
+            "slack": "after:{window_start_date_before}",
             "since": "{window_start_epoch}",
             "filter": {"updated_after": ["{window_start_iso}"]},
             "include_payload": False,
@@ -338,8 +348,159 @@ def test_placeholders_are_filled_from_the_window_start() -> None:
 
     assert filled == {
         "query": f"in:inbox after:{epoch}",
+        # Slack's after: excludes the day it names and reads it in the user's
+        # zone, so 2026-10-16 reaches 2026-10-17 even twelve hours west of UTC.
+        "slack": "after:2026-10-16",
         "since": epoch,
         "filter": {"updated_after": ["2026-10-18T09:15:00Z"]},
         "include_payload": False,
         "max_results": 20,
     }
+
+
+def _slack_match(
+    ts: datetime, *, user: str, text: str, im_with: str | None = None
+) -> JSONValue:
+    # The fields of a SLACK_SEARCH_MESSAGES match Pantaray reads, among others.
+    return {
+        "ts": f"{ts.timestamp():.6f}",
+        "user": user,
+        "username": f"{user.lower()}.name",
+        "text": text,
+        "type": "message" if im_with is None else "im",
+        "permalink": "https://x.slack.com/archives/C1/p1",
+        # A direct message's channel is named by the other person's ID.
+        "channel": {
+            "id": "C1" if im_with is None else "D1",
+            "name": "venue" if im_with is None else im_with,
+            "is_im": im_with is not None,
+        },
+    }
+
+
+def _slack_entry() -> ToolkitEntry:
+    return ToolkitEntry(
+        toolkit="slack",
+        display_name="Slack",
+        probe=ChangeProbe(
+            tool_slug="SLACK_SEARCH_MESSAGES",
+            arguments={"query": "after:{window_start_date_before}"},
+            messages="slack_search",
+            query_bounds_window=False,
+        ),
+    )
+
+
+# Slack's search takes whole days: catches a day's older messages reaching the
+# run as new, the user's own message read as someone else's, and a direct
+# message the user sent losing whom it went to.
+async def test_slack_shows_only_messages_since_the_window_start(db_path: Path) -> None:
+    gateway = _FakeGateway(
+        entries=[_slack_entry()],
+        accounts={"slack": [_account("team", "slack")]},
+        results={
+            "team": ToolSucceeded(
+                data={
+                    "ok": True,
+                    "messages": {
+                        "matches": [
+                            _slack_match(
+                                datetime(2026, 10, 18, 9, 20, tzinfo=UTC),
+                                user="U1",
+                                text="The quote is attached",
+                                im_with="U2",
+                            ),
+                            _slack_match(
+                                datetime(2026, 10, 18, 9, 16, tzinfo=UTC),
+                                user="U2",
+                                text="Thanks, will check",
+                            ),
+                            _slack_match(
+                                datetime(2026, 10, 18, 8, 0, tzinfo=UTC),
+                                user="U2",
+                                text="Yesterday's notes",
+                            ),
+                        ]
+                    },
+                },
+                account_user_id="U1",
+            )
+        },
+    )
+    _allow(db_path, "team", toolkit="slack")
+    registry.set_integration_gateway(gateway)
+
+    block = await _collect(db_path)
+
+    assert block is not None
+    body = block.split("### Slack (team@x)\n", 1)[1]
+    assert json.loads(body) == [
+        {
+            "at": "2026-10-18T09:20:00Z",
+            "sender": "u1.name <U1>",
+            "direct_message_with": "U2",
+            "text": "The quote is attached",
+            "sent_by_user": True,
+        },
+        {
+            "at": "2026-10-18T09:16:00Z",
+            "sender": "u2.name <U2>",
+            "channel": "venue",
+            "text": "Thanks, will check",
+        },
+    ]
+
+
+async def test_an_unreadable_slack_result_adds_nothing_and_logs_no_content(
+    db_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    gateway = _FakeGateway(
+        entries=[_slack_entry()],
+        accounts={"slack": [_account("team", "slack")]},
+        results={"team": ToolSucceeded(data={"ok": False, "error": "secret body"})},
+    )
+    _allow(db_path, "team", toolkit="slack")
+    registry.set_integration_gateway(gateway)
+
+    with caplog.at_level(logging.WARNING):
+        assert await _collect(db_path) is None
+
+    assert "secret body" not in caplog.text
+    assert [record.__dict__["reason"] for record in caplog.records] == [
+        "unreadable_result"
+    ]
+
+
+async def test_an_account_turned_off_while_another_is_read_is_not_read(
+    db_path: Path,
+) -> None:
+    # Catches the accounts' access settled before the first call, so one the
+    # user turns off while another is being read is read anyway.
+    gateway = _FakeGateway(
+        entries=[_gmail()], accounts={"gmail": [_account("work"), _account("home")]}
+    )
+    for account in ("work", "home"):
+        _allow(db_path, account)
+    gateway.on_execute = lambda account: _allow(db_path, "home", access="off")
+    registry.set_integration_gateway(gateway)
+
+    await _collect(db_path)
+
+    assert gateway.executed == Counter({"work": 1})
+
+
+async def test_an_account_without_the_probes_scope_is_not_read(db_path: Path) -> None:
+    # Catches an account whose grant cannot run the probe called for a
+    # refusal every window.
+    gateway = _FakeGateway(
+        entries=[_gmail()], accounts={"gmail": [_account("work")]}, denied={"work"}
+    )
+    _allow(db_path, "work")
+    registry.set_integration_gateway(gateway)
+
+    await _collect(db_path)
+    assert gateway.executed == Counter()
+
+    gateway.denied.clear()
+    await _collect(db_path)
+    assert gateway.executed == Counter({"work": 1})

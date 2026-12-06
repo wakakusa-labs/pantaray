@@ -39,10 +39,14 @@ def _request(*, purpose: str = "action.executing", image: bool = False) -> LlmRe
 @pytest.mark.parametrize(
     ("provider", "model", "effort", "output_limit"),
     [
+        ("openai", "gpt-6.2-sol", "high", 65536),
+        ("openai", "gpt-6.2-astra", "high", 65536),
         ("openai", "gpt-6-luna", "high", 65536),
         ("openai", "gpt-5.6-terra", "high", 65536),
         ("openai", "gpt-5.6-sol", "high", 65536),
         ("openai", "gpt-5.6", "high", 65536),
+        ("openai_codex", "gpt-6.2-sol", "high", None),
+        ("openai_codex", "gpt-6.2-astra", "high", None),
         ("openai_codex", "gpt-6-luna", "high", None),
         ("openai_codex", "gpt-6-astra", "high", None),
         ("openai_codex", "gpt-6.1-sol", "high", None),
@@ -79,7 +83,11 @@ def test_selected_responses_model_controls_provider_parameters(
 )
 @pytest.mark.parametrize(
     ("purpose", "effort"),
-    [("action.executing", "high"), ("activity_summary", "medium")],
+    [
+        ("action.executing", "high"),
+        ("insight", "medium"),
+        ("approval_review", "low"),
+    ],
 )
 def test_anthropic_uses_the_purpose_effort_with_adaptive_thinking(
     model: str, purpose: str, effort: str
@@ -156,11 +164,11 @@ def test_text_only_model_rejects_actual_image_input_with_actionable_details() ->
     }
 
 
-def test_text_only_summary_does_not_require_its_image_preference() -> None:
+def test_an_image_preference_does_not_require_image_input() -> None:
     profile = resolve_direct_profile(
         provider="fireworks",
         model=_FIREWORKS_MODEL,
-        request=_request(purpose="activity_summary"),
+        request=_request(purpose="insight"),
     )
     assert profile.model == _FIREWORKS_MODEL
 

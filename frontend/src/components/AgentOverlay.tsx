@@ -22,27 +22,41 @@ import type {
 } from '../../electron/src/actions/actionLiveCore';
 import { createActionToolOutputLoader } from '../../electron/src/actions/actionToolOutputLoader';
 import { useActionApprovalDecisionController } from './agent-overlay/useActionApprovalDecisionController';
-import { useActionApprovalMode } from './agent-overlay/useActionApprovalMode';
 import { actionStopTarget, useActionStop } from './agent-overlay/useActionStop';
 import { useCompletionViewed } from './agent-overlay/useCompletionViewed';
-import { SuggestionInputDisclosure } from './agent-overlay/SuggestionInputDisclosure';
 import { useStandaloneComposerFocus } from './agent-overlay/useStandaloneComposerFocus';
-import { SuggestionDecisionButtons } from './agent-overlay/SuggestionDecisionButtons';
-import { useClearReasonOnDismissal } from './agent-overlay/useClearReasonOnDismissal';
+import { useComposerFocusRestore } from './agent-overlay/useComposerFocusRestore';
+import { ActionDeletionRequest } from './todo/DeletionRequestMessage';
 import {
   ComposerStopButton,
   ComposerSubmissionRow,
   ComposerSubmissionStatus,
   OverlayComposer,
 } from './agent-overlay/OverlayComposer';
+import { QuickTodoPanel } from './agent-overlay/QuickTodoPanel';
+import { SuggestionTodoActions } from './agent-overlay/SuggestionTodoActions';
+import { useTodoPlaceName } from './agent-overlay/useTodoPlaceName';
 type AgentOverlayProps = {
   entryMode?: 'overlay' | 'standalone';
-  /** Existing Action this standalone Overlay continues, or null for a new conversation. */
+  /** Existing Action this standalone Overlay continues, or null for the panel that adds a TODO. */
   initialActionId?: string | null;
 };
+/** A suggestion's panel, an Action's, or (standalone with no Action) the one that adds a TODO. */
 const AgentOverlay: React.FC<AgentOverlayProps> = ({
   entryMode = 'overlay',
   initialActionId = null,
+}) =>
+  entryMode === 'standalone' && initialActionId === null ? (
+    <QuickTodoPanel />
+  ) : (
+    <ConversationOverlay entryMode={entryMode} initialActionId={initialActionId} />
+  );
+const ConversationOverlay = ({
+  entryMode,
+  initialActionId,
+}: {
+  entryMode: 'overlay' | 'standalone';
+  initialActionId: string | null;
 }) => {
   const ctrl = useAgentOverlayController(entryMode === 'standalone');
   const headerDrag = useOverlayHeaderDrag();
@@ -65,6 +79,11 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
   const [transientToolSteps, setTransientToolSteps] = useState<readonly ActionTransientToolStep[]>(
     []
   );
+  // Kept with its Action, so a panel that moves on to another Action shows none of these.
+  const [userBrowserWaits, setUserBrowserWaits] = useState<Pick<
+    ActionLiveSnapshot,
+    'actionId' | 'userBrowserWaits'
+  > | null>(null);
   const {
     composer,
     conversationActionId,
@@ -82,7 +101,6 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
     requestResume,
     changeDraft,
     quoting,
-    clearMessage,
     hasMessage: hasWords,
     attachFiles,
     removeAttachment,
@@ -106,12 +124,6 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
     () => (actions ? createActionToolOutputLoader(actions.readToolOutputPage) : null),
     [actions]
   );
-  const approvalMode = useActionApprovalMode(
-    conversationActionId,
-    entryMode === 'overlay' ? state.suggestionId : null
-  );
-  const { reset: resetApprovalMode } = approvalMode;
-  const permissionsReady = approvalMode.mode !== null && !approvalMode.isSaving;
   const approval = useActionApprovalDecisionController({ t });
   const { approvalBlockers, approvalUiState, setApprovalBlockers } = approval;
   useStandaloneComposerFocus(entryMode === 'standalone', standaloneComposerRef);
@@ -121,7 +133,6 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
     if (!actions || !toolOutputLoader) return;
     return actions.onConversationUpdated((update) => {
       if (update.kind === 'reset') {
-        resetApprovalMode();
         livePageRef.current = null;
         submissionRefreshScopeRef.current += 1;
         restoreComposerFocusRef.current = false;
@@ -130,6 +141,7 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
         setLiveState(null);
         setTransientToolSteps([]);
         setApprovalBlockers([]);
+        setUserBrowserWaits(null);
         composerGenerationRef.current += 1;
         setComposer(initialComposerState(initialActionId));
       } else if (
@@ -147,6 +159,7 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
         }
         setTransientToolSteps(update.snapshot.transientToolSteps);
         setApprovalBlockers(update.snapshot.approvalBlockers);
+        setUserBrowserWaits({ actionId, userBrowserWaits: update.snapshot.userBrowserWaits });
         if (update.snapshot.page) {
           const page = update.snapshot.page;
           if (submissionControlRef.current?.contains(document.activeElement)) {
@@ -165,7 +178,6 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
     setComposer,
     submissionRefreshScopeRef,
     initialActionId,
-    resetApprovalMode,
     setApprovalBlockers,
     toolOutputLoader,
   ]);
@@ -185,14 +197,37 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
   const repliesToSuggestion =
     state.interactionContract === 'message_only' || state.reactionState === 'rejected';
   const approvedSuggestion = currentView?.action?.approved_suggestion ?? null;
+  const todoPlace = useTodoPlaceName(state.todo);
+  // A raised suggestion shows only its TODO, to open or delete, until an Action takes it over (a
+  // delete would then take the Action too); one the main window opens keeps its text and reply.
+  // One added to a TODO shows its text too, and opens that TODO, which is not its to delete.
+  const added = state.todo?.appended != null;
+  const todoCard =
+    entryMode === 'overlay' &&
+    !state.openedFromMainWindow &&
+    state.todo !== null &&
+    state.suggestionId !== null &&
+    state.currentActionId === null &&
+    state.requestState === 'idle' &&
+    state.reactionState !== 'accepted'
+      ? { suggestionId: state.suggestionId, todoId: state.todo.todo_id }
+      : null;
   const suggestionDisplay = {
     suggestionText:
       approvedSuggestion?.content ??
-      (repliesToSuggestion && currentView?.action ? '' : state.suggestionText),
+      ((todoCard !== null && !added) || (repliesToSuggestion && currentView?.action)
+        ? ''
+        : state.suggestionText),
     isSuggestionStreamFinished: approvedSuggestion !== null || state.isSuggestionStreamFinished,
     isSuggestionAccepted:
       approvedSuggestion !== null ||
       (state.interactionContract === 'action_offer' && state.reactionState === 'accepted'),
+    // How the TODO stands shows until a reply carries the work on; the conversation shows it then.
+    todo: state.todo && {
+      ...state.todo,
+      state: currentView?.action || state.reactionState === 'accepted' ? null : state.todo.state,
+    },
+    todoPlace,
     dismissal:
       state.interactionContract === 'action_offer' && state.reactionState === 'rejected'
         ? { reason: state.dismissReason }
@@ -292,13 +327,13 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
       setComposer((current) => visiblePages.reduce(reconcileCanonicalSubmission, current));
   }, [visiblePages, setComposer]);
   const conversationCopy = useConversationCopy(actions, currentView?.action?.action_id ?? null);
-  // An unanswered offer's composer holds 承認 / 見送る; while one is under way both stay, disabled.
-  const offersDecision =
+  // A reply to an unanswered offer goes the way the TODO list sends it: it accepts the offer, with
+  // the reply as what to do next, and so continues the work it began.
+  const repliesToOffer =
     state.interactionContract === 'action_offer' &&
     state.reactionState === null &&
     Boolean(state.suggestionId) &&
     Boolean(state.suggestionText);
-  const canDecide = offersDecision && !state.decisionLocked;
   const showBusyIndicator =
     approvalUiState === 'hidden' &&
     (lifecycle
@@ -325,16 +360,11 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
   const canStartConversation =
     composer.initialActionId === null &&
     visiblePages === null &&
-    (entryMode === 'standalone' ||
-      (repliesToSuggestion &&
-        Boolean(state.suggestionId) &&
-        state.isSuggestionStreamFinished &&
-        state.currentActionId === null &&
-        state.requestState === 'idle'));
-  // A reply to a message-only suggestion opens on request. A dismissed offer opened here shows the
-  // composer at once, to ask for something else.
-  const startsReply = entryMode === 'overlay' && canStartConversation;
-  const answersDismissal = startsReply && state.reactionState === 'rejected';
+    repliesToSuggestion &&
+    Boolean(state.suggestionId) &&
+    state.isSuggestionStreamFinished &&
+    state.currentActionId === null &&
+    state.requestState === 'idle';
   const canCompose = Boolean(
     actions &&
     composer.submission === null &&
@@ -353,33 +383,13 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
     conversationActionId !== null && canonicalPage === null && composer.submission === null;
   // An Action's window is shown once its conversation is laid out, not as a bare header first.
   useEffect(() => setContentReady(!awaitsBoundConversation));
-  useEffect(() => {
-    if (composer.submission?.state === 'submitting' && document.activeElement === document.body) {
-      restoreComposerFocusRef.current = true;
-    }
-    if (!restoreComposerFocusRef.current) return;
-    if (document.activeElement !== document.body) {
-      if (submissionControlRef.current?.contains(document.activeElement)) return;
-      restoreComposerFocusRef.current = false;
-      return;
-    }
-    const target =
-      composer.failureKind === 'action_conflict'
-        ? standaloneComposerRef.current
-        : composer.submission
-          ? submissionControlRef.current
-          : standaloneComposerRef.current;
-    if (!target) return;
-    target.focus();
-    restoreComposerFocusRef.current = false;
-  }, [
+  useComposerFocusRestore({
+    composer,
     canCompose,
-    composer.failureKind,
-    composer.refreshState,
-    composer.submission,
-    restoreComposerFocusRef,
-    ctrl.answerAreaRef,
-  ]);
+    restoreRef: restoreComposerFocusRef,
+    composerRef: standaloneComposerRef,
+    submissionControlRef,
+  });
   const conversationContent =
     toolOutputLoader &&
     !operationalError &&
@@ -405,6 +415,9 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
             lifecycle={lifecycle}
             toolOutputLoader={toolOutputLoader}
           />
+        ) : null}
+        {currentView?.action ? (
+          <ActionDeletionRequest actionId={currentView.action.action_id} />
         ) : null}
         {completionEventId ? (
           // Keep the 1px marker inside the result, including scrollIntoView's pixel rounding.
@@ -445,80 +458,52 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
       stopState={stopState}
     />
   ) : null;
-  const canAcceptSuggestion =
-    permissionsReady && composer.attachmentsInFlight === 0 && !supplementInvalid;
+  const canSend =
+    !composer.submission &&
+    hasWords &&
+    composer.attachmentsInFlight === 0 &&
+    (!repliesToOffer || (!state.decisionLocked && !supplementInvalid));
   const sendDraft = () => {
-    if (permissionsReady)
-      submitDraft(
-        visiblePages,
-        canStartConversation,
-        stopProcessId,
-        state.lastSequence,
-        approvalMode.mode,
-        entryMode === 'overlay' && repliesToSuggestion ? state.suggestionId : null
-      );
-  };
-  const clearReasonOnDismissal = useClearReasonOnDismissal(
-    state.suggestionId,
-    state.reactionState === 'rejected',
-    supplement,
-    clearMessage
-  );
-  // 見送る takes only words, as the reason: attachments wait for a message of their own.
-  const canDismissSuggestion =
-    composer.attachments.length === 0 && composer.attachmentsInFlight === 0 && !supplementInvalid;
-  const acceptSuggestion = () => {
-    if (!canDecide || !canAcceptSuggestion || approvalMode.mode === null) return;
-    ctrl.onAccept({
-      supplement,
-      supplementProjectRefs: supplementRefs.project_refs,
-      supplementWorkRefs: supplementRefs.work_refs,
-      approvalMode: approvalMode.mode,
-      images,
-      files,
-    });
+    if (!canSend) return;
+    if (repliesToOffer) {
+      ctrl.onAccept({
+        supplement,
+        supplementProjectRefs: supplementRefs.project_refs,
+        supplementWorkRefs: supplementRefs.work_refs,
+        images,
+        files,
+      });
+      return;
+    }
+    submitDraft(
+      visiblePages,
+      canStartConversation,
+      stopProcessId,
+      state.lastSequence,
+      entryMode === 'overlay' && repliesToSuggestion ? state.suggestionId : null
+    );
   };
   const composerContent =
     toolOutputLoader &&
     (!operationalError || composer.submission) &&
-    (canCompose || offersDecision || composer.submission) ? (
+    (canCompose || repliesToOffer || composer.submission) ? (
       <OverlayComposer
-        approvalMode={approvalMode}
+        placeholder={entryMode === 'overlay' ? t('overlay.composer.replyPlaceholder') : undefined}
         draft={composer.draft}
         mentions={composer.mentions}
         quoting={{ ...quoting, sourceRef: ctrl.contentInnerRef }}
         submissionControls={submissionControls}
-        retryAcceptance={offersDecision && ctrl.acceptFailed}
+        retryAcceptance={repliesToOffer && ctrl.acceptFailed}
         attachments={composer.attachments}
         attachmentFailure={composer.attachmentFailure}
-        validationFailed={offersDecision ? supplementInvalid : composer.validationFailed}
+        validationFailed={repliesToOffer ? supplementInvalid : composer.validationFailed}
         canAttach={canAttach}
-        action={
-          offersDecision
-            ? {
-                decision: (
-                  <SuggestionDecisionButtons
-                    canDismiss={canDecide && canDismissSuggestion}
-                    canAccept={canDecide && canAcceptSuggestion}
-                    onDismiss={() => {
-                      clearReasonOnDismissal(supplement);
-                      ctrl.onReject(supplement);
-                    }}
-                    onAccept={acceptSuggestion}
-                  />
-                ),
-              }
-            : composerAction
-        }
-        canSend={
-          !composer.submission && hasWords && composer.attachmentsInFlight === 0 && permissionsReady
-        }
+        action={composerAction}
+        canSend={canSend}
         resumeFailed={composer.resume?.state === 'failed'}
         stopState={stopState}
         sendSuperseded={composer.failureKind === 'superseded'}
-        canResume={
-          permissionsReady && (composer.resume === null || composer.resume.state === 'failed')
-        }
+        canResume={composer.resume === null || composer.resume.state === 'failed'}
         textareaRef={standaloneComposerRef}
         onAddProject={() => window.electron?.agentOverlay?.openWorkspaceSettings?.()}
         onDraftChange={changeDraft}
@@ -526,9 +511,7 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
         onRemoveAttachment={removeAttachment}
         onSubmit={sendDraft}
         onStop={stop}
-        onResume={() => {
-          if (permissionsReady) requestResume(visiblePages);
-        }}
+        onResume={() => requestResume(visiblePages)}
       />
     ) : toolOutputLoader && !operationalError && stopShown ? (
       <ComposerSubmissionRow>
@@ -546,17 +529,23 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
       actionText={operationalError}
       conversationContent={conversationContent}
       composer={
-        startsReply && !answersDismissal && composerContent ? (
-          <SuggestionInputDisclosure
-            key={state.suggestionId}
-            label={t('overlay.composer.open')}
-            inputRef={standaloneComposerRef}
-          >
-            {composerContent}
-          </SuggestionInputDisclosure>
-        ) : offersDecision && ctrl.acceptFailed ? (
+        todoCard !== null ? (
+          <SuggestionTodoActions
+            key={todoCard.todoId}
+            todoId={todoCard.todoId}
+            deletable={!added}
+            onViewDetails={() =>
+              ctrl.openTask(
+                added
+                  ? { kind: 'todo', id: todoCard.todoId }
+                  : { kind: 'suggestion', id: todoCard.suggestionId }
+              )
+            }
+            onDeleted={ctrl.onClose}
+          />
+        ) : repliesToOffer && ctrl.acceptFailed ? (
           <>
-            <p role="alert">{t('overlay.acceptFailed')}</p>
+            <p role="alert">{t('overlay.replyFailed')}</p>
             {composerContent}
           </>
         ) : (
@@ -566,11 +555,16 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
       isActionStreamFinished={state.isActionStreamFinished}
       approvalUiState={approvalUiState}
       approvalBlockers={approvalBlockers}
+      userBrowserWaits={
+        userBrowserWaits?.actionId === conversationActionId
+          ? userBrowserWaits.userBrowserWaits
+          : undefined
+      }
       isSubmittingApproval={approval.isSubmittingApproval}
       approvalErrorMessage={approval.approvalErrorMessage}
       showBusyIndicator={showBusyIndicator}
       showThinking={showThinking}
-      onToggleExpand={ctrl.onToggleExpand}
+      onToggleExpand={todoCard === null ? ctrl.onToggleExpand : undefined}
       onClose={ctrl.onClose}
       onDecideApproval={
         approvalUiState === 'approval_pending'
@@ -580,7 +574,7 @@ const AgentOverlay: React.FC<AgentOverlayProps> = ({
       onOpenWorkspaceSettings={window.electron?.agentOverlay?.openWorkspaceSettings}
       actionId={currentView?.action?.action_id ?? null}
       suggestionId={state.suggestionId}
-      onOpenInMainWindow={ctrl.openTask}
+      onOpenInMainWindow={todoCard === null ? ctrl.openTask : undefined}
       openTaskFailed={ctrl.openTaskFailed}
       conversationCopy={conversationCopy}
       onHeaderPointerDown={headerDrag.onHeaderPointerDown}

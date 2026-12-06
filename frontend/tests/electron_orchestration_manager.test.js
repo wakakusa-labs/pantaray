@@ -5,7 +5,6 @@ const {
   createOrchestrationManager,
 } = require('../electron/dist/orchestration/orchestrationManager.js');
 
-
 // Starts each read as soon as it is asked for, as the shared reader does with no other caller.
 function immediateLatestPages(readPage) {
   let readsStarted = 0;
@@ -64,7 +63,6 @@ function actionRequest(supplement = null, commandId = null) {
     supplement,
     supplementProjectRefs: [],
     supplementWorkRefs: [],
-    approvalMode: 'prompt_each_time',
     images: [],
   };
 }
@@ -137,7 +135,6 @@ function createManagerHarness(overrides = {}) {
         ? await overrides.readLatestActionConversationPage(actionId)
         : conversationPage(actionId);
     }),
-    respondToHtmlRender: overrides.respondToHtmlRender,
     timers,
   });
 
@@ -498,7 +495,6 @@ test('OrchestrationManager: command allocation時のexact envelopeだけを再�
   ];
   const snapshot = await harness.manager.acceptAction({
     ...actionRequest('Keep this condition'),
-    approvalMode: 'always_allow',
     images,
     files,
   });
@@ -512,7 +508,6 @@ test('OrchestrationManager: command allocation時のexact envelopeだけを再�
       supplement: 'Keep this condition',
       supplement_project_refs: [],
       supplement_work_refs: [],
-      approval_mode: 'always_allow',
       images,
       files,
     },
@@ -1342,46 +1337,22 @@ test('OrchestrationManager: a chat item reaches only the main window, parsed', (
   assert.deepEqual(harness.overlayWindowMessages, []);
 });
 
-test('an HTML render request goes to the desktop renderer only, never to a window', () => {
-  const requests = [];
-  const harness = createManagerHarness({
-    respondToHtmlRender: async (request) => {
-      requests.push(request);
-    },
-  });
+test('OrchestrationManager: a TODO change reaches the main window and the Overlays, parsed', () => {
+  const harness = createManagerHarness({ resolveOverlayId: () => 'sug-1' });
   harness.manager.ensureConnected();
+  const hooks = harness.getWsHooks();
 
-  harness.getWsHooks().forwardEventToRenderers({
-    event: 'html_render_requested',
-    data: {
-      kind: 'action',
-      process_id: 'proc-1',
-      action_id: 'action-1',
-      tool_request_id: 'tool-1',
-      render_request_id: 'render-1',
-      html_path: '/work/deck.html',
-      file_roots: ['/work'],
-      private_roots: ['/work/.pantaray'],
-      private_root_exceptions: ['/work/.pantaray/published'],
-      allow_network: true,
-    },
-  });
+  hooks.forwardEventToRenderers({ event: 'todo_changed', data: { revision: 4 }, event_id: 'e' });
 
-  assert.deepEqual(requests, [
-    {
-      renderRequestId: 'render-1',
-      actionId: 'action-1',
-      processId: 'proc-1',
-      toolRequestId: 'tool-1',
-      htmlPath: '/work/deck.html',
-      fileRoots: ['/work'],
-      privateRoots: ['/work/.pantaray'],
-      privateRootExceptions: ['/work/.pantaray/published'],
-      allowNetwork: true,
-    },
-  ]);
-  assert.deepEqual(harness.mainWindowMessages, []);
-  assert.deepEqual(harness.overlayWindowMessages, []);
+  const change = [{ channel: 'todos:changed', payload: { revision: 4 } }];
+  assert.deepEqual(harness.mainWindowMessages, change);
+  assert.deepEqual(harness.overlayWindowMessages, change);
+  assert.throws(
+    () => hooks.forwardEventToRenderers({ event: 'todo_changed', data: { revision: '5' } }),
+    /TODO change response is invalid/
+  );
+  assert.equal(harness.mainWindowMessages.length, 1);
+  assert.equal(harness.overlayWindowMessages.length, 1);
 });
 
 test('main keeps the chat turn state for a main window that loads again mid-turn', () => {
@@ -1414,6 +1385,7 @@ function persistedSnapshot(overrides = {}) {
     reactionTimestamp: null,
     dismissReason: null,
     artifacts: [],
+    todo: null,
     actionPhase: 'idle',
     actionStatus: null,
     actionErrorCode: null,
@@ -1569,6 +1541,26 @@ test('a same-sequence read fills the body of a suggestion accepted in a History 
   assert.equal(read.commandId, accepted.commandId);
   assert.deepEqual(harness.manager.getOverlaySnapshot('sug-1'), read);
   assert.deepEqual(suggestionSnapshotsSentToMain(harness).at(-1), read);
+});
+
+test('a read gives a suggestion the events delivered its TODO as it stands now', () => {
+  const harness = createManagerHarness();
+  harness.manager.ensureConnected();
+  const meta = { suggestion_id: 'sug-1', process_id: 'proc-s1', kind: 'suggestion' };
+  const hooks = harness.getWsHooks();
+  // prettier-ignore
+  hooks.forwardEventToRenderers({ event: 'suggestion_chunk', sequence: 4, data: { content: 'Draft the reply' }, meta });
+  // prettier-ignore
+  hooks.forwardEventToRenderers({ event: 'process_completed', sequence: 5, data: { kind: 'suggestion', process_id: 'proc-s1', status: 'success', suggestion_id: 'sug-1', interaction_contract: 'action_offer', artifacts: [], todo: { text: 'Reply', state: 'waiting' } }, meta });
+  assert.equal(harness.manager.getOverlaySnapshot('sug-1').todo.state, 'waiting');
+
+  // The user checked it in the TODO list; a panel opened afterwards reads it done.
+  const done = { text: 'Reply', state: 'done' };
+  const read = harness.manager.adoptSuggestionSnapshot(
+    persistedSnapshot({ lastSequence: 5, todo: done })
+  );
+  assert.deepEqual(read.todo, done);
+  assert.equal(read.suggestionText, 'Draft the reply');
 });
 
 test('an older read still fills the body of an accepted suggestion the events never carry', async () => {

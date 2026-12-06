@@ -8,6 +8,7 @@ import {
   Navigate,
   useLocation,
   useNavigate,
+  useOutletContext,
 } from 'react-router-dom';
 import { useAuth } from './hooks/useAuth';
 import LoginPage from './pages/LoginPage';
@@ -41,6 +42,9 @@ const AccountLoginDisabledPage: React.FC = () => {
     </div>
   );
 };
+
+/** Hands the shell's outlet context on through a route that only wraps its pages. */
+const OutletContextRelay: React.FC = () => <Outlet context={useOutletContext()} />;
 
 // ページに応じてbodyのクラスとウィンドウサイズを設定するコンポーネント
 const PageClassManager: React.FC = () => {
@@ -243,7 +247,7 @@ const MainAppRoutes: React.FC = () => {
               element={
                 <LocalOwnerBoundary>
                   <ChatSessionProvider>
-                    <Outlet />
+                    <OutletContextRelay />
                   </ChatSessionProvider>
                 </LocalOwnerBoundary>
               }
@@ -274,8 +278,11 @@ const App: React.FC = () => {
   const isElectron = typeof window !== 'undefined' && !!window.electron;
   // Web: クリーンURL（BrowserRouter） / Electron: URLを露出させない（HashRouter）
   const RouterImpl = isElectron ? HashRouter : BrowserRouter;
+  // Pages read what they show from the address and act on it in their handlers, so a navigation
+  // commits before the next input is handled; as a transition it could be interrupted, and a
+  // second click would act on the page before the first.
   return (
-    <RouterImpl>
+    <RouterImpl useTransitions={false}>
       <PageClassManager /> {/* PageClassManager は常に表示 */}
       <MainAppRoutes />
     </RouterImpl>

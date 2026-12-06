@@ -21,6 +21,9 @@ from pantaray_agents.local_runtime.runtime.identity import (
 from pantaray_agents.local_runtime.runtime.process_events import (
     append_local_process_event,
 )
+from pantaray_agents.local_runtime.runtime.run_end import (
+    cancel_action_runtime_resources,
+)
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
 from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
@@ -37,7 +40,6 @@ from pantaray_agents.local_runtime.tooling.resources.action_session_temp_cleanup
 )
 from pantaray_agents.local_runtime.tooling.resources.cancel_cleanup import (
     ActionCleanupPassResult,
-    cancel_action_runtime_resources,
 )
 from pantaray_agents.local_runtime.tooling.resources.resource_db_support import (
     configure_connection,
@@ -130,12 +132,14 @@ async def _run_cancel_cleanup_pass(
     action_id: str,
     execution_session_id: str,
     suggestion_id: str | None,
+    process_id: str | None,
 ) -> ActionCleanupPassResult:
     result = await cancel_action_runtime_resources(
         db_path=db_path,
         busy_timeout_ms=busy_timeout_ms,
         action_id=action_id,
         execution_session_id=execution_session_id,
+        run_process_id=process_id,
     )
     if result.warning_message is not None:
         logger.error(
@@ -367,6 +371,7 @@ async def _cleanup_canceled_action_session(
             action_id=action_id,
             execution_session_id=execution_session_id,
             suggestion_id=suggestion_id,
+            process_id=process_id,
         )
     except (MigrationError, OSError, sqlite3.Error) as exc:
         post_terminal_cleanup_incomplete = True

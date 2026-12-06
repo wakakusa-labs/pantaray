@@ -1,0 +1,629 @@
+/* The TODO list is greyscale: weight and grey levels carry its distinctions, hairlines its
+   structure. The one colour is the muted ochre of a due day gone by. */
+
+.todo-import-open,
+.todo-import-bar,
+.todo-date-picker,
+.todo-import,
+.todo-group,
+.todo-list,
+.todo-deleted {
+  --todo-faint: #777c85;
+  --todo-late: #c4a782;
+  --todo-line-strong: rgba(222, 226, 236, 0.14);
+  --todo-state-size: 13.5px;
+}
+
+.todo-group__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fog-text-3);
+}
+
+/* A group: its heading and rows, set apart by space alone. */
+.todo-group {
+  margin-top: 26px;
+}
+
+.todo-group__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 8px;
+}
+
+.todo-group__head h3 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--fog-text);
+  font-size: 14.5px;
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-group__organization,
+.todo-group__count {
+  flex: none;
+  color: var(--fog-text-3);
+  font-size: var(--text-meta-size);
+}
+
+.todo-group__count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-group__rows,
+.todo-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A row: one 40px line. The check, the body (its title), its state, its due day, then delete. */
+.todo-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 96px 84px 24px;
+  box-sizing: border-box;
+  column-gap: 10px;
+  align-items: center;
+  height: 40px;
+  padding: 0 6px 0 12px;
+}
+
+.todo-row:hover {
+  background: var(--fog-mist);
+}
+
+.todo-row:has(.todo-row__body[aria-current='true']) {
+  background: var(--fog-mist-strong);
+}
+
+.todo-check {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1.5px solid var(--fog-text-3);
+  border-radius: 50%;
+  background: transparent center / 14px no-repeat;
+  cursor: pointer;
+  appearance: none;
+}
+
+.todo-check:hover:not(:disabled) {
+  border-color: var(--fog-text-2);
+}
+
+/* An open TODO past its due day: its check takes the late tone, as its due day does. */
+.todo-row--late .todo-check,
+.todo-row--late .todo-check:hover:not(:disabled) {
+  border-color: var(--todo-late);
+}
+
+/* The check mark in --app-background on the faint fill. */
+.todo-check:checked {
+  border-color: var(--todo-faint);
+  background-color: var(--todo-faint);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8.2l2.3 2.3 4.7-4.9' fill='none' stroke='%2317181b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+.todo-row__body {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  min-width: 0;
+  padding: 0 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.todo-row__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.todo-row__text {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fog-text);
+  font-size: 14.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-row__repeat {
+  flex: none;
+  color: var(--fog-text-3);
+}
+
+/* The history list's unread dot; a done row keeps it at full strength. */
+.todo-row__unread {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fog-light);
+}
+
+/* The body and, in a list of every place, the chip after it; the blank after them opens the
+   conversation as the body does. */
+.todo-row__main {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.todo-row__main > .todo-row__body {
+  flex: 0 1 auto;
+}
+
+/* The place's name after the text, outlined in a hairline: a button that opens the places. The
+   chip gives up its room before the text does, down to a few characters, however narrow. */
+.todo-row__chip {
+  flex: 0 100 auto;
+  min-width: 4em;
+  max-width: 20em;
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 7px;
+  overflow: hidden;
+  border: 1px solid var(--todo-line-strong);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fog-text-3);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-meta-size);
+  line-height: 1.4;
+  /* A short name in a chip held at its least width sits in its middle. */
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-row__chip:is(:hover, [aria-expanded='true']) {
+  background: var(--fog-mist-strong);
+  color: var(--fog-text-2);
+}
+
+/* No place: ＋ プロジェクト, unframed, shown on the row's hover or focus as delete is. */
+.todo-row__chip--empty {
+  border-color: transparent;
+  opacity: 0;
+}
+
+.todo-row:is(:hover, :focus-within) .todo-row__chip--empty,
+.todo-row__chip--empty[aria-expanded='true'] {
+  opacity: 1;
+}
+
+/* A chip's places hang under it, or above it near the window's foot. */
+.todo-row .quick-todo__menu {
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
+}
+
+.todo-row__state,
+.todo-row__due {
+  justify-self: end;
+  font-size: var(--todo-state-size);
+  white-space: nowrap;
+}
+
+.todo-row__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fog-text-2);
+}
+
+/* The user's turn: in the text's own colour, bold. */
+.todo-row__state--turn,
+.todo-row__state--ask {
+  color: var(--fog-text);
+  font-weight: var(--weight-semibold);
+}
+
+.todo-row__state--turn::before,
+.todo-row__state--working::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.todo-row__state--working::before {
+  animation: todo-working 1.6s ease-in-out infinite;
+}
+
+.todo-row__state--done {
+  color: var(--todo-faint);
+}
+
+@keyframes todo-working {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .todo-row__state--working::before {
+    animation: none;
+  }
+}
+
+.todo-row__due {
+  color: var(--fog-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A state or due day that opens the date picker: a quiet button, framed on hover. */
+.todo-row__date {
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.todo-row__date:hover:not(:disabled) {
+  background: var(--fog-mist-strong);
+}
+
+/* No due day: named in the faint text, so every row shows where its due day goes. */
+.todo-row__due--none {
+  color: var(--fog-text-3);
+}
+
+.todo-row__due--late {
+  color: var(--todo-late);
+}
+
+.todo-row--done .todo-row__text {
+  color: var(--fog-text-3);
+  text-decoration: line-through;
+  text-decoration-color: rgba(149, 154, 163, 0.6);
+}
+
+.todo-row--done .todo-row__due {
+  color: var(--todo-faint);
+}
+
+/* Shown on the row's hover or focus, so the line stays calm. */
+.todo-row__delete {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fog-text-3);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.todo-row:hover .todo-row__delete,
+.todo-row__delete:focus-visible {
+  opacity: 1;
+}
+
+.todo-row__delete:hover:not(:disabled) {
+  background: var(--fog-mist-strong);
+  color: var(--fog-text);
+}
+
+.todo-row__delete:disabled,
+.todo-check:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.todo-row:not(:hover) .todo-row__delete:disabled:not(:focus-visible) {
+  opacity: 0;
+}
+
+.todo-check:focus-visible,
+.todo-row__body:focus-visible,
+.todo-row__date:focus-visible,
+.todo-row__chip:focus-visible,
+.todo-row__delete:focus-visible,
+.todo-date-picker button:not(.todo-date-picker__day):focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* The line after a list's rows, where the next TODO is written as on a note: an empty check
+   that does nothing yet, the text on the row's grid as a row's title is, then its due day. The
+   caret shows the text's focus. */
+.todo-new-line__check {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--fog-text-3);
+  border-radius: 50%;
+  opacity: 0.5;
+}
+
+/* The field, then in a list of every place the chip, over the row's text and state columns. */
+.todo-new-line__main {
+  display: flex;
+  grid-column: 2 / 4;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.todo-new-line__field {
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 30px;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--fog-text);
+  font: inherit;
+  font-size: 14.5px;
+}
+
+.todo-new-line__field::placeholder {
+  color: var(--fog-text-3);
+}
+
+.todo-new-line__field:focus {
+  outline: none;
+}
+
+.todo-new-line:hover {
+  background: transparent;
+}
+
+/* What started a schedule's conversation, at its top; the name opens the asking conversation. */
+.todo-hook-start {
+  margin: 0;
+  color: var(--fog-text-3);
+  font-size: var(--text-meta-size);
+  overflow-wrap: anywhere;
+}
+
+.todo-hook-start__open {
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--fog-text-2);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.todo-hook-start__open:hover {
+  color: var(--fog-text);
+}
+
+.todo-hook-start__open:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.todo-rail {
+  display: grid;
+  gap: 6px;
+}
+
+.todo-rail__entry {
+  font-size: 16px;
+  font-weight: var(--weight-semibold);
+}
+
+/* The scope in view: a filled tile, and a short bar on the rail's left edge beside it. */
+.todo-rail__entry[aria-pressed='true'],
+.todo-rail__entry[aria-pressed='true']:hover {
+  background: var(--fog-text);
+  color: var(--app-background);
+}
+
+/* The rail is 64px wide and centres its 40px tiles, so its edge is 12px left of a tile. */
+.todo-rail__entry[aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: -12px;
+  width: 4px;
+  border-radius: 0 2px 2px 0;
+  background: var(--fog-text);
+}
+
+.todo-rail__none {
+  font-size: var(--text-meta-size);
+  font-weight: var(--weight-medium);
+}
+
+.todo-rail__icon {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+/* The scope in view with an icon: the tile's fill shows as a ring around the image. */
+.todo-rail__entry[aria-pressed='true']:has(.todo-rail__icon) {
+  padding: 2px;
+}
+
+/* Adding is not a scope, so its tile is drawn as an outline. */
+.app-rail-item.todo-rail__add {
+  border: 1px dashed var(--control-border);
+}
+
+.organization-dialog {
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 18px;
+}
+
+/* Opened beside the control that asked for it; the anchor's place is set when it opens. */
+.organization-dialog[style*='top'] {
+  position: fixed;
+  margin: 0;
+}
+
+.organization-dialog__fields {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.organization-dialog__icon {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 2px;
+  border: 1px dashed var(--control-border);
+  border-radius: 11px;
+  background: transparent;
+  color: var(--fog-text-3);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.organization-dialog__icon img {
+  width: 100%;
+  height: 100%;
+  border-radius: 9px;
+  object-fit: cover;
+}
+
+.organization-dialog__name {
+  flex: 1;
+  min-width: 0;
+}
+
+.organization-dialog__remove-icon {
+  margin: 8px 0 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--fog-text-3);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-meta-size);
+}
+
+.organization-dialog__icon:focus-visible,
+.organization-dialog__remove-icon:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.organization-dialog p.organization-dialog__error {
+  margin-top: 10px;
+  color: var(--danger-color);
+}
+
+.todo-deleted {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--fog-line);
+}
+
+.todo-deleted__body {
+  display: grid;
+  flex: 1 1 240px;
+  gap: 2px;
+  min-width: 0;
+}
+
+.todo-deleted__text {
+  color: var(--fog-text);
+  font-size: var(--text-body-size);
+  overflow-wrap: anywhere;
+}
+
+.todo-deleted__meta {
+  min-width: 0;
+  color: var(--fog-text-3);
+  font-size: var(--text-meta-size);
+  overflow-wrap: anywhere;
+}
+
+/* Drawn, not read: each part is its own phrase already. */
+.todo-deleted__meta > span + span::before {
+  content: '·' / '';
+  margin: 0 6px;
+}
+
+/* The empty heading after an organization's last group, where a project is named. Its text sits
+   where a group's heading does. */
+.todo-project-line {
+  margin-top: 26px;
+  padding: 0 8px;
+}
+
+.todo-project-line__field {
+  box-sizing: border-box;
+  width: 100%;
+  height: 30px;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fog-text);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: var(--weight-semibold);
+}
+
+.todo-project-line__field::placeholder {
+  color: var(--fog-text-3);
+  font-weight: var(--weight-regular);
+}
+
+.todo-project-line__field:focus {
+  border-color: var(--fog-text-3);
+  outline: none;
+}
+
+.todo-project-line__failure {
+  margin: 4px 4px 0;
+  color: var(--danger-color);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}

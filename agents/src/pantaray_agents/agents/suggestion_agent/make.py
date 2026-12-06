@@ -8,12 +8,15 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from pantaray_agents import todo_ux_feature
 from pantaray_agents.conversation.loop import Continue, Finish, IdleTurn
 from pantaray_agents.conversation.window import ConversationEntry
+from pantaray_agents.local_runtime.todos.clock import read_todo_clock
 from pantaray_agents.schema.agent.action_message import (
     ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
 )
@@ -23,6 +26,7 @@ from pantaray_agents.schema.agent.suggestion import (
     SuggestionDecidedContent,
     SuggestionExtraction,
     SuggestionInteractionContract,
+    SuggestionTodoAppend,
 )
 from pantaray_agents.tools.contract import (
     BrokerPolicyError,
@@ -36,7 +40,9 @@ from pantaray_agents.utils.prompt_loader import PromptConfig
 from pantaray_llm.contracts.conversation import LlmTurnToolResultItem
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
 
+from .followups import FollowupReview, SuggestionFollowups
 from .nudges import render_nudge
+from .output import checked_next_step
 from .react import (
     SUGGESTION_PYTHON_TOOL_ID,
     SUGGESTION_TOOL_IDS,
@@ -56,6 +62,9 @@ MAKE_STAGE_TOOL_IDS = (
     "render_html_page",
     "save_html_as_pdf",
 )
+# The make prompt's lines on where the Suggestion lands in the TODO list, left
+# out while the TODO list is off.
+TODO_FIELDS = "todo_fields"
 _FINISH_REQUIRED = (
     "Respond with tool calls. When you are done, call "
     f"`{FINISH_SUGGESTION_TOOL_NAME}` alone with your decision."
@@ -68,16 +77,53 @@ class _MadeOutput(BaseModel):
     has_suggestion: bool
     interaction_contract: SuggestionInteractionContract | None
     key_point: str = Field(max_length=ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS)
+    next_step: str | None = Field(
+        default=None, max_length=ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS
+    )
     artifacts: SuggestionArtifacts
+    # Offered only while the TODO list is on.
+    todo_due: date | None = None
+    continues_todo: str | None = None
+    notify: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class _Made:
     decided: SuggestionDecidedContent | None  # None drops the Suggestion
     artifacts: list[str]
+    # Where it lands in the TODO list, one or the other; both None while the
+    # TODO list is off.
+    todo_due: date | None
+    todo_append: SuggestionTodoAppend | None
 
 
-def _finish_tool() -> LlmToolDefinition:
+def _finish_tool(*, with_todo: bool) -> LlmToolDefinition:
+    todo_fields: dict[str, object] = (
+        {
+            "todo_due": {
+                "type": ["string", "null"],
+                "description": (
+                    "The new TODO's due date, YYYY-MM-DD; null when it continues "
+                    "an open TODO or is dropped."
+                ),
+            },
+            "continues_todo": {
+                "type": ["string", "null"],
+                "description": (
+                    "The id of the open TODO whose work it continues; null for "
+                    "new work or when dropped."
+                ),
+            },
+            "notify": {
+                "type": ["boolean", "null"],
+                "description": (
+                    "With continues_todo, whether to notify the user; null otherwise."
+                ),
+            },
+        }
+        if with_todo
+        else {}
+    )
     return LlmToolDefinition(
         name=FINISH_SUGGESTION_TOOL_NAME,
         description=(
@@ -91,9 +137,12 @@ def _finish_tool() -> LlmToolDefinition:
                 "has_suggestion",
                 "interaction_contract",
                 "key_point",
+                "next_step",
                 "artifacts",
+                *todo_fields,
             ],
             "properties": {
+                **todo_fields,
                 "has_suggestion": {"type": "boolean"},
                 "interaction_contract": {
                     "type": ["string", "null"],
@@ -102,6 +151,15 @@ def _finish_tool() -> LlmToolDefinition:
                 "key_point": {
                     "type": "string",
                     "maxLength": ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
+                },
+                "next_step": {
+                    "type": ["string", "null"],
+                    "maxLength": ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
+                    "description": (
+                        "For action_offer, required: what Pantaray does right "
+                        "after the user says yes, after what you made. Null for "
+                        "message_only or when dropped."
+                    ),
                 },
                 "artifacts": {
                     "type": "array",
@@ -117,20 +175,46 @@ def _finish_tool() -> LlmToolDefinition:
     )
 
 
-def _parse_made(arguments: Mapping[str, object], folder: Path) -> _Made:
+def _parse_made(
+    arguments: Mapping[str, object],
+    folder: Path,
+    *,
+    today: date | None,
+    open_todo_ids: frozenset[str],
+) -> _Made:
+    """`today` is the user's date while the TODO list is on, and None while it is off."""
+
     output = _MadeOutput.model_validate(arguments)
     key_point = output.key_point.strip()
     contract = output.interaction_contract
     if not output.has_suggestion:
-        if key_point or contract is not None or output.artifacts:
+        if (
+            key_point
+            or contract is not None
+            or output.next_step
+            or output.artifacts
+            or output.todo_due is not None
+            or output.continues_todo is not None
+            or output.notify is not None
+        ):
             raise ValueError(
-                "key_point must be empty, interaction_contract null and "
-                "artifacts empty when has_suggestion=false"
+                "key_point must be empty, interaction_contract, next_step, "
+                "todo_due, continues_todo and notify null and artifacts empty "
+                "when has_suggestion=false"
             )
-        return _Made(None, [])
+        return _Made(None, [], None, None)
     if not key_point or contract is None:
         raise ValueError(
             "key_point and interaction_contract are required when has_suggestion=true"
+        )
+    todo_append = None if today is None else _todo_append(output, today, open_todo_ids)
+    if contract == "message_only" and todo_append is None:
+        raise ValueError(
+            "a new goal needs Pantaray's next step: make interaction_contract "
+            "action_offer and say in key_point what Pantaray would do next once "
+            "the user agrees, now or later; message_only is only for a new fact "
+            "added to an open TODO with continues_todo. If Pantaray can take on "
+            "nothing toward this goal, call it with has_suggestion=false"
         )
     for path in output.artifacts:
         try:
@@ -140,23 +224,62 @@ def _parse_made(arguments: Mapping[str, object], folder: Path) -> _Made:
         except (WorkspacePathMissingError, BrokerPolicyError) as exc:
             raise ValueError(f"{path} is not a file in the artifact folder") from exc
     return _Made(
-        {"interaction_contract": contract, "key_point": key_point}, output.artifacts
+        {
+            "interaction_contract": contract,
+            "key_point": key_point,
+            "next_step": checked_next_step(contract, output.next_step),
+        },
+        output.artifacts,
+        output.todo_due if today is not None and todo_append is None else None,
+        todo_append,
     )
+
+
+def _todo_append(
+    output: _MadeOutput, today: date, open_todo_ids: frozenset[str]
+) -> SuggestionTodoAppend | None:
+    """The open TODO a shown Suggestion is added to, or None for a TODO of its own."""
+
+    if output.continues_todo is None:
+        if output.todo_due is None:
+            raise ValueError(
+                "todo_due or continues_todo is required when has_suggestion=true"
+            )
+        if output.todo_due < today:
+            raise ValueError(f"todo_due must be today ({today}) or later")
+        if output.notify is not None:
+            raise ValueError("notify must be null without continues_todo")
+        return None
+    if output.todo_due is not None:
+        raise ValueError("todo_due must be null with continues_todo")
+    if output.continues_todo not in open_todo_ids:
+        raise ValueError(
+            f"continues_todo {output.continues_todo} is not an id from the Open "
+            "TODOs; give one of those ids, or null with todo_due for new work"
+        )
+    if output.notify is None:
+        raise ValueError("notify, true or false, is required with continues_todo")
+    return SuggestionTodoAppend(todo_id=output.continues_todo, notify=output.notify)
 
 
 async def make_suggestion_artifacts(
     *,
     user_id: str,
+    run_id: str,
     suggestion_id: str,
     extraction: SuggestionExtraction,
     conversation: SuggestionConversation,
     research_tools: SuggestionResearchTools,
     make_config: PromptConfig,
     record_step: SuggestionStepRecorder,
+    open_todo_ids: frozenset[str],
+    review: FollowupReview,
 ) -> SuggestionExtraction | None:
     """Continue the selected run to make its files; None when it drops the
     Suggestion.
 
+    It reads what the research run ``run_id`` kept and writes into the folder
+    of ``suggestion_id``, which is that run's own id or one of its other goals'.
     The Suggestion job owns the folder: it removes it unless a successful
     Suggestion listing these files is saved.
     """
@@ -164,16 +287,41 @@ async def make_suggestion_artifacts(
     submitted = conversation.ending_call
     assert submitted is not None  # The lens run ended on it.
     make_tools = await research_tools.build_make_tools(
-        user_id=user_id, run_id=suggestion_id
+        user_id=user_id, run_id=run_id, suggestion_id=suggestion_id
     )
     folder = make_tools.folder
-    instruction = make_config.prompt.strip()
+    with_todo = todo_ux_feature.TODO_UX_ENABLED
+    instruction = make_instruction(make_config, with_todo=with_todo)
+    decided = extraction["decided"]
+    assert decided is not None  # Only a run that decided to suggest is made.
+    # A follow-up belongs to the TODO the Suggestion becomes, so only while
+    # the TODO list is on.
+    followups = SuggestionFollowups(
+        suggestion_id=suggestion_id,
+        offer="\n\nNext step: ".join(
+            text for text in (decided["key_point"], decided["next_step"]) if text
+        ),
+        review=review,
+    )
+    tools = resolve_react_tool_definitions(
+        definitions=make_tools.definitions,
+        tool_ids=offered_tool_ids(make_tools.definitions, MAKE_STAGE_TOOL_IDS),
+    )
 
     def decide(turn: IdleTurn) -> Finish[_Made] | Continue:
         if turn.ending_call is None:
             return Continue(_FINISH_REQUIRED)
         try:
-            made = _parse_made(turn.ending_call.arguments, folder)
+            made = _parse_made(
+                turn.ending_call.arguments,
+                folder,
+                # Read at each submission, so a run that crosses midnight
+                # is held to the new day.
+                today=date.fromisoformat(read_todo_clock().today)
+                if with_todo
+                else None,
+                open_todo_ids=open_todo_ids,
+            )
         except (ValidationError, ValueError) as exc:
             return Continue(
                 f"{FINISH_SUGGESTION_TOOL_NAME} was rejected: {str(exc)[:1200]}"
@@ -193,11 +341,8 @@ async def make_suggestion_artifacts(
         return Finish(made)
 
     made = await conversation.converse(
-        tools=resolve_react_tool_definitions(
-            definitions=make_tools.definitions,
-            tool_ids=offered_tool_ids(make_tools.definitions, MAKE_STAGE_TOOL_IDS),
-        ),
-        ending_tool=_finish_tool(),
+        tools=(*tools, followups.definition()) if with_todo else tools,
+        ending_tool=_finish_tool(with_todo=with_todo),
         opening=(
             ConversationEntry(
                 LlmTurnToolResultItem(
@@ -208,9 +353,7 @@ async def make_suggestion_artifacts(
                 )
             ),
         ),
-        steps=SuggestionRunSteps(
-            run_id=suggestion_id, record=record_step, prompt=instruction
-        ),
+        steps=SuggestionRunSteps(run_id=run_id, record=record_step, prompt=instruction),
         decide=decide,
     )
     if made.decided is None:
@@ -220,12 +363,26 @@ async def make_suggestion_artifacts(
         "decided": made.decided,
         "interaction_contract": made.decided["interaction_contract"],
         "artifacts": made.artifacts,
+        "todo_due": made.todo_due,
+        "todo_append": made.todo_append,
+        # Kept for a TODO of its own only: an open TODO's work goes on in its
+        # own conversation.
+        "followups": tuple(followups.scheduled) if made.todo_due is not None else (),
     }
+
+
+def make_instruction(config: PromptConfig, *, with_todo: bool) -> str:
+    """The make prompt, with its lines on the TODO list only while it is on."""
+
+    placeholder = f"{{{TODO_FIELDS}}}\n"
+    rule = config.require_role_rule(TODO_FIELDS) if with_todo else ""
+    return config.prompt.replace(placeholder, rule).strip()
 
 
 __all__ = [
     "FINISH_SUGGESTION_TOOL_NAME",
     "MAKE_STAGE_TOOL_IDS",
     "SUGGESTION_MAKE_PROMPT_NAME",
+    "make_instruction",
     "make_suggestion_artifacts",
 ]

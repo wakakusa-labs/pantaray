@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from pantaray_agents.agents.action_agent.runtime.handlers.nodes import common
 from pantaray_agents.agents.action_agent.runtime.state import (
@@ -11,7 +11,12 @@ from pantaray_agents.agents.action_agent.runtime.state import (
     HistoryEntry,
 )
 from pantaray_agents.agents.action_agent.runtime.tool_attachments import (
+    ToolAttachment,
     coerce_tool_attachments,
+)
+from pantaray_agents.conversation.window import (
+    MAX_WINDOW_IMAGE_BYTES,
+    MAX_WINDOW_IMAGES,
 )
 from pantaray_agents.schema.agent.action import StepType
 from pantaray_agents.schema.agent.base import JSONValue
@@ -56,28 +61,25 @@ class HistoryFormattingMixin:
         Retained notes, arguments, requests and attachments may exceed the budget;
         the caller owns the total-input capacity check.
         """
-        history = _scope_history(state, scope_handle)
-        remaining_bytes = len(
-            self.format_history(
-                state,
-                scope_handle=scope_handle,
-                omit_before_step_number=omit_before_step_number,
-            ).encode("utf-8")
+
+        def saved_bytes(entry: HistoryEntry) -> int:
+            full = self._format_history_entry(entry)
+            omitted = self._format_history_entry(entry, omit_output=True)
+            return len(full.encode("utf-8")) - len(omitted.encode("utf-8"))
+
+        return _omit_oldest_batches(
+            _scope_history(state, scope_handle),
+            omit_before_step_number=omit_before_step_number,
+            remaining=len(
+                self.format_history(
+                    state,
+                    scope_handle=scope_handle,
+                    omit_before_step_number=omit_before_step_number,
+                ).encode("utf-8")
+            ),
+            budget=byte_budget,
+            saved=saved_bytes,
         )
-        boundary = omit_before_step_number
-        for group in _tool_call_groups(history)[:-1]:
-            if remaining_bytes <= byte_budget:
-                break
-            for entry in group:
-                if entry["step_number"] < boundary:
-                    continue
-                full = self._format_history_entry(entry)
-                omitted = self._format_history_entry(entry, omit_output=True)
-                remaining_bytes -= len(full.encode("utf-8")) - len(
-                    omitted.encode("utf-8")
-                )
-            boundary = max(boundary, group[-1]["step_number"] + 1)
-        return boundary
 
     def _format_history_entry(
         self, entry: HistoryEntry, *, omit_output: bool = False
@@ -184,6 +186,78 @@ def _scope_history(state: ActionAgentState, scope_handle: str) -> list[HistoryEn
     return common.project_latest_history_entries(
         common.get_history_for_scope(state, scope_handle)
     )
+
+
+def resolve_image_omission_boundary(
+    history: Sequence[HistoryEntry], *, omit_before_step_number: int
+) -> int:
+    """The boundary past the oldest batches that brings the images the window
+    sends within the shared window's caps (``conversation/window.py``).
+
+    An omitted result sends no images, as it sends no body; the latest batch and
+    the user's own attachments are sent whatever they carry.
+    """
+
+    boundary = omit_before_step_number
+    for measure, budget in (
+        (_image_bytes, MAX_WINDOW_IMAGE_BYTES),
+        (_image_count, MAX_WINDOW_IMAGES),
+    ):
+        boundary = _omit_oldest_batches(
+            history,
+            omit_before_step_number=boundary,
+            remaining=sum(
+                measure(entry)
+                for entry in history
+                if not (
+                    entry["step_type"] == StepType.TOOL_EXECUTION
+                    and entry["step_number"] < boundary
+                )
+            ),
+            budget=budget,
+            saved=measure,
+        )
+    return boundary
+
+
+def _omit_oldest_batches(
+    history: Sequence[HistoryEntry],
+    *,
+    omit_before_step_number: int,
+    remaining: int,
+    budget: int,
+    saved: Callable[[HistoryEntry], int],
+) -> int:
+    """Move the boundary past the oldest batches until ``remaining`` fits
+    ``budget``, never into the latest batch and never back.
+
+    ``saved`` is what omitting one tool row takes off ``remaining``.
+    """
+
+    boundary = omit_before_step_number
+    for group in _tool_call_groups(history)[:-1]:
+        if remaining <= budget:
+            break
+        for entry in group:
+            if entry["step_number"] >= boundary:
+                remaining -= saved(entry)
+        boundary = max(boundary, group[-1]["step_number"] + 1)
+    return boundary
+
+
+def _image_bytes(entry: HistoryEntry) -> int:
+    return sum(attachment["byte_size"] for attachment in _sent_attachments(entry))
+
+
+def _image_count(entry: HistoryEntry) -> int:
+    return len(_sent_attachments(entry))
+
+
+def _sent_attachments(entry: HistoryEntry) -> list[ToolAttachment]:
+    # The conversation sends the media of results and of the user's requests.
+    if entry["step_type"] not in (StepType.TOOL_EXECUTION, StepType.USER_REQUEST):
+        return []
+    return coerce_tool_attachments(entry.get("attachments"))
 
 
 def _tool_call_groups(history: Sequence[HistoryEntry]) -> list[list[HistoryEntry]]:

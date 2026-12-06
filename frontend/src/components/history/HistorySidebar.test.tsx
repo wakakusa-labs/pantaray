@@ -15,11 +15,19 @@ import { useSuggestionHistory } from '@/hooks/useSuggestionHistory';
 import { HISTORY_MESSAGES } from '@/i18n/messageCatalog/history';
 import type { WorkspaceProjects } from './HistoryProjects';
 import { HistorySidebar } from './HistorySidebar';
+import type { TodoListPlace } from './TodoSidebarNav';
 
 const mocks = vi.hoisted(() => ({
   chatUnread: 0,
   select: vi.fn(),
-  selected: 'chat' as HistorySelection,
+  selected: 'chat' as HistorySelection | null,
+  todoPlace: null as TodoListPlace | null,
+  scopeName: 'Wakakusa' as string | null,
+  openCounts: new Map<string, number>(),
+  showAll: vi.fn(),
+  showProgress: vi.fn(),
+  showDeleted: vi.fn(),
+  selectProject: vi.fn(),
   error: 'history.error.fetchFailed' as string | null,
   itemsOverride: null as ConversationHistoryListItem[] | null,
   loading: false,
@@ -32,6 +40,14 @@ const mocks = vi.hoisted(() => ({
   unreadActionId: 'A1' as string | null,
   startCreatingProject: vi.fn(),
   workspace: null as WorkspaceProjects['settings'],
+  todoUx: false,
+}));
+// Off unless a test turns it on: most of this covers the conversation lists, which only the
+// sidebar without the TODO list holds.
+vi.mock('@/todos/todoUxFeature', () => ({
+  get TODO_UX_ENABLED() {
+    return mocks.todoUx;
+  },
 }));
 vi.mock('@/context/useI18n', () => ({
   useI18n: () => ({
@@ -91,6 +107,17 @@ function Sidebar() {
       }
       creatingProject={false}
       onCreatingProjectChange={mocks.startCreatingProject}
+      todoNav={{
+        current: mocks.todoPlace,
+        scope: { scope: 'all' },
+        scopeName: mocks.scopeName,
+        onEditOrganization: null,
+        openCounts: mocks.openCounts,
+        onShowAll: mocks.showAll,
+        onShowProgress: mocks.showProgress,
+        onShowDeleted: mocks.showDeleted,
+        onSelectProject: mocks.selectProject,
+      }}
       selected={mocks.selected}
       onSelect={mocks.select}
       hidden={false}
@@ -131,7 +158,11 @@ afterEach(() => {
   mocks.unreadActionId = 'A1';
   mocks.chatUnread = 0;
   mocks.selected = 'chat';
+  mocks.todoPlace = null;
+  mocks.scopeName = 'Wakakusa';
+  mocks.openCounts = new Map();
   mocks.workspace = null;
+  mocks.todoUx = false;
   vi.clearAllMocks();
 });
 
@@ -154,28 +185,114 @@ const WORKSPACE: NonNullable<WorkspaceProjects['settings']> = {
   ],
 };
 
+const expectInOrder = (order: HTMLElement[]) => {
+  for (const [earlier, later] of order.slice(0, -1).map((node, i) => [node, order[i + 1]]))
+    expect(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+};
+
 it('上から検索、プロジェクト、チャット、作業の順に並べ、＋で追加の流れを呼ぶ', async () => {
   mocks.workspace = WORKSPACE;
   window.electron = {} as unknown as Window['electron'];
   render(<Sidebar />, { wrapper: SidebarWrapper });
 
-  const order = [
+  expect(screen.getByRole('complementary')).toHaveAccessibleName('history.sidebar.label');
+  expectInOrder([
     screen.getByRole('search'),
     screen.getByRole('region', { name: 'history.projects.title' }),
     screen.getByRole('button', { name: 'history.chat.title' }),
     screen.getByRole('region', { name: 'history.tasks.title' }),
     screen.getByRole('button', { name: /^Conversation/ }),
-  ];
-  for (const [earlier, later] of order.slice(0, -1).map((node, i) => [node, order[i + 1]]))
-    expect(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  ]);
+  expect(screen.queryByRole('button', { name: 'todo.nav.all' })).toBeNull();
   const section = screen.getByRole('region', { name: 'history.projects.title' });
   const projectRows = within(section).getAllByRole('button', { name: /^(aurora|billing)$/u });
   expect(projectRows.map((row) => row.textContent)).toEqual(['aurora', 'billing']);
+  // Without the TODO list a project's name opens its folders, as before it.
+  expect(projectRows[0]).toHaveAttribute('aria-expanded', 'false');
+  projectRows[0].focus();
+  await userEvent.keyboard('{Enter}');
+  expect(projectRows[0]).toHaveAttribute('aria-expanded', 'true');
+  expect(mocks.selectProject).not.toHaveBeenCalled();
 
   const add = within(section).getByRole('button', { name: 'history.projects.add' });
   add.focus();
   await userEvent.keyboard('{Enter}');
   expect(mocks.startCreatingProject).toHaveBeenCalledWith(true);
+});
+
+it('TODO の一覧では、見ている範囲の名前、すべての TODO、進捗、プロジェクト、削除した TODO だけを並べる', () => {
+  mocks.todoUx = true;
+  mocks.workspace = WORKSPACE;
+  window.electron = {} as unknown as Window['electron'];
+  const { rerender } = render(<Sidebar />, { wrapper: SidebarWrapper });
+
+  expect(screen.getByRole('complementary')).toHaveAccessibleName('history.sidebar.todosLabel');
+  expectInOrder([
+    screen.getByRole('heading', { name: 'Wakakusa' }),
+    screen.getByRole('button', { name: 'todo.nav.all' }),
+    screen.getByRole('button', { name: 'todo.nav.progress' }),
+    screen.getByRole('region', { name: 'history.projects.title' }),
+    screen.getByRole('button', { name: 'todo.nav.deleted' }),
+  ]);
+  // An organization not read yet has no name to show; the heading waits for it.
+  mocks.scopeName = null;
+  rerender(<Sidebar />);
+  expect(screen.queryByRole('heading', { name: 'Wakakusa' })).toBeNull();
+  // The search, the chat and the other conversations are the sidebar's without the TODO list.
+  expect(screen.queryByRole('search')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'history.chat.title' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'history.tasks.title' })).toBeNull();
+});
+
+it('TODO の入口は見ている一覧を current にし、押すとその一覧を選ぶ。会話を見ている間はどれも current でない', async () => {
+  mocks.todoUx = true;
+  mocks.workspace = WORKSPACE;
+  mocks.selected = null;
+  mocks.todoPlace = { kind: 'project', projectId: 'p-1' };
+  mocks.openCounts = new Map([['p-1', 2]]);
+  window.electron = {} as unknown as Window['electron'];
+  const { rerender } = render(<Sidebar />, { wrapper: SidebarWrapper });
+
+  const all = screen.getByRole('button', { name: 'todo.nav.all' });
+  const deleted = screen.getByRole('button', { name: 'todo.nav.deleted' });
+  const project = screen.getByRole('button', { name: 'aurora' });
+  expect(project).toHaveAttribute('aria-current', 'true');
+  expect(project).toHaveAccessibleDescription('history.projects.openCount {"count":2}');
+  expect(all).not.toHaveAttribute('aria-current');
+
+  await userEvent.click(all);
+  expect(mocks.showAll).toHaveBeenCalledOnce();
+  await userEvent.click(deleted);
+  expect(mocks.showDeleted).toHaveBeenCalledOnce();
+  const progress = screen.getByRole('button', { name: 'todo.nav.progress' });
+  await userEvent.click(progress);
+  expect(mocks.showProgress).toHaveBeenCalledOnce();
+  // From the keyboard: this sidebar's drag stand-in would take a pointer press as a drag.
+  screen.getByRole('button', { name: 'billing' }).focus();
+  await userEvent.keyboard('{Enter}');
+  expect(mocks.selectProject).toHaveBeenCalledWith('p-2');
+
+  // A project's progress keeps the project marked, as what the progress is of.
+  mocks.todoPlace = { kind: 'progress', projectId: 'p-1' };
+  rerender(<Sidebar />);
+  expect(progress).toHaveAttribute('aria-current', 'true');
+  expect(project).toHaveAttribute('aria-current', 'true');
+  mocks.todoPlace = { kind: 'progress', projectId: null };
+  rerender(<Sidebar />);
+  expect(progress).toHaveAttribute('aria-current', 'true');
+  expect(project).not.toHaveAttribute('aria-current');
+
+  mocks.todoPlace = { kind: 'deleted' };
+  rerender(<Sidebar />);
+  expect(deleted).toHaveAttribute('aria-current', 'true');
+  expect(progress).not.toHaveAttribute('aria-current');
+  expect(project).not.toHaveAttribute('aria-current');
+
+  mocks.selected = 'chat';
+  mocks.todoPlace = null;
+  rerender(<Sidebar />);
+  for (const entry of [all, progress, deleted, project])
+    expect(entry).not.toHaveAttribute('aria-current');
 });
 
 it('作業の見出しは作業が無くても出し、✎ はメイン画面に、隣の小さく開くはショートカットと同じ小さい作業を開く', async () => {
@@ -193,7 +310,7 @@ it('作業の見出しは作業が無くても出し、✎ はメイン画面に
   expect(HISTORY_MESSAGES.ja['history.tasks.title']).toBe('作業');
   expect(HISTORY_MESSAGES.en['history.tasks.title']).toBe('Tasks');
   expect(HISTORY_MESSAGES.ja['history.newTaskMain']).toBe('メイン画面で新しい作業');
-  expect(HISTORY_MESSAGES.ja['history.newTaskSmall']).toBe('小さく新しい作業');
+  expect(HISTORY_MESSAGES.ja['history.newTaskSmall']).toBe('小さな画面で TODO を追加');
   // Pen first, then the small window, as one row beside the heading.
   expect(
     within(tasks)
@@ -213,7 +330,7 @@ it('作業の見出しは作業が無くても出し、✎ はメイン画面に
     'history.newTaskSmallWithShortcut {"shortcut":"⌥ Space"}'
   );
   expect(HISTORY_MESSAGES.ja['history.newTaskSmallWithShortcut']).toBe(
-    '小さく新しい作業（{shortcut}）'
+    '小さな画面で TODO を追加（{shortcut}）'
   );
   small.focus();
   await userEvent.keyboard('{Enter}');
@@ -658,6 +775,8 @@ function liveUpdate(
     pageVersion: 1,
     transientToolSteps: [],
     approvalBlockers,
+    userBrowserWaits: [],
+    appBrowserLive: false,
     lifecycle: null,
   };
   return { kind: 'action_updated', snapshot };
@@ -715,6 +834,8 @@ it('実行中の会話だけ行の下に今の動きを1行で出し、終われ
           output_available: false,
           images: [],
           file_edit: null,
+          network_hosts: [],
+          hook_id: null,
         },
         { step_kind: 'assistant', step_id: 'assistant-1', step_number: 1, content: 'Looking' },
       ])
@@ -752,6 +873,7 @@ it('実行中の会話だけ行の下に今の動きを1行で出し、終われ
         toolRequestId: 'request-1',
         toolId: 'bash',
         intentClass: 'write',
+        reviewReason: null,
         commandSummary: {},
       },
     ])
@@ -813,7 +935,20 @@ it('日の見出しが増えたり行が別の日へ移ったりしても、残�
 
 function installDeleteBridge(result: { ok: true } | { ok: false; errorCode: string | null }) {
   const deleteItem = vi.fn(async () => result);
-  window.electron = { history: { deleteItem } } as unknown as Window['electron'];
+  const list = async () => ({
+    hooks: [
+      { hook_id: 'task.a1', created_from_action_id: 'A1', target_action_id: 'A1', todo_id: null },
+      {
+        hook_id: 'task.other',
+        created_from_action_id: 'A9',
+        target_action_id: null,
+        todo_id: null,
+      },
+    ],
+    recording_ready: true,
+    watched_message_services: [],
+  });
+  window.electron = { history: { deleteItem }, hooks: { list } } as unknown as Window['electron'];
   mocks.error = null;
   mocks.unreadActionId = null;
   return deleteItem;
@@ -825,15 +960,16 @@ it('削除の確認はキャンセルが初期フォーカスで、キャンセ�
 
   const trigger = screen.getByRole('button', { name: 'common.delete Conversation' });
   await userEvent.click(trigger);
-  const dialog = screen.getByRole('dialog', { name: 'history.delete.confirmTitle' });
-  expect(dialog).toHaveAccessibleDescription('history.delete.confirmBody');
+  const dialog = await screen.findByRole('dialog', { name: 'history.delete.confirmTitle' });
+  // A1 asked for one schedule, which goes with it; another conversation's is not counted.
+  expect(dialog).toHaveAccessibleDescription('history.delete.confirmBodySchedules.one {"count":1}');
   expect(screen.getByRole('button', { name: 'common.cancel' })).toHaveFocus();
   await userEvent.keyboard('{Enter}');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(trigger).toHaveFocus();
 
   await userEvent.click(trigger);
-  fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+  fireEvent(await screen.findByRole('dialog'), new Event('cancel', { cancelable: true }));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(trigger).toHaveFocus();
   expect(deleteItem).not.toHaveBeenCalled();
@@ -845,17 +981,17 @@ it('削除すると行を一覧から外し、次の行へフォーカスを移�
   render(<Sidebar />, { wrapper: SidebarWrapper });
 
   await userEvent.click(screen.getByRole('button', { name: 'common.delete Conversation' }));
-  await userEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'common.delete' }));
   expect(deleteItem).toHaveBeenCalledWith({ kind: 'conversation', id: 'A1' });
   expect(mocks.removeItem).toHaveBeenCalledWith('conversation:A1');
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(screen.getByRole('button', { name: /^Suggestion/ })).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Suggestion/ })).toHaveFocus());
   // The row was not the one shown, so the selection stays.
   expect(mocks.select).not.toHaveBeenCalled();
 
   // A Suggestion row is deleted the same way, by its own id.
   await userEvent.click(screen.getByRole('button', { name: 'common.delete Suggestion' }));
-  await userEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'common.delete' }));
   expect(deleteItem).toHaveBeenLastCalledWith({ kind: 'suggestion', id: 'S1' });
 });
 
@@ -865,7 +1001,7 @@ it('表示中の行を削除すると、選択を次の行へ、無ければチ�
   const { rerender } = render(<Sidebar />, { wrapper: SidebarWrapper });
 
   await userEvent.click(screen.getByRole('button', { name: 'common.delete Conversation' }));
-  await userEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'common.delete' }));
   expect(mocks.select).toHaveBeenCalledExactlyOnceWith('suggestion:S1', { replace: true });
 
   mocks.selected = 'suggestion:S1';
@@ -881,7 +1017,7 @@ it('表示中の行を削除すると、選択を次の行へ、無ければチ�
   ];
   rerender(<Sidebar />);
   await userEvent.click(screen.getByRole('button', { name: 'common.delete Suggestion' }));
-  await userEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'common.delete' }));
   expect(mocks.select).toHaveBeenLastCalledWith('chat', { replace: true });
 });
 
@@ -892,7 +1028,7 @@ it('実行中で断られたら短い通知を出し、行を残して削除ボ�
 
   const trigger = screen.getByRole('button', { name: 'common.delete Conversation' });
   await userEvent.click(trigger);
-  await userEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'common.delete' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('history.delete.busy');
   expect(mocks.removeItem).not.toHaveBeenCalled();
   // The row stays, and so does the selection.
@@ -911,12 +1047,12 @@ it('ほかの失敗は削除失敗として通知する', async () => {
   render(<Sidebar />, { wrapper: SidebarWrapper });
 
   await userEvent.click(screen.getByRole('button', { name: 'common.delete Conversation' }));
-  await userEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'common.delete' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('history.delete.failed');
 
   deleteItem.mockRejectedValueOnce(new Error('bridge failed'));
   await userEvent.click(screen.getByRole('button', { name: 'common.delete Conversation' }));
-  await userEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'common.delete' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('history.delete.failed');
   expect(mocks.removeItem).not.toHaveBeenCalled();
 });
@@ -966,7 +1102,7 @@ it('削除の応答を待つ間に選択が変わったら、応答の時点の�
   deleteItem.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
   const deleteConversation = async () => {
     await userEvent.click(screen.getByRole('button', { name: 'common.delete Conversation' }));
-    await userEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'common.delete' }));
   };
 
   // Shown when the delete started, then the user moved on: the selection stays theirs.

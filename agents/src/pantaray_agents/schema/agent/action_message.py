@@ -45,14 +45,18 @@ ACTION_WORK_REF_TITLE_MAX_CODEPOINTS = 200
 ACTION_MESSAGE_MAX_FILES = 10
 # The user's chat messages one hand-off relays as their words.
 ACTION_MESSAGE_MAX_RELAYED_ITEMS = 32
-# The document formats the read tool extracts, with the name the model sees for
-# each. The Electron attach IPC admits the same extensions.
+# The formats the read tool opens, documents it extracts and text it decodes,
+# with the name the model sees for each. The Electron attach IPC admits the
+# same extensions.
 ACTION_FILE_TYPE_LABEL_BY_EXTENSION: Mapping[str, str] = MappingProxyType(
     {
+        ".csv": "CSV file",
         ".docx": "Word document",
         ".ipynb": "Jupyter notebook",
+        ".md": "Markdown file",
         ".pdf": "PDF",
         ".pptx": "PowerPoint presentation",
+        ".txt": "Text file",
         ".xlsx": "Excel workbook",
     }
 )
@@ -163,6 +167,12 @@ def _absolute_project_path(value: str) -> str:
     return value
 
 
+_ProjectFolderPath = Annotated[str, AfterValidator(_absolute_project_path)]
+_bounded_project_paths = _bounded_items(
+    limit=ACTION_PROJECT_REF_MAX_PATHS, unit="project_paths"
+)
+
+
 class ActionProjectRef(BaseModel):
     """A workspace project the user named in their text, copied at send time.
 
@@ -175,15 +185,13 @@ class ActionProjectRef(BaseModel):
 
     project_id: str
     display_name: str
-    paths: tuple[Annotated[str, AfterValidator(_absolute_project_path)], ...]
+    paths: tuple[_ProjectFolderPath, ...]
     start: NonNegativeInt
     end: NonNegativeInt
 
     _validate_project_id = field_validator("project_id")(_bounded_id)
     _validate_display_name = field_validator("display_name")(_bounded_project_name)
-    _validate_paths = field_validator("paths", mode="before")(
-        _bounded_items(limit=ACTION_PROJECT_REF_MAX_PATHS, unit="project_paths")
-    )
+    _validate_paths = field_validator("paths", mode="before")(_bounded_project_paths)
 
     @property
     def span_text(self) -> str:
@@ -348,6 +356,83 @@ class ChatHandoffInput(BaseModel):
     )
 
 
+class TodoHandoffProject(BaseModel):
+    """The TODO's project, with the name and folders it had at hand-off time."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    display_name: str
+    paths: tuple[_ProjectFolderPath, ...]
+
+    _validate_display_name = field_validator("display_name")(_bounded_project_name)
+    _validate_paths = field_validator("paths", mode="before")(_bounded_project_paths)
+
+
+class TodoHandoffInput(BaseModel):
+    """The TODO this Action was started for, set only by the system that starts it.
+
+    Unlike a project reference it points into no text: the user did not type the
+    project. ``project`` is ``None`` for a TODO that belongs to no project.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    todo_id: str
+    project: TodoHandoffProject | None
+    # The user wrote the TODO, so the Action says what the work aims to reach. False
+    # for a TODO Pantaray wrote, and for rows saved before the field: their
+    # stored request text was rendered without that note.
+    written_by_user: bool = False
+
+    _validate_todo_id = field_validator("todo_id")(_bounded_id)
+
+
+class TodoProjectChangeInput(BaseModel):
+    """The project the conversation's TODO belongs to now, told because it is
+    not the one told before; ``project`` is ``None`` for no project."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    project: TodoHandoffProject | None
+
+
+class TodoImportHandoffInput(BaseModel):
+    """The TODO import this Action drafts, set only by the system that starts it.
+
+    ``scope`` is where the import may put what it drafts, as the TODO list it
+    was started from: ``organization`` keeps it inside ``organization_name``,
+    the name that organization had at hand-off time.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    import_id: str
+    scope: Literal["all", "organization", "no_organization"]
+    organization_name: str | None
+
+    _validate_import_id = field_validator("import_id")(_bounded_id)
+
+    @model_validator(mode="after")
+    def _organization_name_matches_scope(self) -> Self:
+        if (self.scope == "organization") != (self.organization_name is not None):
+            raise PydanticCustomError(
+                "action_message_invalid",
+                "organization_name is given exactly for the organization scope",
+            )
+        return self
+
+
+class AddedSuggestionInput(BaseModel):
+    """A message Pantaray added to the TODO's conversation before this one, as
+    the Suggestion it continued the TODO's work with; set only by the submit
+    boundary, with the workspace paths it copied the Suggestion's files to."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    text: str
+    files: tuple[str, ...] = ()
+
+
 class ActionUserMessageInput(BaseModel):
     """Canonical durable USER envelope used by internal Action callers."""
 
@@ -367,10 +452,17 @@ class ActionUserMessageInput(BaseModel):
     # Workspace paths of the files a Suggestion made, copied there when this
     # message created the Action from it. Only the submit boundary sets them.
     suggestion_files: tuple[str, ...] = ()
+    # What Pantaray added to this conversation's TODO since its last message,
+    # oldest first. Only the submit boundary sets it.
+    added_suggestions: tuple[AddedSuggestionInput, ...] = ()
     chat_handoff: ChatHandoffInput | None = None
     # After the project lists: a task or suggestion never shares a project's span.
     work_refs: tuple[ActionWorkRef, ...] = ()
     supplement_work_refs: tuple[ActionWorkRef, ...] = ()
+    todo_handoff: TodoHandoffInput | None = None
+    # Only the submit boundary sets it.
+    todo_project_change: TodoProjectChangeInput | None = None
+    todo_import_handoff: TodoImportHandoffInput | None = None
 
     _validate_message_id = field_validator("message_id")(_non_blank_text)
     _validate_content = field_validator("content")(_non_blank_text)
@@ -490,6 +582,10 @@ __all__ = [
     "ChatHandoffInput",
     "FileAttachmentInput",
     "SuggestionApprovalInput",
+    "TodoHandoffInput",
+    "TodoHandoffProject",
+    "TodoImportHandoffInput",
+    "TodoProjectChangeInput",
     "bounded_content",
     "bounded_files",
     "bounded_images",

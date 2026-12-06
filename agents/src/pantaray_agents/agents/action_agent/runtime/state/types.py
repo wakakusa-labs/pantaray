@@ -8,7 +8,6 @@ from __future__ import annotations
 from typing import Literal, NotRequired, Required, TypedDict
 
 from pantaray_agents.agents.action_agent.runtime.models.approval import (
-    ApprovalPendingOwnerModel,
     PendingApprovalRequestModel,
 )
 from pantaray_agents.agents.action_agent.runtime.models.conversation import (
@@ -39,12 +38,10 @@ from pantaray_agents.schema.read_access import (
 ActionStatus = Literal["processing", "success", "error", "canceled"]
 ActionPhase = Literal[
     "init",
-    "planning",
     "executing",
     "finalizing",
 ]
 RunAuthority = Literal["authoritative", "superseded"]
-ApprovalPendingOwner = ApprovalPendingOwnerModel
 
 
 class AgentErrorState(TypedDict, total=False):
@@ -65,7 +62,6 @@ PendingApprovalRequest = PendingApprovalRequestModel
 
 def build_pending_approval_request(
     *,
-    owner: ApprovalPendingOwner,
     tool_id: str,
     args: dict[str, JSONValue],
     approval_session_id: str,
@@ -73,18 +69,15 @@ def build_pending_approval_request(
     requested_at: str,
     intent_class: str,
     command_summary: dict[str, JSONValue],
-    goal_id: str | None = None,
     thinking: str | None = None,
     thinking_summary: str | None = None,
 ) -> PendingApprovalRequest:
     return PendingApprovalRequestModel(
-        owner=owner,
         approval_session_id=approval_session_id,
         tool_request_id=tool_request_id,
         requested_at=requested_at,
         intent_class=intent_class,
         command_summary=dict(command_summary),
-        goal_id=goal_id,
         tool_call=ToolCallModel(tool_id=tool_id, args=dict(args)),
         thinking=thinking,
         thinking_summary=thinking_summary,
@@ -182,6 +175,12 @@ class ActionAgentContext(TypedDict, total=False):
     # turn; the integration tools are offered for the whole Action or not at all,
     # so the tool schemas never change mid-Action.
     integration_tools_exposed: bool
+    # The TODO whose conversation this Action is, read on its first turn; the
+    # TODO tools are offered exactly when it is not None.
+    served_todo_id: str | None
+    # The TODO import this Action drafts, read on its first turn; its draft tool
+    # is offered exactly when it is not None.
+    served_todo_import_id: str | None
     # The Executing head's field values from the Action's first conversation
     # turn. Every later turn renders the head from them, byte for byte.
     executing_head_fields: dict[str, str]

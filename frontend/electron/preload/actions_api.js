@@ -45,6 +45,8 @@ function createActionsApi({ ipcRenderer }) {
       openConversation: (request) => ipcRenderer.invoke('action:openConversation', request),
       // Stop the run the window shows.
       stopAction: (request) => ipcRenderer.invoke('action:stop', request),
+      // Bring the browser the Action waits on to the front, on its debugging settings if off.
+      openUserBrowser: (request) => ipcRenderer.invoke('action:openUserBrowser', request),
       // Stop that run and resume it with the messages waiting for it.
       sendNow: (request) => ipcRenderer.invoke('action:sendNow', request),
       attachImage: (request) => ipcRenderer.invoke('action:attachImage', request),
@@ -70,6 +72,16 @@ function createActionsApi({ ipcRenderer }) {
         }
         latestUpdates.forEach((update) => callback(update));
         return () => subscribers.delete(callback);
+      },
+    },
+    // Main window only: watch, view only, the app's page an Action works on.
+    browserView: {
+      watch: (request) => ipcRenderer.invoke('browserView:watch', request),
+      unwatch: (request) => ipcRenderer.invoke('browserView:unwatch', request),
+      onUpdate: (callback) => {
+        const listener = (_event, update) => callback(update);
+        ipcRenderer.on('browserView:update', listener);
+        return () => ipcRenderer.removeListener('browserView:update', listener);
       },
     },
   };

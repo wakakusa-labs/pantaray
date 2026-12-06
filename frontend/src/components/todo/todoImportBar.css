@@ -1,0 +1,137 @@
+/* The import under the list: a button at its end, and the area it opens, set apart from the list
+   by a hairline alone. The TODO list's greys are set in todo.css. */
+.todo-import-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fog-text-3);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.todo-import-open[hidden] {
+  display: none;
+}
+
+.todo-import-open__plus {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--todo-line-strong);
+  border-radius: 50%;
+  background: var(--fog-mist);
+  color: var(--fog-text-2);
+}
+
+.todo-import-open:hover:not(:disabled) {
+  color: var(--fog-text);
+}
+
+.todo-import-open:hover:not(:disabled) .todo-import-open__plus {
+  background: var(--fog-mist-strong);
+  color: var(--fog-text);
+}
+
+.todo-import-open:focus-visible {
+  outline: none;
+}
+
+.todo-import-open:focus-visible .todo-import-open__plus {
+  box-shadow: var(--focus-ring);
+}
+
+.todo-import-open:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.todo-import-bar {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--todo-line-strong);
+}
+
+.todo-import-bar__field {
+  min-width: 0;
+  /* One line at first, growing with pasted lines up to a few before it scrolls. */
+  min-height: 26px;
+  max-height: 140px;
+  field-sizing: content;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--fog-text);
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 20px;
+  resize: none;
+  outline: none;
+}
+
+.todo-import-bar__choices {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* Unframed text buttons; the send is the brightest of them. */
+.todo-import-bar__choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fog-text-3);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.todo-import-bar__attach {
+  margin-left: -8px;
+}
+
+.todo-import-bar__close {
+  margin-left: auto;
+}
+
+.todo-import-bar__send {
+  margin-right: -8px;
+  color: var(--fog-text);
+  font-weight: var(--weight-medium);
+}
+
+.todo-import-bar__choice:hover:not(:disabled) {
+  background: var(--fog-mist-strong);
+  color: var(--fog-text);
+}
+
+.todo-import-bar__choice:disabled {
+  color: var(--fog-text-3);
+  opacity: 0.6;
+  cursor: default;
+}
+
+.todo-import-bar__choice:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.todo-import-bar:disabled {
+  opacity: 0.5;
+}

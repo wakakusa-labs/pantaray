@@ -50,6 +50,7 @@ from pantaray_agents.schema.agent.action_message_http import (
     ActionResumeHttpRequest,
 )
 from pantaray_agents.security.storage_paths import validate_image_storage_path
+from pantaray_agents.tasks.todo_completion_check import request_todo_check_on_reply
 
 router = APIRouter(prefix="/v1/agents/users", tags=["Action Agent"])
 
@@ -155,6 +156,16 @@ async def submit_action_message(
         return _not_found_failure()
     except ActionMessageConflictError as exc:
         return _conflict_failure(exc)
+    if (
+        isinstance(command.target, NewActionTarget)
+        and command.target.reply_to_suggestion_id is not None
+    ):
+        request_todo_check_on_reply(
+            user_id=user_id,
+            suggestion_id=command.target.reply_to_suggestion_id,
+            message=command.message.content,
+            result=result,
+        )
     return _response(result)
 
 
@@ -268,10 +279,7 @@ def _canonical_command(
             expected_process_id=target.expected_process_id,
         )
         if isinstance(target, ActionMessageHttpExistingTarget)
-        else NewActionTarget(
-            approval_mode=target.approval_mode,
-            reply_to_suggestion_id=target.reply_to_suggestion_id,
-        )
+        else NewActionTarget(reply_to_suggestion_id=target.reply_to_suggestion_id)
     )
     message = request.message
     for image in message.images:

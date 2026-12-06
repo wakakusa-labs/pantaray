@@ -4,9 +4,6 @@
 .history-page {
   --history-card-gap: 6px;
   --history-card-radius: 12px;
-  /* The traffic lights' center line: trafficLightPosition's y (10px) plus half their 14px
-     frame. The sidebar toggle, and the detail headers while the sidebar is hidden, sit on it. */
-  --history-title-row-center: 17px;
   position: relative;
   display: flex;
   flex: 1;
@@ -40,7 +37,7 @@
   border-right: 1px solid var(--fog-line);
   border-top-left-radius: var(--history-card-radius);
   border-bottom-left-radius: var(--history-card-radius);
-  background: rgba(170, 186, 212, 0.03);
+  background: rgba(182, 188, 200, 0.03);
 }
 
 /* Hidden by the toggle, the card holds the detail pane alone and keeps its rounded corners. */
@@ -49,10 +46,11 @@
 }
 
 /* In the title bar row, right of the traffic lights (they end near the rail's edge) and centered
-   on their line. It rises above the drag strip so it takes the click. */
+   on their line, as the detail headers' controls are. It rises above the drag strip so it takes
+   the click. */
 .history-sidebar-toggle {
   position: absolute;
-  top: calc(var(--history-title-row-center) - 28px / 2);
+  top: calc(var(--app-title-row-center) - 28px / 2);
   left: 16px;
   z-index: 4;
   display: flex;
@@ -64,7 +62,7 @@
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: #7d889c;
+  color: #8d929b;
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
@@ -79,18 +77,23 @@
   box-shadow: var(--focus-ring);
 }
 
-/* With the sidebar hidden, each detail header joins the toggle's row: the bottom padding lifts
-   its content's center onto the title row's center line, and the header starts after the toggle
-   (its right edge at 44px) and the headers' 10px item gap. The header keeps its height, so its
-   bottom line stays the card's top edge.
+/* With the sidebar hidden, each detail header beside the toggle starts after it (its right edge
+   at 44px) and the headers' 10px item gap.
    The header must start clear of the toggle rather than pad its title past it: Electron makes a
    point draggable when the last app-region box over it in document order is a drag one, whatever
-   the z-index, so a drag header reaching under the toggle turns a click on it into a window drag. */
+   the z-index, so a drag header reaching under the toggle turns a click on it into a window drag.
+   On the TODO list only the list's header is next to the toggle, or the pane's that took the list's
+   place. */
 .history-page--sidebar-hidden
-  .history-detail
-  :is(.history-pane-header, .action-task__header, .suggestion-task__header) {
+  > .history-detail
+  :is(.history-pane-header, .action-task__header, .suggestion-task__header),
+.history-page--sidebar-hidden
+  > .todo-screen
+  > .todo-screen__list[hidden]
+  ~ .history-detail
+  :is(.action-task__header, .suggestion-task__header),
+.history-page--sidebar-hidden > .todo-screen > .todo-screen__list > .todo-screen__header {
   margin-left: 54px;
-  padding-bottom: calc(var(--app-pane-header-height) - 2 * var(--history-title-row-center));
   padding-left: 0;
 }
 
@@ -104,6 +107,58 @@
 
 .history-sidebar__chat {
   padding: 0 8px;
+}
+
+/* The title, and an organization's edit button at its end. */
+.history-sidebar__scope-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* The rail's scope in view, as the sidebar's title. */
+.history-sidebar__scope {
+  margin: 0;
+  padding: 2px 4px 0;
+  overflow: hidden;
+  color: var(--fog-text);
+  font-size: 18px;
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The deleted TODOs, rarely visited: a quiet link at the sidebar's foot. */
+.history-sidebar__foot {
+  margin-top: auto;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--fog-line);
+}
+
+.history-sidebar__deleted {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fog-text-3);
+  cursor: pointer;
+}
+
+.history-sidebar__deleted:hover,
+.history-sidebar__deleted[aria-current='true'] {
+  color: var(--fog-text);
+}
+
+.history-sidebar__deleted:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .history-tasks {
@@ -136,8 +191,8 @@
 }
 
 .history-detail {
-  /* The conversations read like the small window's: a size up with looser lines. */
-  --text-body-size: 15px;
+  /* The conversations read a size up from the window's text, with looser lines. */
+  --text-body-size: 16px;
   --text-body-leading: 1.75;
   display: flex;
   flex: 1;
@@ -171,7 +226,7 @@
 .history-pane-header h1 {
   margin: 0;
   color: var(--fog-text);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: var(--weight-semibold);
 }
 
@@ -239,7 +294,7 @@
   color: var(--fog-text);
   cursor: pointer;
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .history-chat-row:hover {
@@ -275,7 +330,7 @@
   flex-direction: column;
   gap: var(--space-sm);
   padding: 0 12px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .history-list {
@@ -322,7 +377,7 @@
   color: inherit;
   cursor: pointer;
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   text-align: left;
 }
 
@@ -461,7 +516,7 @@
 }
 
 .history-delete-dialog {
-  background: #20252d;
+  background: #24262a;
   border: 1px solid var(--border-color);
   border-radius: 12px;
   color: var(--text-primary);
@@ -475,13 +530,13 @@
 }
 
 .history-delete-dialog h2 {
-  font-size: 16px;
+  font-size: 17px;
   margin: 0 0 10px;
 }
 
 .history-delete-dialog p {
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
   margin: 0;
 }

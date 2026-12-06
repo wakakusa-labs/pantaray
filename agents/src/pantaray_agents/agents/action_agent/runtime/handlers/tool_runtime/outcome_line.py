@@ -8,13 +8,23 @@ line carries what actually happened.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping, Sequence
 from typing import Literal, cast
 
 from pantaray_agents.local_runtime.tooling.brokering.broker_structured_patch import (
     count_patch_diff_lines,
 )
-from pantaray_agents.local_runtime.tooling.tool_result_spill import is_spilled_text
+from pantaray_agents.local_runtime.tooling.tool_result_finalization import (
+    FinalizedToolOutput,
+)
+from pantaray_agents.local_runtime.tooling.tool_result_spill import (
+    is_spilled_text,
+    spilled_texts,
+)
+from pantaray_agents.local_runtime.tooling.tool_result_storage import (
+    whole_result_reference,
+)
 from pantaray_agents.schema.action_conversation import RENDERER_PREPARING_OUTPUT_KIND
 from pantaray_agents.schema.agent.base import JSONValue
 
@@ -25,21 +35,23 @@ OutcomeStatus = Literal[
     "stopped",
     "interrupted",
     "not_executed",
+    "approval_set_aside",
+    "message_arrived",
 ]
 
 _UNKNOWN_FAILURE_CODE = "UNKNOWN"
-_ACTION_FILE_STORAGE = "action_file"
 
 
 def build_outcome_line(
     tool_id: str,
-    output: JSONValue,
+    finalized: FinalizedToolOutput,
     *,
     status: OutcomeStatus,
     error_code: str | None = None,
 ) -> str:
     """Render one locale-free ASCII line describing how a tool call ended."""
 
+    output = finalized.output
     match status:
         case "awaiting_approval":
             return f"{tool_id}: awaiting approval"
@@ -49,6 +61,10 @@ def build_outcome_line(
             # The Stop was already durable before this call was issued, so it
             # had no effect at all and nothing has to be checked before retrying.
             return f"{tool_id}: not executed, stopped by user"
+        case "approval_set_aside":
+            return f"{tool_id}: not executed, user sent a message instead of approving"
+        case "message_arrived":
+            return f"{tool_id}: not executed, a new user message arrived first"
         case "interrupted":
             # Issued, then cut off. What it did to the world is not knowable from
             # here, and the line must not let the Supervisor assume otherwise.
@@ -58,7 +74,7 @@ def build_outcome_line(
             code = _failure_code(output) or error_code or _UNKNOWN_FAILURE_CODE
             return f"{tool_id}: failed {code}"
         case "ok":
-            return f"{tool_id}: ok{_success_detail(tool_id, output)}"
+            return f"{tool_id}: ok{_success_detail(tool_id, finalized)}"
 
 
 def _captured_detail(output: JSONValue) -> str:
@@ -70,22 +86,35 @@ def _captured_detail(output: JSONValue) -> str:
     return f", {_chars(captured)} captured" if captured else ""
 
 
-def _success_detail(tool_id: str, output: JSONValue) -> str:
+def _success_detail(tool_id: str, finalized: FinalizedToolOutput) -> str:
     """Return the ``, ...`` tail of a successful outcome line, or nothing."""
 
-    if not isinstance(output, Mapping):
+    body = finalized.output
+    if not isinstance(body, dict):
         return ""
-    spill = _spill_detail(output)
-    if spill is not None:
-        return spill
-    return "".join(f", {part}" for part in _tool_detail(tool_id, output))
+    # An inline result is what the tool returned, and what a tool took from
+    # outside may hold objects shaped like storage's references. A stored one
+    # holds storage's alone: storage refuses to move texts out of a result that
+    # already holds such an object, and stores it whole instead.
+    if finalized.storage_kind == "inline_json":
+        return _joined(_tool_detail(tool_id, body))
+    whole = whole_result_reference(body)
+    if whole is body:
+        # Stored whole at the top: none of the tool's own fields are left.
+        return _joined([_spill_detail([whole])])
+    moved = [whole] if whole is not None else spilled_texts(body)
+    return _joined([*_tool_detail(tool_id, body), _spill_detail(moved)])
+
+
+def _joined(details: Sequence[str]) -> str:
+    return "".join(f", {part}" for part in details)
 
 
 def _tool_detail(tool_id: str, body: Mapping[str, JSONValue]) -> list[str]:
     match tool_id:
         case "read":
             return _read_detail(body)
-        case "render_pdf_page" | "render_html_page":
+        case "render_pdf_page":
             if body.get("kind") == RENDERER_PREPARING_OUTPUT_KIND:
                 return ["no pages yet, viewer preparing"]
             return [_count(body, "attachments", "page", "pages")]
@@ -106,11 +135,10 @@ def _tool_detail(tool_id: str, body: Mapping[str, JSONValue]) -> list[str]:
             return _command_detail(body)
         case "apply_patch":
             return _apply_patch_detail(body)
-        case "save_html_as_pdf":
-            return [
-                *_text(body, "pdf_path"),
-                *(["replaced existing file"] if body["replaced"] else []),
-            ]
+        case "browser":
+            # Only what the runtime reports: everything taken from the page, its
+            # URL included, is untrusted and stays in ``data``.
+            return [*_text(body, "action"), *_browser_detail(body)]
         case "web_search":
             searches = [s for s in _items(body, "searches") if isinstance(s, Mapping)]
             found = sum(len(_items(search, "results")) for search in searches)
@@ -127,7 +155,7 @@ def _tool_detail(tool_id: str, body: Mapping[str, JSONValue]) -> list[str]:
         case "history_fetch":
             return [
                 _count(body, "refs", "ref", "refs"),
-                _chars(len(cast(str, body["content"]))),
+                _chars(_length(body["content"])),
                 *(["more available"] if body["next_cursor"] is not None else []),
             ]
         case "wait_subagents":
@@ -155,6 +183,17 @@ def _read_detail(body: Mapping[str, JSONValue]) -> list[str]:
             return [_count(body, "attachments", "attachment", "attachments")]
         case _:
             return []
+
+
+def _browser_detail(body: Mapping[str, JSONValue]) -> list[str]:
+    if body.get("page_count") is not None:
+        return [_count(body, "attachments", "page", "pages")]
+    if body.get("action") == "print":
+        return [
+            *_text(body, "pdf_path"),
+            *(["replaced existing file"] if body["replaced"] else []),
+        ]
+    return []
 
 
 def _command_detail(body: Mapping[str, JSONValue]) -> list[str]:
@@ -195,19 +234,25 @@ def _wait_subagents_detail(body: Mapping[str, JSONValue]) -> list[str]:
     return [f"{done:,} done", f"{len(results) - done:,} running"]
 
 
-def _spill_detail(body: Mapping[str, JSONValue]) -> str | None:
-    """Describe a result the runtime moved out of line into an action file."""
+def _spill_detail(moved: Sequence[dict[str, JSONValue]]) -> str:
+    """Say where storage moved part or all of a result, so the model reads it.
 
-    if body.get("storage") != _ACTION_FILE_STORAGE:
-        return None
-    paths = _text(body, "path")
-    if not paths:
-        return None
-    for key, unit in (("character_count", "chars"), ("byte_size", "bytes")):
-        size = body.get(key)
-        if isinstance(size, int) and not isinstance(size, bool):
-            return f", spilled to {paths[0]}, {size:,} {unit}"
-    return f", spilled to {paths[0]}"
+    The texts of one result are moved into one folder, named once for many.
+    """
+
+    if len(moved) > 1:
+        folder = os.path.dirname(cast(str, moved[0]["path"]))
+        total = sum(cast(int, reference["character_count"]) for reference in moved)
+        return f"spilled {len(moved):,} texts to {folder}, {_chars(total)}"
+    (reference,) = moved
+    # A binary result is measured in bytes only.
+    size = reference.get("character_count")
+    amount = (
+        _chars(size)
+        if isinstance(size, int)
+        else f"{cast(int, reference['byte_size']):,} bytes"
+    )
+    return f"spilled to {reference['path']}, {amount}"
 
 
 def _failure_code(output: JSONValue) -> str | None:

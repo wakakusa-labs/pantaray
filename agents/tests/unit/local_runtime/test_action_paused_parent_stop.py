@@ -14,6 +14,7 @@ from pantaray_agents.local_runtime.runtime.action_approval_projection import (
 from pantaray_agents.local_runtime.runtime.action_cancel_repository import (
     ActionCancelRepository,
     ActionCancelResult,
+    ActionCancelStateConflictError,
 )
 from pantaray_agents.local_runtime.runtime.action_subagent_pause import (
     ActionSubagentApprovalPause,
@@ -39,6 +40,7 @@ from pantaray_agents.tasks.action_user_message import (
 from pantaray_agents.tasks.types import ActionSubagentJobPayload
 
 from . import test_action_subagent_spawn as spawn
+from .run_end_probe import install_run_end_probe
 
 ROOT_PROCESS_ID = "parent-process"
 ROOT_JOB_ID = "parent-job"
@@ -331,6 +333,39 @@ def test_stop_fences_a_parent_without_a_worker_while_a_child_runs(
     assert _child_state(db_path, running_child) == ("canceled", 1, "canceled", 0)
     if root_session is not None:
         assert _approval_statuses(db_path)[root_session] == "interrupted"
+
+
+# Catches: a late Stop aimed at an earlier run ending the browser and processes
+# of the current run's children before its transaction refuses it, and a Stop
+# that names no run ending other children than the active run's.
+def test_a_stop_ends_only_the_children_of_the_run_it_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, context = _stop_ready_runtime(tmp_path)
+    child = _spawn_child(db_path, context, index=1)
+    _claim_child(db_path, worker="worker-a")
+    probe = install_run_end_probe(monkeypatch)
+    for owner in (ROOT_PROCESS_ID, child["process_id"]):
+        asyncio.run(probe.open_browser(db_path, owner))
+    repository = ActionCancelRepository(
+        db_path=db_path, busy_timeout_ms=spawn.BUSY_TIMEOUT_MS
+    )
+    with pytest.raises(ActionCancelStateConflictError):
+        asyncio.run(
+            repository.cancel_processing_action(
+                user_id="user-1",
+                action_id="action-1",
+                expected_process_id="earlier-process",
+                completed_at=STOP_AT,
+                process_completed_event_id="stale-stop",
+            )
+        )
+    assert (probe.stopped, probe.closed) == ([], [])
+    _stop(db_path)
+
+    # The parent's own run is ended by the Stop's cleanup pass, after this.
+    assert probe.stopped == [((child["process_id"],), True)]
+    assert probe.closed == [child["process_id"]]
 
 
 def test_stop_terminalizes_a_parked_parent_that_owns_no_child(tmp_path: Path) -> None:

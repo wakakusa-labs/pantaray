@@ -52,7 +52,12 @@ def validate_suggestion_action_start(
             user_reaction,
             answer,
             suggestion_summary,
-            target_context_json
+            target_context_json,
+            -- A Suggestion added to a TODO is answered in that TODO's conversation.
+            EXISTS (
+                SELECT 1 FROM todo_suggestion_appends AS added
+                WHERE added.suggestion_id = agent_suggestions.suggestion_id
+            ) AS appended
         FROM agent_suggestions
         WHERE user_id = ? AND suggestion_id = ?
         """,
@@ -65,6 +70,7 @@ def validate_suggestion_action_start(
         or int(suggestion_row["has_suggestion"] or 0) != 1
         or str(suggestion_row["interaction_contract"] or "") != "action_offer"
         or suggestion_row["user_reaction"] is not None
+        or suggestion_row["appended"]
     ):
         raise ActionMessageConflictError(
             "Suggestion is not available for Action creation"
@@ -140,7 +146,61 @@ def project_suggestion_action_start(
     )
     if cursor.rowcount != 1:
         raise ActionMessageConflictError("Suggestion acceptance state changed")
+    _commit_acceptance(
+        connection=connection,
+        event_id=event_id,
+        user_id=user_id,
+        suggestion_id=suggestion_id,
+        approved_at=approval.approved_at,
+        created_at=created_at,
+    )
 
+
+def record_suggestion_acceptance(
+    *,
+    connection: sqlite3.Connection,
+    event_id: str,
+    user_id: str,
+    suggestion_id: str,
+    message: ActionUserMessageInput,
+    created_at: str,
+) -> None:
+    """Record a validated approval of a Suggestion whose conversation is not
+    the Action it starts: the Suggestion alone changes, naming the message
+    that approved it (as an approval that starts an Action does); no Action
+    takes its provenance (`continue_suggestion_conversation`)."""
+
+    approval = message.suggestion_approval
+    if approval is None or approval.suggestion_id != suggestion_id:
+        raise ActionMessageConflictError("Suggestion approval relation changed")
+    cursor = connection.execute(
+        """UPDATE agent_suggestions
+           SET user_reaction = 'accepted', accepted_at = ?, rejected_at = NULL,
+               action_command_id = ?, updated_at = ?
+           WHERE user_id = ? AND suggestion_id = ? AND user_reaction IS NULL""",
+        (approval.approved_at, message.message_id, created_at, user_id, suggestion_id),
+    )
+    if cursor.rowcount != 1:
+        raise ActionMessageConflictError("Suggestion acceptance state changed")
+    _commit_acceptance(
+        connection=connection,
+        event_id=event_id,
+        user_id=user_id,
+        suggestion_id=suggestion_id,
+        approved_at=approval.approved_at,
+        created_at=created_at,
+    )
+
+
+def _commit_acceptance(
+    *,
+    connection: sqlite3.Connection,
+    event_id: str,
+    user_id: str,
+    suggestion_id: str,
+    approved_at: str,
+    created_at: str,
+) -> None:
     append_public_process_event(
         connection=connection,
         event_id=event_id,
@@ -149,10 +209,7 @@ def project_suggestion_action_start(
         action_id=None,
         event_name=EVENT_SUGGESTION_REACTION_COMMITTED,
         payload={
-            "data": {
-                "reaction": "accepted",
-                "committed_at": approval.approved_at,
-            },
+            "data": {"reaction": "accepted", "committed_at": approved_at},
             "meta": {"suggestion_id": suggestion_id},
         },
         created_at=created_at,

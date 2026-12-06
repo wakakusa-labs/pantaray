@@ -38,7 +38,7 @@ from pantaray_llm.errors import (
 )
 from pantaray_llm.profiles import (
     ACTION_EXECUTING_PROFILE_ID,
-    ACTIVITY_SUMMARY_PROFILE_ID,
+    APPROVAL_REVIEW_PROFILE_ID,
     INSIGHT_PROFILE_ID,
     MEMORY_UPDATE_PROFILE_ID,
     SUGGESTION_PROFILE_ID,
@@ -684,7 +684,6 @@ async def test_openai_structured_decode_error_preserves_response_context(
     "profile_id",
     (
         SUGGESTION_PROFILE_ID,
-        ACTIVITY_SUMMARY_PROFILE_ID,
         INSIGHT_PROFILE_ID,
     ),
 )
@@ -735,10 +734,10 @@ async def test_migrated_openai_profiles_preserve_image_input(
 
 
 @pytest.mark.asyncio
-async def test_activity_summary_does_not_enable_provider_tools(
+async def test_a_profile_without_tool_use_does_not_enable_provider_tools(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    profile_id = ACTIVITY_SUMMARY_PROFILE_ID
+    profile_id = APPROVAL_REVIEW_PROFILE_ID
     fake_client = _FakeOpenAiClient()
     monkeypatch.setattr(
         "pantaray_llm.providers.openai_responses.provider.build_openai_client",

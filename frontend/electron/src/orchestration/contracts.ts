@@ -1,11 +1,13 @@
 import type { SuggestionOverlayOpenRequest } from '../ipc/schemas/overlay';
 import type { OverlayPlacements } from '../ipc/schemas/overlayPlacement';
+import type { MeetingCall } from '../context/meetingTranscript';
 
 import type {
   ActionDisplayStatus,
   OrchestrationServerEvent,
   OrchestrationStatus,
   SuggestionInteractionContract,
+  SuggestionTodoView,
   UiLanguage,
 } from './eventContracts';
 
@@ -50,6 +52,7 @@ export type OverlaySnapshot = {
   dismissReason: string | null;
   /** Files the Suggestion made, relative to its artifact folder, in display order. */
   artifacts: string[];
+  todo: SuggestionTodoView | null;
   actionPhase: OverlayActionPhase;
   actionStatus: OverlayActionStatus | null;
   actionErrorCode: string | null;
@@ -130,6 +133,10 @@ export type NotificationWindowApi = {
   // Synchronously destroy owner windows and invalidate pending delivery before rebinding.
   clearForOwnerChange: () => void;
   showNotification: (id: string) => void;
+  /** Shows the consent chip while the call awaits an answer, and closes it otherwise. */
+  setMeetingConsent: (call: MeetingCall) => void;
+  /** Whether the sender is the open consent chip and asks about this call. */
+  isMeetingConsentChip: (sender: Readonly<{ id: number }>, callId: string) => boolean;
   isVisibleOverlayAtPoint?: (point: { x: number; y: number }) => boolean;
   hasRecentOverlayInteraction?: (referenceMs?: number) => boolean;
   sendToAllOverlays: (channel: string, payload: unknown) => void;

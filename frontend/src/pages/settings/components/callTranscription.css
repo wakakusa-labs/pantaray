@@ -1,0 +1,15 @@
+/* Call transcription in the recording settings: labelled rows on the page, no frames. */
+.call-transcription-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 260px;
+  margin-top: 16px;
+}
+
+.call-transcription-label {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}

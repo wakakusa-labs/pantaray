@@ -1,6 +1,13 @@
 import type { CaptureEditingRequest } from '../screenshot/captureEditing';
 import type { CapturePermissions } from '../windows/macosPermissions';
 import type { CapturePermission, CapturePermissionCheck } from '../context/zaneiProcess';
+import type {
+  MeetingAvailability,
+  MeetingCall,
+  MeetingCommandResult,
+  MeetingPermission,
+  MeetingSettings,
+} from '../context/meetingTranscript';
 /**
  * MainContext for IPC handlers.
  *
@@ -24,10 +31,6 @@ import type { InstalledAppOption } from '../privacy/installedApps';
 import type { RecordingStartResult } from '../screenshot/screenshotSync';
 import type { CapturePrivacySettingsInput, IdeFileRulesInput } from './schemas/privacy';
 import type { SubmitApprovalDecisionPayload } from '../actions/actionApprovalDecisionFetch';
-import type {
-  ActionApprovalMode,
-  ActionApprovalModeResponse,
-} from '../actions/actionApprovalModeFetch';
 import type { HistoryFetchResult } from '../history/historyFetch';
 import type { ConversationHistoryListItem, HistoryItemKey } from '../history/historyContracts';
 import type { HistoryItemDeleteResult } from '../history/historyItemDelete';
@@ -38,6 +41,7 @@ import type {
   CommandNetworkSettings,
   WorkspaceFolder,
   WorkspaceOrganization,
+  WorkspaceOrganizationUpdateResult,
   WorkspaceProject,
   WorkspaceProjectCreateResult,
   WorkspaceSettings,
@@ -57,17 +61,26 @@ import type {
   RenameProjectInput,
   ReorderProjectsInput,
   UpdateFolderLinksInput,
+  UpdateOrganizationInput,
   UpdateProjectLinksInput,
 } from './schemas/workspaceSettings';
 import type { ActionFileOpenInput } from './schemas/actionFiles';
 import type { RunFile } from '../actions/actionDocumentHtml';
 import type { HtmlPreviewPdfs } from '../render/htmlPreview';
+import type { AppPageViewer } from '../browser/pageViewer';
 import type { createActionFetcher } from '../actions/actionFetch';
 import type { ActionLiveRefreshOutcome } from '../actions/actionLiveCore';
+import type { UserBrowserId } from '../browser/browserContract';
+import type { UserBrowserWaitKind } from '../browser/userBrowserConnection';
 import type { ChatTurnState } from '../chat/chatContracts';
 import type { TaskDraftStore } from '../actions/taskDraftStore';
 import type { createChatFetcher } from '../chat/chatFetch';
+import type { createTodoFetcher } from '../todos/todoFetch';
+import type { createSuggestionRatingFetcher } from '../suggestions/suggestionRating';
+import type { createTodoImportFetcher } from '../todos/todoImportFetch';
 import type { IntegrationSettingsApi } from '../settings/integrationSettingsFetch';
+import type { HooksApi } from '../settings/hooksFetch';
+import type { AgentsMdFile } from '../settings/agentsMd';
 import type {
   CreateNotificationIpcHandlers,
   AcceptActionRequest,
@@ -190,6 +203,9 @@ export type MainContext = {
   /** Each task's unsent draft, shared by the windows whose composers show it. */
   taskDrafts: TaskDraftStore;
 
+  /** The app's page an Action works on, shown view only in the window that watches it. */
+  browserView: Pick<AppPageViewer, 'watch' | 'unwatch'>;
+
   actionImages: {
     /** `LOCAL_ARTIFACT_ROOT`; images live under `{root}/generated/images`. */
     localArtifactRoot: string;
@@ -203,6 +219,12 @@ export type MainContext = {
     getTurnState: () => ChatTurnState | null;
   };
 
+  todos: ReturnType<typeof createTodoFetcher>;
+
+  suggestionRatings: ReturnType<typeof createSuggestionRatingFetcher>;
+
+  todoImports: ReturnType<typeof createTodoImportFetcher>;
+
   actions: ReturnType<typeof createActionFetcher> & {
     getCurrentSubjectId: () => string | null;
     resolveOverlayIdForSender: (sender: IpcSenderIdentity) => string | null;
@@ -212,6 +234,11 @@ export type MainContext = {
     refreshAndResumeActionConversation: (actionId: string) => Promise<ActionLiveRefreshOutcome>;
     /** Resolves once the Action's page no longer shows the run as its active one, or on reset. */
     whenRunEnds: (request: { actionId: string; processId: string }) => Promise<void>;
+    /**
+     * Brings the user's browser to the front, on its debugging settings while those are off;
+     * rejects when macOS could not.
+     */
+    openUserBrowser: (browser: UserBrowserId, kind: UserBrowserWaitKind) => Promise<void>;
   };
 
   ui: {
@@ -227,10 +254,7 @@ export type MainContext = {
 
   integrations: IntegrationSettingsApi;
 
-  approval: {
-    getWorkspaceEditCommandPreference: () => Promise<unknown>;
-    setWorkspaceEditCommandPreference: (approvalMode: unknown) => Promise<unknown>;
-  };
+  hooks: HooksApi;
 
   shortcut: {
     getState: () => GlobalShortcutState;
@@ -242,12 +266,19 @@ export type MainContext = {
     set: (update: OverlayPlacementUpdate) => OverlayPlacements;
   };
 
+  /** `~/.pantaray/AGENTS.md`, the instructions every Action follows. */
+  agentsMd: AgentsMdFile;
+
   workspaceSettings: {
     get: () => Promise<WorkspaceSettings>;
     getReadAccessScope: () => Promise<ReadAccessScopeSettings>;
     getCommandNetwork: () => Promise<CommandNetworkSettings>;
     updateCommandNetwork: (enabled: boolean) => Promise<CommandNetworkSettings>;
     createOrganization: (input: CreateOrganizationInput) => Promise<WorkspaceOrganization>;
+    updateOrganization: (
+      organizationId: string,
+      input: UpdateOrganizationInput
+    ) => Promise<WorkspaceOrganizationUpdateResult>;
     createProject: (input: CreateProjectInput) => Promise<WorkspaceProjectCreateResult>;
     renameProject: (projectId: string, input: RenameProjectInput) => Promise<WorkspaceProject>;
     createFolder: (input: CreateFolderInput) => Promise<WorkspaceFolder>;
@@ -288,9 +319,28 @@ export type MainContext = {
     /** Asks macOS for the permission; macOS's own popup lists the app and offers its pane. */
     askForPermission: (permission: CapturePermission) => Promise<void>;
     /** Opens the permission's System Settings pane, for when macOS shows no popup. */
-    openPermissionSettings: (permission: CapturePermission) => Promise<void>;
+    openPermissionSettings: (permission: CapturePermission | MeetingPermission) => Promise<void>;
     /** Whether the recorder cannot run until macOS grants it a permission, read again now. */
     getPermissionRequired: () => Promise<boolean>;
+  };
+
+  /** Call transcription; `meeting:callChanged` carries every change of the call. */
+  meeting: {
+    getCall: () => MeetingCall;
+    /** Null while no recorder runs or it does not report transcription. */
+    readAvailability: () => Promise<MeetingAvailability | null>;
+    /** `supported`: this Mac and the bundled recorder can transcribe calls. */
+    getSettings: () => { settings: MeetingSettings; supported: boolean };
+    /** The answer arrives as `meeting:callChanged` (`recording`, or `not_recording` refused). */
+    record: (callId: string) => Promise<MeetingCommandResult>;
+    stop: (callId: string) => Promise<MeetingCommandResult>;
+    /** "Not this time": the call stays recordable while it lasts. */
+    decline: (callId: string) => void;
+    /** Whether the sender is the consent chip main opened for this call. */
+    isConsentChip: (sender: IpcSenderIdentity, callId: string) => boolean;
+    /** Asks macOS for the microphone and system audio once, and fetches the speech model. */
+    prepare: () => Promise<MeetingCommandResult>;
+    updateSettings: (settings: MeetingSettings) => Promise<void>;
   };
 
   onboarding: {
@@ -328,11 +378,6 @@ export type MainContext = {
     /** Tells every window showing the suggestion which Action a reply to it opened. */
     recordSuggestionReply: (suggestionId: string, actionId: string) => void;
     submitApprovalDecision: (payload: SubmitApprovalDecisionPayload) => Promise<void>;
-    getActionApprovalMode: (actionId: string) => Promise<ActionApprovalModeResponse>;
-    setActionApprovalMode: (
-      actionId: string,
-      approvalMode: ActionApprovalMode
-    ) => Promise<ActionApprovalModeResponse>;
     createNotificationIpcHandlers?: CreateNotificationIpcHandlers;
   };
 };

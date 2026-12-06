@@ -1,5 +1,10 @@
-import type { MessageKey } from '@/i18n/types';
+import type { MessageKey, UiLanguage } from '@/i18n/types';
 import { formatBytes } from '@/lib/formatBytes';
+import {
+  describeTrigger,
+  formatInstant,
+  type ScheduleTrigger,
+} from '@/components/schedules/scheduleText';
 import type { ActionApprovalBlocker } from '../../../electron/src/actions/actionLiveCore';
 
 export type ApprovalDetail = {
@@ -38,6 +43,8 @@ export type ApprovalDisplay = {
   // The operation line already says it; a reason headline replaces that line, so the
   // panel repeats this on its own.
   usesLoginEnvironment: boolean;
+  // The command keeps running after the call, until the work ends or it is stopped.
+  runsInBackground: boolean;
   // The command runs with the user's own permissions, so the panel states that
   // risk in Pantaray's words and offers only a one-time approval.
   runsOutsideSandbox: boolean;
@@ -186,16 +193,147 @@ function readOutsideWorkspace(summary: Record<string, unknown>): ApprovalOutside
     : null;
 }
 
+// The display name of the user's own browser a browser approval acts in; null for the
+// app's own page and for every other approval.
+function readUsersBrowser(summary: Record<string, unknown>): string | null {
+  const summaryKind = readStringValue(summary, 'summary_kind');
+  return summaryKind === 'user_browser_read' || summaryKind === 'browser_write'
+    ? readStringValue(summary, 'browser')
+    : null;
+}
+
+// The tool's trigger argument, read as the schedule the user will see saved.
+function readTrigger(trigger: Record<string, unknown>): ScheduleTrigger {
+  if (trigger.kind === 'on')
+    return {
+      kind: 'on',
+      on:
+        trigger.on === 'microphone' ||
+        trigger.on === 'message' ||
+        trigger.on === 'calendar' ||
+        trigger.on === 'drive'
+          ? trigger.on
+          : 'activity',
+      match: (Array.isArray(trigger.match) ? trigger.match.filter(isRecord) : []).map((match) => ({
+        field: readStringValue(match, 'field') ?? '',
+        op: match.op === 'contains' ? 'contains' : 'equals',
+        values: readStringArrayValue(match, 'values'),
+      })),
+    };
+  const at = readStringValue(trigger, 'at');
+  return at
+    ? { kind: 'at', at }
+    : {
+        kind: 'every',
+        every: readStringValue(trigger, 'every') ?? '',
+        offset: readStringValue(trigger, 'offset'),
+      };
+}
+
+// What of the event goes to the model with the message, by the event.
+const MATCHED_KEYS: Record<Extract<ScheduleTrigger, { kind: 'on' }>['on'], MessageKey> = {
+  activity: 'overlay.approvalRequired.hook.matchedWindow',
+  microphone: 'overlay.approvalRequired.hook.matchedMicrophone',
+  message: 'overlay.approvalRequired.hook.matchedMessage',
+  calendar: 'overlay.approvalRequired.hook.matchedCalendar',
+  drive: 'overlay.approvalRequired.hook.matchedDrive',
+};
+
+function describeHook(
+  summary: Record<string, unknown>,
+  t: ApprovalDisplayTranslator,
+  language: UiLanguage
+): ToolApprovalDisplay {
+  const trigger = readTrigger(isRecord(summary.trigger) ? summary.trigger : {});
+  const until = readStringValue(summary, 'until');
+  const place = isRecord(summary.place) ? summary.place : {};
+  const none = t('overlay.approvalRequired.hook.none');
+  const isNewSession = summary.send_to === 'new_session';
+  const newSession: ApprovalDetail[] = isNewSession
+    ? [
+        {
+          labelKey: 'overlay.approvalRequired.hook.title',
+          value: readStringValue(summary, 'title') ?? t('overlay.approvalRequired.unavailable'),
+        },
+        {
+          labelKey: 'overlay.approvalRequired.hook.organization',
+          value: readStringValue(place, 'organization') ?? none,
+        },
+        {
+          labelKey: 'overlay.approvalRequired.hook.project',
+          value: readStringValue(place, 'project') ?? none,
+        },
+      ]
+    : [];
+  return {
+    // A yes on a change to a hook that is off or stopped turns it back on.
+    operationKey:
+      summary.replaces !== true
+        ? 'overlay.approvalRequired.operation.hook'
+        : summary.resumes === true
+          ? 'overlay.approvalRequired.operation.hookResume'
+          : 'overlay.approvalRequired.operation.hookUpdate',
+    usesLoginEnvironment: false,
+    primaryLabelKey: 'overlay.approvalRequired.hook.when',
+    primaryValue: describeTrigger(trigger, t, language),
+    details: [
+      ...(until
+        ? [
+            {
+              labelKey: 'overlay.approvalRequired.hook.until' as MessageKey,
+              value: formatInstant(until, language),
+            },
+          ]
+        : []),
+      {
+        labelKey: 'overlay.approvalRequired.hook.sendTo',
+        value: t(
+          isNewSession
+            ? 'overlay.approvalRequired.hook.newSession'
+            : 'overlay.approvalRequired.hook.thisSession'
+        ),
+      },
+      ...newSession,
+      // The event's fields go to the model with the message, so the user learns that
+      // more than the message leaves.
+      ...(trigger.kind === 'on'
+        ? [
+            {
+              labelKey: 'overlay.approvalRequired.hook.alsoSent' as MessageKey,
+              value: t(MATCHED_KEYS[trigger.on]),
+            },
+          ]
+        : []),
+    ],
+    argumentFields: [
+      {
+        label: t('overlay.approvalRequired.hook.message'),
+        format: 'text',
+        value: readStringValue(summary, 'message') ?? t('overlay.approvalRequired.unavailable'),
+      },
+    ],
+  };
+}
+
 export function buildApprovalDisplay(
   approvalPanel: ActionApprovalBlocker,
-  t: ApprovalDisplayTranslator
+  t: ApprovalDisplayTranslator,
+  language: UiLanguage
 ): ApprovalDisplay {
-  const toolDisplay = buildToolApprovalDisplay(approvalPanel, t);
-  const reason = readStringValue(approvalPanel.commandSummary, 'reason');
+  const toolDisplay = buildToolApprovalDisplay(approvalPanel, t, language);
+  // In the user's own browser the run acts signed in as the user. Pantaray's line
+  // saying so must stay in view, so the model's reason does not replace it and is
+  // shown as a row instead.
+  const reason =
+    readUsersBrowser(approvalPanel.commandSummary) === null
+      ? readStringValue(approvalPanel.commandSummary, 'reason')
+      : null;
+  const runsInBackground = approvalPanel.commandSummary.run_in_background === true;
   if (approvalPanel.commandSummary.run_outside_sandbox === true) {
     return {
       ...toolDisplay,
       reason,
+      runsInBackground,
       runsOutsideSandbox: true,
       outsideWorkspace: null,
       decisionLabelKeys: {
@@ -209,6 +347,7 @@ export function buildApprovalDisplay(
     return {
       ...toolDisplay,
       reason,
+      runsInBackground,
       runsOutsideSandbox: false,
       outsideWorkspace: null,
       decisionLabelKeys: {
@@ -230,6 +369,7 @@ export function buildApprovalDisplay(
     ...toolDisplay,
     ...question,
     reason,
+    runsInBackground,
     runsOutsideSandbox: false,
     outsideWorkspace,
     decisionLabelKeys: {
@@ -247,7 +387,8 @@ export function buildApprovalDisplay(
 
 function buildToolApprovalDisplay(
   approvalPanel: ActionApprovalBlocker,
-  t: ApprovalDisplayTranslator
+  t: ApprovalDisplayTranslator,
+  language: UiLanguage
 ): ToolApprovalDisplay {
   const summary = approvalPanel.commandSummary;
   const summaryKind = readStringValue(summary, 'summary_kind');
@@ -338,6 +479,49 @@ function buildToolApprovalDisplay(
     };
   }
 
+  const usersBrowser = readUsersBrowser(summary);
+  // A read opens the host in the run's tab of the user's browser; a write lets that
+  // tab send data to the host. Both act as the user from their signed-in accounts.
+  if (usersBrowser !== null) {
+    const isRead = summaryKind === 'user_browser_read';
+    const pageHost = readStringValue(summary, 'page_host');
+    const why = readStringValue(summary, 'reason');
+    return {
+      operationKey: isRead
+        ? 'overlay.approvalRequired.operation.userBrowserRead'
+        : 'overlay.approvalRequired.operation.userBrowserWrite',
+      operationVars: { browser: usersBrowser },
+      usesLoginEnvironment: false,
+      primaryLabelKey: isRead
+        ? 'overlay.approvalRequired.site'
+        : 'overlay.approvalRequired.sendsTo',
+      primaryValue: readStringValue(summary, 'host') ?? t('overlay.approvalRequired.unavailable'),
+      details: [
+        ...(pageHost
+          ? [{ labelKey: 'overlay.approvalRequired.openPage' as MessageKey, value: pageHost }]
+          : []),
+        ...(why ? [{ labelKey: 'overlay.approvalRequired.why' as MessageKey, value: why }] : []),
+      ],
+      argumentFields: [],
+    };
+  }
+
+  // The host is what the run's browser pages may then send data to; the page host is
+  // the site the run opened, so the user sees where the request comes from.
+  if (summaryKind === 'browser_write') {
+    const pageHost = readStringValue(summary, 'page_host');
+    return {
+      operationKey: 'overlay.approvalRequired.operation.browserWrite',
+      usesLoginEnvironment: false,
+      primaryLabelKey: 'overlay.approvalRequired.sendsTo',
+      primaryValue: readStringValue(summary, 'host') ?? t('overlay.approvalRequired.unavailable'),
+      details: pageHost
+        ? [{ labelKey: 'overlay.approvalRequired.openPage' as MessageKey, value: pageHost }]
+        : [],
+      argumentFields: [],
+    };
+  }
+
   // The named app is exactly what Electron is asked to capture, so it is what the user
   // approves; the generic line would hide the act behind "this operation".
   if (approvalPanel.toolId === 'capture_screen' || summaryKind === 'screen_capture') {
@@ -351,6 +535,10 @@ function buildToolApprovalDisplay(
       argumentFields: [],
     };
   }
+
+  // A hook sends messages later with no one watching, so the user approves when it
+  // fires, where the message goes, and the exact message it sends.
+  if (summaryKind === 'hook') return describeHook(summary, t, language);
 
   return {
     operationKey: 'overlay.approvalRequired.operation.generic',

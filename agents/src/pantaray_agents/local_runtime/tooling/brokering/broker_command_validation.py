@@ -6,6 +6,10 @@ from typing import cast
 
 from pantaray_agents.schema.read_access import READ_ACCESS_SCOPE_FULL_ACCESS
 from pantaray_agents.tools.contract import BrokerPolicyError
+from pantaray_agents.tools.files.pantaray_agents_md import (
+    PANTARAY_AGENTS_MD_COMMAND_HINT,
+    names_pantaray_agents_md,
+)
 
 from ..action_session_temp_paths import resolve_action_storage_paths
 from ..models import BrokerNetworkPolicy
@@ -104,6 +108,13 @@ def _resolve_write_folder(*, context: BrokerContext, raw_folder: str) -> Path | 
             f"{EXEC_WRITE_FOLDER_DENIED}: write folder must be absolute: {raw_folder}",
             code=EXEC_WRITE_FOLDER_DENIED,
             fix_hint="Use an absolute folder path, or one that starts with ~/.",
+        )
+    if names_pantaray_agents_md(folder):
+        raise BrokerPolicyError(
+            f"{EXEC_WRITE_FOLDER_DENIED}: this folder cannot be opened for writing: "
+            f"{raw_folder}",
+            code=EXEC_WRITE_FOLDER_DENIED,
+            fix_hint=PANTARAY_AGENTS_MD_COMMAND_HINT,
         )
     if not folder.is_dir():
         raise BrokerPolicyError(
@@ -254,12 +265,13 @@ def build_validated_command_request(
         timeout_ms=runtime_budget.sandbox_launch.timeout_ms,
         use_login_environment=use_login_environment,
         run_outside_sandbox=run_outside_sandbox,
+        run_in_background=args.run_in_background,
         reason=args.justification,
         outside_workspace_folders=resolved_cwd.outside_workspace_folders,
     )
     # The approval binds to this exact summary, command text included, and the
-    # argv below runs that same text. A run outside the sandbox is asked every
-    # time, whatever the approval mode.
+    # argv below runs that same text. A run outside the sandbox, with the login
+    # environment or with a write folder outside the workspace asks every time.
     approval_session_id, approval_source = ensure_tool_authorization(
         context=context,
         tool_invocation_id=tool_invocation_id,
@@ -267,7 +279,9 @@ def build_validated_command_request(
         command_summary=command_summary_json,
         requested_at=requested_at,
         require_user_prompt=(
-            run_outside_sandbox or bool(resolved_cwd.outside_workspace_folders)
+            run_outside_sandbox
+            or use_login_environment
+            or bool(resolved_cwd.outside_workspace_folders)
         ),
     )
     storage = resolve_action_storage_paths(
@@ -302,6 +316,7 @@ def build_validated_command_request(
         network_policy=_command_network_policy(context),
         use_login_environment=use_login_environment,
         run_outside_sandbox=run_outside_sandbox,
+        run_in_background=args.run_in_background,
         # The usual roots stay listed: their ancestor metadata grants let tools
         # such as git stat the parents of a workspace inside private storage.
         real_read_roots=[
@@ -413,6 +428,7 @@ def build_validated_python_request(
         network_policy=_command_network_policy(context),
         use_login_environment=False,
         run_outside_sandbox=False,
+        run_in_background=False,
         generated_python_code=args.code,
         real_read_roots=[
             *(["/"] if full_disk_read else []),

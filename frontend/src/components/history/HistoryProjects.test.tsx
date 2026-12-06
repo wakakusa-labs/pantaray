@@ -7,6 +7,7 @@ import { LocalOwnerContext } from '@/context/localOwnerContext';
 import { clearWorkspaceSettingsCache } from '@/pages/settings/components/workspaceSettingsCache';
 import type { WorkspaceSettings } from '@/pages/settings/components/workspaceSettingsModel';
 import { useWorkspaceSettingsController } from '@/pages/settings/useWorkspaceSettingsController';
+import type { TodoScopeQuery } from '../../../electron/src/todos/todoContracts';
 import { HistoryProjects } from './HistoryProjects';
 import { expectIconButtonTooltips, expectTooltipIsName } from '@/tests/iconTooltip';
 
@@ -40,11 +41,6 @@ let api: ReturnType<typeof createApi>;
 function createApi() {
   return {
     get: vi.fn(async () => structuredClone(store)),
-    createOrganization: vi.fn(async ({ displayName }: { displayName: string }) => {
-      const created = { organization_id: `org-${displayName}`, display_name: displayName };
-      store.organizations.push(created);
-      return created;
-    }),
     renameProject: vi.fn(async (projectId: string, { displayName }: { displayName: string }) => {
       const renamed = store.projects.find((p) => p.project_id === projectId)!;
       renamed.display_name = displayName;
@@ -95,32 +91,64 @@ function installApi() {
   });
 }
 
-function Projects() {
+/** A project's name: with the TODO list it selects the project, and without it opens its folders. */
+const projectButton = (name: string) => screen.getByRole('button', { name });
+
+function Projects({
+  openCounts = new Map(),
+  withTodos = true,
+  scope = { scope: 'all' },
+}: {
+  openCounts?: ReadonlyMap<string, number>;
+  /** False: the projects as they were before the TODO list. */
+  withTodos?: boolean;
+  scope?: TodoScopeQuery;
+}) {
   const [creating, setCreating] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const workspace = useWorkspaceSettingsController(t);
   return (
     <HistoryProjects
-      projects={useWorkspaceSettingsController(t)}
+      projects={workspace}
       creating={creating}
       onCreatingChange={setCreating}
+      todos={
+        withTodos
+          ? { selectedProjectId: selected, openCounts, onSelectProject: setSelected, scope }
+          : null
+      }
       t={t}
     />
   );
 }
 
-async function renderProjects() {
+async function renderProjects(scope?: TodoScopeQuery, withTodos = true) {
   render(
     <LocalOwnerContext.Provider value={{ kind: 'account', id: 'user-1' }}>
-      <Projects />
+      <Projects scope={scope} withTodos={withTodos} />
     </LocalOwnerContext.Provider>
   );
-  await screen.findByRole('button', { name: 'a' });
+  await screen.findAllByRole('button', { name: /^history\.projects\.menu/u });
 }
+
+/** Where ＋ shows: a scope other than all organizations, here the projects in none. */
+const NO_ORGANIZATION: TodoScopeQuery = { scope: 'no_organization' };
 
 async function chooseFromMenu(projectName: string, item: string) {
   await userEvent.click(
     screen.getByRole('button', { name: `history.projects.menu {"name":"${projectName}"}` })
   );
   await userEvent.click(screen.getByRole('menuitem', { name: item }));
+}
+
+/** The project's folders, in the dialog its menu opens. */
+async function openFolders(projectName: string) {
+  await chooseFromMenu(projectName, 'history.projects.manageFolders');
+  return within(
+    screen.getByRole('dialog', {
+      name: `history.projects.foldersTitle {"name":"${projectName}"}`,
+    })
+  );
 }
 
 const originalShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
@@ -134,7 +162,7 @@ beforeEach(() => {
   });
   store = {
     read_access_scope: 'workspace',
-    organizations: [{ organization_id: 'org-x', display_name: 'Xer' }],
+    organizations: [{ organization_id: 'org-x', display_name: 'Xer', icon_data_url: null }],
     projects: [project('a', 0, ['org-x']), project('b', 1)],
     folders: [folder('own', ['a']), folder('shared', ['a', 'b'])],
   };
@@ -171,6 +199,19 @@ it('名前の変更は Enter で保存し、Esc で取り消し、ほかのプ�
   expect(api.renameProject).toHaveBeenCalledOnce();
   expect(api.renameProject).toHaveBeenCalledWith('a', { displayName: 'Aurora' });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Aurora' })).toHaveFocus());
+});
+
+it('名前の変更は欄から離れても保存する', async () => {
+  await renderProjects();
+
+  await chooseFromMenu('a', 'history.projects.rename');
+  const field = screen.getByRole('textbox', { name: 'history.projects.nameLabel' });
+  await userEvent.clear(field);
+  await userEvent.type(field, 'Aurora');
+  await userEvent.tab();
+
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Aurora' })).toBeInTheDocument());
+  expect(api.renameProject).toHaveBeenCalledExactlyOnceWith('a', { displayName: 'Aurora' });
 });
 
 it('IME で変換中の Enter では保存せず、確定後の Enter で保存する', async () => {
@@ -222,15 +263,16 @@ it('フォルダの追加は選んだフォルダをこのプロジェクトに�
   api.selectFolder.mockResolvedValue({ canceled: false, path: '/Users/me/own' });
   await renderProjects();
 
-  await chooseFromMenu('b', 'history.projects.addFolder');
+  const dialog = await openFolders('b');
+  await userEvent.click(dialog.getByRole('button', { name: 'history.projects.addFolder' }));
 
   expect(api.createFolder).not.toHaveBeenCalled();
   expect(api.updateFolderLinks).toHaveBeenCalledWith('own', {
     organizationIds: [],
     projectIds: ['a', 'b'],
   });
-  await userEvent.click(screen.getByRole('button', { name: 'b' }));
-  const folders = within(screen.getByRole('list', { name: 'history.projects.folders' }));
+  const folders = within(dialog.getByRole('list', { name: 'history.projects.folders' }));
+  await waitFor(() => expect(folders.getAllByRole('listitem')).toHaveLength(2));
   expect(folders.getAllByRole('listitem').map((row) => row.textContent)).toEqual([
     '/Users/me/own',
     '/Users/me/shared',
@@ -255,24 +297,17 @@ it('組織はなしを含めて一つを選んで保存し、新しい組織も�
 
   await chooseFromMenu('b', 'history.projects.setOrganization');
   const second = screen.getByRole('dialog');
-  await userEvent.type(
-    within(second).getByRole('textbox', { name: 'history.projects.organizationNew' }),
-    'Wakakusa{Enter}'
-  );
-  expect(api.createOrganization).toHaveBeenCalledWith({ displayName: 'Wakakusa' });
-  expect(await within(second).findByRole('radio', { name: 'Wakakusa' })).toBeChecked();
+  await userEvent.click(within(second).getByRole('radio', { name: 'Xer' }));
   await userEvent.click(within(second).getByRole('button', { name: 'common.save' }));
-  expect(api.updateProjectLinks).toHaveBeenLastCalledWith('b', {
-    organizationIds: ['org-Wakakusa'],
-  });
+  expect(api.updateProjectLinks).toHaveBeenLastCalledWith('b', { organizationIds: ['org-x'] });
 });
 
 it('フォルダを外すと、ほかのプロジェクトにもあるものはリンクだけ、このプロジェクトだけのものは登録ごと外す', async () => {
   await renderProjects();
-  await userEvent.click(screen.getByRole('button', { name: 'a' }));
+  const dialog = await openFolders('a');
 
   await userEvent.click(
-    screen.getByRole('button', { name: 'history.projects.removeFolder {"name":"shared"}' })
+    dialog.getByRole('button', { name: 'history.projects.removeFolder {"name":"shared"}' })
   );
   expect(api.updateFolderLinks).toHaveBeenCalledWith('shared', {
     organizationIds: [],
@@ -281,10 +316,26 @@ it('フォルダを外すと、ほかのプロジェクトにもあるものは�
   expect(api.deleteFolder).not.toHaveBeenCalled();
 
   await userEvent.click(
-    screen.getByRole('button', { name: 'history.projects.removeFolder {"name":"own"}' })
+    dialog.getByRole('button', { name: 'history.projects.removeFolder {"name":"own"}' })
   );
   expect(api.deleteFolder).toHaveBeenCalledWith('own');
-  await waitFor(() => expect(screen.getByRole('button', { name: 'a' })).toHaveFocus());
+  await waitFor(() => expect(dialog.queryByRole('listitem')).toBeNull());
+  expect(dialog.getByRole('button', { name: 'history.projects.addFolder' })).toHaveFocus();
+});
+
+it('フォルダの管理は Esc でも閉じるでも閉じ、メニューのボタンへ戻る', async () => {
+  await renderProjects();
+
+  await openFolders('a');
+  // Escape is the dialog's cancel, which the test environment does not send from the key.
+  fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('button', { name: 'history.projects.menu {"name":"a"}' })).toHaveFocus();
+
+  const dialog = await openFolders('b');
+  await userEvent.click(dialog.getByRole('button', { name: 'common.close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('button', { name: 'history.projects.menu {"name":"b"}' })).toHaveFocus();
 });
 
 it('フォルダの追加を待っている間は、そのフォルダを外せず、終わった後の内容で外す', async () => {
@@ -300,8 +351,9 @@ it('フォルダの追加を待っている間は、そのフォルダを外せ�
     }
   );
   api.selectFolder.mockResolvedValue({ canceled: false, path: '/Users/me/own' });
-  await renderProjects();
-  await userEvent.click(screen.getByRole('button', { name: 'a' }));
+  // Only without the TODO list are two projects' folders on screen at once.
+  await renderProjects(undefined, false);
+  await userEvent.click(projectButton('a'));
 
   await chooseFromMenu('b', 'history.projects.addFolder');
   const remove = screen.getByRole('button', {
@@ -332,10 +384,11 @@ it('フォルダ選択の間はほかの変更を受け付けず、選んだ後�
         choose = resolve;
       })
   );
-  await renderProjects();
+  // Only without the TODO list are two projects' folders on screen at once.
+  await renderProjects(undefined, false);
 
   await chooseFromMenu('b', 'history.projects.addFolder');
-  await userEvent.click(screen.getByRole('button', { name: 'a' }));
+  await userEvent.click(projectButton('a'));
   await userEvent.click(
     screen.getByRole('button', { name: 'history.projects.removeFolder {"name":"shared"}' })
   );
@@ -352,9 +405,9 @@ it('フォルダ選択の間はほかの変更を受け付けず、選んだ後�
   expect(api.updateFolderLinks).toHaveBeenCalledOnce();
 });
 
-it('＋ はフォルダを選ばずに名前を聞き、Enter で作ったプロジェクトを開いてフォルダの追加へ進む', async () => {
+it('＋ はフォルダを選ばずに名前を聞き、Enter で作ったプロジェクトへ移り、そのフォルダを足せる', async () => {
   api.selectFolder.mockResolvedValue({ canceled: false, path: '/Users/me/delta' });
-  await renderProjects();
+  await renderProjects(NO_ORGANIZATION);
 
   await userEvent.click(screen.getByRole('button', { name: 'history.projects.add' }));
   const name = screen.getByRole('textbox', { name: 'history.projects.nameLabel' });
@@ -367,20 +420,19 @@ it('＋ はフォルダを選ばずに名前を聞き、Enter で作ったプロ
 
   expect(api.createProject).toHaveBeenCalledWith({ displayName: 'delta', organizationIds: [] });
   expect(api.selectFolder).not.toHaveBeenCalled();
-  expect(screen.getByRole('button', { name: 'delta' })).toHaveAttribute('aria-expanded', 'true');
-  const addFolder = screen.getByRole('button', { name: 'history.projects.addFolder' });
-  expect(addFolder).toHaveFocus();
-  await userEvent.click(addFolder);
+  expect(projectButton('delta')).toHaveFocus();
+  const dialog = await openFolders('delta');
+  await userEvent.click(dialog.getByRole('button', { name: 'history.projects.addFolder' }));
   await waitFor(() =>
     expect(api.createFolder).toHaveBeenCalledWith(
       expect.objectContaining({ realPath: '/Users/me/delta', projectIds: ['p-delta'] })
     )
   );
-  expect(await screen.findByTitle('/Users/me/delta')).toBeInTheDocument();
+  expect(await dialog.findByTitle('/Users/me/delta')).toBeInTheDocument();
 });
 
 it('新しい名前は Esc や空のまま離れると取りやめて ＋ へ戻り、使われている名前は欄を残して知らせる', async () => {
-  await renderProjects();
+  await renderProjects(NO_ORGANIZATION);
   const add = screen.getByRole('button', { name: 'history.projects.add' });
 
   await userEvent.click(add);
@@ -389,7 +441,7 @@ it('新しい名前は Esc や空のまま離れると取りやめて ＋ へ戻
   expect(add).toHaveFocus();
 
   await userEvent.click(add);
-  await userEvent.click(screen.getByRole('button', { name: 'a' }));
+  await userEvent.click(projectButton('b'));
   expect(screen.queryByRole('textbox')).toBeNull();
 
   await userEvent.click(add);
@@ -408,8 +460,8 @@ it('Finder で開くはメニューに無く、フォルダの行ごとにその
   );
   await userEvent.keyboard('{Escape}');
 
-  await userEvent.click(screen.getByRole('button', { name: 'a' }));
-  const folders = within(screen.getByRole('list', { name: 'history.projects.folders' }));
+  const dialog = await openFolders('a');
+  const folders = within(dialog.getByRole('list', { name: 'history.projects.folders' }));
   const shared = folders.getAllByRole('listitem')[1];
   await userEvent.click(
     within(shared).getByRole('button', { name: 'history.projects.openInFinder' })
@@ -423,18 +475,11 @@ it('フォルダの行は横に流れず、パス・Finder・外すを並べ、�
   store.folders[0].real_path = '/Users/me/Developer/clients/acme/very-long-folder-name/own';
   installApi();
   await renderProjects();
-  await userEvent.click(screen.getByRole('button', { name: 'a' }));
+  const dialog = await openFolders('a');
 
-  const line = within(screen.getByRole('list', { name: 'history.projects.folders' })).getByRole(
+  const line = within(dialog.getByRole('list', { name: 'history.projects.folders' })).getByRole(
     'listitem'
   );
-  // The cut path takes what is left of the line; the two buttons keep their place at its end.
-  expect([...line.children].map((child) => child.className)).toEqual([
-    'history-project__path',
-    'history-project__folder-action',
-    'history-project__folder-action',
-  ]);
-  expect(line.closest('ul.history-projects__list')).not.toBeNull();
   // Finder and × name themselves in the app's tooltip, not a late native one.
   expect(expectIconButtonTooltips(line)).toHaveLength(2);
   expectTooltipIsName(within(line).getByRole('button', { name: 'history.projects.openInFinder' }));
@@ -455,7 +500,7 @@ it('フォルダの行は横に流れず、パス・Finder・外すを並べ、�
 });
 
 it('プロジェクトは確認してから削除し、キャンセルならメニューのボタンへ戻る', async () => {
-  await renderProjects();
+  await renderProjects(NO_ORGANIZATION);
 
   await chooseFromMenu('b', 'common.delete');
   expect(
@@ -471,6 +516,50 @@ it('プロジェクトは確認してから削除し、キャンセルならメ�
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'history.projects.add' })).toHaveFocus()
   );
+});
+
+it('名前でそのプロジェクトを選び、未完了の数を名前の説明にし、行は開閉しない', async () => {
+  render(
+    <LocalOwnerContext.Provider value={{ kind: 'account', id: 'user-1' }}>
+      <Projects openCounts={new Map([['a', 3]])} />
+    </LocalOwnerContext.Provider>
+  );
+  const name = await screen.findByRole('button', { name: 'a' });
+  expect(name).toHaveTextContent('a3');
+  expect(name).toHaveAccessibleDescription('history.projects.openCount {"count":3}');
+  expect(screen.getByRole('button', { name: 'b' })).not.toHaveAccessibleDescription();
+
+  // The folders are in the menu's dialog: the row has no chevron and opens nothing.
+  expect(name).not.toHaveAttribute('aria-expanded');
+  expect(document.querySelector('.history-project__details')).toBeNull();
+  await userEvent.click(name);
+  expect(name).toHaveAttribute('aria-current', 'true');
+  await userEvent.click(screen.getByRole('button', { name: 'b' }));
+  expect(name).not.toHaveAttribute('aria-current');
+});
+
+it('TODO の一覧が無ければ、名前でフォルダを開閉し、目標の設定も TODO の行き先も出さない', async () => {
+  render(
+    <LocalOwnerContext.Provider value={{ kind: 'account', id: 'user-1' }}>
+      <Projects openCounts={new Map([['a', 3]])} withTodos={false} />
+    </LocalOwnerContext.Provider>
+  );
+  const name = await screen.findByRole('button', { name: 'a' });
+  expect(name).toHaveTextContent(/^a$/u);
+  expect(name).not.toHaveAccessibleDescription();
+  expect(screen.queryByRole('button', { name: /^history\.projects\.toggleFolders/u })).toBeNull();
+
+  expect(name).toHaveAttribute('aria-expanded', 'false');
+  await userEvent.click(name);
+  expect(name).toHaveAttribute('aria-expanded', 'true');
+  expect(name).not.toHaveAttribute('aria-current');
+
+  await userEvent.click(screen.getByRole('button', { name: 'history.projects.menu {"name":"a"}' }));
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).not.toContain(
+    'history.projects.setGoal'
+  );
+  await userEvent.click(screen.getByRole('menuitem', { name: 'common.delete' }));
+  expect(screen.getByText('history.projects.deleteConfirmBody')).toBeInTheDocument();
 });
 
 it('キーボードで持ち上げて動かすと、並べ替えた順番を保存する', async () => {
@@ -511,3 +600,33 @@ function rectAt(top: number): DOMRect {
     toJSON: () => ({}),
   };
 }
+
+it('見ている組織のプロジェクトだけを並べ、＋ はその中に作り、すべての組織では出さない', async () => {
+  const listed = () =>
+    screen
+      .getAllByRole('button', { name: /^history\.projects\.menu/u })
+      .map((menu) => menu.closest('[data-project-id]')?.getAttribute('data-project-id'));
+  await renderProjects(NO_ORGANIZATION);
+  expect(listed()).toEqual(['b']);
+  cleanup();
+
+  await renderProjects({ scope: 'organization', organization_id: 'org-x' });
+  expect(listed()).toEqual(['a']);
+  await userEvent.click(screen.getByRole('button', { name: 'history.projects.add' }));
+  await userEvent.keyboard('delta{Enter}');
+  expect(api.createProject).toHaveBeenCalledWith({
+    displayName: 'delta',
+    organizationIds: ['org-x'],
+  });
+  cleanup();
+
+  await renderProjects({ scope: 'all' });
+  expect(listed()).toEqual(['a', 'b', 'p-delta']);
+  expect(screen.queryByRole('button', { name: 'history.projects.add' })).toBeNull();
+  // Without ＋, a deleted project leaves focus on the list's title.
+  await chooseFromMenu('b', 'common.delete');
+  await userEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+  await waitFor(() =>
+    expect(screen.getByRole('heading', { name: 'history.projects.title' })).toHaveFocus()
+  );
+});

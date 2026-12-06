@@ -320,16 +320,6 @@ def _classify_checkpoint_validation_error(exc: ValidationError) -> ResumeFailure
         "app_runtime_python",
         "read_access_scope",
     }
-    # Retired Goal Worker checkpoints still carry these keys. The model forbids extra
-    # fields, so they fail closed here; keep the mapping so the failure stays typed.
-    goal_worker_fields = {
-        "goal_worker_current_goal_id",
-        "goal_worker_generation",
-        "goal_worker_stop_reason",
-        "goal_worker_pending_tool_call",
-        "goal_worker_pending_tool_thinking",
-        "goal_worker_pending_tool_thinking_summary",
-    }
     for error in exc.errors():
         loc = tuple(str(part) for part in error.get("loc", ()))
         if not loc:
@@ -339,8 +329,6 @@ def _classify_checkpoint_validation_error(exc: ValidationError) -> ResumeFailure
             return "ACTION_RESUME_APPROVAL_STATE_INVALID"
         if head == "current_approval_blockers":
             return "ACTION_RESUME_APPROVAL_STATE_INVALID"
-        if head in goal_worker_fields:
-            return "ACTION_RESUME_GOAL_WORKER_STATE_INVALID"
         if head in runtime_context_fields:
             return "ACTION_RESUME_RUNTIME_CONTEXT_INVALID"
     return "ACTION_RESUME_CHECKPOINT_INVALID"

@@ -15,11 +15,31 @@ from ..sandbox.command_sandbox_client import canceled_command_output
 from ..tool_result_finalization import (
     FinalizedToolOutput,
     InvocationToolResultOwner,
+    ToolCallCanceled,
     ToolResultFinalizationRequest,
+    canceled_tool_output,
     finalize_local_tool_result,
 )
+from .broker_outcome import BrokerToolFailure, BrokerToolOutcome
 
-BROKER_CANCELED_MESSAGE = "canceled before completion"
+
+class NetworkReachedPolicyError(BrokerPolicyError):
+    """A refusal raised after the call had already reached hosts over the network.
+
+    Its error output keeps them as the top-level ``network`` a successful result
+    reports, so the conversation row names them for a failure too.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str,
+        fix_hint: str | None,
+        network: list[JSONValue],
+    ) -> None:
+        super().__init__(message, code=code, fix_hint=fix_hint)
+        self.network = network
 
 
 def broker_error_output(error: BaseException) -> dict[str, JSONValue]:
@@ -39,6 +59,8 @@ def broker_error_output(error: BaseException) -> dict[str, JSONValue]:
             error_payload["fix_hint"] = error.fix_hint
         if error.examples:
             error_payload["examples"] = list(error.examples)
+    if isinstance(error, NetworkReachedPolicyError) and error.network:
+        output["network"] = error.network
     return output
 
 
@@ -88,16 +110,14 @@ def finalize_canceled_broker_invocation(
     """
 
     partial = canceled_command_output(error)
-    output = build_runtime_tool_error_output(
-        error_type="ToolCallCanceled",
-        message=BROKER_CANCELED_MESSAGE,
-    )
+    output = canceled_tool_output()
     if partial is not None:
         output = {
             **output,
             "exit_code": -1,
             "stdout": partial.stdout,
             "stderr": partial.stderr,
+            "network": list(partial.network),
         }
     return finalize_local_tool_result(
         db_path=db_path,
@@ -113,4 +133,28 @@ def finalize_canceled_broker_invocation(
             stdout_text=partial.stdout if partial is not None else None,
             stderr_text=partial.stderr if partial is not None else None,
         ),
+    )
+
+
+def canceled_broker_tool_outcome(
+    *, invocation_id: str, canceled_result: FinalizedToolOutput
+) -> BrokerToolOutcome:
+    """The call's result once a cancel recorded first: what the cancel stored.
+
+    Nothing is persisted here; whatever the call produced after the cancel is
+    superseded by it.
+    """
+
+    canceled = ToolCallCanceled()
+    return BrokerToolOutcome(
+        status="error",
+        output=canceled_result.output,
+        output_storage_kind=canceled_result.storage_kind,
+        failure=BrokerToolFailure(
+            error_type=canceled.__class__.__name__, message=str(canceled)
+        ),
+        tool_invocation_id=invocation_id,
+        search_text=canceled_result.search_text,
+        stdout_text=canceled_result.stdout_text,
+        stderr_text=canceled_result.stderr_text,
     )

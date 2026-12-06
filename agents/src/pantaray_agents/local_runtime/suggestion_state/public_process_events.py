@@ -3,8 +3,6 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from ..public_events import normalize_public_event_name
-
 
 class PublicProcessEventConflictError(ValueError):
     pass
@@ -30,7 +28,6 @@ def append_public_process_event(
     created_at: str | None = None,
     reserved_action_sequence: int | None = None,
 ) -> int:
-    persisted_event_name = normalize_public_event_name(event_name=event_name)
     persisted_action_id = _resolve_persisted_action_id(
         connection=connection,
         action_id=action_id,
@@ -42,7 +39,7 @@ def append_public_process_event(
         suggestion_id=suggestion_id,
         user_id=user_id,
         action_id=persisted_action_id,
-        event_name=persisted_event_name,
+        event_name=event_name,
         payload=payload,
         created_at=created_at,
     )
@@ -81,7 +78,7 @@ def append_public_process_event(
                 user_id,
                 persisted_action_id,
                 sequence,
-                persisted_event_name,
+                event_name,
                 json.dumps(payload, ensure_ascii=False),
             ),
         )
@@ -105,7 +102,7 @@ def append_public_process_event(
             user_id,
             persisted_action_id,
             sequence,
-            persisted_event_name,
+            event_name,
             json.dumps(payload, ensure_ascii=False),
             created_at,
         ),
@@ -121,7 +118,6 @@ def read_public_process_event_sequence(
     action_id: str | None,
     event_name: str,
 ) -> int | None:
-    persisted_event_name = normalize_public_event_name(event_name=event_name)
     persisted_action_id = _resolve_persisted_action_id(
         connection=connection,
         action_id=action_id,
@@ -133,7 +129,7 @@ def read_public_process_event_sequence(
         suggestion_id=suggestion_id,
         user_id=None,
         action_id=persisted_action_id,
-        event_name=persisted_event_name,
+        event_name=event_name,
         payload=None,
         created_at=None,
     )
@@ -233,7 +229,7 @@ def _next_public_process_event_sequence(
             """,
             (suggestion_id,),
         ).fetchone()
-    elif _has_action_accepted_sequence(connection):
+    else:
         row = connection.execute(
             """
             SELECT COALESCE(MAX(candidate.sequence), 0)
@@ -253,30 +249,7 @@ def _next_public_process_event_sequence(
             """,
             (action_id, action_id, suggestion_id),
         ).fetchone()
-    else:
-        row = connection.execute(
-            """
-            SELECT COALESCE(MAX(candidate.sequence), 0)
-            FROM (
-                SELECT sequence
-                FROM agent_process_events
-                WHERE action_id = ?
-                UNION ALL
-                SELECT sequence
-                FROM agent_process_events
-                WHERE suggestion_id = ?
-            ) AS candidate
-            """,
-            (action_id, suggestion_id),
-        ).fetchone()
     return 1 if row is None else int(row[0]) + 1
-
-
-def _has_action_accepted_sequence(connection: sqlite3.Connection) -> bool:
-    return any(
-        str(row[1]) == "accepted_sequence"
-        for row in connection.execute("PRAGMA table_info(agent_action_steps)")
-    )
 
 
 def _resolve_persisted_action_id(

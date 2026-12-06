@@ -17,13 +17,16 @@ from pantaray_agents.agents.action_agent.services.token_accounting_service impor
 from pantaray_agents.agents.action_agent.tools import (
     CANCEL_SUBAGENT_TOOL_ID,
     DRAFT_FINAL_ANSWER_TOOL_ID,
+    HOOK_TOOL_IDS,
     INTEGRATION_LIST_TOOLS_TOOL_ID,
     REMEMBER_TOOL_ID,
     SEND_MESSAGE_TO_SUBAGENT_TOOL_ID,
     SPAWN_SUBAGENT_TOOL_ID,
     SUBMIT_FINAL_ANSWER_TOOL_ID,
+    TODO_TOOL_IDS,
     WAIT_SUBAGENTS_TOOL_ID,
     WRITE_SESSION_MEMORY_TOOL_ID,
+    WRITE_TODO_DRAFT_TOOL_ID,
     ZANEI_QUERY_TOOL_ID,
     ZANEI_TIMELINE_TOOL_ID,
     ToolDefinition,
@@ -41,9 +44,10 @@ from pantaray_agents.local_runtime.tooling.brokering.broker_common import (
     GLOB_TOOL_ID,
     GREP_TOOL_ID,
     LIST_TOOL_ID,
+    READ_PROCESS_OUTPUT_TOOL_ID,
     READ_TOOL_ID,
-    RENDER_HTML_PAGE_TOOL_ID,
     RENDER_PDF_PAGE_TOOL_ID,
+    STOP_PROCESS_TOOL_ID,
 )
 from pantaray_agents.local_runtime.tooling.invocation_audit import BROKERED_TOOL_IDS
 from pantaray_agents.local_runtime.tooling.tool_result_validation import (
@@ -54,6 +58,7 @@ from pantaray_agents.utils.metrics import (
     record_tool_execution,
 )
 
+from .approval_preparation import approved_by_review
 from .broker_tools import run_broker_tool_wrapper
 from .consent_gated import (
     CONSENT_GATED_TOOL_IDS,
@@ -73,6 +78,7 @@ from .finalization_boundary import (
     finalize_action_tool_invocation,
     start_action_tool_invocation,
 )
+from .hooks import run_hook_tool
 from .integration_list import run_integration_list_tool
 from .memory_links import (
     run_get_memory_reference_tool,
@@ -106,6 +112,8 @@ from .subagent_spawn import run_spawn_subagent_tool
 from .subagent_wait import run_wait_subagents_tool
 from .submit_final_answer import run_submit_final_answer_tool
 from .thinking import run_thinking_tool
+from .todo import run_todo_tool
+from .todo_import import run_todo_import_tool
 from .validation import validate_tool_args
 from .zanei import run_zanei_query_tool, run_zanei_timeline_tool
 
@@ -114,10 +122,12 @@ NON_PREFLIGHT_BROKERED_TOOL_IDS = frozenset(
     {
         READ_TOOL_ID,
         RENDER_PDF_PAGE_TOOL_ID,
-        RENDER_HTML_PAGE_TOOL_ID,
         LIST_TOOL_ID,
         GLOB_TOOL_ID,
         GREP_TOOL_ID,
+        # They reach only processes this run's approved bash calls started.
+        READ_PROCESS_OUTPUT_TOOL_ID,
+        STOP_PROCESS_TOOL_ID,
     }
 )
 PREFLIGHT_APPROVAL_BROKERED_TOOL_IDS = (
@@ -138,10 +148,6 @@ def _build_tool_runtime_context(*, runtime) -> ToolRuntimeContext:
         ),
     )
     return ToolRuntimeContext(max_parallel_memory_queries=raw_parallel)
-
-
-def _requires_preflight_approval(tool_id: str) -> bool:
-    return tool_id in PREFLIGHT_APPROVAL_TOOL_IDS
 
 
 def _preflight_blocks_execution(result: ToolExecutionPreparation) -> bool:
@@ -316,8 +322,23 @@ async def run_validated_tool_impl(
         result = await run_history_fetch_wrapper(
             agent, resolved_step_id, tool_def, args, state
         )
+    elif tool_def.tool_id in TODO_TOOL_IDS:
+        result = run_todo_tool(
+            step_id=resolved_step_id, tool_def=tool_def, args=args, state=state
+        )
+    elif tool_def.tool_id == WRITE_TODO_DRAFT_TOOL_ID:
+        result = run_todo_import_tool(
+            step_id=resolved_step_id, tool_def=tool_def, args=args, state=state
+        )
     elif tool_def.tool_id == INTEGRATION_LIST_TOOLS_TOOL_ID:
         result = await run_integration_list_tool(
+            step_id=resolved_step_id, tool_def=tool_def, args=args, state=state
+        )
+    elif (
+        tool_def.tool_id in HOOK_TOOL_IDS
+        and tool_def.tool_id not in PREFLIGHT_APPROVAL_TOOL_IDS
+    ):
+        result = run_hook_tool(
             step_id=resolved_step_id, tool_def=tool_def, args=args, state=state
         )
     elif tool_def.tool_id in PREFLIGHT_APPROVAL_TOOL_IDS:
@@ -395,13 +416,9 @@ async def run_tool(
         exc.finalized_output = finalized_validation_result
         exc.tool_invocation_id = validation_invocation_id
         raise
-    tool_request_id = (
-        resolve_tool_request_id(state=state, step_id=step_id)
-        if tool_def.tool_id in PREFLIGHT_APPROVAL_TOOL_IDS
-        else step_id
-    )
-    invocation_id: str | None = None
-    if _requires_preflight_approval(tool_def.tool_id):
+    tool_request_id = step_id
+    if tool_def.tool_id in PREFLIGHT_APPROVAL_TOOL_IDS:
+        tool_request_id = resolve_tool_request_id(state=state, step_id=step_id)
         preflight_result = (
             await run_consent_gated_preflight(
                 step_id=step_id,
@@ -424,14 +441,18 @@ async def run_tool(
                 preflight_only=True,
             )
         )
-        if _preflight_blocks_execution(preflight_result):
+        if _preflight_blocks_execution(preflight_result) and not (
+            await approved_by_review(
+                agent, state, sink=sink, preflight=preflight_result, args=validated_args
+            )
+        ):
             finalized_preflight = finalize_action_step_preparation(
                 state=state,
                 preparation=preflight_result,
             )
             finalized_preflight.tool_request_id = tool_request_id
             return finalized_preflight
-    invocation_id = None
+    invocation_id: str | None = None
     if _uses_action_runtime_audit(tool_def.tool_id):
         invocation_id = start_action_tool_invocation(
             state=state,

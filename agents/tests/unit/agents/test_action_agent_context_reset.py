@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
@@ -36,16 +37,25 @@ from pantaray_agents.agents.action_agent.runtime.handlers.tools import (
     _run_history_fetch,
 )
 from pantaray_agents.agents.action_agent.runtime.state import create_initial_state
+from pantaray_agents.agents.action_agent.support.conversation_projection import (
+    project_action_conversation,
+)
 from pantaray_agents.agents.action_agent.support.formatter import ActionAgentFormatter
+from pantaray_agents.agents.action_agent.support.formatter_parts.history import (
+    resolve_image_omission_boundary,
+)
 from pantaray_agents.agents.action_agent.tools import HISTORY_FETCH_TOOL
 from pantaray_agents.agents.core.mixins.llm_usage import LlmUsage
 from pantaray_agents.conversation.budget import ContextBudget
+from pantaray_agents.conversation.window import MAX_WINDOW_IMAGES
 from pantaray_agents.mock.mock_action_agent_repository import MockActionAgentRepository
 from pantaray_agents.mock.mock_llm_client import MockLLMClient
 from pantaray_agents.mock.mock_repository import MockRepository
 from pantaray_agents.schema.agent.action import StepType
 from pantaray_agents.schema.repositories.repository import DBRow, RepositoryResult
 from pantaray_agents.utils.prompt_loader import PromptConfig
+from pantaray_llm.contracts.conversation import LlmTurnAssistantItem
+from pantaray_llm.contracts.input_block import LlmInputImageBlock
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
 
 _FORMATTER = ActionAgentFormatter()
@@ -151,6 +161,86 @@ def test_pruning_drops_whole_batches_and_keeps_latest_even_over_budget() -> None
         _FORMATTER.resolve_history_omission_boundary(
             state, byte_budget=0, omit_before_step_number=boundary
         )
+        == boundary
+    )
+
+
+def _image_result(index: int, *, images: int) -> list[dict[str, Any]]:
+    attachments = [
+        {
+            "type": "file",
+            "ref": f"tool_attachment:page-{index}-{page}",
+            "blob_ref": f"blob-{index}-{page}",
+            "display_path": f"page-{index}-{page}.webp",
+            "mime_type": "image/webp",
+            "byte_size": 200_000,
+            "sha256": "0" * 64,
+            "source_kind": "local_image_blob",
+            "storage_path": f"page-{index}-{page}.webp",
+        }
+        for page in range(images)
+    ]
+    return [
+        _think(index),
+        _tool(
+            index,
+            call_id=f"call-{index}",
+            llm_step_id=f"THINK-{index}",
+            attachments=attachments,
+        ),
+    ]
+
+
+def _sent_images(window: Any) -> list[str]:
+    return [
+        block.image.application_ref
+        for item in window.conversation
+        if not isinstance(item, LlmTurnAssistantItem)
+        for block in item.content
+        if isinstance(block, LlmInputImageBlock)
+    ]
+
+
+def test_images_piling_up_in_the_history_fall_out_of_the_window_oldest_first() -> None:
+    """47 page renders once refused every later turn; the window keeps the cap."""
+
+    entries = [
+        entry for index in range(1, 12) for entry in _image_result(index, images=4)
+    ] + _image_result(12, images=5)
+    state = cast(Any, {"history_by_scope": {"S": entries}, "context": {}})
+    rendering = SimpleNamespace(
+        history_entries=lambda _state: entries,
+        resolve_history_omission_boundary=_FORMATTER.resolve_history_omission_boundary,
+    )
+
+    def assemble(boundary: int) -> Any:
+        projection = project_action_conversation(
+            entries,
+            request_fingerprint="head",
+            omit_before_step_number=boundary,
+            turn_context=None,
+            repair_notice="",
+            provider_turns={},
+        )
+        assert projection is not None
+        return SimpleNamespace(
+            conversation=projection.conversation, history_bytes=0, rendered_bytes=0
+        )
+
+    window = context_budget.prepare_window(
+        state, rendering=cast(Any, rendering), assemble=assemble
+    )
+
+    sent = _sent_images(window)
+    assert len(sent) <= MAX_WINDOW_IMAGES
+    # The latest result keeps every image; the oldest are left to history_fetch.
+    assert {f"tool_attachment:page-12-{page}" for page in range(5)} <= set(sent)
+    assert "tool_attachment:page-1-0" not in sent
+    # Stored, so the next turn starts from it and never shows them again.
+    boundary = state["context"]["context_body_omitted_before_step"]
+    assert boundary > 1
+    assert (
+        resolve_image_omission_boundary(entries, omit_before_step_number=boundary)
         == boundary
     )
 
@@ -331,6 +421,71 @@ def _install_think(agent: ActionAgent, *, prompt_tokens: int, cached: int = 0) -
     agent._generate_llm_action_turn = AsyncMock(side_effect=_call)  # type: ignore[attr-defined]
 
 
+# Each earlier tool output's length in the reset tests: large beside a note, so
+# omitting outputs is what brings the input down.
+_BODY_CHARS = 16_000
+
+
+def _fill_bodies(state: Any, chars: int) -> None:
+    for entry in state["history_by_scope"]["S"]:
+        if entry["step_type"] == StepType.TOOL_EXECUTION:
+            entry["output"] = f"body {entry['step_number']} " + "x" * chars
+
+
+async def _sent_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    *,
+    action_id: str,
+    prior_turns: int,
+    body_chars: int,
+) -> int:
+    """The input one THINK of the fixture sends, every output ``body_chars``
+    long, by the budget's own estimate. Measured rather than written down: the
+    real tool definitions and instructions are part of it, and grow with any
+    tool's text."""
+
+    directory = tmp_path / f"measure-{body_chars}"
+    directory.mkdir()
+    agent, runtime, state = await _build_fixture(
+        monkeypatch, directory, action_id=action_id, prior_turns=prior_turns
+    )
+    _fill_bodies(state, body_chars)
+    # Too large a window for any rebuild, so every output is sent.
+    monkeypatch.setattr(context_budget, "_window_tokens", lambda: 10**9)
+    _install_think(agent, prompt_tokens=1_000)
+    state = await execution_think_step(
+        agent, state, runtime, sink=create_state_token_sink(state)
+    )  # type: ignore[arg-type]
+    rendered = state["context"]["context_input_baseline"]["rendered_bytes"]
+    return ContextBudget(window_tokens=1, baseline=None, reset_pending=False).estimate(
+        rendered_bytes=rendered
+    )
+
+
+async def _measured_input(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, *, action_id: str, prior_turns: int
+) -> tuple[float, int]:
+    """The fixture's input with only the newest output shown, as a rebuild
+    leaves it, and with every output shown, in tokens."""
+
+    fixed = await _sent_tokens(
+        monkeypatch,
+        tmp_path,
+        action_id=action_id,
+        prior_turns=prior_turns,
+        body_chars=0,
+    )
+    full = await _sent_tokens(
+        monkeypatch,
+        tmp_path,
+        action_id=action_id,
+        prior_turns=prior_turns,
+        body_chars=_BODY_CHARS,
+    )
+    return fixed + (full - fixed) / prior_turns, full
+
+
 def _think_entries(state: Any) -> list[dict[str, Any]]:
     return [
         entry
@@ -346,16 +501,19 @@ async def test_reaching_85_percent_rebuilds_at_the_next_think_boundary(
 ) -> None:
     """85% 到達では予約だけし、次の THINK 境界で組み直す（失敗シナリオ 6）。"""
 
+    rebuilt, full = await _measured_input(
+        monkeypatch, tmp_path, action_id="act-reset-85", prior_turns=4
+    )
+    # The window the scenario needs, from the input as it is now: every output
+    # sent below the 95% that rebuilds at once, and the fixed input with the
+    # newest output inside the 50% a rebuild aims at, a quarter to spare.
+    window_tokens = math.ceil(max(full / 0.95, rebuilt / 0.5) * 1.25)
     agent, runtime, state = await _build_fixture(
         monkeypatch, tmp_path, action_id="act-reset-85"
     )
-    # The real tool definitions (about 57 KB) are part of the fixed input, so the
-    # window leaves room for them plus one body inside the 50% target.
-    monkeypatch.setattr(context_budget, "_window_tokens", lambda: 42_000)
-    for entry in state["history_by_scope"]["S"]:
-        if entry["step_type"] == StepType.TOOL_EXECUTION:
-            entry["output"] = f"body {entry['step_number']} " + "x" * 16_000
-    _install_think(agent, prompt_tokens=36_120)
+    monkeypatch.setattr(context_budget, "_window_tokens", lambda: window_tokens)
+    _fill_bodies(state, _BODY_CHARS)
+    _install_think(agent, prompt_tokens=window_tokens * 86 // 100)
 
     state = await execution_think_step(
         agent, state, runtime, sink=create_state_token_sink(state)
@@ -380,7 +538,10 @@ async def test_reaching_85_percent_rebuilds_at_the_next_think_boundary(
         assert f"- Note: note {index}" in rebuilt_prompt
         assert f"- History Ref: S-{index}-TOOL (use history_fetch)" in rebuilt_prompt
         assert (f'"body {index} ' in rebuilt_prompt) is (index == 4)
-    assert state["context"]["context_input_baseline"]["rendered_bytes"] <= 21_000 * 4
+    assert (
+        state["context"]["context_input_baseline"]["rendered_bytes"]
+        <= window_tokens // 2 * 4
+    )
     assert state["context"]["context_reset_pending"] is False
     assert _think_entries(state)[-1]["result_line"] == (
         context_budget.CONTEXT_RESET_RESULT_LINE
@@ -394,15 +555,21 @@ async def test_passing_95_percent_rebuilds_immediately_without_being_armed(
 ) -> None:
     """95% 超は予約を待たずその THINK の前に組み直す（失敗シナリオ 6）。"""
 
+    rebuilt, full = await _measured_input(
+        monkeypatch, tmp_path, action_id="act-reset-95", prior_turns=6
+    )
+    # The window the scenario needs, from the input as it is now: every output
+    # sent past the 95% that rebuilds at once, and the rebuilt input below the
+    # 85% past which a rebuild that cannot shrink further is refused; midway.
+    assert rebuilt / 0.85 < full / 0.95, "the outputs no longer outweigh the rest"
+    window_tokens = math.ceil((rebuilt / 0.85 + full / 0.95) / 2)
     agent, runtime, state = await _build_fixture(
         monkeypatch, tmp_path, action_id="act-reset-95", prior_turns=6
     )
-    monkeypatch.setattr(context_budget, "_window_tokens", lambda: 30_000)
+    monkeypatch.setattr(context_budget, "_window_tokens", lambda: window_tokens)
     state["context"]["context_reset_pending"] = False
     # The first request has no usage baseline. Its full input exceeds 95%.
-    for entry in state["history_by_scope"]["S"]:
-        if entry["step_type"] == StepType.TOOL_EXECUTION:
-            entry["output"] = f"body {entry['step_number']} " + "x" * 16_000
+    _fill_bodies(state, _BODY_CHARS)
     _install_think(agent, prompt_tokens=1_000)
 
     state = await execution_think_step(

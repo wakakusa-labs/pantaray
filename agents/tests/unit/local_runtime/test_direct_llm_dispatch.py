@@ -57,7 +57,7 @@ from pantaray_llm.contracts.request import (
 from pantaray_llm.contracts.tool_use import LlmToolUseResponse
 from pantaray_llm.contracts.uploaded_blob import UploadedBlob
 from pantaray_llm.errors import LlmProxyExecutionError, ProviderError
-from pantaray_llm.profiles import ACTIVITY_SUMMARY_PROFILE_ID, MEMORY_UPDATE_PROFILE_ID
+from pantaray_llm.profiles import INSIGHT_PROFILE_ID, MEMORY_UPDATE_PROFILE_ID
 from pantaray_llm.profiles.subagent_models import SUBAGENT_MODEL_SETTINGS
 from pantaray_llm.providers.anthropic.provider import MISSING_CALL_REPAIR_LIMIT
 from pantaray_llm.providers.openai_responses.retry_policy import (
@@ -136,7 +136,7 @@ class Answer(BaseModel):
 
 def llm_request(
     *,
-    purpose: str = ACTIVITY_SUMMARY_PROFILE_ID,
+    purpose: str = INSIGHT_PROFILE_ID,
     content: list[dict[str, Any]] | None = None,
     tool_use: dict[str, Any] | None = None,
     response_format: dict[str, Any] | None = None,
@@ -419,7 +419,7 @@ async def test_an_openai_text_response_reaches_the_caller(
     assert result.meta == {
         "local_job_id": LOCAL_JOB_ID,
         "upstream_provider": "openai",
-        "profile_id": ACTIVITY_SUMMARY_PROFILE_ID,
+        "profile_id": INSIGHT_PROFILE_ID,
         "outcome": "complete",
         "upstream_request_id": "resp_1",
     }
@@ -653,12 +653,12 @@ async def test_a_known_capability_gap_fails_before_any_request(
     assert recorder.requests == []
     assert exc_info.value.error_code == "PROXY_MODEL_CAPABILITY_UNSUPPORTED"
     assert exc_info.value.retryable is False
-    assert exc_info.value.profile_id == ACTIVITY_SUMMARY_PROFILE_ID
+    assert exc_info.value.profile_id == INSIGHT_PROFILE_ID
     assert exc_info.value.upstream_provider == "fireworks"
     cause = exc_info.value.__cause__
     assert isinstance(cause, ProviderError)
     assert cause.details == {
-        "profile_id": ACTIVITY_SUMMARY_PROFILE_ID,
+        "profile_id": INSIGHT_PROFILE_ID,
         "required_capability": "image_input",
         "upstream_provider": "fireworks",
     }
@@ -1002,7 +1002,7 @@ async def test_the_provider_client_bounds_silence_not_length(
 class _Agent(LLMGenerationMixin):
     """The retry loop every agent's LLM call goes through, on the direct route."""
 
-    LLM_INFERENCE_PROFILE_ID = ACTIVITY_SUMMARY_PROFILE_ID
+    LLM_INFERENCE_PROFILE_ID = INSIGHT_PROFILE_ID
     DEFAULT_SYSTEM_INSTRUCTION = "sys"
 
     def __init__(self) -> None:

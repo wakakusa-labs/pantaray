@@ -140,7 +140,7 @@ def suggestion_agent(
         return MockLLMResponse(llm_response_str)
 
     writer_prompt = PromptConfig(
-        prompt="writer: {kind} | {key_point}",
+        prompt="writer: {kind} | {goal} | {next_step} | {key_point}",
         system_instruction="Write one message in {answer_language}.",
     )
     with patch(
@@ -157,6 +157,7 @@ def suggestion_agent(
                 prompt="No stable memory roots are available.",
                 has_facts=False,
                 has_insights=False,
+                project_names=("Pantaray",),
             ),
         )
         agent.client = mock_llm_client

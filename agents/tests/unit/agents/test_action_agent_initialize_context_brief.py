@@ -39,7 +39,10 @@ from pantaray_agents.agents.action_agent.runtime.state import (
     ActionAgentState,
     create_initial_state,
 )
-from pantaray_agents.agents.action_agent.tools import SUPERVISOR_SINGLE_REACT_TOOL_IDS
+from pantaray_agents.agents.action_agent.tools import (
+    SUPERVISOR_SINGLE_REACT_TOOL_IDS,
+    TODO_TOOL_IDS,
+)
 from pantaray_agents.local_runtime.integrations.registry import set_integration_gateway
 from pantaray_agents.local_runtime.storage.migrations import (
     apply_migrations,
@@ -147,7 +150,7 @@ async def test_initialize_context_enters_react_without_planning_phase(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """新規 Action は mandatory planning を経ず executing の ReAct から始まる。"""
+    """新規 Action は executing の ReAct から始まる。"""
 
     repo = MockActionAgentRepository()
     agent = _build_agent(repo)
@@ -161,8 +164,6 @@ async def test_initialize_context_enters_react_without_planning_phase(
     updated = await initialize_context(agent, state, _runtime(agent))  # type: ignore[arg-type]
 
     assert updated["phase"] == "executing"
-    # executing THINK が必須とする実行モードは init で確定している。
-    assert "use_goal_workers" not in updated["context"]
 
 
 @pytest.mark.asyncio
@@ -193,6 +194,36 @@ async def test_a_broken_gateway_still_starts_the_action_with_todays_tools(
         assert continued["context"]["integration_tools_exposed"] is False
     finally:
         set_integration_gateway(None)
+
+
+@pytest.mark.asyncio
+async def test_the_action_serving_a_todo_is_offered_the_todo_tools(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = MockActionAgentRepository()
+    agent = _build_agent(repo)
+    await _save_suggestion(repo)
+    execution_context, db_path = _bootstrap_execution_context_with_db(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+    )
+    # The seeded Action accepted suggestion-1, which wrote this TODO.
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """INSERT INTO todo_items(todo_id, user_id, text, author, origin_kind,
+              suggestion_id, starts_on, created_at) VALUES ('todo-1', 'user-1',
+              'Offer', 'ai', 'suggestion', 'suggestion-1', '2026-03-16',
+              '2026-03-22T00:00:00Z')"""
+        )
+
+    updated = await initialize_context(  # type: ignore[arg-type]
+        agent, _state_with_execution_context(execution_context), _runtime(agent)
+    )
+
+    _, tool_ids, _ = _resolve_act_tool_contract(updated)
+    assert updated["context"]["served_todo_id"] == "todo-1"
+    assert set(tool_ids) - set(SUPERVISOR_SINGLE_REACT_TOOL_IDS) == set(TODO_TOOL_IDS)
 
 
 @pytest.mark.asyncio
@@ -469,6 +500,7 @@ async def test_initialize_context_uses_manifest_root_context_names(
         busy_timeout_ms=1_000,
         user_id="user-1",
         display_name="Org A",
+        icon_data_url=None,
         now="2026-03-23T00:00:00Z",
     )
     project = create_workspace_project(
@@ -527,6 +559,7 @@ async def test_initialize_context_uses_workspace_context_snapshot_not_current_se
         busy_timeout_ms=1_000,
         user_id="user-1",
         display_name="Org A",
+        icon_data_url=None,
         now="2026-03-23T00:00:00Z",
     )
     project = create_workspace_project(
@@ -560,6 +593,7 @@ async def test_initialize_context_uses_workspace_context_snapshot_not_current_se
         busy_timeout_ms=1_000,
         user_id="user-1",
         display_name="Org B",
+        icon_data_url=None,
         now="2026-03-24T00:00:00Z",
     )
     create_workspace_project(

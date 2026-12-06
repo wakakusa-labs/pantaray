@@ -6,13 +6,15 @@ from pydantic import ValidationError
 
 from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.shared import (
     APPROVAL_DENIED_OUTPUT_KIND,
+    APPROVAL_SET_ASIDE_OUTPUT_KIND,
+    MESSAGE_ARRIVED_OUTPUT_KIND,
     NOT_EXECUTED_OUTPUT_KIND,
 )
 from pantaray_agents.agents.action_agent.tools.zanei_tools import (
     RECORDING_UNAVAILABLE_STATUS,
 )
 from pantaray_agents.local_runtime.runtime.action_message_models import (
-    ACTION_RESUME_STEP_NAME,
+    ACTION_HOST_STEP_NAMES,
 )
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
 from pantaray_agents.local_runtime.tooling.brokering.broker_patch_read_gate import (
@@ -51,7 +53,12 @@ from pantaray_agents.schema.agent.image import ImageInput
 from pantaray_agents.schema.tool_result import FormalToolStepOutput
 
 from .history_queries import ActionHistoryToolRow, ActionHistoryUserRow
-from .tool_subject import project_tool_output_preview, project_tool_subject
+from .tool_subject import (
+    project_tool_hook_id,
+    project_tool_network_hosts,
+    project_tool_output_preview,
+    project_tool_subject,
+)
 
 # The durable tool output is the only per-step record of what a tool attached; the
 # runtime attachment itself lives in the checkpoint, which this projection does not read.
@@ -66,12 +73,13 @@ class ActionConversationEntryIntegrityError(MigrationError):
 def action_user_row_is_visible(row: ActionHistoryUserRow) -> bool:
     """Say whether a durable USER row is a message the conversation shows.
 
-    A resume is a button press. It has to be a USER row because that is what
-    opens a run, and its text is what the model reads to continue, but the user
-    never wrote it, so no entry stands for it.
+    A resume is a button press, and a TODO pickup is Pantaray starting work the
+    AI wrote down. Each has to be a USER row because that is what opens a run,
+    and its text is what the model reads to continue, but the user never wrote
+    it, so no entry stands for it.
     """
 
-    return row.step_name != ACTION_RESUME_STEP_NAME
+    return row.step_name not in ACTION_HOST_STEP_NAMES
 
 
 def project_action_user_entry(
@@ -209,7 +217,9 @@ def _tool_entry_outcome(step: FormalToolStepOutput) -> ToolEntryOutcome:
     A denied approval and a read taken while recording is off are both persisted as
     successful steps whose body says the call never happened, so the terminal status
     cannot carry that distinction. A call a user Stop reached before it was issued is
-    persisted as an error step, yet it never ran either. A page render whose renderer
+    persisted as an error step, yet it never ran either, and so is a call the user
+    answered with a new message instead of approving it, or one of its batch that
+    message reached before it was issued. A page render whose renderer
     is still being set up succeeds without drawing anything, and a patch held until its
     file is read succeeds without changing the file. Each producer marks its
     own body, and this is the one place that turns those markers into the closed
@@ -226,6 +236,10 @@ def _tool_entry_outcome(step: FormalToolStepOutput) -> ToolEntryOutcome:
         return "denied"
     if output.get("kind") == NOT_EXECUTED_OUTPUT_KIND:
         return "not_executed"
+    if output.get("kind") == APPROVAL_SET_ASIDE_OUTPUT_KIND:
+        return "approval_set_aside"
+    if output.get("kind") == MESSAGE_ARRIVED_OUTPUT_KIND:
+        return "message_arrived"
     if output.get("status") == RECORDING_UNAVAILABLE_STATUS:
         return "unavailable"
     if (
@@ -284,6 +298,8 @@ def project_action_tool_entry(row: ActionHistoryToolRow) -> ToolEntry:
     images: tuple[ImageInput, ...] = ()
     outcome: ToolEntryOutcome = "completed"
     file_edit: ToolEntryFileEdit | None = None
+    network_hosts: tuple[str, ...] = ()
+    hook_id: str | None = None
     if row.tool_output is not None:
         try:
             output = FormalToolStepOutput.model_validate_json(row.tool_output)
@@ -313,6 +329,8 @@ def project_action_tool_entry(row: ActionHistoryToolRow) -> ToolEntry:
         images = _tool_entry_images(output.output)
         outcome = _tool_entry_outcome(output)
         file_edit = _tool_entry_file_edit(row, output)
+        network_hosts = project_tool_network_hosts(row.tool_id, output.output)
+        hook_id = project_tool_hook_id(row.tool_id, output.output)
         if output_available:
             output_preview = project_tool_output_preview(
                 row.tool_id, output.output, output.output_storage_kind
@@ -331,6 +349,8 @@ def project_action_tool_entry(row: ActionHistoryToolRow) -> ToolEntry:
             output_available=output_available,
             images=images,
             file_edit=file_edit,
+            network_hosts=network_hosts,
+            hook_id=hook_id,
         )
     except ValidationError as exc:
         raise ActionConversationEntryIntegrityError(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from pantaray_agents.repositories.action_runtime_resume_contract import (
@@ -25,28 +26,10 @@ type PatchRunStepStatus = Literal["processing", "success", "error"]
 
 
 class ActivityRepositoryPort(Protocol):
-    async def get_source_data_for_summary(
-        self,
-        user_id: str,
-        summary_type: str,
-        period_start: str,
-        period_end: str,
-        *,
-        prompt_name: str | None = None,
-        prompt_version: str | None = None,
-    ) -> RepositoryResult[list[DBRow]]: ...
-
     async def get_recent_activity_logs(
         self,
         user_id: str,
         limit: int = 3,
-    ) -> RepositoryResult[list[DBRow]]: ...
-
-    async def get_recent_activity_summary(
-        self,
-        user_id: str,
-        summary_type: str,
-        limit: int = 1,
     ) -> RepositoryResult[list[DBRow]]: ...
 
     async def get_activity_logs_by_period_end_range(
@@ -183,6 +166,17 @@ class ActionRepositoryPort(Protocol):
     ) -> RepositoryResult[DBRow]: ...
 
 
+@dataclass(frozen=True, slots=True)
+class OtherGoalSuggestion:
+    """A goal a generation made beside its own Suggestion, saved with it: its
+    row, the lens that found it and the finished process that delivers it."""
+
+    suggestion: SuggestionAgentResponse
+    response_text: str
+    process_id: str
+    lens: str
+
+
 class SuggestionRepositoryPort(Protocol):
     async def create_processing_suggestion_row(
         self,
@@ -209,6 +203,7 @@ class SuggestionRepositoryPort(Protocol):
         request_images_count: int = 0,
         used_images_count: int = 0,
         on_committed: Callable[[], None] | None = None,
+        others: Sequence[OtherGoalSuggestion] = (),
     ) -> RepositoryResult[DBRow]: ...
 
     async def save_suggestion_run_step(
@@ -281,18 +276,4 @@ class SuggestionRepositoryPort(Protocol):
         self,
         user_id: str,
         limit: int = 3,
-    ) -> RepositoryResult[list[DBRow]]: ...
-
-    async def get_recent_activity_summary_1h(
-        self,
-        user_id: str,
-        limit: int = 1,
-    ) -> RepositoryResult[list[DBRow]]: ...
-
-    async def get_recent_activity_summary(
-        self,
-        user_id: str,
-        *,
-        summary_type: str,
-        limit: int = 1,
     ) -> RepositoryResult[list[DBRow]]: ...

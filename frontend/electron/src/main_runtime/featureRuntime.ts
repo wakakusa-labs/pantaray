@@ -18,13 +18,17 @@ import type { LocalOwner } from '../auth/localRuntimeState';
 import type { createSupabaseWiring } from '../auth/supabaseWiring';
 import { saveUserState } from '../auth/userState';
 import { createScreenCaptureResponder } from '../capture/screenCaptureRuntime';
-import { createHtmlRenderResponder } from '../render/htmlRender';
-import { createHtmlPreviewPdfs } from '../render/htmlPreview';
+import { clearBrowserArtifacts } from '../browser/capture';
+import { createDesktopBrowsers } from './desktopBrowsers';
+import { runCommand } from '../browser/userBrowserConnection';
+import { openUserBrowser } from '../browser/userBrowserForward';
 import { createActionFetcher } from '../actions/actionFetch';
 import { createChatFetcher } from '../chat/chatFetch';
+import { createTodoFetcher } from '../todos/todoFetch';
+import { createSuggestionRatingFetcher } from '../suggestions/suggestionRating';
+import { createTodoImportFetcher } from '../todos/todoImportFetch';
 import { createActionLatestPageReader } from '../actions/actionLatestPageReader';
 import { createActionApprovalDecisionFetcher } from '../actions/actionApprovalDecisionFetch';
-import { createActionApprovalModeFetcher } from '../actions/actionApprovalModeFetch';
 import { submitActionApprovalDecision } from '../actions/actionApprovalSubmission';
 import { createActionReadState } from '../history/actionReadState';
 import { broadcastHistoryChanged } from '../orchestration/historyNotifications';
@@ -56,16 +60,14 @@ import {
 } from '../windows/macosPermissions';
 import { createConversationOverlayOwner } from '../windows/conversationOverlay';
 import { presentRecordingIntro } from '../windows/recordingIntroWindow';
-import {
-  createApprovalPreferenceFetcher,
-  type ApprovalMode,
-} from '../settings/approvalPreferencesFetch';
 import type { OnboardingState } from '../ipc/schemas/onboarding';
 import { createOnboardingStateStore } from '../settings/onboardingState';
 import { createOverlayPlacementStore } from '../settings/overlayPlacement';
+import { createAgentsMdFile } from '../settings/agentsMd';
 import { openRegisteredWorkspaceFolder } from '../settings/workspaceFolderOpen';
 import { createWorkspaceSettingsFetcher } from '../settings/workspaceSettingsFetch';
 import { createIntegrationSettingsFetcher } from '../settings/integrationSettingsFetch';
+import { createHooksFetcher } from '../settings/hooksFetch';
 import { broadcastUiLanguage, loadUiLanguage } from '../ui/uiLanguage';
 import { getWelcomeSuggestionText } from '../ui/mainProcessCopy';
 import type { DesktopRuntime } from './desktopRuntime';
@@ -179,7 +181,6 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
       }
     },
   });
-  const htmlPreviewPdfs = createHtmlPreviewPdfs({ userDataDir: app.getPath('userData') });
   const resolveOverlayBootstrap = async (suggestionId: string) => {
     const normalizedSuggestionId = String(suggestionId || '').trim();
     return normalizedSuggestionId ? overlayBootstrapFetch(normalizedSuggestionId) : null;
@@ -191,6 +192,22 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
       limit: ACTION_CONVERSATION_LATEST_PAGE_LIMIT,
     })
   );
+  const getBackendPort = () => {
+    const backendUrl = params.desktopRuntime.getBackendUrl();
+    if (backendUrl === null) throw new Error('The local backend has no address yet.');
+    return Number(new URL(backendUrl).port);
+  };
+  const browsers = createDesktopBrowsers({
+    getBackendPort,
+    applicationSupportDir: app.getPath('appData'),
+    userDataDir: app.getPath('userData'),
+    localArtifactRoot: params.localArtifactRoot,
+    // `requestJson` is defined below; the responder calls it only once an operation arrives.
+    postAnswer: (body) => requestJson({ method: 'POST', path: '/local/action-browser', body }),
+    showUserBrowserWait: (wait) => orchestration.beginUserBrowserWait(wait),
+    beginAppBrowserPage: (actionId) => orchestration.beginAppBrowserPage(actionId),
+    logger: params.logger,
+  });
   const orchestration = createOrchestrationManager({
     getRuntimeBackendUrl: params.desktopRuntime.getBackendUrl,
     notificationWindow: { ...params.notificationWindow, showNotification },
@@ -212,12 +229,9 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
         requestJson({ method: 'POST', path: '/local/action-screen-capture', body }),
       logger: params.logger,
     }),
-    respondToHtmlRender: createHtmlRenderResponder({
-      localArtifactRoot: params.localArtifactRoot,
-      postAnswer: (body) =>
-        requestJson({ method: 'POST', path: '/local/action-html-render', body }),
-      logger: params.logger,
-    }),
+    respondToBrowserOperation: browsers.respond,
+    closeBrowserSession: browsers.close,
+    showBrowserPageCheck: browsers.pageViewer.checked,
     logger: params.logger,
   });
   const localBackendClient = createLocalBackendClient({
@@ -248,9 +262,7 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
     requestJson,
     getUserId,
   });
-  const actionApprovalModeFetch = createActionApprovalModeFetcher({ requestJson, getUserId });
   const actions = createActionFetcher({ requestJson, getUserId });
-  const approvalPreferenceFetch = createApprovalPreferenceFetcher({ requestJson, getUserId });
   const workspaceSettingsFetch = createWorkspaceSettingsFetcher({ requestJson, getUserId });
   // Since Electron 43 a dialog without defaultPath always opens in Downloads and the OS no
   // longer restores the last-visited folder, so the picker reopens where the last pick was.
@@ -323,6 +335,18 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
     },
     capturePrivacy,
     onCaptureStatusChanged: () => void params.updateUi.refreshCaptureStatus(),
+    onMeetingCallChanged: (call) => {
+      const mainWindow = params.getMainWindow();
+      if (mainWindow && !mainWindow.isDestroyed())
+        mainWindow.webContents.send('meeting:callChanged', call);
+      params.updateUi.setMeetingCall(call);
+      try {
+        params.notificationWindow.setMeetingConsent(call);
+      } catch (error) {
+        // The tray and the main window still offer the call.
+        params.logger?.error?.('MEETING_CONSENT_CHIP_ERR', { err: error });
+      }
+    },
     // The runtime greets only an owner who has no data yet, so every start may ask — during
     // setup too, so the runtime decides before anything is recorded.
     onRecordingStarted: (userId) => {
@@ -407,9 +431,10 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
           runFile: async (file, args, options) =>
             (await execFileAsync(file, [...args], { ...options, encoding: 'utf8' })).stdout,
           chooseApp,
-          renderHtml: htmlPreviewPdfs.render,
+          renderHtml: browsers.htmlPreviewPdfs.render,
         },
         clipboard: { writeText: (text) => clipboard.writeText(text) },
+        browserView: browsers.pageViewer,
         update: {
           getReadyNotice: params.updateUi.getReadyNotice,
           restartToUpdate: params.updateUi.restartToUpdate,
@@ -426,12 +451,17 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
           refreshActionConversation: orchestration.refreshActionConversation,
           refreshAndResumeActionConversation: orchestration.refreshAndResumeActionConversation,
           whenRunEnds: orchestration.whenRunEnds,
+          openUserBrowser: (browser, kind) => openUserBrowser(browser, kind, runCommand),
         },
         chat: {
           ...createChatFetcher({ requestJson, getUserId }),
           getTurnState: orchestration.getChatTurnState,
         },
+        todos: createTodoFetcher({ requestJson, getUserId, readState: actionReadState }),
+        suggestionRatings: createSuggestionRatingFetcher({ requestJson, getUserId }),
+        todoImports: createTodoImportFetcher({ requestJson, getUserId }),
         integrations: createIntegrationSettingsFetcher({ requestJson, getUserId }),
+        hooks: createHooksFetcher({ requestJson, getUserId }),
         actionImages: {
           localArtifactRoot: params.localArtifactRoot,
           decodeImageDimensions: (bytes) => {
@@ -448,13 +478,6 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
           params.setUiLanguage(language);
           rebuildMenus();
         },
-        getWorkspaceEditCommandPreference: approvalPreferenceFetch.get,
-        setWorkspaceEditCommandPreference: async (approvalMode) => {
-          if (approvalMode !== 'prompt_each_time' && approvalMode !== 'always_allow') {
-            throw new Error('Invalid approval mode.');
-          }
-          return await approvalPreferenceFetch.update(approvalMode as ApprovalMode);
-        },
         getGlobalShortcutState: shortcutController.getState,
         setGlobalShortcutAccelerator: (accelerator) => {
           const result = shortcutController.changeShortcut(accelerator);
@@ -463,11 +486,13 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
           return result;
         },
         overlayPlacement,
+        agentsMd: createAgentsMdFile(app.getPath('home')),
         workspaceSettingsGet: workspaceSettingsFetch.get,
         workspaceSettingsGetReadAccessScope: workspaceSettingsFetch.getReadAccessScope,
         workspaceSettingsGetCommandNetwork: workspaceSettingsFetch.getCommandNetwork,
         workspaceSettingsUpdateCommandNetwork: workspaceSettingsFetch.updateCommandNetwork,
         workspaceSettingsCreateOrganization: workspaceSettingsFetch.createOrganization,
+        workspaceSettingsUpdateOrganization: workspaceSettingsFetch.updateOrganization,
         workspaceSettingsCreateProject: workspaceSettingsFetch.createProject,
         workspaceSettingsRenameProject: workspaceSettingsFetch.renameProject,
         workspaceSettingsCreateFolder: workspaceSettingsFetch.createFolder,
@@ -491,6 +516,7 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
         askForCapturePermission,
         openCapturePermissionSettings,
         readCapturePermissionRequired: params.updateUi.readPermissionRequired,
+        isMeetingConsentChip: params.notificationWindow.isMeetingConsentChip,
         onboarding: { getState: onboarding.get, setState: setOnboardingState },
         capturePrivacy,
         readAppIcon: readAppIconDataUrl,
@@ -513,15 +539,21 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
             onDecisionSettled: (identity) => orchestration.handleApprovalDecisionSettled(identity),
           });
         },
-        getActionApprovalMode: actionApprovalModeFetch.get,
-        setActionApprovalMode: actionApprovalModeFetch.update,
         createNotificationIpcHandlers: params.notificationWindow.createNotificationIpcHandlers,
       },
     });
 
   return {
     applyLocalOwner,
+    /** When the backend generation ends: everything the browser holds for it goes. */
+    closeBrowserSessions: () => {
+      browsers.closeAll();
+      clearBrowserArtifacts(params.localArtifactRoot);
+    },
     prepareOwnerChange: () => {
+      // The helper keeps running, so no close for the old owner's sessions will arrive. Their
+      // artifacts stay: the same backend may still be reading one.
+      browsers.closeAll();
       params.notificationWindow.clearForOwnerChange();
       heldPanels.length = 0;
       conversationOverlay.onOwnerChanged(null);
@@ -547,11 +579,13 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
     initializeGlobalShortcut: shortcutController.initialize,
     openNewConversationOverlay: conversationOverlay.openNewConversationOverlay,
     readActionConversationPage: actions.readConversationPage,
-    readRenderedPdf: htmlPreviewPdfs.readRendered,
+    readRenderedPdf: browsers.htmlPreviewPdfs.readRendered,
     resolveOverlayBootstrap,
     reconnectOrchestration: orchestration.reconnect,
     registerMainIpc,
     startScreenshots,
     stopScreenshots: screenshotSync.stop,
+    recordCall: (callId: string) => screenshotSync.meeting.record(callId),
+    stopCall: (callId: string) => screenshotSync.meeting.stop(callId),
   };
 }

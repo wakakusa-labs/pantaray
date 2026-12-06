@@ -28,12 +28,3 @@ def test_prepare_sql_script_rejects_script_owned_transactions(
 ) -> None:
     with pytest.raises(SqlScriptContractError):
         prepare_sql_script(f"/* migration control */\n{directive};")
-
-
-def test_prepare_sql_script_can_strip_immutable_legacy_transaction_control() -> None:
-    prepared = prepare_sql_script(
-        "BEGIN IMMEDIATE;\nCREATE TABLE example(id INTEGER);\nCOMMIT;",
-        strip_transaction_control=True,
-    )
-
-    assert prepared.statements == ("CREATE TABLE example(id INTEGER);",)

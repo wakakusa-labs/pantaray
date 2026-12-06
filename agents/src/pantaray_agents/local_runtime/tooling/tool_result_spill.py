@@ -39,8 +39,10 @@ TOOL_RESULT_JSON_METADATA_KEYS = frozenset(
 )
 # A result spilled before previews existed has neither of these.
 TOOL_RESULT_PREVIEW_KEYS = frozenset({"preview", "retry_hint"})
-# The result's own status, kept beside the reference only when the result has one.
+# The result's own status and where it connected, each kept beside the reference
+# only when the result has one.
 TOOL_RESULT_STATUS_KEY = "status"
+TOOL_RESULT_NETWORK_KEY = "network"
 SPILLED_TEXT_KEYS = TOOL_RESULT_JSON_METADATA_KEYS | TOOL_RESULT_PREVIEW_KEYS
 # A text this short is not moved out alone: a result whose bulk is in many such
 # values is stored whole, and its outline shows them better than many previews
@@ -56,7 +58,7 @@ OUTLINE_VALUE_CHARS = 200
 
 
 def is_json_spill_shape(keys: Set[str]) -> bool:
-    return keys - {TOOL_RESULT_STATUS_KEY} in (
+    return keys - {TOOL_RESULT_STATUS_KEY, TOOL_RESULT_NETWORK_KEY} in (
         TOOL_RESULT_JSON_METADATA_KEYS,
         TOOL_RESULT_JSON_METADATA_KEYS | TOOL_RESULT_PREVIEW_KEYS,
     )
@@ -388,9 +390,32 @@ SPILLED_TEXT_SCHEMA: dict[str, JSONValue] = {
 }
 
 
+# What storage puts in place of a result stored whole: at the top, or as the
+# ``data`` of a result marked untrusted, whose own fields stay beside it.
+STORED_RESULT_SCHEMA: dict[str, JSONValue] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": [*sorted(TOOL_RESULT_JSON_METADATA_KEYS)],
+    "properties": {
+        "storage": {"type": "string", "enum": [ACTION_FILE_STORAGE]},
+        "path": {"type": "string", "minLength": 1},
+        "media_type": {"type": "string", "enum": ["application/json"]},
+        "byte_size": {"type": "integer", "minimum": 0},
+        "character_count": {"type": "integer", "minimum": 0},
+        "line_count": {"type": "integer", "minimum": 1},
+        "preview": {"type": "string"},
+        "retry_hint": {"type": "string"},
+        TOOL_RESULT_STATUS_KEY: {"type": "string"},
+        TOOL_RESULT_NETWORK_KEY: {"type": "array"},
+    },
+}
+
+
 def accepting_spilled_texts(schema: JSONValue) -> JSONValue:
     """``schema`` with each text value also allowed to be a moved-text reference,
-    which storage puts in place of a long text when the result is too large."""
+    which storage puts in place of a long text when the result is too large, and
+    the ``data`` of a result marked untrusted also allowed to be the reference of
+    the whole result stored."""
 
     if not isinstance(schema, dict):
         return schema
@@ -415,4 +440,15 @@ def accepting_spilled_texts(schema: JSONValue) -> JSONValue:
         isinstance(schema_type, list) and "string" in schema_type
     ):
         return {"anyOf": [adjusted, dict(SPILLED_TEXT_SCHEMA)]}
+    properties = adjusted.get("properties")
+    if (
+        isinstance(properties, dict)
+        and isinstance(untrusted := properties.get("untrusted"), dict)
+        and untrusted.get("const") is True
+        and "data" in properties
+    ):
+        stored: dict[str, JSONValue] = {
+            "anyOf": [properties["data"], dict(STORED_RESULT_SCHEMA)]
+        }
+        adjusted["properties"] = {**properties, "data": stored}
     return adjusted

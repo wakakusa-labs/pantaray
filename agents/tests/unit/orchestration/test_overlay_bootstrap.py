@@ -4,12 +4,19 @@ from pathlib import Path
 
 import pytest
 
+from pantaray_agents.orchestration.overlay import bootstrap
 from pantaray_agents.orchestration.overlay.bootstrap import (
     OverlayBootstrapInvariantError,
     OverlayBootstrapMissingEventLogError,
     OverlayBootstrapService,
 )
 from pantaray_agents.schema.repositories.repository import RepositoryResult
+
+
+@pytest.fixture(autouse=True)
+def _no_todo_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    # These Suggestions have no TODO; the TODO's own read is tested with the store.
+    monkeypatch.setattr(bootstrap, "read_suggestion_todo", lambda **_: None)
 
 
 class _SuggestionRepo:
@@ -707,88 +714,6 @@ async def test_overlay_bootstrap_does_not_infer_pending_start_from_legacy_payloa
     assert response.snapshot.actionPhase == "idle"
     assert response.snapshot.actionStatus == "idle"
     assert response.live_resume.kind == "none"
-
-
-async def test_overlay_bootstrap_maps_legacy_start_retry_event_to_terminal_error() -> (
-    None
-):
-    repo = _SuggestionRepo(
-        suggestion_row={
-            "suggestion_id": "sug-123",
-            "user_id": "user-123",
-            "action_status": "error",
-            "action_request_payload": {
-                "version": 1,
-                "command_id": "command-123",
-                "screen_captures": [],
-            },
-            "action_id": "action-123",
-            "action_process_id": "process-123",
-            "action_process_status": "enqueued",
-            "action_job_status": "failed",
-            "action_command_id": "command-123",
-            "accepted_at": "2026-03-14T00:00:03Z",
-        },
-        event_rows=[
-            _event(
-                sequence=1,
-                event_name="suggestion_chunk",
-                created_at="2026-03-14T00:00:02Z",
-                action_id=None,
-                data={"content": "first line"},
-            ),
-            _event(
-                sequence=2,
-                event_name="process_completed",
-                created_at="2026-03-14T00:00:02Z",
-                action_id=None,
-                process_id="process-suggestion-123",
-                data={
-                    "kind": "suggestion",
-                    "status": "success",
-                    "interaction_contract": "action_offer",
-                },
-            ),
-            _event(
-                sequence=3,
-                event_name="action_requested",
-                created_at="2026-03-14T00:00:03Z",
-                action_id="action-123",
-                data={
-                    "suggestion_id": "sug-123",
-                    "command_id": "command-123",
-                    "accepted_at": "2026-03-14T00:00:03Z",
-                    "process_id": "process-123",
-                    "action_id": "action-123",
-                },
-            ),
-            _event(
-                sequence=4,
-                event_name="action_start_retry_required",
-                created_at="2026-03-14T00:00:04Z",
-                action_id="action-123",
-                data={
-                    "suggestion_id": "sug-123",
-                    "command_id": "command-123",
-                    "accepted_at": "2026-03-14T00:00:03Z",
-                    "process_id": "process-123",
-                    "action_id": "action-123",
-                    "failure_code": "WS_DEPENDENCY_UNAVAILABLE",
-                    "failure_stage": "load_suggestion_state",
-                    "failure_message_public": "dependency failed",
-                },
-            ),
-        ],
-    )
-
-    response = await _overlay_service(repo).build_for_suggestion(
-        user_id="user-123",
-        suggestion_id="sug-123",
-    )
-
-    assert response.snapshot.actionPhase == "terminal"
-    assert response.snapshot.actionStatus == "error"
-    assert response.snapshot.actionFailureCode == "WS_DEPENDENCY_UNAVAILABLE"
 
 
 async def test_overlay_bootstrap_returns_idle_when_start_lane_is_missing() -> None:

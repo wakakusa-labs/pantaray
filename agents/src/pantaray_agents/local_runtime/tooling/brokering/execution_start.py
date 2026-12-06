@@ -11,7 +11,6 @@ second time.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
 
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.tools.contract import BrokerPolicyError
@@ -20,18 +19,13 @@ from ..action_subagent_resource_authority import (
     ActionSubagentResourceActorError,
     ActionSubagentResourceWriteDeniedError,
 )
-from ..models import ToolInvocationStartInput
+from ..models import ApprovalSource, ToolInvocationStartInput
 from ..repository import claim_approval_execution_start
 from .action_subagent_broker_authority import ACTION_SUBAGENT_WRITE_DENIED
 from .broker_common import BrokerContext
-from .broker_protocol import (
-    ValidatedCommandRequest,
-    ValidatedPatchRequest,
-    ValidatedSaveHtmlAsPdfRequest,
-)
 from .direct_execution_start import (
-    DirectReadOnlyRequest,
     GatedRequest,
+    ValidatedBrokerRequest,
     build_direct_invocation_start,
     should_start_direct_invocation,
     start_direct_execution,
@@ -46,7 +40,7 @@ def claim_approved_execution_start(
     tool_request_id: str,
     action_id: str,
     approval_session_id: str | None,
-    approval_source: Literal["settings", "prompt"],
+    approval_source: ApprovalSource,
     tool_invocation_id: str,
     started_at: str,
     invocation: ToolInvocationStartInput | None,
@@ -126,18 +120,11 @@ def claim_broker_execution_start(
     db_path: Path,
     busy_timeout_ms: int,
     context: BrokerContext,
-    validated: DirectReadOnlyRequest | GatedRequest,
+    validated: ValidatedBrokerRequest,
     args: dict[str, JSONValue],
 ) -> str | None:
     try:
-        if isinstance(
-            validated,
-            (
-                ValidatedPatchRequest,
-                ValidatedSaveHtmlAsPdfRequest,
-                ValidatedCommandRequest,
-            ),
-        ):
+        if isinstance(validated, GatedRequest):
             if (
                 validated.approval_session_id is not None
                 and validated.approval_source is not None

@@ -124,12 +124,11 @@ def _project_suggestion(
     normalized_search: str,
 ) -> SuggestionHistoryItem:
     reaction = candidate.user_reaction
+    # Either contract may be dismissed; only an offer's acceptance opens an
+    # Action, which lists the conversation in its place.
     _require(
-        (
-            candidate.interaction_contract == "action_offer"
-            and reaction in {None, "rejected"}
-        )
-        or (candidate.interaction_contract == "message_only" and reaction is None)
+        candidate.interaction_contract in {"action_offer", "message_only"}
+        and reaction in {None, "rejected"}
     )
     expected_status: Literal["approval_pending", "idle"] = (
         "approval_pending"
@@ -270,12 +269,14 @@ def _project_action(
     return ConversationHistoryItem(
         kind="conversation",
         action_id=candidate.action_id,
-        # A conversation that opens with a replied-to Suggestion keeps the
-        # title that Suggestion had in the list before the reply.
+        # A conversation that opens with an assistant message is titled by it:
+        # a replied-to Suggestion keeps the title it had in the list before the
+        # reply, and a picked-up TODO shows its own text, never the USER row
+        # Pantaray wrote after it.
         title=(
             _user_history_text(title_entry)
-            if candidate.opening_suggestion_text is None
-            else candidate.opening_suggestion_text
+            if candidate.opening_assistant_text is None
+            else candidate.opening_assistant_text
         ),
         updated_at=candidate.updated_at,
         status=history_status,

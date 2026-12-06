@@ -42,7 +42,7 @@ dependencies = [
     # The floor is the version that carries every pypdf advisory fix known when
     # it was set: malformed PDFs are a steady source of denial-of-service reports
     # against this parser, so raise the floor when a new one lands.
-    "pypdf[crypto]>=6.20.0",
+    "pypdf[crypto]>=6.21.4",
     # openpyxl parses worksheets with the stdlib's expat, which expands entities;
     # it switches to defusedxml for every part as soon as the import succeeds.
     "defusedxml>=0.7.1",
@@ -120,7 +120,6 @@ files = [
     "src/pantaray_agents/utils/public_error.py",
     "src/pantaray_agents/utils/trace_context.py",
     # utils（stdlib中心で閉じている小さなユーティリティから段階導入）
-    "src/pantaray_agents/utils/activity_ids.py",
     "src/pantaray_agents/utils/markdown_sections.py",
     "src/pantaray_agents/utils/unified_diff.py",
     "src/pantaray_agents/utils/tag_streaming.py",
@@ -134,11 +133,23 @@ files = [
     "src/pantaray_agents/agents/action_agent/runtime/steps/counters.py",
     "src/pantaray_agents/agents/action_agent/runtime/steps/persistence.py",
     "src/pantaray_agents/agents/action_agent/runtime/state/coercion.py",
+    "src/pantaray_agents/hooks",
+    "src/pantaray_agents/local_runtime/hooks",
     "src/pantaray_agents/local_runtime/memory_catalog",
     "src/pantaray_agents/local_runtime/embedding_local",
     # 文書の読み取り（documents パッケージ。read ツールの文書分岐は tools にある）。
     "src/pantaray_agents/local_runtime/tooling/documents",
+    "src/pantaray_agents/local_runtime/tooling/sandbox",
     "src/pantaray_agents/local_runtime/web_tools",
+    "src/pantaray_agents/local_runtime/todos",
+    "src/pantaray_agents/schema/todos.py",
+    "src/pantaray_agents/routers/todos.py",
+    "src/pantaray_agents/schema/todo_progress.py",
+    "src/pantaray_agents/routers/todo_progress.py",
+    "src/pantaray_agents/schema/todo_imports.py",
+    "src/pantaray_agents/routers/todo_imports.py",
+    "src/pantaray_agents/orchestration/ws/todo_relay.py",
+    "src/pantaray_agents/todo_ux_feature.py",
 ]
 warn_return_any = true
 warn_unused_configs = true
@@ -185,6 +196,7 @@ include = ["pantaray_agents*"]
 [tool.setuptools.package-data]
 pantaray_agents = [
     "config_tunables.toml",
+    "local_runtime/hooks/*.toml",
     "local_runtime/migrations/*.sql",
     "local_runtime/tooling/seatbelt_profile_templates/*.sbpl",
     "prompts/*.yaml",

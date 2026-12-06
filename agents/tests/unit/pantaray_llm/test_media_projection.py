@@ -310,6 +310,45 @@ def test_aggregate_admission_counts_each_slot_before_decode_or_render(
     assert decode_calls == render_calls == measure_calls == 0
 
 
+def test_history_images_past_the_pixel_limit_go_by_reference_oldest_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Images piling up in a conversation must not refuse the request."""
+
+    payload = _still_image(image_format="PNG", orientation=None)
+    descriptor, blob = _blob(payload)
+    projection = media_projection.original_media_projection(
+        descriptor=descriptor.model_copy(
+            update={"application_ref": "tool_attachment:shot"}
+        ),
+        source_blob=blob,
+    )
+    request_media = tuple(
+        media_projection.RequestMedia(
+            position=(index, 0),
+            projection=projection,
+            source_blob=blob,
+            is_history=True,
+        )
+        for index in range(3)
+    )
+    # Two 11x7 images fit, a third does not.
+    monkeypatch.setattr(media_projection, "IMAGE_MAX_DECODED_PIXELS_PER_REQUEST", 160)
+
+    fitted = media_projection.fit_request_media_to_budget(
+        media=request_media,
+        render=lambda prepared: prepared,
+        measure=lambda _request: 1,
+        max_request_bytes=100,
+    )
+
+    assert [item.projection.state for item in fitted.media] == [
+        "reference",
+        "inline",
+        "inline",
+    ]
+
+
 def test_baseline_acceptance_renders_and_measures_once_without_decode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

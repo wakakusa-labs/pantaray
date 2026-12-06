@@ -16,24 +16,28 @@
   color-scheme: dark;
   /* The window's title bar row, where the traffic lights sit (see .app-titlebar). */
   --app-titlebar-height: 40px;
-  /* The detail panes' header row; the sidebar panel's top edge runs on from its bottom line. */
-  --app-pane-header-height: 52px;
-  /* Fog: one flat dark grey-indigo. A gradient or haze reads as a glow behind the text. */
-  --app-background: #13171e;
+  /* That row's center line, which the traffic lights' 14px frame is centered on: the main
+     window's trafficLightPosition (electron/window_lifecycle.js) sets their y to this minus 7. */
+  --app-title-row-center: 28px;
+  /* The detail panes' header row, centered on that line, so its controls have as much room
+     above as below. The sidebar panel's top edge runs on from its bottom line. */
+  --app-pane-header-height: calc(2 * var(--app-title-row-center));
+  /* Fog: one flat dark grey, barely cool. A gradient or haze reads as a glow behind the text. */
+  --app-background: #17181b;
   /* Fog tokens for the main window. Light is reserved for what needs attention. */
-  --fog-mist: rgba(170, 186, 212, 0.07);
-  --fog-mist-strong: rgba(170, 186, 212, 0.1);
-  --fog-line: rgba(214, 226, 248, 0.07);
+  --fog-mist: rgba(182, 188, 200, 0.07);
+  --fog-mist-strong: rgba(182, 188, 200, 0.1);
+  --fog-line: rgba(222, 226, 236, 0.07);
   /* Off-white rather than near-white: bright strokes on the dark ground shimmer. */
-  --fog-text: #d5dbe5;
-  --fog-text-2: #a4aec1;
+  --fog-text: #e3e5e9;
+  --fog-text-2: #b8bcc4;
   /* Raised from the mockup's #747f93 so small text keeps 4.5:1 on the fog and popovers. */
-  --fog-text-3: #828da1;
-  --fog-light: #f1f5fc;
-  --fog-popover: #1b2230;
+  --fog-text-3: #959aa3;
+  --fog-light: #f4f5f7;
+  --fog-popover: #212329;
   --text-primary: rgba(255, 255, 255, 0.85);
-  --text-secondary: rgba(215, 225, 235, 0.78); /* わずかに冷たい白 */
-  --text-muted: rgba(200, 210, 220, 0.45);
+  --text-secondary: rgba(224, 227, 233, 0.78); /* わずかに冷たい白 */
+  --text-muted: rgba(208, 211, 218, 0.45);
   --border-color: rgba(255, 255, 255, 0.08);
   --border-color-hover: rgba(255, 255, 255, 0.15);
   --surface-bg: rgba(255, 255, 255, 0.05);
@@ -132,8 +136,8 @@ body {
   line-height: var(--text-body-leading);
   letter-spacing: var(--text-body-tracking);
   font-synthesis: none; /* 偽bold/偽italicで字面が揺れるのを抑える */
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  /* Font smoothing stays at the platform default: `antialiased` turns off the stem thickening
+     macOS gives light text on dark ground, and the text then reads thin. */
   background: var(--app-background);
   color: var(--text-primary);
   min-height: 100vh;
@@ -188,7 +192,7 @@ body.overlay-window #root {
   align-items: center;
   -webkit-app-region: no-drag;
   /* Settings（dashboard/app-header）と同じ “mist” の世界観に寄せる */
-  background: rgba(26, 30, 36, 0.95);
+  background: rgba(29, 30, 34, 0.95);
   border: 1px solid var(--border-color);
   border-radius: 16px;
   backdrop-filter: blur(18px);
@@ -406,7 +410,7 @@ body.overlay-window #root {
 .brand-wordmark--auth {
   /* Auth画面では“機能名（Login/Signup等）が主役”なので、ワードマークは控えめに */
   font-size: 16px;
-  color: rgba(215, 225, 235, 0.7);
+  color: rgba(224, 227, 233, 0.7);
   justify-content: center;
   margin: 0 0 var(--space-sm);
 }
@@ -447,7 +451,7 @@ body.overlay-window #root {
   left: 0;
   min-width: 220px;
   /* ユーザーメニューは可読性優先で、ほぼ透過しない（背景を見せない） */
-  background: rgb(26, 30, 36);
+  background: rgb(29, 30, 34);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   border: 1px solid var(--border-color);

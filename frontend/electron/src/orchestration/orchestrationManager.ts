@@ -11,11 +11,18 @@
 import type { BrowserWindow } from 'electron';
 
 import type { ActionLatestPages } from '../actions/actionLatestPageReader';
-import type { ActionLiveRefreshOutcome } from '../actions/actionLiveCore';
+import type { ActionLiveRefreshOutcome, ActionUserBrowserWait } from '../actions/actionLiveCore';
 import { parseChatItem, parseChatTurnState, type ChatTurnState } from '../chat/chatContracts';
 import type { LocalRuntimeState } from '../auth/localRuntimeState';
 import type { ScreenCaptureRequest } from '../capture/screenCapture';
-import type { HtmlRenderRequest } from '../render/htmlRender';
+import {
+  parseBrowserOperationRequest,
+  parseBrowserPageChecked,
+  parseBrowserSessionCloseRequest,
+  type BrowserOperationRequest,
+  type BrowserPageChecked,
+} from '../browser/browserContract';
+import { parseTodoChanged } from '../todos/todoContracts';
 import type {
   AcceptActionRequest,
   NotificationWindowApi,
@@ -29,7 +36,10 @@ import {
   isChatItemAppendedEvent,
   isChatTurnStateEvent,
   isScreenCaptureRequestedEvent,
-  isHtmlRenderRequestedEvent,
+  isBrowserOperationRequestedEvent,
+  isBrowserPageCheckedEvent,
+  isBrowserSessionCloseRequestedEvent,
+  isTodoChangedEvent,
 } from './eventContracts';
 import {
   ActionFileAttachmentsSchema,
@@ -82,6 +92,10 @@ export type OrchestrationManager = {
     approvalSessionId: string;
     toolRequestId: string;
   }) => string | null;
+  /** Shows in the Action's chat that it waits for the user in their browser, until the closer runs. */
+  beginUserBrowserWait: (wait: { actionId: string } & ActionUserBrowserWait) => () => void;
+  /** Shows in the Action's live state that it has a live app page, until the closer runs. */
+  beginAppBrowserPage: (actionId: string) => () => void;
   resetActionLive: () => void;
   /** What the live session last said about the chat's turn; null until it says, or after it ends. */
   getChatTurnState: () => ChatTurnState | null;
@@ -134,8 +148,11 @@ export function createOrchestrationManager(params: {
   latestActionPages: ActionLatestPages;
   /** Answers a screen capture request; absent means no desktop capture support. */
   respondToScreenCapture?: (request: ScreenCaptureRequest) => Promise<void>;
-  /** Prints an HTML file for the Action runtime; absent means no desktop rendering. */
-  respondToHtmlRender?: (request: HtmlRenderRequest) => Promise<void>;
+  /** Runs a browser operation for the runtime; absent means no desktop browser. */
+  respondToBrowserOperation?: (request: BrowserOperationRequest) => Promise<void>;
+  closeBrowserSession?: (sessionId: string) => void;
+  /** Shows the user what a check of a session's page gave the run. */
+  showBrowserPageCheck?: (checked: BrowserPageChecked) => void;
   onStatus?: (payload: OrchestrationStatusPayload) => void;
   logger?: LoggerLike | null;
   timers?: TimerApi;
@@ -195,7 +212,6 @@ export function createOrchestrationManager(params: {
           typeof data.command_id !== 'string' ||
           (data.language !== 'en' && data.language !== 'ja') ||
           !(typeof data.supplement === 'string' || data.supplement === null) ||
-          (data.approval_mode !== 'prompt_each_time' && data.approval_mode !== 'always_allow') ||
           !images.success ||
           !projectRefs.success ||
           !workRefs.success ||
@@ -212,7 +228,6 @@ export function createOrchestrationManager(params: {
             supplement: data.supplement,
             supplement_project_refs: projectRefs.data,
             supplement_work_refs: workRefs.data,
-            approval_mode: data.approval_mode,
             images: images.data,
             files: files.data,
           },
@@ -368,7 +383,7 @@ export function createOrchestrationManager(params: {
   let chatTurnState: ChatTurnState | null = null;
 
   function sendToMainWindow(
-    channel: 'chat:itemAppended' | 'chat:turnState',
+    channel: 'chat:itemAppended' | 'chat:turnState' | 'todos:changed',
     payload: unknown
   ): void {
     const mainWindow = params.getMainWindow();
@@ -388,19 +403,18 @@ export function createOrchestrationManager(params: {
       });
       return;
     }
-    if (isHtmlRenderRequestedEvent(message)) {
-      const data = message.data;
-      void params.respondToHtmlRender?.({
-        renderRequestId: data.render_request_id,
-        actionId: data.action_id,
-        processId: data.process_id,
-        toolRequestId: data.tool_request_id,
-        htmlPath: data.html_path,
-        fileRoots: data.file_roots,
-        privateRoots: data.private_roots,
-        privateRootExceptions: data.private_root_exceptions,
-        allowNetwork: data.allow_network,
-      });
+    // Off the wire contract throws to the WS message handler, which logs it; the runtime's
+    // wait then times out.
+    if (isBrowserOperationRequestedEvent(message)) {
+      void params.respondToBrowserOperation?.(parseBrowserOperationRequest(message.data));
+      return;
+    }
+    if (isBrowserSessionCloseRequestedEvent(message)) {
+      params.closeBrowserSession?.(parseBrowserSessionCloseRequest(message.data).session_id);
+      return;
+    }
+    if (isBrowserPageCheckedEvent(message)) {
+      params.showBrowserPageCheck?.(parseBrowserPageChecked(message.data));
       return;
     }
     // The chat is the main window's alone. Off the wire contract throws to the WS message
@@ -412,6 +426,14 @@ export function createOrchestrationManager(params: {
     if (isChatTurnStateEvent(message)) {
       chatTurnState = parseChatTurnState(message.data);
       sendToMainWindow('chat:turnState', chatTurnState);
+      return;
+    }
+    // The TODO list is the main window's; an Overlay reads only the deletion request of the TODO
+    // whose conversation it shows.
+    if (isTodoChangedEvent(message)) {
+      const change = parseTodoChanged(message.data);
+      sendToMainWindow('todos:changed', change);
+      notificationWindow.sendToAllOverlays('todos:changed', change);
       return;
     }
     rendererBridge.forwardEventToRenderers(message);
@@ -549,6 +571,8 @@ export function createOrchestrationManager(params: {
     refreshAndResumeActionConversation: rendererBridge.refreshAndResumeActionConversation,
     whenRunEnds: rendererBridge.whenRunEnds,
     handleApprovalDecisionSettled: rendererBridge.handleApprovalDecisionSettled,
+    beginUserBrowserWait: rendererBridge.beginUserBrowserWait,
+    beginAppBrowserPage: rendererBridge.beginAppBrowserPage,
     resetActionLive: () => {
       pendingResumeRequests = [];
       rendererBridge.resetActionLive();

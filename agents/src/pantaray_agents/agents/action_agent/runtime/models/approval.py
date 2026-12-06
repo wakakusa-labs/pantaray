@@ -11,22 +11,23 @@ from pantaray_agents.schema.agent.base import JSONValue
 
 from .tool_call import ToolCallModel
 
-ApprovalPendingOwnerModel = Literal["supervisor", "goal_worker"]
-
 
 class PendingApprovalRequestModel(BaseModel):
     """承認待ち中の canonical pending request。"""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    owner: ApprovalPendingOwnerModel
+    # Every checkpoint written since the Goal Worker removal stores
+    # ``owner="supervisor"`` and ``goal_id=None``. The model forbids extra keys,
+    # so both stay as constants to keep those checkpoints readable.
+    owner: Literal["supervisor"] = "supervisor"
     tool_call: ToolCallModel
     approval_session_id: str
     tool_request_id: str
     requested_at: str
     intent_class: str
     command_summary: dict[str, JSONValue]
-    goal_id: str | None = None
+    goal_id: None = None
     thinking: str | None = None
     thinking_summary: str | None = None
 
@@ -42,14 +43,6 @@ class PendingApprovalRequestModel(BaseModel):
         if not normalized:
             raise ValueError("approval request fields must be non-empty strings.")
         return normalized
-
-    @field_validator("goal_id")
-    @classmethod
-    def _normalize_goal_id(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip()
-        return normalized or None
 
     @field_validator("thinking", "thinking_summary")
     @classmethod

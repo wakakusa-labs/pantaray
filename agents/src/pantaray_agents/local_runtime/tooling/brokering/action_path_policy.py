@@ -19,18 +19,21 @@ from pantaray_agents.tools.files.manifest_paths import (
     resolve_process_cwd,
     validate_manifest_root,
 )
+from pantaray_agents.tools.files.pantaray_agents_md import holds_pantaray_agents_md
 from pantaray_agents.tools.files.private_storage import (
     PrivateAppStorage,
     private_app_storage_error,
 )
 from pantaray_agents.tools.files.read_paths import READ_PATH_DENIED, resolve_read_path
 from pantaray_agents.tools.files.read_scope import ReadScope
+from pantaray_agents.tools.files.secret_paths import refuse_withheld_paths
 
 from ..outside_workspace_grant import app_owned_roots
 from .broker_common import BrokerContext
 from .outside_workspace import (
     OutsideWorkspaceCwd,
     OutsideWorkspacePatchTarget,
+    outside_workspace_patch_target,
     resolve_outside_workspace_cwd,
     resolve_outside_workspace_patch_target,
 )
@@ -98,6 +101,13 @@ def resolve_write_tool_path(
             f"tool {context.tool_definition.tool_id} is not a workspace write tool",
             code=WRITE_PATH_DENIED,
         )
+    # Before any root is chosen: a secret is refused inside and outside the
+    # workspace alike, before an approval could be asked for it. The path the
+    # write will use is checked again once resolved.
+    candidate = candidate_path(
+        raw_path=raw_path, cwd_path=Path(context.execution_session.cwd_path)
+    )
+    refuse_withheld_paths(candidate)
     is_private_storage = _private_storage(context).hides
     try:
         resolved = resolve_local_path(
@@ -130,6 +140,7 @@ def resolve_write_tool_path(
                 context=context, candidate=candidate
             )
             if outside is not None:
+                refuse_withheld_paths(outside.path)
                 return outside
             if is_private_storage(candidate.resolve(strict=False)):
                 raise private_app_storage_error(code=WRITE_PATH_DENIED) from exc
@@ -138,6 +149,10 @@ def resolve_write_tool_path(
     # Action's own storage roots resolves to them and gets their permissions.
     if is_private_storage(resolved.path):
         raise private_app_storage_error(code=WRITE_PATH_DENIED)
+    refuse_withheld_paths(resolved.path)
+    if holds_pantaray_agents_md(resolved.path):
+        # Every write asks, even in a registered or granted folder.
+        return outside_workspace_patch_target(resolved.path)
     return resolved
 
 

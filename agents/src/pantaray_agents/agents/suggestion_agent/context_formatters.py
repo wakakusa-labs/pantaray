@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from typing import Final
 
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionHistoryEntry,
@@ -11,12 +12,24 @@ from pantaray_agents.schema.repositories.repository import JSONValue
 from pantaray_agents.utils.local_time import describe_utc_timestamp, local_period
 from pantaray_agents.utils.timestamps import parse_iso8601_utc
 
-from .context_density import is_activity_summary_row_present
-from .context_types import ActivityDescriptionRow, ActivitySummaryRow
+from .context_types import (
+    ActivityDescriptionRow,
+    SuggestionOpenTodo,
+    SuggestionOpenTodos,
+    SuggestionTodoState,
+)
 
 NO_ACTIVITY_DESCRIPTIONS_TEXT = "(no activity descriptions available)"
-NO_ACTIVITY_SUMMARY_1H_TEXT = "(no 1h summary available)"
 NO_RECENT_ANSWERS_TEXT = "(no recent answers)"
+NO_OPEN_TODOS_TEXT = "(No open TODOs.)"
+_TODO_STATE_TEXT: Final[Mapping[SuggestionTodoState, str]] = {
+    "working": "Pantaray is working on it",
+    "waiting": "waiting for the user",
+    "partial": "partly done",
+    "stopped": "stopped",
+    "handed_over": "handed to the user",
+    "not_started": "not started",
+}
 RECENT_SUGGESTION_REPLY_MAX_CHARS = 2_000
 # Stored Action outputs were 947 chars or fewer in 34 of 36 runs, and the head
 # carries the conclusion; twenty entries then add at most 20,000 chars.
@@ -44,6 +57,7 @@ _UNANSWERED_OFFER_AGE_STEPS = (
 )
 _UNANSWERED_OFFER_RECENT = "none yet (offered under 6 hours ago)"
 _MESSAGE_ONLY_REACTION = "none asked for (message only)"
+_TODO_DELETED_REACTION = "deleted its TODO without taking it up"
 # The history's period; the prompt lists the latest RECENT_SUGGESTIONS_SHOWN.
 SUGGESTION_HISTORY_DAYS = 28
 RECENT_SUGGESTIONS_SHOWN = 20
@@ -64,19 +78,35 @@ def format_activity_descriptions(rows: list[ActivityDescriptionRow] | None) -> s
     return "\n".join(lines)
 
 
-def format_activity_summary(rows: list[ActivitySummaryRow] | None) -> str:
-    """直近1時間サマリを1件だけ整形する。
+def format_open_todos(todos: SuggestionOpenTodos, *, max_chars: int) -> str:
+    """The user's open TODOs, one line each, after a note on any left out.
 
-    present 判定は Context Availability と同じ。材料のない「活動なし」の定型文は、
-    スロットと同じく「無い」ことだけを伝える。
+    The oldest are dropped first until the list fits in `max_chars`; when not
+    even the note fits, the note alone is returned for the caller's limit check.
     """
-    if not rows or not is_activity_summary_row_present(rows[0]):
-        return NO_ACTIVITY_SUMMARY_1H_TEXT
+    if not todos.items:
+        return NO_OPEN_TODOS_TEXT
 
-    row = rows[0]
-    summary = str(row.get("summary") or "").strip()
-    period = local_period(row["period_start"], row["period_end"])
-    return f"[{period}] {summary}"
+    lines = [_format_open_todo(todo) for todo in todos.items]
+    for dropped in range(len(lines) + 1):
+        omitted = todos.omitted + dropped
+        note = [f"[{omitted} older open TODOs not shown]"] if omitted else []
+        text = "\n".join(note + lines[dropped:])
+        if len(text) <= max_chars:
+            break
+    return text
+
+
+def _format_open_todo(todo: SuggestionOpenTodo) -> str:
+    details = [
+        f"id {todo.todo_id}",
+        "no project" if todo.project_name is None else f"project: {todo.project_name}",
+    ]
+    if todo.due is not None:
+        weekly = ", weekly" if todo.due.repeat == "weekly" else ""
+        details.append(f"due {todo.due.date}{weekly}")
+    details.append(_TODO_STATE_TEXT[todo.state])
+    return f"- {todo.text} ({'; '.join(details)})"
 
 
 def _bounded(text: str, max_chars: int, marker: str) -> str:
@@ -104,6 +134,8 @@ def format_recent_suggestions(
 
 
 def _reaction_text(row: SuggestionHistoryEntry, now: datetime) -> str:
+    if row.todo_deleted:
+        return _TODO_DELETED_REACTION
     if row.interaction_contract == "message_only":
         return _MESSAGE_ONLY_REACTION
     if row.user_reaction is not None:
@@ -120,8 +152,8 @@ def format_recent_suggestion(row: SuggestionHistoryEntry, now: datetime) -> str:
     created_at = describe_utc_timestamp(row.created_at)
     lines.append(f"- [{created_at}] answer: {row.answer}")
     if row.lens is not None:
-        # The lens prompt calls a lens the kind of suggestion for the run.
-        lines.append(f"  Kind of suggestion: {row.lens}")
+        # The lens prompt calls a lens the angle of the run.
+        lines.append(f"  Angle: {row.lens}")
     lines.append(f"  User reaction: {_reaction_text(row, now)}")
     if row.dismiss_reason is not None:
         reason = _bounded(
@@ -175,6 +207,7 @@ def normalize_recent_suggestion_entry(
             "created_at": created_at,
             "thinking": thinking,
             "user_reaction": row.get("user_reaction"),
+            "todo_deleted": bool(row.get("todo_deleted")),
             "dismiss_reason": row.get("dismiss_reason"),
             "user_reply": row.get("user_reply"),
             "action_status": row.get("action_status"),

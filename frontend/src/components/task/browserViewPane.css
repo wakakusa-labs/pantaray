@@ -1,0 +1,58 @@
+/* The page's address under its title, as the file preview shows a path; it is only text here. */
+.browser-view__url {
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--fog-text-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The whole page fits the pane, its proportions kept; nothing scrolls. */
+.browser-view__screen {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.browser-view__frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  object-fit: contain;
+  object-position: top center;
+}
+
+/* The page is gone; its last frame stays behind the text that says so. */
+.browser-view__frame--ended {
+  opacity: 0.35;
+}
+
+/* A shown check takes the screen's place; the screen stays mounted under it. */
+.browser-view__screen[hidden] {
+  display: none;
+}
+
+/* What a check gave the Action: its images one under another, scrolled with the pane. */
+.browser-view__check {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.browser-view__check-label {
+  color: var(--fog-text-2);
+  font-size: var(--text-meta-size);
+}
+
+.browser-view__check-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--fog-line);
+}

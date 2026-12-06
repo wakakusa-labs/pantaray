@@ -1,7 +1,13 @@
 const assert = require('assert');
 const { test } = require('node:test');
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
 const { registerAllIpcHandlers } = require('../electron/dist/ipc/registerAll.js');
+const { AGENTS_MD_MAX_BYTES } = require('../electron/dist/ipc/schemas/agentsMd.js');
+const { createAgentsMdFile } = require('../electron/dist/settings/agentsMd.js');
 
 function createFakeIpcMain() {
   const invokeHandlers = new Map();
@@ -87,16 +93,13 @@ function buildCtx(overrides = {}, openOverlay = asyncSpy(undefined)) {
     actionFiles: { open: spy(undefined) },
     clipboard: { writeText: spy(undefined) },
     ui: { getLanguage: () => 'en', setLanguage: () => 'en' },
-    approval: {
-      getWorkspaceEditCommandPreference: async () => ({}),
-      setWorkspaceEditCommandPreference: async () => ({}),
-    },
     workspaceSettings: {
       get: async () => ({}),
       getReadAccessScope: async () => ({}),
       getCommandNetwork: async () => ({ command_network_enabled: true }),
       updateCommandNetwork: asyncSpy({ command_network_enabled: false }),
       createOrganization: asyncSpy({ organization_id: 'o1', display_name: 'Org' }),
+      updateOrganization: asyncSpy({ organization_id: 'o1', display_name: 'Org' }),
       createProject: asyncSpy({
         project_id: 'p1',
         display_name: 'Proj',
@@ -355,10 +358,33 @@ test('workspaceSettings:createOrganization rejects missing displayName', async (
 test('workspaceSettings:createOrganization accepts displayName and trims', async () => {
   const { ctx, ipcMain } = buildCtx();
   const invoke = getInvoke(ipcMain, 'workspaceSettings:createOrganization');
-  await invoke({ displayName: '  Acme Co  ' });
+  await invoke({ displayName: '  Acme Co  ', iconDataUrl: null });
   assert.deepEqual(ctx.workspaceSettings.createOrganization.calls[0][0], {
     displayName: 'Acme Co',
+    iconDataUrl: null,
   });
+});
+
+test('workspaceSettings:updateOrganization refuses an icon that is not a bounded string or null', async () => {
+  const { ctx, ipcMain } = buildCtx();
+  const invoke = getInvoke(ipcMain, 'workspaceSettings:updateOrganization');
+  for (const iconDataUrl of [undefined, 42, 'x'.repeat(2 * 64 * 1024 + 1)]) {
+    await assert.rejects(
+      invoke('org_1', { displayName: 'Acme', iconDataUrl }),
+      rejectsValidation('workspaceSettings:updateOrganization')
+    );
+  }
+  assert.equal(ctx.workspaceSettings.updateOrganization.calls.length, 0);
+});
+
+test('workspaceSettings:updateOrganization forwards the id, trimmed name and icon', async () => {
+  const { ctx, ipcMain } = buildCtx();
+  const invoke = getInvoke(ipcMain, 'workspaceSettings:updateOrganization');
+  await invoke('org_1', { displayName: ' Acme ', iconDataUrl: 'data:image/png;base64,AA==' });
+  assert.deepEqual(ctx.workspaceSettings.updateOrganization.calls[0], [
+    'org_1',
+    { displayName: 'Acme', iconDataUrl: 'data:image/png;base64,AA==' },
+  ]);
 });
 
 test('workspaceSettings:createProject rejects non-array organizationIds', async () => {
@@ -530,7 +556,6 @@ test('ws:send rejects a complete execute_action outside the dedicated IPC', asyn
         command_id: 'c1',
         language: 'en',
         supplement: null,
-        approval_mode: 'prompt_each_time',
         images: [],
       },
     });
@@ -547,7 +572,6 @@ test('ws:acceptAction rejects invalid fields and Unicode overflow', async () => 
   const invoke = getInvoke(ipcMain, 'ws:acceptAction');
   await assert.rejects(
     invoke({
-      approvalMode: 'prompt_each_time',
       images: [],
       suggestionId: 123,
       commandId: null,
@@ -559,7 +583,6 @@ test('ws:acceptAction rejects invalid fields and Unicode overflow', async () => 
   );
   await assert.rejects(
     invoke({
-      approvalMode: 'prompt_each_time',
       images: [],
       suggestionId: 's_123',
       commandId: null,
@@ -572,7 +595,6 @@ test('ws:acceptAction rejects invalid fields and Unicode overflow', async () => 
   );
   await assert.rejects(
     invoke({
-      approvalMode: 'prompt_each_time',
       images: [],
       suggestionId: 's_123',
       commandId: null,
@@ -583,7 +605,6 @@ test('ws:acceptAction rejects invalid fields and Unicode overflow', async () => 
     rejectsValidation('ws:acceptAction')
   );
   for (const invalid of [
-    { approvalMode: 'unknown' },
     { images: [{ kind: 'file', storage_path: 'private.pdf' }] },
     { images: Array(33).fill({ kind: 'image', storage_path: 'image.png' }) },
     {
@@ -597,7 +618,6 @@ test('ws:acceptAction rejects invalid fields and Unicode overflow', async () => 
   ]) {
     await assert.rejects(
       invoke({
-        approvalMode: 'prompt_each_time',
         images: [],
         suggestionId: 's_123',
         commandId: null,
@@ -622,7 +642,6 @@ test('ws:acceptAction normalizes blank and accepts 8,000 Unicode code points', a
     { attachment_id: '22222222-2222-4222-8222-222222222222', name: 'plan.pdf', byte_size: 42 },
   ];
   const request = {
-    approvalMode: 'prompt_each_time',
     images: [],
     suggestionId: 's_123',
     commandId: null,
@@ -633,7 +652,6 @@ test('ws:acceptAction normalizes blank and accepts 8,000 Unicode code points', a
   };
   await invoke(request);
   await invoke({
-    approvalMode: 'prompt_each_time',
     images: [],
     suggestionId: 's_123',
     commandId: null,
@@ -645,7 +663,6 @@ test('ws:acceptAction normalizes blank and accepts 8,000 Unicode code points', a
     [request],
     [
       {
-        approvalMode: 'prompt_each_time',
         images: [],
         suggestionId: 's_123',
         commandId: null,
@@ -830,4 +847,59 @@ test('recording:askForPermission and recording:openPermissionSettings require a 
     await invoke('observe_input');
     assert.deepEqual(spy.calls, [['capture_screen'], ['observe_input']]);
   }
+});
+
+test('agentsMd:write writes only ~/.pantaray/AGENTS.md and refuses text over the Action budget', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pantaray-agents-md-ipc-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const { ctx, ipcMain } = buildCtx({ agentsMd: createAgentsMdFile(home) });
+  const write = getInvoke(ipcMain, 'agentsMd:write');
+  const read = getInvoke(ipcMain, 'agentsMd:read');
+  const filePath = path.join(home, '.pantaray', 'AGENTS.md');
+  const elsewhere = path.join(home, 'elsewhere.md');
+
+  assert.deepEqual(await read(), { kind: 'loaded', content: '', revision: null });
+  // A path from the renderer is not something main takes, as an argument or a field.
+  await assert.rejects(
+    write({ content: 'x', expectedRevision: null, path: elsewhere }),
+    rejectsValidation('agentsMd:write')
+  );
+  const saved = await write(
+    { content: 'Lead with the answer.', expectedRevision: null },
+    elsewhere
+  );
+  assert.equal(saved.kind, 'saved');
+  assert.equal(fs.readFileSync(filePath, 'utf8'), 'Lead with the answer.');
+  assert.equal(fs.existsSync(elsewhere), false);
+  assert.deepEqual(fs.readdirSync(home), ['.pantaray']);
+  assert.deepEqual(await read(), {
+    kind: 'loaded',
+    content: 'Lead with the answer.',
+    revision: saved.revision,
+  });
+
+  // A stale revision is answered as data and recorded as a failed write.
+  assert.deepEqual(await write({ content: 'stale', expectedRevision: null }), { kind: 'conflict' });
+  assert.deepEqual(
+    ctx.security.auditMutation.calls.map((call) => call[1]),
+    ['succeeded', 'failed']
+  );
+
+  // The limit counts UTF-8 bytes: three-byte characters reach it in a third of the length.
+  const atLimit =
+    'あ'.repeat(Math.floor(AGENTS_MD_MAX_BYTES / 3)) + 'a'.repeat(AGENTS_MD_MAX_BYTES % 3);
+  const full = await write({ content: atLimit, expectedRevision: saved.revision });
+  assert.equal(fs.statSync(filePath).size, AGENTS_MD_MAX_BYTES);
+  for (const invalid of [
+    { content: `${atLimit}a`, expectedRevision: full.revision },
+    { content: 'あ'.repeat(AGENTS_MD_MAX_BYTES / 2), expectedRevision: full.revision },
+    { content: 'x', expectedRevision: 'not-a-revision' },
+    { content: 'x' },
+    'x',
+    undefined,
+    null,
+  ]) {
+    await assert.rejects(write(invalid), rejectsValidation('agentsMd:write'));
+  }
+  assert.equal((await read()).content, atLimit);
 });

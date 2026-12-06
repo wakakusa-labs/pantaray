@@ -18,6 +18,11 @@ import type {
 } from '../../electron/src/context/zaneiProcess';
 import type { OnboardingState } from '../../electron/src/ipc/schemas/onboarding';
 import type {
+  AgentsMdReadResult,
+  AgentsMdWriteRequest,
+  AgentsMdWriteResult,
+} from '../../electron/src/ipc/schemas/agentsMd';
+import type {
   ConnectionCommand,
   ConnectionStateResult,
   ConnectionUpdateResult,
@@ -43,8 +48,17 @@ import type {
   ActionConversationPageRequest,
   ActionToolOutputRequest,
 } from '../../electron/src/actions/actionFetch';
+import type { UserBrowserId } from '../../electron/src/browser/browserContract';
+import type {
+  BrowserViewUpdate,
+  BrowserViewWatchResult,
+} from '../../electron/src/browser/pageViewer';
 import type { ActionLiveUpdate } from '../../electron/src/actions/actionLiveCore';
 import type { TaskDraftChange } from '../../electron/src/actions/taskDraftStore';
+import type {
+  SuggestionRateRequest,
+  SuggestionRatingView,
+} from '../../electron/src/suggestions/suggestionRating';
 import type { TaskDraft, TaskDraftWork } from '../../electron/src/ipc/schemas/taskDrafts';
 import type {
   ChatItem,
@@ -56,6 +70,42 @@ import type {
   ChatTurnRetryResult,
   ChatTurnState,
 } from '../../electron/src/chat/chatContracts';
+import type {
+  DeletedTodoView,
+  GoalView,
+  ProgressRecordCreateRequest,
+  ProgressRecordRefRequest,
+  ProgressRecordView,
+  TodoChanged,
+  TodoCheckRequest,
+  TodoCheckResult,
+  TodoCreateRequest,
+  TodoActionRefRequest,
+  TodoDeletionAnswerRequest,
+  TodoDeletionRequest,
+  TodoReplyRequest,
+  TodoDueRequest,
+  TodoGoalRequest,
+  TodoListQuery,
+  TodoListResult,
+  TodoPlaceRequest,
+  TodoProgressPage,
+  TodoProgressQuery,
+  TodoProjectRefRequest,
+  TodoRefRequest,
+  TodoScopeQuery,
+  TodoStartRequest,
+  TodoView,
+  TodoWriteResult,
+} from '../../electron/src/todos/todoContracts';
+import type {
+  OpenTodoImport,
+  TodoImportRefRequest,
+  TodoImportRegisterRequest,
+  TodoImportResult,
+  TodoImportStartRequest,
+  TodoImportWriteRequest,
+} from '../../electron/src/todos/todoImportContracts';
 import type { ActionImageAttachResult } from '../../electron/src/ipc/schemas/actionImages';
 import type { ActionAttachFileResult } from '../../electron/src/ipc/schemas/actionAttachments';
 import type { OverlayOpenTaskRequest } from '../../electron/src/ipc/schemas/overlay';
@@ -67,8 +117,17 @@ import type {
   TaskFileRequest,
 } from '../../electron/src/actions/actionFileAccess';
 import type { RecordingStartResult } from '../../electron/src/screenshot/screenshotSync';
+import type {
+  MeetingAvailability,
+  MeetingCall,
+  MeetingCommandResult,
+  MeetingPermission,
+  MeetingSettings,
+  MeetingSettingsSaveResult,
+} from '../../electron/src/context/meetingTranscript';
 import type { HistoryFetchResult } from '../../electron/src/history/historyFetch';
 import type { IntegrationSettingsApi } from '../../electron/src/settings/integrationSettingsFetch';
+import type { HooksApi } from '../../electron/src/settings/hooksFetch';
 import type { ActionCompletionViewedRequest } from '../../electron/src/history/actionReadState';
 import type {
   ConversationHistoryListItem,
@@ -94,6 +153,8 @@ type ElectronInstalledApp = {
 type ElectronWorkspaceOrganization = {
   organization_id: string;
   display_name: string;
+  /** A data URL to show as is: a PNG, JPEG or WebP of at most 64 KiB. */
+  icon_data_url: string | null;
 };
 
 type ElectronWorkspaceProject = {
@@ -150,14 +211,6 @@ type ElectronOverlayDragPoint = {
   screenY: number;
 };
 
-type ElectronActionApprovalMode = 'prompt_each_time' | 'always_allow';
-
-type ElectronActionApprovalModeResponse = {
-  action_id: string;
-  approval_mode: ElectronActionApprovalMode;
-  source: 'action' | 'user_default';
-};
-
 declare global {
   interface Window {
     electron?: {
@@ -176,7 +229,9 @@ declare global {
         /** macOS に指定した権限を求める（macOS 自身の案内がシステム設定へ誘導する） */
         askForPermission: (permission: CapturePermission) => Promise<void>;
         /** 指定した権限のシステム設定のパネルを開く（macOS の案内が出ないとき用） */
-        openPermissionSettings: (permission: CapturePermission) => Promise<void>;
+        openPermissionSettings: (
+          permission: CapturePermission | MeetingPermission
+        ) => Promise<void>;
         /** 権限が足りず記録できない状態か（記録係の状態を今読み直す。メインウィンドウ用） */
         getPermissionRequired?: () => Promise<boolean>;
         onPermissionRequiredChanged?: (callback: (isRequired: boolean) => void) => () => void;
@@ -186,6 +241,18 @@ declare global {
         onStatusChanged?: (callback: (isEnabled: boolean) => void) => () => void;
         /** OS 権限を今すぐ読み直す合図（main がこのウィンドウを前面に出したとき） */
         onGateStateChanged?: (callback: () => void) => () => void;
+      };
+      /** Call transcription (main window only); `MainContext['meeting']` documents each call. */
+      meeting?: {
+        getCall: () => Promise<MeetingCall>;
+        onCallChanged: (callback: (call: MeetingCall) => void) => () => void;
+        getAvailability: () => Promise<MeetingAvailability | null>;
+        getSettings: () => Promise<{ settings: MeetingSettings; supported: boolean }>;
+        updateSettings: (settings: MeetingSettings) => Promise<MeetingSettingsSaveResult>;
+        record: (callId: string) => Promise<MeetingCommandResult>;
+        stop: (callId: string) => Promise<MeetingCommandResult>;
+        decline: (callId: string) => Promise<void>;
+        prepare: () => Promise<MeetingCommandResult>;
       };
       window: {
         getPosition: () => Promise<{ x: number; y: number }>;
@@ -250,10 +317,65 @@ declare global {
         /** Whether a turn is answering: the typing bubble. */
         onTurnState: (callback: (state: ChatTurnState) => void) => () => void;
       };
+      /**
+       * The TODO list and its progress; main accepts these from the main window only, but for
+       * `create`, `delete` and `answerDeletion`, which the panels use too, and
+       * `readDeletionRequest`, which only a panel uses.
+       */
+      todos?: {
+        /** In the order asked for, checked ones in their places. */
+        list: (query: TodoListQuery) => Promise<TodoListResult>;
+        /** Resending the same `client_todo_id` returns the same TODO. */
+        create: (request: TodoCreateRequest) => Promise<TodoWriteResult<TodoView>>;
+        setCheck: (request: TodoCheckRequest) => Promise<TodoWriteResult<TodoCheckResult>>;
+        setDue: (request: TodoDueRequest) => Promise<TodoWriteResult<TodoView>>;
+        setStart: (request: TodoStartRequest) => Promise<TodoWriteResult<TodoView>>;
+        /** A project, an organization with no project, or neither; not both. */
+        setPlace: (request: TodoPlaceRequest) => Promise<TodoWriteResult<TodoView>>;
+        delete: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
+        answerDeletion: (request: TodoDeletionAnswerRequest) => Promise<TodoWriteResult<TodoView>>;
+        /** The pending deletion request of the TODO whose conversation the Action is; else null. */
+        readDeletionRequest: (request: TodoActionRefRequest) => Promise<TodoDeletionRequest | null>;
+        /** Opens the conversation of a TODO nothing has started with the user's reply. */
+        reply: (request: TodoReplyRequest) => Promise<TodoWriteResult<TodoView>>;
+        restore: (request: TodoRefRequest) => Promise<TodoWriteResult<TodoView>>;
+        listDeleted: (query: TodoScopeQuery) => Promise<DeletedTodoView[]>;
+        progress: (query: TodoProgressQuery) => Promise<TodoProgressPage>;
+        /** Editing keeps when the goal was first set, so records keep counting toward it. */
+        setGoal: (request: TodoGoalRequest) => Promise<TodoWriteResult<GoalView>>;
+        /** Succeeds also when the project has no goal. */
+        clearGoal: (request: TodoProjectRefRequest) => Promise<TodoWriteResult<null>>;
+        /** Resending the same `client_record_id` with the same record returns it. */
+        addProgressRecord: (
+          request: ProgressRecordCreateRequest
+        ) => Promise<TodoWriteResult<ProgressRecordView>>;
+        /** Succeeds also when the record is gone. */
+        deleteProgressRecord: (request: ProgressRecordRefRequest) => Promise<void>;
+        /** The TODOs or their progress changed: read them again. */
+        onChanged: (callback: (change: TodoChanged) => void) => () => void;
+      };
+      /** A TODO import's draft; main accepts these from the main window only. */
+      todoImports?: {
+        /** Opens the import and starts the Action that drafts it; resending `import_id` returns it. */
+        start: (request: TodoImportStartRequest) => Promise<TodoImportResult>;
+        /** The imports neither registered nor canceled, newest first: those started in the scope, or every one for `all`. */
+        listOpen: (query: TodoScopeQuery) => Promise<OpenTodoImport[]>;
+        read: (request: TodoImportRefRequest) => Promise<TodoImportResult>;
+        /** Replaces the whole draft; refused as `stale_revision` once it changed since. */
+        write: (request: TodoImportWriteRequest) => Promise<TodoImportResult>;
+        /** Creates what the draft names; registering again returns the same import. */
+        register: (request: TodoImportRegisterRequest) => Promise<TodoImportResult>;
+        /** Closes it without registering; canceling again returns it. */
+        cancel: (request: TodoImportRefRequest) => Promise<TodoImportResult>;
+      };
       /** Suggestions read into main's record; main accepts these from the main window only. */
       suggestions?: {
         /** Reads a suggestion without opening a panel; changes arrive on onSnapshot. */
         read: (request: { suggestionId: string }) => Promise<ElectronOverlaySnapshot>;
+        /** The user's rating of the suggestion; either window reads and sets it. */
+        readRating: (request: { suggestionId: string }) => Promise<SuggestionRatingView>;
+        /** Holds this rating, or none to take it back; returns the rating as stored. */
+        rate: (request: SuggestionRateRequest) => Promise<SuggestionRatingView>;
         /** Each change to a suggestion record main holds, and a dismissal before it is cleared. */
         onSnapshot: (callback: (payload: ElectronOverlaySnapshotPayload) => void) => () => void;
       };
@@ -289,6 +411,14 @@ declare global {
         /** Stops the run the window shows; rejects when the Stop was not accepted. */
         stopAction: (request: ActionStopRequest) => Promise<void>;
         /**
+         * Brings the browser the Action waits on to the front, on its debugging settings while
+         * those are off; a failure is only logged.
+         */
+        openUserBrowser: (request: {
+          browser: UserBrowserId;
+          kind: 'debugging_off' | 'allow';
+        }) => Promise<void>;
+        /**
          * Stops that run and, once it has ended, resumes it with the messages waiting for it.
          * Rejects when the Stop was not accepted.
          */
@@ -316,6 +446,15 @@ declare global {
         readToolOutputPage: (request: ActionToolOutputRequest) => Promise<ActionToolOutputDetail>;
         onConversationUpdated: (callback: (update: ActionLiveUpdate) => void) => () => void;
       };
+      /**
+       * Main window only: the app's page an Action works on, view only. A watch shows the page the
+       * Action touched last and follows it; a new watch replaces the window's earlier one.
+       */
+      browserView?: {
+        watch: (request: { actionId: string }) => Promise<BrowserViewWatchResult>;
+        unwatch: (request: { watchId: string }) => Promise<void>;
+        onUpdate: (callback: (update: BrowserViewUpdate) => void) => () => void;
+      };
       ui?: {
         initialLanguage: UiLanguage | null;
         getLanguage: () => Promise<UiLanguage>;
@@ -328,24 +467,10 @@ declare global {
         restartToUpdate: () => Promise<void>;
         onReadyNoticeChanged: (callback: () => void) => () => void;
       };
-      approval?: {
-        getWorkspaceEditCommandPreference: () => Promise<{
-          scope_type: 'global';
-          scope_ref: null;
-          approval_mode: 'prompt_each_time' | 'always_allow';
-          applies_to: ['workspace_edit_and_command'];
-        }>;
-        setWorkspaceEditCommandPreference: (
-          approvalMode: 'prompt_each_time' | 'always_allow'
-        ) => Promise<{
-          scope_type: 'global';
-          scope_ref: null;
-          approval_mode: 'prompt_each_time' | 'always_allow';
-          applies_to: ['workspace_edit_and_command'];
-        }>;
-      };
       /** Connected external apps' permissions; main accepts these from the main window only. */
       integrations?: IntegrationSettingsApi;
+      /** The schedules Actions set up (main window only) */
+      hooks?: HooksApi;
       aiConnection?: {
         getState: () => Promise<ConnectionStateResult>;
         update: (command: ConnectionCommand) => Promise<ConnectionUpdateResult>;
@@ -367,6 +492,14 @@ declare global {
           cell: ElectronOverlayCell;
         }) => Promise<ElectronOverlayPlacements>;
       };
+      /**
+       * `~/.pantaray/AGENTS.md`; main fixes the path, refuses text over the Action's budget, and
+       * refuses a write when the file is no longer the revision it was read at.
+       */
+      agentsMd?: {
+        read: () => Promise<AgentsMdReadResult>;
+        write: (request: AgentsMdWriteRequest) => Promise<AgentsMdWriteResult>;
+      };
       workspaceSettings?: {
         get: () => Promise<ElectronWorkspaceSettings>;
         getCommandNetwork: () => Promise<CommandNetworkSettings>;
@@ -374,9 +507,20 @@ declare global {
         getReadAccessScope: () => Promise<{
           read_access_scope: 'workspace' | 'full_access';
         }>;
+        /**
+         * The icon is a data URL of a PNG, JPEG or WebP the renderer has already made small
+         * (at most 64 KiB); anything else is refused. A taken name answers with that
+         * organization as it is.
+         */
         createOrganization: (input: {
           displayName: string;
+          iconDataUrl: string | null;
         }) => Promise<ElectronWorkspaceOrganization>;
+        /** Replaces the name and icon; a null icon clears it. A taken name is refused. */
+        updateOrganization: (
+          organizationId: string,
+          input: { displayName: string; iconDataUrl: string | null }
+        ) => Promise<ElectronWorkspaceOrganization | { errorCode: 'ORGANIZATION_NAME_TAKEN' }>;
         /** A name another project has is refused with `PROJECT_NAME_TAKEN`. */
         createProject: (input: {
           displayName: string;
@@ -447,11 +591,6 @@ declare global {
           toolRequestId: string;
           decision: 'approved_once' | 'approved_for_conversation' | 'denied';
         }) => Promise<void>;
-        getActionApprovalMode?: (actionId: string) => Promise<ElectronActionApprovalModeResponse>;
-        setActionApprovalMode?: (payload: {
-          actionId: string;
-          approvalMode: ElectronActionApprovalMode;
-        }) => Promise<ElectronActionApprovalModeResponse>;
         dragStart?: (payload: ElectronOverlayDragPoint) => void;
         dragMove?: (payload: ElectronOverlayDragPoint) => void;
         dragEnd?: () => void;

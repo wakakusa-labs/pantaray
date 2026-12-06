@@ -1,0 +1,74 @@
+/* Pantaray's messages in a TODO's conversation (its comment on a TODO it marked done, a suggestion
+   added to it, its request to delete it): replies in the thread, not cards. */
+.todo-completion {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  color: var(--fog-text);
+  font-size: 14px;
+}
+
+.todo-completion__text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.todo-completion__evidence > summary {
+  color: var(--fog-text-3);
+  font-size: var(--text-meta-size);
+  cursor: pointer;
+}
+
+.todo-completion__quotes {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0 0 0 12px;
+  border-left: 1px solid var(--fog-line);
+  color: var(--fog-text-2);
+  list-style: none;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.todo-completion__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* Over the shared button's own text color. */
+.todo-completion__actions > .todo-completion__delete {
+  color: var(--danger-color);
+}
+
+.todo-completion__alert {
+  margin: 0;
+  color: var(--danger-color);
+  font-size: var(--text-meta-size);
+}
+
+/* Read once its end has been in view, as an answer's end is. */
+.todo-completion__end {
+  height: 1px;
+}
+
+/* An Overlay shows the request right after the conversation, apart from it as its messages are. */
+[data-overlay-panel] .todo-completion {
+  margin-top: var(--space-md);
+}
+
+/* A TODO with no conversation shows the comment, and what Pantaray added, where the
+   conversation would be, its messages apart as in a conversation; it scrolls, so the reply under
+   it stays in view. */
+.todo-conversation-none__thread {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  max-width: 720px;
+  padding: 24px 28px;
+}

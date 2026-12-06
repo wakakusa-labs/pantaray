@@ -6,7 +6,6 @@ import sqlite3
 from typing import cast
 
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
-from pantaray_agents.local_runtime.tooling.models import ApprovalMode
 from pantaray_agents.schema.action_conversation import ActionStatus
 from pantaray_agents.tasks.action_user_message import parse_action_user_message
 
@@ -23,6 +22,7 @@ from .action_message_models import (
 from .action_message_process_fence import (
     resolve_action_process_lineage_in_connection,
 )
+from .action_suggestion_reply import approval_as_reply
 from .job_payload_models import parse_action_job_payload_json
 
 ACTION_MESSAGE_STATUSES = frozenset(
@@ -38,7 +38,7 @@ def _load_existing_submission(
     row = connection.execute(
         """
         SELECT actions.action_id, actions.suggestion_id, actions.status AS action_status,
-               actions.initial_user_message_id, actions.initial_approval_mode,
+               actions.initial_user_message_id,
                steps.step_id, steps.user_message_id, steps.user_message_json,
                steps.step_number, steps.adoption_canceled_at, steps.expected_process_id,
                steps.adopted_process_id,
@@ -81,7 +81,6 @@ def _load_existing_submission(
     return _ExistingSubmission(
         result=result,
         action_created=action_created,
-        initial_approval_mode=cast(ApprovalMode | None, row["initial_approval_mode"]),
         suggestion_id=str(raw_suggestion_id) if raw_suggestion_id is not None else None,
         reply_to_suggestion_id=(
             str(raw_reply_to_suggestion_id)
@@ -155,7 +154,43 @@ def _validate_idempotent_replay(
     command: SubmitActionMessageCommand,
     user_message_json: str,
 ) -> None:
-    target = command.target
+    continued = _continued_suggestion(existing, command.target)
+    if not continued:
+        _validate_replayed_target(existing, command.target)
+    stored = parse_action_user_message(existing.user_message_json)
+    sent = parse_action_user_message(user_message_json)
+    if continued:
+        sent = approval_as_reply(sent)
+    # The Suggestion files, the added Suggestions and the TODO's project are
+    # what this boundary set, not what was sent.
+    boundary_set = {
+        "suggestion_files": (),
+        "added_suggestions": (),
+        "todo_project_change": None,
+    }
+    if stored.model_copy(update=boundary_set) != sent:
+        raise MessageIdentityConflictError(
+            "message_id already belongs to different USER message content"
+        )
+
+
+def _continued_suggestion(
+    existing: _ExistingSubmission, target: NewActionTarget | ExistingActionTarget
+) -> bool:
+    """An approval stored as a reply in the Suggestion's conversation
+    (`continue_suggestion_conversation`)."""
+
+    if not isinstance(target, NewActionTarget) or existing.action_created:
+        return False
+    return target.suggestion_id is not None and target.suggestion_id in (
+        existing.suggestion_id,
+        existing.reply_to_suggestion_id,
+    )
+
+
+def _validate_replayed_target(
+    existing: _ExistingSubmission, target: NewActionTarget | ExistingActionTarget
+) -> None:
     if isinstance(target, NewActionTarget) and not existing.action_created:
         raise MessageIdentityConflictError(
             "message_id already belongs to an existing Action turn"
@@ -175,13 +210,6 @@ def _validate_idempotent_replay(
         )
     if (
         isinstance(target, NewActionTarget)
-        and existing.initial_approval_mode != target.approval_mode
-    ):
-        raise MessageIdentityConflictError(
-            "message_id already belongs to a different initial approval mode"
-        )
-    if (
-        isinstance(target, NewActionTarget)
         and existing.reply_to_suggestion_id != target.reply_to_suggestion_id
     ):
         raise MessageIdentityConflictError(
@@ -195,11 +223,4 @@ def _validate_idempotent_replay(
     if existing.suggestion_id != expected_suggestion_id:
         raise MessageIdentityConflictError(
             "message_id already belongs to a different suggestion relation"
-        )
-    stored = parse_action_user_message(existing.user_message_json)
-    sent = parse_action_user_message(user_message_json)
-    # The Suggestion files are the ones this boundary copied, not what was sent.
-    if stored.model_copy(update={"suggestion_files": ()}) != sent:
-        raise MessageIdentityConflictError(
-            "message_id already belongs to different USER message content"
         )

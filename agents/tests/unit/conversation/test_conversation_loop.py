@@ -476,7 +476,10 @@ async def test_every_send_extends_the_last_and_hands_its_turn_back() -> None:
 
 async def test_a_refused_replay_is_resent_once_without_the_turns() -> None:
     refusal = LlmProxyExecutionError(
-        error_code=PROXY_INVALID_INPUT, error_message="bad", retryable=False
+        error_code=PROXY_INVALID_INPUT,
+        error_message="bad",
+        retryable=False,
+        upstream_status_code=400,
     )
     script: list[_Step] = [_reply(_call("c1", "a")), refusal, _reply(_end("c2"))]
     run = _Run(script)

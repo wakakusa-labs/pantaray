@@ -20,6 +20,7 @@ from tests.integration.local_runtime_ws_test_fakes import (
     LocalWsSuggestionRepository,
     keep_decision,
     load_test_prompt_config,
+    writer_reply,
 )
 
 import pantaray_agents.config as runtime_config
@@ -29,6 +30,7 @@ import pantaray_agents.dependencies_memory as memory_deps
 from pantaray_agents.agents.suggestion_agent.context_types import (
     SuggestionStableMemoryContext,
 )
+from pantaray_agents.agents.suggestion_agent.lenses import LENSES_PER_SUGGESTION
 from pantaray_agents.local_runtime.runtime.local_api_auth import read_local_api_token
 from pantaray_agents.local_runtime.runtime.session_store import (
     import_desktop_session,
@@ -133,15 +135,11 @@ def _pin_pipeline_dependency_module(
 ) -> None:
     sys.modules["pantaray_agents.dependencies"] = dependency_module
 
-    from pantaray_agents.local_runtime.runtime import (
-        activity_local_executor as activity_local_executor_module,
-    )
     from pantaray_agents.orchestration.ws import base as ws_base_module
     from pantaray_agents.orchestration.ws import handler as ws_handler_module
     from pantaray_agents.tasks.internal_jobs import suggestion as suggestion_job_module
 
     target_modules = (
-        activity_local_executor_module,
         ws_base_module,
         ws_handler_module,
         suggestion_job_module,
@@ -205,8 +203,9 @@ def local_runtime_ws_harness(
             {
                 "has_suggestion": True,
                 "interaction_contract": "action_offer",
+                "next_step": "Pantaray drafts it.",
                 "key_point": "The local runtime verification is half done.",
-                "suggestion_summary": "Focused local runtime verification.",
+                "suggestion_summary": "### Target\nThe local runtime is verified.",
                 "target_context": {
                     "organization_name": None,
                     "project_name": None,
@@ -215,7 +214,7 @@ def local_runtime_ws_harness(
         ).model_dump()
     )
 
-    # The other two lens runs find nothing; the selector picks the candidate.
+    # The other lens runs find nothing; the selector picks the candidate.
     nothing = SuggestionStructuredOutput.model_validate(
         {
             "has_suggestion": False,
@@ -226,15 +225,11 @@ def local_runtime_ws_harness(
         }
     ).model_dump()
     suggestion_llm.queued_responses = [
-        nothing,
-        nothing,
-        {"tool_id": "select_suggestion", "args": {"choice": 1, "reason": "it"}},
+        *[nothing] * (LENSES_PER_SUGGESTION - 1),
+        {"tool_id": "select_suggestion", "args": {"choices": [1], "reason": "it"}},
         keep_decision("action_offer", "The local runtime verification is half done."),
+        writer_reply("Continue the focused local runtime verification."),
     ]
-    # The writer's call is the next plain-text call on this client.
-    suggestion_llm.responses["default"] = (
-        "Continue the focused local runtime verification."
-    )
     monkeypatch.setattr(deps, "get_llm_client", lambda: activity_llm, raising=False)
     monkeypatch.setattr(
         deps,
@@ -277,17 +272,15 @@ def local_runtime_ws_harness(
     _pin_pipeline_dependency_module(monkeypatch, dependency_module=deps)
 
     from pantaray_agents.app.local_app import create_local_app
+    from pantaray_agents.auth_http import get_current_user_id_from_token
     from pantaray_agents.orchestration.ws.handler import WSOrchestrationHandler
-    from pantaray_agents.routers import activity as activity_router_module
 
     app = create_local_app()
 
     async def _fake_agents_user_id() -> str:
         return TEST_USER_ID
 
-    app.dependency_overrides[activity_router_module.get_current_user_id_from_token] = (
-        _fake_agents_user_id
-    )
+    app.dependency_overrides[get_current_user_id_from_token] = _fake_agents_user_id
     monkeypatch.setattr(
         WSOrchestrationHandler,
         "_get_suggestion_repository",

@@ -63,23 +63,6 @@ test('Only the main window reads or changes first-run setup', () => {
   }
 });
 
-test('Overlay reads the workspace approval default but cannot write it', () => {
-  const { mainEvent, security } = createSecurityHarness();
-  const overlayEvent = createSender('http://127.0.0.1:3001/notification.html', 2);
-  security.registerWindow('overlay', overlayEvent.sender);
-
-  assert.equal(
-    security.authorize('approval:getWorkspaceEditCommandPreference', overlayEvent),
-    'overlay'
-  );
-  assert.equal(security.authorize('approval:setWorkspaceEditCommandPreference', mainEvent), 'main');
-  assert.throws(
-    () => security.authorize('approval:setWorkspaceEditCommandPreference', overlayEvent),
-    (error) =>
-      error instanceof IpcSenderRejectedError && error.code === 'channel_not_allowed_for_window'
-  );
-});
-
 test('Overlay reads workspace projects but cannot change them', () => {
   const { mainEvent, security } = createSecurityHarness();
   const overlayEvent = createSender('http://127.0.0.1:3001/notification.html', 2);
@@ -113,9 +96,8 @@ test('Both windows act on an Action; History opens and suggestion reads belong t
     'action:withdrawMessage',
     'action:stop',
     'action:sendNow',
+    'action:openUserBrowser',
     'overlay:submitApprovalDecision',
-    'overlay:getActionApprovalMode',
-    'overlay:setActionApprovalMode',
     'clipboard:writeText',
     'history:markCompletionViewed',
     'history:readItem',
@@ -126,6 +108,9 @@ test('Both windows act on an Action; History opens and suggestion reads belong t
     'action:discardAttachment',
     'actionImage:reveal',
     'actionFile:openInApp',
+    // The rating sits under a suggestion's text in either window.
+    'suggestion:readRating',
+    'suggestion:rate',
   ]) {
     assert.equal(security.authorize(channel, mainEvent), 'main', channel);
     assert.equal(security.authorize(channel, overlayEvent), 'overlay', channel);
@@ -174,8 +159,10 @@ test('Only the Overlay asks main to open the workspace settings page', () => {
   );
 });
 
-// Design 8: the chat belongs to the main window; the Overlay keeps its own Action path.
-test('Only the main window uses the chat, and only the Overlay asks to show it', () => {
+// Design 8: the chat belongs to the main window; the Overlay keeps its own Action path. The
+// Option+Space panel adds a TODO, but the list stays the main window's; an Action's panel reads and
+// answers only its TODO's deletion request.
+test('Only the main window uses the chat and the TODO list; a panel adds or deletes a TODO', () => {
   const { mainEvent, security } = createSecurityHarness();
   const overlayEvent = createSender('http://127.0.0.1:3001/notification.html', 2);
   security.registerWindow('overlay', overlayEvent.sender);
@@ -185,6 +172,26 @@ test('Only the main window uses the chat, and only the Overlay asks to show it',
     'chat:listItems',
     'chat:retryTurn',
     'chat:getTurnState',
+    // The TODO list is the main window's too.
+    'todos:list',
+    'todos:setCheck',
+    'todos:setDue',
+    'todos:setStart',
+    'todos:setPlace',
+    'todos:reply',
+    'todos:restore',
+    'todos:listDeleted',
+    'todos:progress',
+    'todos:setGoal',
+    'todos:clearGoal',
+    'todos:addProgressRecord',
+    'todos:deleteProgressRecord',
+    'todoImports:start',
+    'todoImports:listOpen',
+    'todoImports:read',
+    'todoImports:write',
+    'todoImports:register',
+    'todoImports:cancel',
   ]) {
     assert.equal(security.authorize(channel, mainEvent), 'main');
     assert.throws(
@@ -193,6 +200,19 @@ test('Only the main window uses the chat, and only the Overlay asks to show it',
         error instanceof IpcSenderRejectedError && error.code === 'channel_not_allowed_for_window'
     );
   }
+  assert.equal(security.authorize('todos:create', mainEvent), 'main');
+  assert.equal(security.authorize('todos:create', overlayEvent), 'overlay');
+  // A suggestion's panel deletes the TODO the suggestion became.
+  assert.equal(security.authorize('todos:delete', mainEvent), 'main');
+  assert.equal(security.authorize('todos:delete', overlayEvent), 'overlay');
+  assert.equal(security.authorize('todos:answerDeletion', mainEvent), 'main');
+  assert.equal(security.authorize('todos:answerDeletion', overlayEvent), 'overlay');
+  assert.equal(security.authorize('todos:readDeletionRequest', overlayEvent), 'overlay');
+  assert.throws(
+    () => security.authorize('todos:readDeletionRequest', mainEvent),
+    (error) =>
+      error instanceof IpcSenderRejectedError && error.code === 'channel_not_allowed_for_window'
+  );
 });
 
 test('Only the main window asks macOS for recording permissions or opens their panes', () => {

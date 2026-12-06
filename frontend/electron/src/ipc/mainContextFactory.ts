@@ -59,26 +59,31 @@ export function buildMainContext(params: {
   historyReadItem: MainContext['history']['readItem'];
   actionFiles: MainContext['actionFiles'];
   clipboard: MainContext['clipboard'];
+  browserView: MainContext['browserView'];
   update: MainContext['update'];
   actions: MainContext['actions'];
   chat: MainContext['chat'];
+  todos: MainContext['todos'];
+  suggestionRatings: MainContext['suggestionRatings'];
+  todoImports: MainContext['todoImports'];
   integrations: MainContext['integrations'];
+  hooks: MainContext['hooks'];
   actionImages: MainContext['actionImages'];
 
   // ui language
   getUiSettingsPath: () => string;
   getUiLanguage: () => UiLanguage;
   setUiLanguage: (lang: UiLanguage) => void;
-  getWorkspaceEditCommandPreference: MainContext['approval']['getWorkspaceEditCommandPreference'];
-  setWorkspaceEditCommandPreference: MainContext['approval']['setWorkspaceEditCommandPreference'];
   getGlobalShortcutState: MainContext['shortcut']['getState'];
   setGlobalShortcutAccelerator: MainContext['shortcut']['setAccelerator'];
   overlayPlacement: MainContext['overlayPlacement'];
+  agentsMd: MainContext['agentsMd'];
   workspaceSettingsGet: MainContext['workspaceSettings']['get'];
   workspaceSettingsGetReadAccessScope: MainContext['workspaceSettings']['getReadAccessScope'];
   workspaceSettingsGetCommandNetwork: MainContext['workspaceSettings']['getCommandNetwork'];
   workspaceSettingsUpdateCommandNetwork: MainContext['workspaceSettings']['updateCommandNetwork'];
   workspaceSettingsCreateOrganization: MainContext['workspaceSettings']['createOrganization'];
+  workspaceSettingsUpdateOrganization: MainContext['workspaceSettings']['updateOrganization'];
   workspaceSettingsCreateProject: MainContext['workspaceSettings']['createProject'];
   workspaceSettingsRenameProject: MainContext['workspaceSettings']['renameProject'];
   workspaceSettingsCreateFolder: MainContext['workspaceSettings']['createFolder'];
@@ -104,6 +109,7 @@ export function buildMainContext(params: {
   askForCapturePermission: MainContext['screenshot']['askForPermission'];
   openCapturePermissionSettings: MainContext['screenshot']['openPermissionSettings'];
   readCapturePermissionRequired: MainContext['screenshot']['getPermissionRequired'];
+  isMeetingConsentChip: MainContext['meeting']['isConsentChip'];
   onboarding: MainContext['onboarding'];
   onCaptureSettingsChanged?: () => void;
 
@@ -119,8 +125,6 @@ export function buildMainContext(params: {
   adoptSuggestionSnapshot: MainContext['overlay']['adoptSuggestionSnapshot'];
   recordSuggestionReply: MainContext['overlay']['recordSuggestionReply'];
   submitApprovalDecision: MainContext['overlay']['submitApprovalDecision'];
-  getActionApprovalMode: MainContext['overlay']['getActionApprovalMode'];
-  setActionApprovalMode: MainContext['overlay']['setActionApprovalMode'];
   createNotificationIpcHandlers?: MainContext['overlay']['createNotificationIpcHandlers'];
 }): MainContext {
   const normalizeOptionalString = (value: unknown): string | null =>
@@ -160,6 +164,13 @@ export function buildMainContext(params: {
     if (state.status !== 'ready' || !state.owner) throw new Error('Local owner is unavailable.');
     return state.owner.id;
   }
+
+  const withOwner =
+    <A extends unknown[], R>(operation: (...args: A) => R) =>
+    (...args: A): R => {
+      requireOwner();
+      return operation(...args);
+    };
 
   async function updatePrivacy<T>(update: () => T): Promise<T> {
     const ownerId = requireOwner();
@@ -216,9 +227,13 @@ export function buildMainContext(params: {
         }
       },
       showTask: async ({ kind, id, file }) => {
-        // The same `?item=` and `&file=` the renderer reads (historySelection).
+        // The same `?todo=`, or `?item=` and `&file=`, the renderer reads (todoSelection,
+        // historySelection).
         const fileQuery = file === undefined ? '' : `&file=${encodeURIComponent(file)}`;
-        const route = `/history?item=${kind}:${encodeURIComponent(id)}${fileQuery}`;
+        const route =
+          kind === 'todo'
+            ? `/history?todo=${encodeURIComponent(id)}`
+            : `/history?item=${kind}:${encodeURIComponent(id)}${fileQuery}`;
         const mainWindow = params.getMainWindow();
         if (mainWindow && !mainWindow.isDestroyed()) {
           // A loaded page selects it in place: a load would drop its chat and task drafts. A page
@@ -284,11 +299,16 @@ export function buildMainContext(params: {
 
     actionFiles: params.actionFiles,
     clipboard: params.clipboard,
+    browserView: params.browserView,
     update: params.update,
 
     actions: params.actions,
     chat: params.chat,
+    todos: params.todos,
+    suggestionRatings: params.suggestionRatings,
+    todoImports: params.todoImports,
     integrations: params.integrations,
+    hooks: params.hooks,
 
     actionImages: params.actionImages,
     taskDrafts: createTaskDraftStore({
@@ -308,18 +328,14 @@ export function buildMainContext(params: {
       },
     },
 
-    approval: {
-      getWorkspaceEditCommandPreference: async () => params.getWorkspaceEditCommandPreference(),
-      setWorkspaceEditCommandPreference: async (approvalMode) =>
-        params.setWorkspaceEditCommandPreference(approvalMode),
-    },
-
     shortcut: {
       getState: params.getGlobalShortcutState,
       setAccelerator: params.setGlobalShortcutAccelerator,
     },
 
     overlayPlacement: params.overlayPlacement,
+
+    agentsMd: params.agentsMd,
 
     workspaceSettings: {
       get: async () => params.workspaceSettingsGet(),
@@ -328,6 +344,8 @@ export function buildMainContext(params: {
       updateCommandNetwork: async (enabled) =>
         params.workspaceSettingsUpdateCommandNetwork(enabled),
       createOrganization: async (input) => params.workspaceSettingsCreateOrganization(input),
+      updateOrganization: async (organizationId, input) =>
+        params.workspaceSettingsUpdateOrganization(organizationId, input),
       createProject: async (input) => params.workspaceSettingsCreateProject(input),
       renameProject: async (projectId, input) =>
         params.workspaceSettingsRenameProject(projectId, input),
@@ -375,6 +393,20 @@ export function buildMainContext(params: {
       askForPermission: (permission) => params.askForCapturePermission(permission),
       openPermissionSettings: (permission) => params.openCapturePermissionSettings(permission),
       getPermissionRequired: () => params.readCapturePermissionRequired(),
+    },
+
+    meeting: {
+      getCall: () => params.screenshotSync.meeting.getCall(),
+      readAvailability: withOwner(() => params.screenshotSync.meeting.readAvailability()),
+      getSettings: withOwner(() => params.screenshotSync.meeting.getSettings()),
+      record: withOwner((callId) => params.screenshotSync.meeting.record(callId)),
+      stop: withOwner((callId) => params.screenshotSync.meeting.stop(callId)),
+      decline: (callId) => params.screenshotSync.meeting.decline(callId),
+      isConsentChip: params.isMeetingConsentChip,
+      prepare: withOwner(() => params.screenshotSync.meeting.prepare()),
+      updateSettings: withOwner((settings) =>
+        params.screenshotSync.meeting.updateSettings(settings)
+      ),
     },
 
     onboarding: params.onboarding,
@@ -425,9 +457,6 @@ export function buildMainContext(params: {
       adoptSuggestionSnapshot: params.adoptSuggestionSnapshot,
       recordSuggestionReply: params.recordSuggestionReply,
       submitApprovalDecision: async (payload) => params.submitApprovalDecision(payload),
-      getActionApprovalMode: async (actionId) => params.getActionApprovalMode(actionId),
-      setActionApprovalMode: async (actionId, approvalMode) =>
-        params.setActionApprovalMode(actionId, approvalMode),
       createNotificationIpcHandlers: params.createNotificationIpcHandlers,
     },
   };

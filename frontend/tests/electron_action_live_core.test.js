@@ -1047,3 +1047,98 @@ for (const status of ['error', 'timeout', 'canceled', 'success']) {
     await started.refreshDone;
   });
 }
+
+function userBrowserWaitHarness() {
+  let status = 'processing';
+  const updates = [];
+  const coordinator = createActionLiveCoordinator({
+    latestPages: immediateLatestPages(async (actionId) =>
+      conversationPage(actionId, null, 'run-1', status)
+    ),
+    publish: (update) => updates.push(update),
+    surfaceRefreshError: (_actionId, error) => assert.fail(error),
+  });
+  const waitsOf = (actionId) =>
+    updates.filter((update) => update.snapshot?.actionId === actionId).at(-1)?.snapshot
+      .userBrowserWaits;
+  return { coordinator, updates, waitsOf, finish: () => (status = 'success') };
+}
+
+// Catches: the wait shown in another Action's chat, dropped by a mid-run page read, taken down
+// by the first of two waits to end while the other still waits on the user, or a browser shown
+// twice, or with the earlier step, as its session moves from debugging off to allow.
+test("a user-browser wait stays on its own Action's snapshot until its last closer runs", async () => {
+  const { coordinator, waitsOf } = userBrowserWaitHarness();
+  await coordinator.refresh('action-b');
+  const begin = (kind) =>
+    coordinator.beginUserBrowserWait({ actionId: 'action-a', browser: 'chrome', kind });
+  const endOff = begin('debugging_off');
+  const endOther = begin('debugging_off');
+  assert.deepStrictEqual(waitsOf('action-a'), [{ browser: 'chrome', kind: 'debugging_off' }]);
+  assert.deepStrictEqual(coordinator.getSnapshot('action-b').userBrowserWaits, []);
+
+  await coordinator.refresh('action-a');
+  assert.deepStrictEqual(waitsOf('action-a'), [{ browser: 'chrome', kind: 'debugging_off' }]);
+  endOff();
+  const endAllow = begin('allow');
+  assert.deepStrictEqual(waitsOf('action-a'), [{ browser: 'chrome', kind: 'allow' }]);
+  endAllow();
+  endAllow();
+  assert.deepStrictEqual(waitsOf('action-a'), [{ browser: 'chrome', kind: 'debugging_off' }]);
+  endOther();
+  assert.deepStrictEqual(waitsOf('action-a'), []);
+});
+
+// Catches: a finished Action still showing the wait, or a closer that runs after it ended
+// publishing a fresh snapshot that a window's cache keeps as a live Action.
+test('the end of the Action clears its wait and a later closer publishes nothing', async () => {
+  const { coordinator, updates, waitsOf, finish } = userBrowserWaitHarness();
+  const wait = { actionId: 'action-a', browser: 'edge', kind: 'allow' };
+  const end = coordinator.beginUserBrowserWait(wait);
+  finish();
+  await coordinator.refresh('action-a');
+  assert.deepStrictEqual(waitsOf('action-a'), []);
+  assert.equal(coordinator.getSnapshot('action-a'), null);
+  const published = updates.length;
+  end();
+  assert.equal(updates.length, published);
+  assert.equal(coordinator.getSnapshot('action-a'), null);
+
+  const endBeforeReset = coordinator.beginUserBrowserWait(wait);
+  coordinator.clearAll();
+  const afterReset = updates.length;
+  endBeforeReset();
+  assert.equal(updates.length, afterReset);
+});
+
+// Catches: the view button offered for another Action, dropped by a mid-run page read or by the
+// first of two pages to close while a subagent's page lives on, kept on a finished Action, or a
+// closer after the end publishing a snapshot a window's cache keeps as a live Action.
+test("an Action's app browser is live from its first page until its last one closes", async () => {
+  const { coordinator, updates, finish } = userBrowserWaitHarness();
+  const liveOf = (actionId) =>
+    updates.filter((update) => update.snapshot?.actionId === actionId).at(-1)?.snapshot
+      .appBrowserLive;
+  await coordinator.refresh('action-b');
+  assert.equal(liveOf('action-a'), undefined);
+  const endMain = coordinator.beginAppBrowserPage('action-a');
+  const endSubagent = coordinator.beginAppBrowserPage('action-a');
+  assert.equal(liveOf('action-a'), true);
+  assert.equal(coordinator.getSnapshot('action-b').appBrowserLive, false);
+  await coordinator.refresh('action-a');
+  assert.equal(liveOf('action-a'), true);
+  endMain();
+  endMain();
+  assert.equal(liveOf('action-a'), true);
+  endSubagent();
+  assert.equal(liveOf('action-a'), false);
+
+  const endAtFinish = coordinator.beginAppBrowserPage('action-a');
+  assert.equal(liveOf('action-a'), true);
+  finish();
+  await coordinator.refresh('action-a');
+  assert.equal(liveOf('action-a'), false);
+  const published = updates.length;
+  endAtFinish();
+  assert.equal(updates.length, published);
+});

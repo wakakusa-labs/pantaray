@@ -9,9 +9,8 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, cast, get_args
+from typing import Final, cast
 
-from pantaray_agents.local_runtime.activity_summary_schedule import SummaryType
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.tools.contract import (
     ReactToolCall,
@@ -41,16 +40,15 @@ _TABLE_GUIDE = "\n".join(
         "(action_offer for work that can be taken up, message_only for information; NULL on the many rows of runs that made no "
         "suggestion, so keep interaction_contract IS NOT NULL to list suggestions), "
         "user_reaction (accepted, rejected for a dismissed suggestion, or NULL when the user has not answered), accepted_at, "
-        "rejected_at, dismiss_reason (the user's own words when dismissing, or NULL).",
+        "rejected_at, dismiss_reason (the user's own words when dismissing, or NULL), rating (good or bad, the user's own "
+        "verdict on the suggestion, or NULL), rating_reason (the user's own words on a bad rating, or NULL), rated_at.",
         "- agent_actions: executed action results; key columns action_id, suggestion_id, user_id, final_output, status, created_at, updated_at.",
-        "- agent_insights: short-term insight rows; key columns insight_id, source_activity_summary_id, short_term_insight_data, status, created_at, updated_at.",
+        "- agent_insights: short-term insight rows; key columns insight_id, short_term_insight_data, status, created_at, updated_at.",
         "- agent_facts: structured fact generation rows; key columns fact_id, user_id, structured_fact_sha256, status, created_at, updated_at.",
         "- activity_logs: time-series activity descriptions; key columns log_id, user_id, period_start, period_end, description, status. "
         "period_start/period_end label the 15-minute job window that wrote the row, not the time the activity was observed; the activity "
         "is usually observed before period_start, and further before when recording stopped or the job was delayed. When a question "
         "needs the exact time something was observed, use source_records.",
-        "- activity_summaries: aggregated activity summaries; key columns summary_id, summary_type, period_start, period_end, summary, status. "
-        f"summary_type is one of {', '.join(get_args(SummaryType))}.",
         "- source_records: verbatim screen quotes checked against the recording; key columns record_id, run_id "
         "(the activity_logs.log_id that wrote it), observed_at (when the screen showed it), app_name, window_title, source "
         "(the displayed document, page, or conversation header), speaker, shown_time (the time displayed with the quote, "

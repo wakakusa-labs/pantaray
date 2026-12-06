@@ -116,7 +116,6 @@ def _claim_job(tmp_path: Path) -> tuple[MemoryUpdateJobPayload, Path]:
         "user_id": "user-1",
         "enqueued_at": "2026-08-09T00:03:00Z",
         "short_insight_ids": ["insight-1"],
-        "summary_ids": [],
         "action_terminals": [],
     }
     enqueue_local_job_with_connection(

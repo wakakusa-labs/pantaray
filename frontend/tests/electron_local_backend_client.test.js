@@ -171,6 +171,7 @@ test('local backend client は未許可 path/method を token 送信前に拒否
       ['/api/agent/history', 'DELETE'],
       ['/v1/agents/users/user-1/suggestions/welcome', 'GET'],
       ['/v1/agents/users/user-1/suggestions/sug-1', 'POST'],
+      ['/v1/agents/users/user-1/suggestions/sug-1/rating', 'DELETE'],
     ]) {
       await assert.rejects(
         () => client.requestJson({ path, method }),
@@ -179,7 +180,7 @@ test('local backend client は未許可 path/method を token 送信前に拒否
           error.message === 'Local backend route is not allowed.'
       );
     }
-    for (const path of ['/local/action-screen-capture', '/local/action-html-render']) {
+    for (const path of ['/local/action-screen-capture', '/local/action-browser']) {
       for (const method of ['GET', 'PUT', 'DELETE']) {
         await assert.rejects(
           () => client.requestJson({ path, method }),
@@ -209,8 +210,10 @@ test('local backend client の route allowlist は現在の全 call site を許�
   });
   const routes = [
     ['/local/action-screen-capture', 'POST'],
-    ['/local/action-html-render', 'POST'],
+    ['/local/action-browser', 'POST'],
     ['/v1/agents/users/user-1/suggestions/welcome', 'POST'],
+    ['/v1/agents/users/user-1/suggestions/sug-1/rating', 'GET'],
+    ['/v1/agents/users/user-1/suggestions/sug-1/rating', 'PUT'],
     ['/api/agent/history', 'GET'],
     ['/api/agent/history/suggestion-1/overlay-bootstrap', 'GET'],
     ['/api/agent/history/items/conversation/action-1', 'DELETE'],
@@ -218,8 +221,6 @@ test('local backend client の route allowlist は現在の全 call site を許�
     ['/api/agent/history/items/conversation/action-1', 'GET'],
     ['/api/agent/history/items/suggestion/suggestion-1', 'GET'],
     ['/v1/agents/users/user-1/actions/action-1/approvals', 'POST'],
-    ['/v1/agents/users/user-1/actions/action-1/approval-mode', 'GET'],
-    ['/v1/agents/users/user-1/actions/action-1/approval-mode', 'PUT'],
     ['/v1/agents/users/user-1/actions/messages', 'POST'],
     ['/v1/agents/users/user-1/actions/action-1/resume', 'POST'],
     ['/v1/agents/users/user-1/actions/action-1/cancel', 'POST'],
@@ -234,13 +235,18 @@ test('local backend client の route allowlist は現在の全 call site を許�
     ['/v1/agents/users/user-1/workspace-settings/projects', 'POST'],
     ['/v1/agents/users/user-1/workspace-settings/folders', 'POST'],
     ['/v1/agents/users/user-1/workspace-settings/organizations/org-1', 'DELETE'],
+    ['/v1/agents/users/user-1/workspace-settings/organizations/org-1', 'PUT'],
     ['/v1/agents/users/user-1/workspace-settings/projects/project-1', 'DELETE'],
     ['/v1/agents/users/user-1/workspace-settings/folders/folder-1', 'DELETE'],
     ['/v1/agents/users/user-1/workspace-settings/projects/project-1/links', 'PUT'],
     ['/v1/agents/users/user-1/workspace-settings/folders/folder-1/links', 'PUT'],
     ['/v1/agents/users/user-1/workspace-settings/projects/project-1/name', 'PUT'],
-    ['/v1/agents/users/user-1/approval-preferences/workspace-edit-and-command', 'GET'],
-    ['/v1/agents/users/user-1/approval-preferences/workspace-edit-and-command', 'PUT'],
+    ['/v1/agents/users/user-1/todo-imports', 'GET'],
+    ['/v1/agents/users/user-1/todo-imports', 'POST'],
+    ['/v1/agents/users/user-1/todo-imports/import-1', 'GET'],
+    ['/v1/agents/users/user-1/todo-imports/import-1', 'PUT'],
+    ['/v1/agents/users/user-1/todo-imports/import-1/register', 'POST'],
+    ['/v1/agents/users/user-1/todo-imports/import-1/cancel', 'POST'],
   ];
 
   try {
@@ -404,6 +410,42 @@ test('Stop reaches the backend through the allowlist', async () => {
       reason: 'user_stop',
       expected_process_id: 'run-1',
     });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('The schedules list and switch reach the backend through the allowlist', async () => {
+  const { createHooksFetcher } = require('../electron/dist/settings/hooksFetch.js');
+  const originalFetch = globalThis.fetch;
+  const requested = [];
+  globalThis.fetch = async (url, options) => {
+    requested.push({ url: String(url), method: options.method, body: options.body });
+    if (options.method === 'PUT') return new Response(null, { status: 204 });
+    return new Response(
+      JSON.stringify({ hooks: [], recording_ready: true, watched_message_services: [] })
+    );
+  };
+  const fetcher = createHooksFetcher({
+    requestJson: readyClient.requestJson,
+    getUserId: () => 'user-1',
+  });
+
+  try {
+    assert.deepEqual(await fetcher.list(), {
+      hooks: [],
+      recording_ready: true,
+      watched_message_services: [],
+    });
+    await fetcher.setEnabled({ hook_id: 'hook-1', enabled: false });
+    assert.deepEqual(
+      requested.map(({ url, method }) => [method, new URL(url).pathname]),
+      [
+        ['GET', '/v1/agents/users/user-1/hooks'],
+        ['PUT', '/v1/agents/users/user-1/hooks/hook-1/enabled'],
+      ]
+    );
+    assert.deepEqual(JSON.parse(requested[1].body), { enabled: false });
   } finally {
     globalThis.fetch = originalFetch;
   }

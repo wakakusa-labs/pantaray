@@ -151,7 +151,7 @@ def build_action_runtime_failure_error(
             return build_agent_error(
                 error_type="validation_error",
                 error_code=image_input_failure_code,
-                error_message="Action image input was rejected by the model.",
+                error_message="Action image input could not be sent to the model.",
                 error_details={
                     "reason": exc.media_failure_reason,
                     "proxy_error_code": exc.error_code,

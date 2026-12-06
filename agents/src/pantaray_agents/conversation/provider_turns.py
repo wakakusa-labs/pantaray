@@ -172,10 +172,17 @@ async def send_dropping_refused_turns[W: SentWindow, R](
         return await send(prepared), prepared
     except LlmProxyExecutionError as exc:
         # Only a request that carried one is resent, so a refusal about
-        # anything else in the input is raised exactly where it was.
-        if exc.error_code != PROXY_INVALID_INPUT or not any(
-            isinstance(item, LlmTurnAssistantItem) and item.provider_turn is not None
-            for item in prepared.conversation or ()
+        # anything else in the input is raised exactly where it was. A refusal
+        # with no upstream status or code was made before anything was sent,
+        # by our own checks, which never read a turn.
+        if (
+            exc.error_code != PROXY_INVALID_INPUT
+            or (exc.upstream_status_code is None and exc.upstream_code is None)
+            or not any(
+                isinstance(item, LlmTurnAssistantItem)
+                and item.provider_turn is not None
+                for item in prepared.conversation or ()
+            )
         ):
             raise
         store.turns.clear()

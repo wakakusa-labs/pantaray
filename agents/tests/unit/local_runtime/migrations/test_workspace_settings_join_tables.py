@@ -5,38 +5,28 @@ from pathlib import Path
 
 import pytest
 
-from .support import (
-    _configure_connection,
-    apply_migrations,
-    load_default_migrations,
-)
+from pantaray_agents.local_runtime.storage.migrations import load_default_migrations
+
+from ..migrated_db import prepare_test_database
+from .support import _configure_connection
 
 TIMESTAMP = "2026-03-23T00:00:00Z"
 
 
-def test_workspace_settings_use_join_tables_for_context_links(
-    tmp_path: Path,
-) -> None:
+def test_a_project_links_only_organizations_of_its_owner(tmp_path: Path) -> None:
     db_path = tmp_path / "runtime.db"
-    apply_migrations(
-        db_path=db_path,
-        busy_timeout_ms=1_000,
-        migrations=load_default_migrations(),
-    )
+    prepare_test_database(db_path, 1_000, load_default_migrations())
 
     with _connection(db_path) as connection:
         _insert_user(connection)
         _insert_user(connection, user_id="user-2")
-        assert "organization_id" not in _table_columns(connection, "workspace_projects")
-        assert "organization_id" not in _table_columns(connection, "workspace_folders")
-        assert "project_id" not in _table_columns(connection, "workspace_folders")
 
         _insert_organization(connection, "org-1", "user-1", "Org")
         _insert_organization(connection, "org-2", "user-2", "Other Org")
         _insert_project(connection, "project-1")
         _insert_project_organization(connection, "project-1", "org-1")
 
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
             _insert_project_organization(connection, "project-1", "org-2")
 
 
@@ -96,8 +86,3 @@ def _insert_project_organization(
         """,
         (project_id, organization_id, TIMESTAMP),
     )
-
-
-def _table_columns(connection: sqlite3.Connection, table_name: str) -> set[str]:
-    rows = connection.execute(f"PRAGMA table_info({table_name})").fetchall()
-    return {str(row[1]) for row in rows}

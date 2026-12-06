@@ -13,12 +13,6 @@ function createSettingsApi({ ipcRenderer }) {
       getState: () => ipcRenderer.invoke('onboarding:getState'),
       setState: (state) => ipcRenderer.invoke('onboarding:setState', state),
     },
-    approval: {
-      getWorkspaceEditCommandPreference: () =>
-        ipcRenderer.invoke('approval:getWorkspaceEditCommandPreference'),
-      setWorkspaceEditCommandPreference: (approvalMode) =>
-        ipcRenderer.invoke('approval:setWorkspaceEditCommandPreference', approvalMode),
-    },
     integrations: {
       getStatus: () => ipcRenderer.invoke('integrations:getStatus'),
       setAccountAccess: (update) => ipcRenderer.invoke('integrations:setAccountAccess', update),
@@ -29,6 +23,10 @@ function createSettingsApi({ ipcRenderer }) {
       disconnect: (ref) => ipcRenderer.invoke('integrations:disconnect', ref),
       getConnectionState: (ref) => ipcRenderer.invoke('integrations:getConnectionState', ref),
     },
+    hooks: {
+      list: () => ipcRenderer.invoke('hooks:list'),
+      setEnabled: (update) => ipcRenderer.invoke('hooks:setEnabled', update),
+    },
     shortcut: {
       getState: () => ipcRenderer.invoke('shortcut:getState'),
       setAccelerator: (accelerator) => ipcRenderer.invoke('shortcut:setAccelerator', accelerator),
@@ -36,6 +34,10 @@ function createSettingsApi({ ipcRenderer }) {
     overlayPlacement: {
       get: () => ipcRenderer.invoke('overlayPlacement:get'),
       set: (update) => ipcRenderer.invoke('overlayPlacement:set', update),
+    },
+    agentsMd: {
+      read: () => ipcRenderer.invoke('agentsMd:read'),
+      write: (content) => ipcRenderer.invoke('agentsMd:write', content),
     },
     workspaceSettings: {
       get: () => ipcRenderer.invoke('workspaceSettings:get'),
@@ -45,6 +47,8 @@ function createSettingsApi({ ipcRenderer }) {
         ipcRenderer.invoke('workspaceSettings:updateCommandNetwork', enabled),
       createOrganization: (input) =>
         ipcRenderer.invoke('workspaceSettings:createOrganization', input),
+      updateOrganization: (organizationId, input) =>
+        ipcRenderer.invoke('workspaceSettings:updateOrganization', organizationId, input),
       createProject: (input) => ipcRenderer.invoke('workspaceSettings:createProject', input),
       renameProject: (projectId, input) =>
         ipcRenderer.invoke('workspaceSettings:renameProject', projectId, input),

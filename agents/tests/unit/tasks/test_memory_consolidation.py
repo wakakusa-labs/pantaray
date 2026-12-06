@@ -26,6 +26,7 @@ from pantaray_agents.local_runtime.memory_catalog.fragments import content_sha25
 from pantaray_agents.local_runtime.memory_catalog.memory_run_binding import (
     consolidated_experience_ids,
     derived_experience_ids,
+    look_back_experience_ids,
 )
 from pantaray_agents.local_runtime.memory_catalog.models import (
     MemoryDocument,
@@ -33,6 +34,9 @@ from pantaray_agents.local_runtime.memory_catalog.models import (
 )
 from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     LocalMemoryFileEditorRuntime,
+)
+from pantaray_agents.local_runtime.tooling.memory_file_editor.big_picture import (
+    BIG_PICTURE_FILE_SUFFIX,
 )
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.tasks import memory_consolidation
@@ -57,6 +61,7 @@ from .test_memory_update_job_run import (
     _bootstrap,
     _builder,
     _claimed_payload,
+    _deliver_suggestion,
     _ScriptedMemoryAgent,
 )
 
@@ -151,7 +156,6 @@ async def test_only_a_changed_file_over_the_limit_is_consolidated(
         (
             ("facts/tooling.md", OVERSIZED),
             ("facts/people.md", "# People\n\n- Works alone.\n"),
-            ("insights/todos.md", "# TODO\n\n" + "- Follow up.\n" * 2_000),
         ),
         rewrite=CONSOLIDATED,
     )
@@ -170,6 +174,29 @@ async def test_only_a_changed_file_over_the_limit_is_consolidated(
     }
     # The update's revision stays in history under the consolidated one.
     assert _fact_revision_count(runtime) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_big_picture_file_is_never_consolidated(tmp_path: Path) -> None:
+    runtime = _bootstrap(tmp_path)
+    payload = _claimed_payload(runtime)
+    big_picture = f"insights/acme/launch{BIG_PICTURE_FILE_SUFFIX}"
+    agent = _ConsolidatingAgent(
+        (
+            ("insights/acme/launch.md", OVERSIZED),
+            (big_picture, OVERSIZED),
+        ),
+        rewrite=CONSOLIDATED,
+    )
+
+    await execute_memory_update_job(
+        payload=payload, runtime=runtime, build_agent=_builder(agent)
+    )
+
+    assert [item.path for item in agent.requests] == ["insights/acme/launch.md"]
+    published = _published_fact_files(runtime, "long_term_insight")
+    assert published["insights/acme/launch.md"] == CONSOLIDATED
+    assert published[big_picture] == OVERSIZED
 
 
 @pytest.mark.parametrize(
@@ -397,6 +424,71 @@ async def test_after_a_consolidation_the_next_waits_for_enough_new_lessons(
         tuple(MemoryDocument(path, text) for path, text in files.items())
     )
     assert _fact_revision_count(runtime, "agent_experience") == 2
+
+    def due(chars: int) -> bool:
+        return experience_consolidation_is_due(
+            runtime=runtime, user_id=payload["user_id"], chars=chars
+        )
+
+    assert not due(left + EXPERIENCE_CONSOLIDATION_MIN_GROWTH_CHARS - 1)
+    assert due(left + EXPERIENCE_CONSOLIDATION_MIN_GROWTH_CHARS)
+
+
+@pytest.mark.asyncio
+async def test_the_next_consolidation_is_judged_against_the_consolidations_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The look-back in the same run publishes Agent Experience too; only the
+    consolidation's revision is the baseline."""
+    runtime = _bootstrap(tmp_path)
+    _deliver_suggestion(runtime)
+    payload = _claimed_payload(runtime)
+    first, second, _, _ = derived_experience_ids(payload["job_id"])
+    monkeypatch.setattr(
+        memory_consolidation, "EXPERIENCE_CONSOLIDATION_THRESHOLD_CHARS", 50
+    )
+    agent = _MergingAgent(
+        _three_lessons(payload["job_id"]),
+        merges=[{"supersedes": [first, second], **_MERGED}],
+    )
+    lesson = look_back_experience_ids(payload["job_id"])[0]
+    agent.look_back_edits = (
+        (
+            experience_entry_path(lesson),
+            _lesson(lesson, "A suggestion names a review that already started."),
+        ),
+    )
+
+    await execute_memory_update_job(
+        payload=payload, runtime=runtime, build_agent=_builder(agent)
+    )
+
+    merged_path = experience_entry_path(
+        consolidated_experience_ids(payload["job_id"])[0]
+    )
+    with sqlite3.connect(runtime.db_path) as connection:
+        revisions = [
+            {
+                str(path): str(text)
+                for path, text in connection.execute(
+                    """SELECT source_path, content_text FROM memory_fragments
+                       WHERE revision_id = ? AND block_kind = 'document_root'""",
+                    (revision_id,),
+                )
+            }
+            for (revision_id,) in connection.execute(
+                """SELECT revisions.revision_id FROM memory_revisions AS revisions
+                   JOIN memory_nodes AS nodes ON nodes.node_id = revisions.node_id
+                   WHERE nodes.source_type = 'agent_experience'
+                   ORDER BY revisions.rowid"""
+            )
+        ]
+    # The update's, the look-back's and the consolidation's, which merged.
+    assert len(revisions) == 3
+    consolidated = next(files for files in revisions if merged_path in files)
+    left = applies_when_chars(
+        tuple(MemoryDocument(path, text) for path, text in consolidated.items())
+    )
 
     def due(chars: int) -> bool:
         return experience_consolidation_is_due(

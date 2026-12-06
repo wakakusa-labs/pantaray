@@ -32,6 +32,8 @@ function update(
       pageVersion,
       transientToolSteps: [],
       approvalBlockers: [],
+      userBrowserWaits: [],
+      appBrowserLive: false,
       lifecycle: null,
       ...extra,
     },
@@ -45,6 +47,7 @@ const blocker: ActionApprovalBlocker = {
   toolRequestId: 'tool-request-1',
   toolId: 'bash',
   intentClass: 'process_exec_local',
+  reviewReason: null,
   commandSummary: { kind: 'bash', command: 'pytest -q', timeout_ms: 600000 },
 };
 
@@ -64,7 +67,6 @@ describe('useActionTask', () => {
       wrapper,
       initialProps: { id: actionId },
     });
-    await waitFor(() => expect(rendered.result.current.approvalMode.mode).not.toBeNull());
     return rendered;
   };
 
@@ -96,12 +98,6 @@ describe('useActionTask', () => {
         },
         agentOverlay: {
           submitApprovalDecision,
-          getActionApprovalMode: vi.fn(async (actionId: string) => ({
-            action_id: actionId,
-            approval_mode: 'prompt_each_time',
-            source: 'user_default',
-          })),
-          setActionApprovalMode: vi.fn(),
         },
       },
     });

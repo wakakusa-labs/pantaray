@@ -4,17 +4,30 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import cast
 
 import pytest
+from tests.unit.agents.action_agent.runtime.test_integration_action_tools import (
+    TOOLS,
+    WORK,
+    FakeGateway,
+)
 
-from pantaray_agents.agents.memory_agent import MemoryUpdateAgentResult
-from pantaray_agents.agents.memory_file_editor.runner import MemoryEditorConversation
+from pantaray_agents.agents.memory_agent import (
+    MemoryUpdateAgentResult,
+    OutcomesLookBackRequest,
+)
 from pantaray_agents.conversation.loop import ConversationTurnsExhausted
 from pantaray_agents.local_runtime.action_conversation.history_deletion import (
     delete_history_item,
+)
+from pantaray_agents.local_runtime.hooks.events import InsightRecorded
+from pantaray_agents.local_runtime.hooks.inbox import SqliteHookInbox, record_event
+from pantaray_agents.local_runtime.integrations.registry import (
+    get_integration_tool_index,
+    set_integration_gateway,
 )
 from pantaray_agents.local_runtime.memory_catalog.agent_experience_content import (
     AgentExperienceContent,
@@ -37,7 +50,11 @@ from pantaray_agents.local_runtime.memory_catalog.memory_run_binding import (
 from pantaray_agents.local_runtime.memory_catalog.search_policy import (
     parse_memory_search_focus,
 )
-from pantaray_agents.local_runtime.runtime.help_outcomes import DueOutcome
+from pantaray_agents.local_runtime.runtime.help_outcomes import (
+    LookBackResult,
+    OutcomeStatus,
+    load_due_outcomes,
+)
 from pantaray_agents.local_runtime.runtime.identity import (
     register_logged_out_owner,
     reset_logged_out_owner,
@@ -53,8 +70,8 @@ from pantaray_agents.local_runtime.runtime.job_route_identity import (
 from pantaray_agents.local_runtime.runtime.job_types import (
     LOCAL_MEMORY_UPDATE_JOB_TYPE,
 )
-from pantaray_agents.local_runtime.runtime.memory_agent_dispatcher import (
-    dispatch_memory_agent_triggers_once,
+from pantaray_agents.local_runtime.runtime.memory_update_queue import (
+    enqueue_memory_update_from_inbox,
 )
 from pantaray_agents.local_runtime.runtime.session_store import (
     import_desktop_session,
@@ -69,8 +86,12 @@ from pantaray_agents.local_runtime.storage.transactions import immediate_transac
 from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     LocalMemoryFileEditorRuntime,
 )
+from pantaray_agents.local_runtime.tooling.repository.integration_permissions import (
+    set_integration_account_access,
+)
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.agent.memory_update import MemoryUpdateContext
+from pantaray_agents.tasks import memory_outcomes_look_back, memory_update_completion
 from pantaray_agents.tasks.internal_jobs.memory_update import (
     MemoryUpdateWorkerAgent,
     execute_memory_update_job,
@@ -86,8 +107,6 @@ BUSY_TIMEOUT_MS = 1_000
 USER_ID = "user-1"
 TRIGGER_AT = "2026-01-05T00:00:00Z"
 DISPATCH_AT = datetime(2026, 1, 5, 1, 0, tzinfo=UTC)
-# The scripted agents look back without continuing a real conversation.
-_NO_CONVERSATION = cast(MemoryEditorConversation, object())
 
 
 class _ScriptedMemoryAgent:
@@ -101,8 +120,14 @@ class _ScriptedMemoryAgent:
         self._edits = edits
         self.applied_memory_request_ids = applied_memory_request_ids
         self.contexts: list[MemoryUpdateContext] = []
-        self.looked_back: list[tuple[DueOutcome, ...]] = []
+        self.looked_back: list[OutcomesLookBackRequest] = []
+        # The slugs the look-back runs with integration_run_tool while its
+        # run's folders exist, and what each answered.
+        self.look_back_runs: tuple[str, ...] = ()
+        self.look_back_tools: tuple[ReactToolDefinition, ...] = ()
+        self.look_back_answers: list[JSONValue] = []
         self.look_back_edits: tuple[tuple[str, str], ...] = ()
+        self.look_back_statuses: tuple[OutcomeStatus, ...] = ()
         self.look_back_fails = False
         self._draft_revision = ""
 
@@ -111,31 +136,39 @@ class _ScriptedMemoryAgent:
         context: MemoryUpdateContext,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> MemoryUpdateAgentResult:
-        del tool_results_path, db_path
+        del required_fixes, tool_results_path, db_path
         self.contexts.append(context)
         self._draft_revision = context.draft_revision
         await self._write(self._edits, tool_definitions)
         return MemoryUpdateAgentResult(
-            applied_memory_request_ids=self.applied_memory_request_ids,
-            conversation=_NO_CONVERSATION,
+            applied_memory_request_ids=self.applied_memory_request_ids
         )
 
     async def look_back_on_outcomes(
         self,
-        conversation: MemoryEditorConversation,
-        due: tuple[DueOutcome, ...],
+        request: OutcomesLookBackRequest,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
-        now: str,
-    ) -> None:
-        del conversation, now
-        self.looked_back.append(due)
+        required_fixes: Callable[[], str],
+        tool_results_path: Path,
+        db_path: Path,
+    ) -> LookBackResult:
+        del required_fixes, tool_results_path, db_path
+        self.looked_back.append(request)
+        self.look_back_tools = tool_definitions
+        for slug in self.look_back_runs:
+            self.look_back_answers.append(
+                await _run_integration(tool_definitions, slug)
+            )
+        self._draft_revision = request.draft_revision
         await self._write(self.look_back_edits, tool_definitions)
         if self.look_back_fails:
             raise ConversationTurnsExhausted("no completed")
+        return LookBackResult(statuses=self.look_back_statuses, hand_off=None)
 
     async def _write(
         self,
@@ -187,33 +220,35 @@ def _bootstrap(tmp_path: Path) -> LocalMemoryFileEditorRuntime:
         with immediate_transaction(connection):
             connection.execute(
                 """
-                INSERT INTO activity_summaries(
-                    summary_id, user_id, summary_type, period_start, period_end,
-                    summary, status, prompt_name, prompt_version,
-                    created_at, updated_at
-                ) VALUES ('summary-1', ?, '24h', '2026-01-04T00:00:00Z', ?,
-                          'Shipped the unified memory run.', 'success',
-                          'activity_summary', '1.0', ?, ?)
+                INSERT INTO agent_insights(
+                    insight_id, user_id, status, short_term_insight_data, facts,
+                    prompt_name, prompt_version, created_at, updated_at
+                ) VALUES ('insight-1', ?, 'success', 'Shipped the unified memory run.',
+                          '', 'insight', '1.0', ?, ?)
                 """,
-                (USER_ID, TRIGGER_AT, TRIGGER_AT, TRIGGER_AT),
+                (USER_ID, TRIGGER_AT, TRIGGER_AT),
             )
-            connection.execute(
-                """
-                INSERT INTO memory_agent_triggers(
-                    user_id, trigger_kind, source_id, status, created_at
-                ) VALUES (?, 'memory_from_24h_summary', 'summary-1', 'pending', ?)
-                """,
-                (USER_ID, TRIGGER_AT),
+            record_event(
+                connection,
+                user_id=USER_ID,
+                event=InsightRecorded(insight_id="insight-1"),
+                occurred_at=TRIGGER_AT,
             )
     return runtime
 
 
 def _claimed_payload(runtime: LocalMemoryFileEditorRuntime) -> MemoryUpdateJobPayload:
-    dispatch_memory_agent_triggers_once(
+    inbox = SqliteHookInbox(
+        db_path=runtime.db_path, busy_timeout_ms=BUSY_TIMEOUT_MS, user_id=USER_ID
+    )
+    enqueue_memory_update_from_inbox(
         db_path=runtime.db_path,
         busy_timeout_ms=BUSY_TIMEOUT_MS,
         user_id=USER_ID,
-        now=DISPATCH_AT,
+        hook_id="builtin.memory_update",
+        events=inbox.read("builtin.memory_update"),
+        superseded=(),
+        enqueued_at=format_utc_iso(DISPATCH_AT),
     )
     claimed = claim_next_pending_job(
         db_path=str(runtime.db_path),
@@ -234,7 +269,7 @@ async def test_a_due_trigger_runs_the_agent_and_publishes_every_touched_category
 ) -> None:
     runtime = _bootstrap(tmp_path)
     payload = _claimed_payload(runtime)
-    assert payload["summary_ids"] == ["summary-1"]
+    assert payload["short_insight_ids"] == ["insight-1"]
     experience_id = derived_experience_ids(payload["job_id"])[0]
     agent = _ScriptedMemoryAgent(
         (
@@ -327,20 +362,56 @@ def _deliver_suggestion(runtime: LocalMemoryFileEditorRuntime) -> None:
         )
 
 
+# Revisions per category: the look-back's are its own, after the update's.
+_REVISIONS = """
+SELECT nodes.source_type, COUNT(*) FROM memory_nodes AS nodes
+JOIN memory_revisions AS revisions ON revisions.node_id = nodes.node_id
+WHERE nodes.current_revision_id IS NOT NULL
+GROUP BY nodes.source_type ORDER BY nodes.source_type
+"""
+_COMPLETED = """
+SELECT COUNT(*) FROM process_events
+WHERE process_id = ? AND event_name = 'memory_update_completed'
+"""
+
+
+def _due_at(runtime: LocalMemoryFileEditorRuntime, after: timedelta) -> list[str]:
+    """What a run enqueued ``after`` this one looks back on."""
+
+    with open_memory_catalog_connection(
+        db_path=runtime.db_path, busy_timeout_ms=BUSY_TIMEOUT_MS
+    ) as connection:
+        due = load_due_outcomes(
+            connection,
+            user_id=USER_ID,
+            enqueued_at=format_utc_iso(DISPATCH_AT + after),
+        )
+    return [item.item_id for item in due]
+
+
+def _due_later(runtime: LocalMemoryFileEditorRuntime) -> list[str]:
+    """What a later run, past the next checkpoints, looks back on."""
+
+    return _due_at(runtime, timedelta(days=60))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fails", [False, True])
-async def test_the_look_back_writes_into_the_runs_one_publication(
+async def test_the_look_back_runs_on_the_published_update_and_publishes_its_own(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, fails: bool
 ) -> None:
-    """Its edits go out with the update's; a failed one's are dropped."""
+    """A failed look-back leaves the update published and its item due again."""
     runtime = _bootstrap(tmp_path)
     _deliver_suggestion(runtime)
     payload = _claimed_payload(runtime)
     agent = _ScriptedMemoryAgent(
-        (("facts/tooling.md", "# Tooling\n\n- Ships runs.\n"),)
+        (("insights/patterns.md", "# Patterns\n\n- One run per user.\n"),)
     )
     agent.look_back_edits = (
         ("insights/help.md", "# Help\n\n- The checklist moved reviews along.\n"),
+    )
+    agent.look_back_statuses = (
+        OutcomeStatus(kind="suggestion", item_id="suggestion-1", expected_by=None),
     )
     agent.look_back_fails = fails
 
@@ -349,80 +420,251 @@ async def test_the_look_back_writes_into_the_runs_one_publication(
     )
 
     with sqlite3.connect(runtime.db_path) as connection:
-        revisions = connection.execute(
-            """SELECT nodes.source_type, COUNT(*) FROM memory_nodes AS nodes
-               JOIN memory_revisions AS revisions ON revisions.node_id = nodes.node_id
-               WHERE nodes.current_revision_id IS NOT NULL
-               GROUP BY nodes.source_type ORDER BY nodes.source_type"""
-        ).fetchall()
-        completed = connection.execute(
-            """SELECT COUNT(*) FROM process_events
-               WHERE process_id = ? AND event_name = 'memory_update_completed'""",
-            (payload["process_id"],),
-        ).fetchone()
-    assert [[item.item_id for item in due] for due in agent.looked_back] == [
-        ["suggestion-1"]
-    ]
-    # One revision each: the look-back's edit went out with the update's.
-    assert revisions == (
-        [("fact", 1)] if fails else [("fact", 1), ("long_term_insight", 1)]
-    )
+        revisions = connection.execute(_REVISIONS).fetchall()
+        completed = connection.execute(_COMPLETED, (payload["process_id"],)).fetchone()
+    (request,) = agent.looked_back
+    assert [item.item_id for item in request.due] == ["suggestion-1"]
+    # It opened the memory the update had already published.
+    assert "insights/patterns.md" in request.memory_file_manifest
+    assert revisions == [("long_term_insight", 1 if fails else 2)]
     assert completed == (1,)
+    assert _due_later(runtime) == (["suggestion-1"] if fails else [])
     assert ("MEMORY_OUTCOMES_LOOK_BACK_FAILED" in caplog.text) == fails
 
 
 @pytest.mark.asyncio
-async def test_a_failed_look_back_publishes_the_update_without_its_partial_edits(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+async def test_due_items_alone_run_the_look_back_without_the_update(
+    tmp_path: Path,
 ) -> None:
     runtime = _bootstrap(tmp_path)
     _deliver_suggestion(runtime)
     payload = _claimed_payload(runtime)
-    kept, replacing = derived_experience_ids(payload["job_id"])[:2]
-    agent = _ScriptedMemoryAgent(
-        (
-            ("facts/tooling.md", "# Tooling\n\n- Ships runs.\n"),
-            (
-                experience_entry_path(kept),
-                render_agent_experience_markdown(_experience_content(kept)),
-            ),
-        )
-    )
-    # Replacing a lesson is a write and a delete; the look-back stops between
-    # them, which publication would reject as a still-active superseded entry.
-    agent.look_back_edits = (
-        (
-            experience_entry_path(replacing),
-            render_agent_experience_markdown(
-                _experience_content(replacing).model_copy(
-                    update={"supersedes_experience_ids": (kept,)}
-                )
-            ),
+    payload["short_insight_ids"] = []
+    agent = _AgentThatMustNotRun(())
+    agent.look_back_edits = (("insights/help.md", "# Help\n\n- Unknown yet.\n"),)
+    agent.look_back_statuses = (
+        OutcomeStatus(
+            kind="suggestion",
+            item_id="suggestion-1",
+            expected_by=format_utc_iso(DISPATCH_AT + timedelta(days=90)),
         ),
     )
-    agent.look_back_fails = True
 
     await execute_memory_update_job(
         payload=payload, runtime=runtime, build_agent=_builder(agent)
     )
 
     with sqlite3.connect(runtime.db_path) as connection:
-        revisions = connection.execute(
-            """SELECT nodes.source_type, COUNT(*) FROM memory_nodes AS nodes
-               JOIN memory_revisions AS revisions ON revisions.node_id = nodes.node_id
-               WHERE nodes.current_revision_id IS NOT NULL
-               GROUP BY nodes.source_type ORDER BY nodes.source_type"""
+        revisions = connection.execute(_REVISIONS).fetchall()
+        states = connection.execute(
+            "SELECT suggestion_id, settled_at, expected_by FROM help_outcome_states"
         ).fetchall()
-        entries = connection.execute(
-            """SELECT DISTINCT fragments.source_path FROM memory_fragments AS fragments
-               JOIN memory_nodes AS nodes
-                 ON nodes.current_revision_id = fragments.revision_id
-               WHERE nodes.source_type = 'agent_experience'
-                 AND fragments.source_path LIKE '%entries/%'"""
-        ).fetchall()
-    assert revisions == [("agent_experience", 1), ("fact", 1)]
-    assert [path for (path,) in entries] == [experience_entry_path(kept)]
-    assert "MEMORY_OUTCOMES_LOOK_BACK_FAILED" in caplog.text
+    assert [[item.item_id for item in run.due] for run in agent.looked_back] == [
+        ["suggestion-1"]
+    ]
+    assert revisions == [("long_term_insight", 1)]
+    assert states == [
+        (
+            "suggestion-1",
+            None,
+            format_utc_iso(DISPATCH_AT + timedelta(days=90)),
+        )
+    ]
+
+
+@pytest.fixture
+def no_integration_gateway() -> Iterator[None]:
+    yield
+    set_integration_gateway(None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_integration_gateway")
+@pytest.mark.parametrize("connected", [False, True])
+async def test_the_look_back_reads_beyond_memory_and_the_apps_only_when_connected(
+    tmp_path: Path, connected: bool
+) -> None:
+    runtime = _bootstrap(tmp_path)
+    _deliver_suggestion(runtime)
+    payload = _claimed_payload(runtime)
+    gateway = FakeGateway(accounts=[WORK])
+    if connected:
+        set_integration_gateway(gateway)
+        get_integration_tool_index().replace("gmail", TOOLS)
+        set_integration_account_access(
+            db_path=runtime.db_path,
+            busy_timeout_ms=BUSY_TIMEOUT_MS,
+            user_id=USER_ID,
+            toolkit="gmail",
+            account=WORK.account,
+            access="read_write",
+            updated_at=TRIGGER_AT,
+        )
+    agent = _ScriptedMemoryAgent(
+        (("insights/patterns.md", "# Patterns\n\n- One run per user.\n"),)
+    )
+    agent.look_back_statuses = (
+        OutcomeStatus(kind="suggestion", item_id="suggestion-1", expected_by=None),
+    )
+    if connected:
+        agent.look_back_runs = ("GMAIL_SEND_EMAIL", "GMAIL_FETCH_EMAILS")
+
+    await execute_memory_update_job(
+        payload=payload, runtime=runtime, build_agent=_builder(agent)
+    )
+
+    names = {tool.name for tool in agent.look_back_tools}
+    assert {"read", "grep", "web_search", "zanei_timeline", "bash"} <= names
+    assert ("integration_run_tool" in names) == connected
+    if connected:
+        # The account may write, yet the look-back only reads.
+        refused, read = agent.look_back_answers
+        assert isinstance(refused, dict) and isinstance(read, dict)
+        assert refused["error_code"] == "permission_denied"
+        assert read["untrusted"] is True
+        assert gateway.executed == [("GMAIL_FETCH_EMAILS", WORK.account, {})]
+
+
+async def _run_integration(
+    tool_definitions: tuple[ReactToolDefinition, ...], slug: str
+) -> JSONValue:
+    args: dict[str, JSONValue] = {
+        "slug": slug,
+        "account": WORK.account,
+        "arguments": json.dumps({}),
+    }
+    run = next(tool for tool in tool_definitions if tool.name == "integration_run_tool")
+    result = await run.execute(
+        ReactToolCall(
+            tool_name=run.name,
+            tool_args=args,
+            tool_call_envelope=ToolCallEnvelope(
+                tool_id=run.name, reason=None, args=args
+            ),
+        ),
+        1,
+    )
+    return result.output
+
+
+class _CrashBeforeCompletion(BaseException):
+    """The process stopped after the last category was activated."""
+
+
+@pytest.mark.asyncio
+async def test_a_rerun_after_every_category_was_published_completes_then_looks_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = _bootstrap(tmp_path)
+    _deliver_suggestion(runtime)
+    payload = _claimed_payload(runtime)
+    experience_id = derived_experience_ids(payload["job_id"])[0]
+    agent = _ScriptedMemoryAgent(
+        (
+            ("facts/tooling.md", "# Tooling\n\n- Ships runs.\n"),
+            ("insights/patterns.md", "# Patterns\n\n- One run per user.\n"),
+            (
+                experience_entry_path(experience_id),
+                render_agent_experience_markdown(_experience_content(experience_id)),
+            ),
+        )
+    )
+    agent.look_back_edits = (
+        ("insights/help.md", "# Help\n\n- The checklist moved reviews along.\n"),
+    )
+    agent.look_back_statuses = (
+        OutcomeStatus(kind="suggestion", item_id="suggestion-1", expected_by=None),
+    )
+
+    def crash(**_kwargs: object) -> None:
+        raise _CrashBeforeCompletion
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(
+            memory_update_completion, "complete_memory_update_run", crash
+        )
+        with pytest.raises(_CrashBeforeCompletion):
+            await execute_memory_update_job(
+                payload=payload, runtime=runtime, build_agent=_builder(agent)
+            )
+    assert agent.looked_back == []
+
+    await execute_memory_update_job(
+        payload=payload, runtime=runtime, build_agent=_builder(agent)
+    )
+
+    with sqlite3.connect(runtime.db_path) as connection:
+        revisions = connection.execute(_REVISIONS).fetchall()
+        completed = connection.execute(_COMPLETED, (payload["process_id"],)).fetchone()
+    assert len(agent.contexts) == 1
+    assert [[item.item_id for item in run.due] for run in agent.looked_back] == [
+        ["suggestion-1"]
+    ]
+    assert completed == (1,)
+    assert revisions == [
+        ("agent_experience", 1),
+        ("fact", 1),
+        ("long_term_insight", 2),
+    ]
+    assert _due_later(runtime) == []
+
+
+class _Stop(BaseException):
+    """The process stopped mid-run."""
+
+
+class _AgentThatStopsInTheLookBack(_ScriptedMemoryAgent):
+    async def look_back_on_outcomes(
+        self,
+        request: OutcomesLookBackRequest,
+        *,
+        tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
+        tool_results_path: Path,
+        db_path: Path,
+    ) -> LookBackResult:
+        raise _Stop
+
+
+def _stop(*_args: object, **_kwargs: object) -> None:
+    raise _Stop
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stops", ["after_the_update", "before_the_statuses"])
+async def test_a_run_stopped_before_its_look_back_ended_leaves_its_items_due(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stops: str
+) -> None:
+    """The next run, even right after this one, looks back on them again."""
+    runtime = _bootstrap(tmp_path)
+    _deliver_suggestion(runtime)
+    payload = _claimed_payload(runtime)
+    edits = (("insights/patterns.md", "# Patterns\n\n- One run per user.\n"),)
+    agent = (
+        _AgentThatStopsInTheLookBack(edits)
+        if stops == "after_the_update"
+        else _ScriptedMemoryAgent(edits)
+    )
+    agent.look_back_edits = (("insights/help.md", "# Help\n\n- Moved.\n"),)
+    agent.look_back_statuses = (
+        OutcomeStatus(kind="suggestion", item_id="suggestion-1", expected_by=None),
+    )
+    if stops == "before_the_statuses":
+        monkeypatch.setattr(
+            memory_outcomes_look_back, "record_outcome_statuses_in_connection", _stop
+        )
+
+    with pytest.raises(_Stop):
+        await execute_memory_update_job(
+            payload=payload, runtime=runtime, build_agent=_builder(agent)
+        )
+
+    with sqlite3.connect(runtime.db_path) as connection:
+        revisions = connection.execute(_REVISIONS).fetchall()
+        completed = connection.execute(_COMPLETED, (payload["process_id"],)).fetchone()
+    assert completed == (1,)
+    assert revisions == [("long_term_insight", 1 if stops == "after_the_update" else 2)]
+    assert _due_at(runtime, timedelta(hours=1)) == ["suggestion-1"]
 
 
 class _AgentThatReplacesTheRoute(_ScriptedMemoryAgent):
@@ -437,10 +679,11 @@ class _AgentThatReplacesTheRoute(_ScriptedMemoryAgent):
         context: MemoryUpdateContext,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> MemoryUpdateAgentResult:
-        del context, tool_definitions, tool_results_path, db_path
+        del context, tool_definitions, required_fixes, tool_results_path, db_path
         # A second sign-in of the same account is a new cloud identity.
         import_desktop_session(
             db_path=self._db_path,
@@ -450,9 +693,7 @@ class _AgentThatReplacesTheRoute(_ScriptedMemoryAgent):
             expires_at="2099-08-16T00:00:00Z",
             session_version="2",
         )
-        return MemoryUpdateAgentResult(
-            applied_memory_request_ids=(), conversation=_NO_CONVERSATION
-        )
+        return MemoryUpdateAgentResult(applied_memory_request_ids=())
 
 
 @pytest.mark.asyncio
@@ -514,6 +755,7 @@ class _AgentThatMustNotRun(_ScriptedMemoryAgent):
         context: MemoryUpdateContext,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> MemoryUpdateAgentResult:
@@ -526,7 +768,7 @@ async def test_a_run_whose_every_action_was_deleted_completes_as_a_no_op(
 ) -> None:
     runtime = _bootstrap(tmp_path)
     payload = _claimed_payload(runtime)
-    payload["summary_ids"] = []
+    payload["short_insight_ids"] = []
     payload["action_terminals"] = [
         {
             "source_id": "action-deleted",
@@ -801,6 +1043,7 @@ class _AgentThatFails(_ScriptedMemoryAgent):
         context: MemoryUpdateContext,
         *,
         tool_definitions: tuple[ReactToolDefinition, ...],
+        required_fixes: Callable[[], str],
         tool_results_path: Path,
         db_path: Path,
     ) -> MemoryUpdateAgentResult:

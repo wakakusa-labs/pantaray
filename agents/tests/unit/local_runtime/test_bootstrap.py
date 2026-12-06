@@ -654,7 +654,7 @@ def test_bootstrap_creates_only_the_logged_out_owner(
     assert users == [owner]
 
 
-def test_initialization_completes_user_erasure_before_catalog_rebuild(
+def test_initialization_resumes_pending_user_erasure(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -739,13 +739,9 @@ def test_initialization_completes_user_erasure_before_catalog_rebuild(
             ).fetchone()[0]
             == 0
         )
-        cutover_state = connection.execute(
-            "SELECT state FROM memory_catalog_cutovers"
-        ).fetchone()
         recovery_note = connection.execute(
             "SELECT note FROM runtime_recovery_runs ORDER BY started_at DESC LIMIT 1"
         ).fetchone()[0]
-    assert cutover_state == ("completed",)
     assert "resumed_user_erasures=1" in recovery_note
     assert not tenant_artifact.exists()
 

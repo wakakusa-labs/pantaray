@@ -149,6 +149,17 @@ def consolidated_experience_ids(job_id: str) -> tuple[str, ...]:
     )
 
 
+def look_back_experience_ids(job_id: str) -> tuple[str, ...]:
+    """IDs of the entries the look-back at delivered help in this job writes,
+    apart from the update's, which the same job has already published."""
+
+    return _experience_ids(
+        job_id,
+        kind="agent-experience-look-back",
+        count=MEMORY_RUN_MAX_NEW_EXPERIENCES,
+    )
+
+
 def _experience_ids(job_id: str, *, kind: str, count: int) -> tuple[str, ...]:
     return tuple(
         str(
@@ -331,6 +342,7 @@ __all__ = [
     "MemoryRunBinding",
     "consolidated_experience_ids",
     "derived_experience_ids",
+    "look_back_experience_ids",
     "memory_run_binding_from_intent",
     "memory_run_binding_from_payload",
     "memory_run_binding_payload",

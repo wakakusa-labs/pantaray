@@ -40,7 +40,8 @@ from pantaray_llm.contracts.tool_use import (
 from pantaray_llm.errors import LlmProxyExecutionError
 from pantaray_llm.profiles import (
     ACTION_EXECUTING_PROFILE_ID,
-    ACTIVITY_SUMMARY_PROFILE_ID,
+    APPROVAL_REVIEW_PROFILE_ID,
+    INSIGHT_PROFILE_ID,
 )
 
 OWNER = "live-smoke-owner"
@@ -117,7 +118,7 @@ def describe(result: object) -> str:
 async def case_text() -> str:
     result = await generate(
         ["Reply with exactly the word: pong"],
-        types.GenerateContentConfig(inference_profile=ACTIVITY_SUMMARY_PROFILE_ID),
+        types.GenerateContentConfig(inference_profile=INSIGHT_PROFILE_ID),
         "smoke-text",
     )
     assert "pong" in result.text.lower(), result.text
@@ -130,7 +131,7 @@ async def case_structured() -> str:
     result = await generate(
         ["What is 2 + 3? Put only the number in `answer`."],
         types.GenerateContentConfig(
-            inference_profile=ACTIVITY_SUMMARY_PROFILE_ID,
+            inference_profile=APPROVAL_REVIEW_PROFILE_ID,
             response_mime_type="application/json",
             response_schema=Answer,
         ),
@@ -217,7 +218,7 @@ async def case_image(tmp: Path) -> str:
                 }
             },
         ],
-        types.GenerateContentConfig(inference_profile=ACTIVITY_SUMMARY_PROFILE_ID),
+        types.GenerateContentConfig(inference_profile=INSIGHT_PROFILE_ID),
         "smoke-image",
     )
     assert "red" in result.text.lower(), describe(result)
@@ -231,7 +232,7 @@ async def case_bad_key() -> str:
     try:
         await generate(
             ["hello"],
-            types.GenerateContentConfig(inference_profile=ACTIVITY_SUMMARY_PROFILE_ID),
+            types.GenerateContentConfig(inference_profile=INSIGHT_PROFILE_ID),
             "smoke-bad-key",
         )
     except LlmProxyExecutionError as error:

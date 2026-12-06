@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pantaray_agents.action_status import FinalizeActionTerminalCommand
+from pantaray_agents.local_runtime.hooks.events import ActionTurnEnded
+from pantaray_agents.local_runtime.hooks.inbox import record_event
 from pantaray_agents.local_runtime.memory_catalog.models import MemoryRevision
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
 from pantaray_agents.local_runtime.storage.transactions import (
@@ -29,6 +31,7 @@ from .action_subagent_parent_lifecycle import (
     resolve_action_terminal_cancel_winner_in_connection,
     settle_action_subagent_children_in_connection,
 )
+from .action_subagent_process_stop import stop_action_subagent_processes
 from .action_terminal_handoff import (
     apply_action_terminal_handoff_in_connection,
     validate_action_terminal_handoff_in_connection,
@@ -37,11 +40,6 @@ from .action_terminal_memory import (
     InvalidActionMemoryDraftError,
     load_completed_action_turn_binding_in_connection,
     publish_action_memory_in_connection,
-)
-from .memory_agent_triggers import (
-    ACTION_TERMINAL_MEMORY_TRIGGER_KIND,
-    ActionTerminalTriggerBinding,
-    insert_pending_memory_agent_trigger,
 )
 from .process_events import append_process_event_in_connection
 
@@ -62,6 +60,14 @@ class ActionTerminalRepository:
             raise MigrationError("LOCAL_DB_BUSY_TIMEOUT_MS must be a positive integer")
         if not job_id.strip():
             raise MigrationError("job_id must not be empty")
+        # The transaction below settles the children and releases their claims.
+        await stop_action_subagent_processes(
+            db_path=self.db_path,
+            busy_timeout_ms=self.busy_timeout_ms,
+            user_id=command.user_id,
+            action_id=command.action_id,
+            parent_process_id=command.process_id,
+        )
 
         with sqlite3.connect(self.db_path) as connection:
             configure_connection(connection, self.busy_timeout_ms)
@@ -210,13 +216,11 @@ def _trigger_memory_update_for_terminal(
     )
     if binding is None:
         return
-    insert_pending_memory_agent_trigger(
-        connection=connection,
+    record_event(
+        connection,
         user_id=command.user_id,
-        trigger_kind=ACTION_TERMINAL_MEMORY_TRIGGER_KIND,
-        source_id=f"{command.action_id}:{binding.turn_end_step_number}",
-        created_at=command.completed_at,
-        action_terminal=ActionTerminalTriggerBinding(
+        event=ActionTurnEnded(
+            source_id=f"{command.action_id}:{binding.turn_end_step_number}",
             action_id=command.action_id,
             action_completed_at=command.completed_at,
             source_action_revision_id=binding.source_action_revision_id,
@@ -226,6 +230,7 @@ def _trigger_memory_update_for_terminal(
             action_prompt_version=binding.action_prompt_version,
             suggestion_id=command.suggestion_id,
         ),
+        occurred_at=command.completed_at,
     )
 
 

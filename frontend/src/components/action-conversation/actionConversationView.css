@@ -258,13 +258,21 @@
  * Start-aligned, the button sizes to its content, and the label's unwrapped width still counts
  * toward that size, so only a cap at the column's width lets the label shorten.
  */
-.action-conversation__work > .action-conversation__disclosure {
+/* The section's toggle, and beside it what the section offers while in progress. */
+.action-conversation__work-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.action-conversation__work-header > .action-conversation__disclosure {
   display: flex;
   align-items: baseline;
+  min-width: 0;
   max-width: 100%;
 }
 
-.action-conversation__work > .action-conversation__disclosure::before,
+.action-conversation__work-header > .action-conversation__disclosure::before,
 .action-conversation__work .action-conversation__count {
   flex: none;
 }
@@ -338,6 +346,34 @@
   text-overflow: ellipsis;
 }
 
+/* At the row's end, with the face the other browser buttons have, kept small beside the row. */
+.action-conversation__watch-browser {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text-primary);
+  background: var(--button-fill);
+  box-shadow: var(--button-face-highlight);
+  font: inherit;
+  font-size: var(--text-meta-size);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.action-conversation__watch-browser:hover {
+  background: var(--button-fill-hover);
+}
+
+.action-conversation__watch-browser:active {
+  background: var(--button-fill-active);
+}
+
+.action-conversation__watch-browser:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.6);
+  outline-offset: -2px;
+}
+
 /*
  * Light sweeping across the running work's text. With the header's busy dots gone, this is
  * the on-screen sign that the Action is still running; reduced motion keeps the plain text.
@@ -388,6 +424,24 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   opacity: 0.7;
+}
+
+/*
+ * データを送った先。開かずに見えるよう行の下に置き、本文の位置に揃える。名前で見せきれない分は、
+ * 開いた中に全部並べる。
+ */
+.action-conversation__tool-network,
+.action-conversation__tool-network-list {
+  margin: 0;
+  padding-left: calc(1em + 12px + 2 * var(--space-xs));
+  color: var(--text-secondary);
+  font-size: var(--text-meta-size);
+  overflow-wrap: anywhere;
+}
+
+.action-conversation__tool-network-list {
+  margin-bottom: var(--space-xs);
+  list-style: none;
 }
 
 .action-conversation__tool-line > .action-conversation__state {
@@ -538,93 +592,6 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-sm);
-}
-
-.overlay-approval-mode {
-  display: grid;
-  gap: var(--space-xs);
-  justify-items: start;
-}
-
-/* The composer's shared button rule end-aligns grid children; the trigger owns
-   its own alignment. */
-.overlay-approval-mode > .overlay-approval-mode__trigger {
-  justify-self: start;
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-xs);
-  padding: var(--space-xs) var(--space-sm);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  color: var(--text-primary);
-  background: var(--surface-bg);
-  font: inherit;
-  cursor: pointer;
-}
-
-.overlay-approval-mode__trigger:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-
-.overlay-approval-mode__trigger:focus-visible,
-.overlay-approval-mode__item:focus-visible {
-  outline: 2px solid currentcolor;
-  outline-offset: 2px;
-}
-
-.overlay-approval-mode__badge {
-  color: var(--text-secondary);
-  font-size: var(--text-meta-size);
-}
-
-/* Floating popover portalled to <body>: the composer lives inside the overlay's
-   scroll container, whose height drives the overlay window resize and whose
-   overflow would clip an in-flow popup. Coordinates come from the trigger's
-   viewport rect (see ApprovalModeMenu). Opaque like .app-user-dropdown so the
-   conversation underneath stays unreadable through it. */
-.overlay-approval-mode__menu {
-  position: fixed;
-  z-index: 1000;
-  display: grid;
-  max-width: 260px;
-  padding: var(--space-xs);
-  border: 1px solid var(--border-color);
-  border-radius: 12px;
-  background: rgb(26, 30, 36);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-}
-
-.overlay-approval-mode__menu > .overlay-approval-mode__item {
-  justify-self: stretch;
-  display: grid;
-  gap: 2px;
-  padding: var(--space-xs) var(--space-sm);
-  border: 0;
-  border-radius: 8px;
-  color: var(--text-primary);
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.overlay-approval-mode__item:hover {
-  background: var(--surface-bg-hover);
-}
-
-.overlay-approval-mode__item[aria-checked='true'] .overlay-approval-mode__item-label::before {
-  content: '✓ ';
-}
-
-.overlay-approval-mode__item-description {
-  color: var(--text-secondary);
-  font-size: var(--text-meta-size);
-}
-
-.overlay-approval-mode__error {
-  color: rgba(254, 202, 202, 0.95);
-  font-size: var(--text-meta-size);
 }
 
 /* Composer attachments -------------------------------------------------------------------- */

@@ -7,6 +7,9 @@ import sqlite3
 from pantaray_agents.local_runtime.runtime.memory_dismissal_range import (
     DismissedSuggestion,
 )
+from pantaray_agents.local_runtime.runtime.memory_rating_range import (
+    RatedSuggestion,
+)
 from pantaray_agents.local_runtime.storage.chat_messages import ChatMessage
 from pantaray_agents.utils.local_time import describe_utc_timestamp, local_period
 
@@ -30,20 +33,49 @@ def render_chat_messages(messages: tuple[ChatMessage, ...]) -> str:
     return "\n\n".join(entries)
 
 
-def render_dismissed_suggestions(
-    suggestions: tuple[DismissedSuggestion, ...],
+def render_suggestion_feedback(
+    dismissed: tuple[DismissedSuggestion, ...], rated: tuple[RatedSuggestion, ...]
 ) -> str:
-    return "\n\n".join(
-        f"### suggestion {suggestion.suggestion_id} "
-        f"(dismissed {describe_utc_timestamp(suggestion.rejected_at)})\n"
-        f"{suggestion.answer}\n\nDismissed"
-        + (
-            ""
-            if suggestion.dismiss_reason is None
-            else f", the user's reason: {suggestion.dismiss_reason}"
+    """Each suggestion once, under its text what the user did with it, in the
+    order of the first thing they did."""
+
+    entries: dict[str, tuple[str, list[tuple[str, str]]]] = {}
+    for suggestion in dismissed:
+        line = (
+            "The user deleted its TODO without taking it up"
+            if suggestion.todo_deleted
+            else "Dismissed"
         )
-        for suggestion in suggestions
+        entries.setdefault(suggestion.suggestion_id, (suggestion.answer, []))[1].append(
+            (
+                suggestion.rejected_at,
+                _with_reason(
+                    f"{line} ({describe_utc_timestamp(suggestion.rejected_at)})",
+                    suggestion.dismiss_reason,
+                ),
+            )
+        )
+    for rating in rated:
+        entries.setdefault(rating.suggestion_id, (rating.answer, []))[1].append(
+            (
+                rating.rated_at,
+                _with_reason(
+                    f"Rated {rating.rating} by the user "
+                    f"({describe_utc_timestamp(rating.rated_at)})",
+                    rating.reason,
+                ),
+            )
+        )
+    ordered = sorted(entries.items(), key=lambda entry: (min(entry[1][1]), entry[0]))
+    return "\n\n".join(
+        f"### suggestion {suggestion_id}\n{answer}\n\n"
+        + "\n".join(f"- {line}" for _, line in sorted(lines))
+        for suggestion_id, (answer, lines) in ordered
     )
+
+
+def _with_reason(line: str, reason: str | None) -> str:
+    return line if reason is None else f"{line}, the user's reason: {reason}"
 
 
 def render_short_insights(
@@ -82,33 +114,8 @@ def render_short_insights(
     )
 
 
-def render_activity_summaries(
-    *, connection: sqlite3.Connection, user_id: str, summary_ids: tuple[str, ...]
-) -> str:
-    if not summary_ids:
-        return ""
-    placeholders = ",".join("?" for _ in summary_ids)
-    rows = connection.execute(
-        f"""
-        SELECT summary_id, summary, period_start, period_end
-        FROM activity_summaries
-        WHERE user_id = ? AND status = 'success' AND summary_type = '24h'
-          AND summary_id IN ({placeholders})
-        ORDER BY period_end ASC, summary_id ASC
-        """,
-        (user_id, *summary_ids),
-    ).fetchall()
-    return "\n\n".join(
-        f"### 24h Activity Summary {row['summary_id']} "
-        f"({local_period(row['period_start'], row['period_end'])})\n"
-        f"{str(row['summary'] or '').strip()}"
-        for row in rows
-    )
-
-
 __all__ = [
-    "render_activity_summaries",
     "render_chat_messages",
-    "render_dismissed_suggestions",
+    "render_suggestion_feedback",
     "render_short_insights",
 ]

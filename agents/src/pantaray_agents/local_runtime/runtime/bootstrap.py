@@ -38,9 +38,6 @@ from ..tooling.resources.resource_recovery import (
     reconcile_tool_runtime_resources_for_startup,
 )
 from ..tooling.tool_result_recovery import reconcile_tool_results_for_startup
-from .activity_summary_recovery import (
-    recover_interrupted_activity_summary_scheduler_runs,
-)
 from .runtime_env import (
     LOCAL_ARTIFACT_ROOT_ENV,
     LOCAL_DB_BUSY_TIMEOUT_MS_ENV,
@@ -135,12 +132,6 @@ def run_local_runtime_bootstrap(
         artifact_root=bootstrap_config.artifact_root,
         scan_limit=MEMORY_REPAIR_STARTUP_SCAN_LIMIT,
     )
-    recovered_activity_summary_scheduler_run_count = (
-        recover_interrupted_activity_summary_scheduler_runs(
-            db_path=bootstrap_config.db_path,
-            busy_timeout_ms=bootstrap_config.busy_timeout_ms,
-        )
-    )
     from .action_startup_recovery import recover_interrupted_action_runs_for_startup
     from .action_subagent_startup_recovery import (
         recover_action_subagent_children_for_startup,
@@ -180,8 +171,6 @@ def run_local_runtime_bootstrap(
     recovery_note = (
         "startup deterministic recovery checkpoint: "
         f"repaired_inflight_jobs={repaired_job_count}; "
-        f"recovered_activity_summary_scheduler_runs="
-        f"{recovered_activity_summary_scheduler_run_count}; "
         f"recovered_runtime_locks={recovered_runtime_lock_count}; "
         f"recovered_tool_resources={recovered_tool_resource_count}; "
         f"removed_orphaned_tool_result_files="

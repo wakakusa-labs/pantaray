@@ -42,7 +42,7 @@ function fixture(t, overrides = {}) {
     pause: async () => { calls.push('pause'); report = { ...report, paused: true }; },
     resume: async () => { calls.push('resume'); report = { ...report, paused: false }; } };
   const manager = createScreenshotSyncManager({
-    isMac: true, userDataDir: dir, getMainWindow: () => null,
+    isMac: true, userDataDir: dir, getMainWindow: () => null, onMeetingCallChanged: () => {},
     isBackendRuntimeReady: () => true,
     capturePrivacy: privacy,
     getManifestPath: () => manifestPath,
@@ -1004,4 +1004,97 @@ test('a start whose owner changes while the recorder comes up takes the recorder
   assert.deepEqual(f.calls, ['suspend', 'start', 'stop']);
   assert.equal(f.manager.getStatus(), false);
   assert.equal(f.stored(), false);
+});
+
+/** A fixture whose recorder reports the config it starts with and takes host events. */
+function meetingFixture(t, { supported = true, helper = true } = {}) {
+  let hostEvents = null;
+  const configs = [];
+  const written = [];
+  const f = fixture(t, {
+    supportsTranscription: () => supported,
+    createProcess: (processParams) => { hostEvents = processParams.onHostEvents; return f.process; },
+  });
+  if (helper) fs.writeFileSync(path.join(f.dir, 'zanei-meeting'), 'helper');
+  const start = f.process.start;
+  f.process.start = (config, ...rest) => { configs.push(config); return start(config, ...rest); };
+  f.process.writeConfig = (config) => written.push(config);
+  const transcribing = { locale: 'ja-JP' };
+  const startRecordingCall = () => hostEvents(JSON.stringify({ type: 'recording', started_at: 'now',
+    call_id: 'call_01JDQ3ZK8W5N3S8C7V6B5X4Y3Z', app: { name: 'zoom.us', bundle_id: 'us.zoom.xos' } }) + '\n');
+  return { ...f, configs, written, transcribing, startRecordingCall, hostEvents: chunk => hostEvents(chunk) };
+}
+
+test('transcription is configured wherever this Mac and the recorder can run it', async t => {
+  const f = meetingFixture(t);
+  await f.manager.start();
+  // No switch of its own: macOS's permissions and the consent for each call decide.
+  assert.match(f.configs[0],
+    /\[capture\]\nsources = \["app", "window", "ui", "input", "browser", "audio_input", "transcript"\]\n/);
+  assert.match(f.configs[0], /\n\[meeting\]\n$/);
+  assert.equal(f.manager.meeting.getSettings().supported, true);
+
+  await f.manager.meeting.updateSettings(f.transcribing);
+  assert.match(f.configs.at(-1), /\n\[meeting\]\nlocale = "ja-JP"\n$/);
+
+  for (const options of [{ supported: false }, { helper: false }]) {
+    const f = meetingFixture(t, options);
+    await f.manager.start();
+    await f.manager.meeting.updateSettings(f.transcribing);
+    assert.equal(f.manager.meeting.getSettings().supported, false);
+    assert.doesNotMatch(f.configs.at(-1), /transcript|\[meeting\]/, JSON.stringify(options));
+  }
+});
+
+test('a settings file with keys this app no longer writes keeps its language', async t => {
+  const f = meetingFixture(t);
+  const settingsPath = resolveScopedSettingsPath({
+    userDataDir: f.dir, userId: 'alice', fileName: 'meeting-transcription-settings.json' });
+  fs.writeFileSync(settingsPath, JSON.stringify({ enabled: true, callApps: ['us.zoom.xos'],
+    callSites: ['meet.google.com'], locale: 'ja-JP' }));
+  await f.manager.start();
+  assert.deepEqual(f.manager.meeting.getSettings().settings, { locale: 'ja-JP' });
+  assert.match(f.configs[0], /\n\[meeting\]\nlocale = "ja-JP"\n$/);
+});
+
+test('a filter or language change while a call is transcribed rewrites the config in place', async t => {
+  const f = meetingFixture(t);
+  await f.manager.start();
+  await f.manager.meeting.updateSettings(f.transcribing);
+  f.startRecordingCall();
+  assert.equal(f.manager.meeting.getCall().kind, 'recording');
+  f.calls.length = 0;
+
+  await f.manager.updatePrivacy(() => f.privacy.updateCaptureSettings({ ...f.privacy.getCaptureSettings(), websites: { mode: 'exclude', hosts: ['example.com'] } }));
+  await f.manager.meeting.updateSettings({ locale: 'en-US' });
+  // A restart would end the transcription; the recorder reads both sections again by itself.
+  assert.deepEqual(f.calls, []);
+  assert.match(f.written[0], /block_list = \[\{ host = "example\.com"/);
+  assert.match(f.written[1], /\n\[meeting\]\nlocale = "en-US"\n$/);
+  assert.equal(f.manager.meeting.getCall().kind, 'recording');
+});
+
+test('a config that cannot be rewritten while a call is transcribed stops the recorder', async t => {
+  const f = meetingFixture(t);
+  await f.manager.start();
+  await f.manager.meeting.updateSettings(f.transcribing);
+  f.startRecordingCall();
+  f.process.writeConfig = () => { throw new Error('disk full'); };
+  f.calls.length = 0;
+  // The exclusion did not reach the recorder, so it must not keep capturing under the old one.
+  await assert.rejects(f.manager.updatePrivacy(() => f.privacy.updateCaptureSettings({ ...f.privacy.getCaptureSettings(), websites: { mode: 'exclude', hosts: ['example.com'] } })), /disk full/);
+  assert.deepEqual(f.calls, ['stop', 'suspend']);
+  assert.equal(f.manager.getStatus(), false);
+  assert.equal(f.manager.meeting.getCall().kind, 'idle');
+});
+
+test('a line a recorder left unfinished does not swallow the next recorder\'s first event', async t => {
+  const f = meetingFixture(t);
+  await f.manager.start();
+  f.hostEvents('{"type":"recording","call_id":');
+  // A filter change while nothing is transcribed restarts the recorder.
+  await f.manager.updatePrivacy(() => f.privacy.updateCaptureSettings({ ...f.privacy.getCaptureSettings(), websites: { mode: 'exclude', hosts: ['example.com'] } }));
+  assert.ok(f.calls.includes('stop'));
+  f.startRecordingCall();
+  assert.equal(f.manager.meeting.getCall().kind, 'recording');
 });

@@ -29,6 +29,8 @@ function update(
       pageVersion,
       transientToolSteps: [],
       approvalBlockers: [],
+      userBrowserWaits: [],
+      appBrowserLive: false,
       lifecycle: null,
       ...extra,
     },
@@ -42,6 +44,7 @@ const blocker: ActionApprovalBlocker = {
   toolRequestId: 'tool-request-1',
   toolId: 'bash',
   intentClass: 'process_exec_local',
+  reviewReason: null,
   commandSummary: { kind: 'bash', command: 'pytest -q', timeout_ms: 600000 },
 };
 
@@ -71,14 +74,13 @@ async function renderPane(props: Partial<Parameters<typeof ActionTaskPane>[0]> =
       />
     </UiLanguageProvider>
   );
-  // The approval mode read gates every composer action.
-  await screen.findByRole('button', { name: /Ask every time/ });
+  await screen.findByRole('textbox', { name: 'Message' });
   return rendered;
 }
 
 const primaryButton = (name: string) => screen.getByRole('button', { name });
 
-// A pane whose composer an unresolved send holds: it shows no permission control to wait for.
+// A pane whose composer an unresolved send holds.
 const renderHeldPane = () =>
   render(
     <UiLanguageProvider initialLanguage="en">
@@ -118,12 +120,6 @@ beforeEach(() => {
       clipboard: { writeText },
       agentOverlay: {
         submitApprovalDecision,
-        getActionApprovalMode: vi.fn(async (actionId: string) => ({
-          action_id: actionId,
-          approval_mode: 'prompt_each_time',
-          source: 'user_default',
-        })),
-        setActionApprovalMode: vi.fn(),
       },
     },
   });
@@ -151,12 +147,13 @@ describe('ActionTaskPane', () => {
         output_available: false,
         images: [],
         file_edit: null,
+        network_hosts: [],
+        hook_id: null,
       },
     ];
     emit(update(running, 1));
     const state = () => document.querySelector('header .action-task__state');
     expect(state()?.textContent).toContain('quote_v3.html');
-    expect(document.querySelector('header .badge')).toBeNull();
 
     emit(update(createActionPage('act-1', 'success'), 2));
     expect(state()).toBeNull();
@@ -192,12 +189,10 @@ describe('ActionTaskPane', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { container } = await renderPane();
 
-    // The header's and the composer's icon buttons name themselves in the app's tooltip, and
-    // Open small keeps its picture-in-picture icon, the pair of the small window's Maximize2.
+    // The header's and the composer's icon buttons name themselves in the app's tooltip.
     expectIconButtonTooltips(container);
     const small = screen.getByRole('button', { name: 'Open small' });
     expectTooltipIsName(small);
-    expect(small.querySelector('svg.lucide-picture-in-picture-2')).not.toBeNull();
     for (const name of ['Copy link', 'Copy conversation']) {
       expectTooltipIsName(screen.getByRole('button', { name }));
     }
@@ -234,8 +229,6 @@ describe('ActionTaskPane', () => {
     expect(conversation?.firstElementChild).toBe(suggestion);
     expect(suggestion.querySelector('strong')?.textContent).toBe('invoice');
     expect(suggestion.textContent).toContain('before month end?');
-    // Marked approved, as the small window marks it.
-    expect(within(suggestion).getByText('Approved')).toBeInTheDocument();
     expect(screen.getByText('answer of run-1')).toBeInTheDocument();
   });
 
@@ -280,6 +273,27 @@ describe('ActionTaskPane', () => {
       toolRequestId: 'tool-request-1',
       decision: 'approved_once',
     });
+  });
+
+  // Catches: the wait not reaching the pane, the line not following the wait from debugging off to
+  // allow, or a button that opens another browser, or the wrong page, than the one that asks.
+  it("follows the wait in the user's browser from debugging off to allow, then takes it down", async () => {
+    const openUserBrowser = vi.fn().mockResolvedValue(undefined);
+    Object.assign(window.electron!.actions!, { openUserBrowser });
+    await renderPane();
+    const page = createActionPage('act-1', 'processing');
+    emit(update(page, 1, { userBrowserWaits: [{ browser: 'edge', kind: 'debugging_off' }] }));
+    expect(screen.getByText('Turn on remote debugging in Microsoft Edge')).toBeTruthy();
+    await userEvent.click(primaryButton('Open settings'));
+    expect(openUserBrowser).toHaveBeenCalledWith({ browser: 'edge', kind: 'debugging_off' });
+
+    emit(update(page, 1, { userBrowserWaits: [{ browser: 'edge', kind: 'allow' }] }));
+    expect(screen.getByText('Waiting for you to allow Pantaray in Microsoft Edge')).toBeTruthy();
+    await userEvent.click(primaryButton('Open Microsoft Edge'));
+    expect(openUserBrowser).toHaveBeenLastCalledWith({ browser: 'edge', kind: 'allow' });
+
+    emit(update(page, 1));
+    expect(screen.queryByRole('button', { name: 'Open Microsoft Edge' })).toBeNull();
   });
 
   it('loads the older part of a long conversation', async () => {

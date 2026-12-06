@@ -92,9 +92,8 @@ CI で回らないテストは壊れても気づけません。新しいスイ�
 
 確認していること:
 
-- init ノードが planning phase を経由せず `phase=executing` の ReAct loop を直接開始すること
-- checkpoint が `planning / executing / finalizing` だけを受理し、旧 node 名を phase として受理しないこと
-- `planning` は退役済み orchestration の legacy checkpoint 互換としてのみ残り、その checkpoint の resume は typed に拒否されること
+- init ノードが `phase=executing` の ReAct loop を直接開始すること
+- checkpoint が `init / executing / finalizing` だけを受理し、旧 node 名を phase として受理しないこと
 - ステップ予算、トークン予算、キャンセルが fail-closed で処理されること
 
 ### 4.2 Action Agent 内部ツール
@@ -222,17 +221,8 @@ app ハーネス側で env・mock・ローカル API トークン・logged-out o
 サインイン中でもこの所有者を読むため、登録が無いテストは
 `LocalOwnerUnavailableError` で落ちます。
 
-`tests/integration/local_artifact_test_support.py` の `insert_user()` が起動と同じ
-手順で登録し、同モジュールの `reset_local_store_owner` fixture が前後で解除します。
-このプロセスグローバルをテスト間に持ち越さないでください。
-
-### 5.5 時刻に依存する fixture
-
-Activity Summary の window は period end から 24 時間で期限切れになります
-（`runtime.activity_summary_execution.is_activity_summary_window_expired`）。固定の
-カレンダー日付を書くと、その日付が 1 日古くなった時点でテストは黙って
-「期限切れで canceled」経路の確認に変わります。`live_summary_window()` を使い、
-Summary が `success` で終わったことまで表明してください。
+登録したテストは `reset_logged_out_owner()` で解除します。このプロセスグローバルを
+テスト間に持ち越さないでください。
 
 ## 6. 推奨コマンド
 
@@ -254,7 +244,7 @@ uv run pytest -q -n auto --dist loadfile \
 command sandbox（macOS のみ。E2E (desktop) の macOS ジョブと同じ実行）:
 
 ```bash
-uv run pytest -q tests/integration/local_runtime
+uv run pytest -q -n auto --dist loadfile tests/integration/local_runtime
 ```
 
 Action Agent 本体だけ確認:

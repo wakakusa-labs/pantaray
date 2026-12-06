@@ -350,7 +350,7 @@ function createMainWindow(options = {}) {
     transparent: false,
     // The renderer's fog ground (index.css --app-background), so the window shows the same
     // color before the first paint.
-    backgroundColor: '#13171e',
+    backgroundColor: '#17181b',
     hasShadow: true,
     resizable: true,
     fullscreenable: true,
@@ -372,13 +372,16 @@ function createMainWindow(options = {}) {
     ...(process.platform === 'darwin'
       ? {
           titleBarStyle: 'hiddenInset',
-          trafficLightPosition: { x: 10, y: 10 },
+          // Centered on the renderer's title row line (index.css --app-title-row-center, 28px):
+          // their 14px frame starts 7px above it.
+          trafficLightPosition: { x: 10, y: 21 },
           visualEffectState: 'active',
         }
       : {}),
   });
 
-  runWindowStartupStepWithRetry('center', () => win.center(), { optional: true });
+  // The window opens filling the screen; zooming out restores the size above, centered.
+  runWindowStartupStepWithRetry('maximize', () => win.maximize(), { optional: true });
   // Before the first load, so no link in the window can ever replace the app.
   keepWindowOnItsDocument(win.webContents);
 

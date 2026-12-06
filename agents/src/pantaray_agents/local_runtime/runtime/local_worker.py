@@ -9,14 +9,12 @@ from typing import Final, cast
 from pantaray_agents.tasks.internal_jobs.action_subagent import (
     run_action_subagent_job,
 )
-from pantaray_agents.tasks.internal_jobs.activity import run_activity_summary_job
 from pantaray_agents.tasks.internal_jobs.insight import run_insight_job
 from pantaray_agents.tasks.internal_jobs.memory_update import run_memory_update
 from pantaray_agents.tasks.internal_jobs.suggestion import run_suggestion_job
 from pantaray_agents.tasks.types import (
     ActionJobRuntimePayload,
     ActionSubagentJobPayload,
-    ActivitySummaryJobPayload,
     InsightJobPayload,
     MemoryUpdateJobPayload,
     SuggestionJobRuntimePayload,
@@ -45,7 +43,6 @@ from .job_executor import (
 from .job_payload_models import (
     parse_action_job_payload_json,
     parse_action_subagent_job_payload_json,
-    parse_activity_summary_job_payload_json,
     parse_insight_job_payload_json,
     parse_memory_update_job_payload_json,
     parse_suggestion_job_payload_json,
@@ -53,7 +50,6 @@ from .job_payload_models import (
 from .job_types import (
     LOCAL_ACTION_JOB_TYPE,
     LOCAL_ACTION_SUBAGENT_JOB_TYPE,
-    LOCAL_ACTIVITY_SUMMARY_JOB_TYPE,
     LOCAL_INSIGHT_JOB_TYPE,
     LOCAL_MEMORY_UPDATE_JOB_TYPE,
     LOCAL_SUGGESTION_JOB_TYPE,
@@ -106,10 +102,10 @@ def claimable_specs(
     claimed, even with no route and even while the cloud session is expired, so
     that it fails where the GUI shows it rather than sitting queued in silence
     (design 6.4 step 3 and 7.1 step 5). Background jobs have nobody waiting, and
-    failing one is final: the activity summary cursor has already advanced and
-    the memory triggers are already dispatched, so that period's summary,
-    Insight and memory never come back, not even once the user connects. They
-    are claimed only when the request could really be sent.
+    failing one is final: the hooks have already moved past the Insight window
+    and consumed the Memory update's events, so that period's Insight and
+    memory never come back, not even once the user connects. They are claimed
+    only when the request could really be sent.
 
     That means a live cloud session, or a stored connection that can send right
     now. The two states that come back on their own -- an expired cloud session
@@ -120,24 +116,30 @@ def claimable_specs(
         return {}
     if not read_configured():
         return {}
-    # ``read_llm_route`` answers ``direct`` only for a stored connection with no
-    # cloud session; it folds an expired session into ``cloud``, which is why
-    # a live session is checked by state rather than by route. Whether the
-    # connection itself can send is the same predicate `llm_proxy/client.py`
-    # refuses on, so a claimed background job is never one the route turns away.
-    connection = peek_llm_connection()
-    claimable = (
-        llm_connection_can_send(connection)
-        if read_llm_route() == "direct" and connection is not None
-        else read_auth_context_state() == AUTH_CONTEXT_PRESENT_STATE
-    )
-    if claimable:
+    if background_requests_can_send():
         return specs
     return {
         job_type: spec
         for job_type, spec in specs.items()
         if job_type in USER_STARTED_JOB_TYPES
     }
+
+
+def background_requests_can_send() -> bool:
+    """Whether work nobody is waiting on could really send a request right now.
+
+    That is a live cloud session, or a stored connection that can send now.
+    ``read_llm_route`` answers ``direct`` only for a stored connection with no
+    cloud session; it folds an expired session into ``cloud``, which is why a
+    live session is checked by state rather than by route. Whether the
+    connection itself can send is the same predicate `llm_proxy/client.py`
+    refuses on, so background work started here is never one the route turns
+    away.
+    """
+    connection = peek_llm_connection()
+    if read_llm_route() == "direct" and connection is not None:
+        return llm_connection_can_send(connection)
+    return read_auth_context_state() == AUTH_CONTEXT_PRESENT_STATE
 
 
 ACTION_PROCESS_STATUS_ENQUEUED: PROCESS_RUNTIME_STATUS = "enqueued"
@@ -162,11 +164,6 @@ MEMORY_PROCESS_STATUS_ERROR: PROCESS_RUNTIME_STATUS = "error"
 
 PROCESS_STATUS_ABANDONED: PROCESS_RUNTIME_STATUS = "abandoned"
 
-ACTIVITY_SUMMARY_PROCESS_STATUS_ENQUEUED: PROCESS_RUNTIME_STATUS = "enqueued"
-ACTIVITY_SUMMARY_PROCESS_STATUS_RUNNING: PROCESS_RUNTIME_STATUS = "running"
-ACTIVITY_SUMMARY_PROCESS_STATUS_SUCCESS: PROCESS_RUNTIME_STATUS = "success"
-ACTIVITY_SUMMARY_PROCESS_STATUS_ERROR: PROCESS_RUNTIME_STATUS = "error"
-
 
 def build_default_local_worker_specs(
     *,
@@ -180,9 +177,6 @@ def build_default_local_worker_specs(
 
     def _run_suggestion_payload(payload: object) -> None:
         run_suggestion_job(cast(SuggestionJobRuntimePayload, payload))
-
-    def _run_activity_summary_payload(payload: object) -> None:
-        run_activity_summary_job(cast(ActivitySummaryJobPayload, payload))
 
     def _run_insight_payload(payload: object) -> None:
         run_insight_job(cast(InsightJobPayload, payload))
@@ -223,17 +217,6 @@ def build_default_local_worker_specs(
             process_running_status=SUGGESTION_PROCESS_STATUS_RUNNING,
             process_success_status=SUGGESTION_PROCESS_STATUS_SUCCESS,
             process_failure_status=SUGGESTION_PROCESS_STATUS_ERROR,
-            success_job_status="completed",
-            failure_job_status="failed",
-        ),
-        LOCAL_ACTIVITY_SUMMARY_JOB_TYPE: LocalWorkerSpec(
-            job_type=LOCAL_ACTIVITY_SUMMARY_JOB_TYPE,
-            parse_payload=parse_activity_summary_job_payload_json,
-            run=_run_activity_summary_payload,
-            process_pending_status=ACTIVITY_SUMMARY_PROCESS_STATUS_ENQUEUED,
-            process_running_status=ACTIVITY_SUMMARY_PROCESS_STATUS_RUNNING,
-            process_success_status=ACTIVITY_SUMMARY_PROCESS_STATUS_SUCCESS,
-            process_failure_status=ACTIVITY_SUMMARY_PROCESS_STATUS_ERROR,
             success_job_status="completed",
             failure_job_status="failed",
         ),

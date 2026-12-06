@@ -1,5 +1,5 @@
 .recording-filter-dialog {
-  background: #20252d;
+  background: #24262a;
   border: 1px solid var(--border-color);
   border-radius: 10px;
   color: var(--text-primary);
@@ -49,7 +49,7 @@
   appearance: none;
   /* Inline chevron: `appearance: none` removes the native one. */
   background:
-    url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239aa4b2' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23a9adb5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
       no-repeat right 10px center,
     rgba(255, 255, 255, 0.06);
   border: 1px solid var(--border-color);
@@ -178,7 +178,7 @@ svg.recording-filter-row-icon {
 }
 
 .recording-filter-popover {
-  background: #262c35;
+  background: #2b2d32;
   border: 1px solid var(--border-color);
   border-radius: 8px;
   bottom: calc(100% + 6px);

@@ -27,8 +27,6 @@ export type AgentOverlayController = {
   onClose: () => void;
   onAccept: (options: SuggestionAcceptance) => void;
   acceptFailed: boolean;
-  /** 見送る, with the composer's words as the reason, or null when there are none. */
-  onReject: (reason: string | null) => void;
   /** Shows this panel's Action or suggestion in the main window, which then closes the panel. */
   openTask: (work: OverlayOpenTaskRequest) => void;
   /** The main window could not be shown with this panel's task. */
@@ -74,9 +72,9 @@ export function useAgentOverlayController(isStandalone: boolean): AgentOverlayCo
   const [openTaskFailedFor, setOpenTaskFailedFor] = useState<{
     suggestionId: string | null;
   } | null>(null);
-  // A suggestion dismissed here, whose panel closes once the dismissal is recorded.
-  const closeAfterDismissalRef = useRef<string | null>(null);
   const manualResizeRef = useRef<boolean>(false);
+  // The panel's open popovers (its pickers), which hang below it outside the measured layout.
+  const openPopoversRef = useRef(new Set<HTMLElement>());
   const isActionPhaseRef = useRef<boolean>(false);
   const [contentReady, setContentReady] = useState(false);
   const contentReadyRef = useRef(false);
@@ -161,7 +159,18 @@ export function useAgentOverlayController(isStandalone: boolean): AgentOverlayCo
     const containerPad =
       px(cs.paddingTop) + px(cs.paddingBottom) + px(cs.borderTopWidth) + px(cs.borderBottomWidth);
 
-    const needed = Math.ceil(containerPad + headerH + composerH + scrollNeeded);
+    // An open popover hangs over the window below the panel: the window holds it while it is open.
+    const popoverBottom = Math.max(
+      0,
+      ...Array.from(
+        openPopoversRef.current,
+        (popover) =>
+          popover.getBoundingClientRect().bottom + px(window.getComputedStyle(popover).marginBottom)
+      )
+    );
+    const needed = Math.ceil(
+      Math.max(containerPad + headerH + composerH + scrollNeeded, popoverBottom)
+    );
     if (!needed) return;
 
     const mode = isActionPhaseRef.current ? 'action' : 'suggestion';
@@ -291,9 +300,27 @@ export function useAgentOverlayController(isStandalone: boolean): AgentOverlayCo
       observer.observe(target);
     }
 
+    // `toggle` does not bubble, so the panel listens in the capture phase. A <details> toggles
+    // too, but it lies inside the measured layout.
+    const container = containerRef.current;
+    const onToggle = (event: Event) => {
+      const popover = event.target as HTMLElement;
+      if (popover.popover === null) return;
+      if ((event as ToggleEvent).newState === 'open') {
+        openPopoversRef.current.add(popover);
+        observer.observe(popover);
+      } else {
+        openPopoversRef.current.delete(popover);
+        observer.unobserve(popover);
+      }
+      scheduleMeasure();
+    };
+    container?.addEventListener('toggle', onToggle, true);
+
     scheduleMeasure();
 
     return () => {
+      container?.removeEventListener('toggle', onToggle, true);
       observer.disconnect();
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
@@ -339,31 +366,6 @@ export function useAgentOverlayController(isStandalone: boolean): AgentOverlayCo
       setTimeout(finalizeResize, 0);
     }
   }, [measureAndResize]);
-
-  // A suggestion dismissed here keeps no panel, reason or not; a dismissal that is not recorded
-  // keeps it. One opened already dismissed is not closed: only dismissing here closes it.
-  useEffect(() => {
-    const dismissed = closeAfterDismissalRef.current;
-    if (dismissed === null) return;
-    if (dismissed === state.suggestionId && state.reactionState !== 'rejected') return;
-    closeAfterDismissalRef.current = null;
-    if (dismissed === state.suggestionId) window.electron?.agentOverlay?.hide();
-  }, [state.suggestionId, state.reactionState]);
-
-  const onReject = useCallback((reason: string | null) => {
-    if (decisionLockedRef.current) return;
-    if (interactionContractRef.current !== 'action_offer') return;
-    if (reactionStateRef.current !== null) return;
-    dispatch({ type: 'SET_DECISION_LOCKED', value: true });
-    const sid = suggestionIdRef.current;
-    if (sid) {
-      closeAfterDismissalRef.current = sid;
-      window.electron?.orchestration?.send({
-        event: 'dismiss_suggestion',
-        data: reason === null ? { suggestion_id: sid } : { suggestion_id: sid, reason },
-      });
-    }
-  }, []);
 
   const onAccept = useCallback(async (options: SuggestionAcceptance) => {
     if (decisionLockedRef.current) return;
@@ -419,7 +421,6 @@ export function useAgentOverlayController(isStandalone: boolean): AgentOverlayCo
     onClose,
     onAccept,
     acceptFailed: failedSuggestionId !== null && failedSuggestionId === state.suggestionId,
-    onReject,
     openTask,
     openTaskFailed:
       openTaskFailedFor !== null && openTaskFailedFor.suggestionId === state.suggestionId,

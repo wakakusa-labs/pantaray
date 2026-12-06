@@ -47,9 +47,12 @@ from pantaray_llm.contracts.tool_use import (
 )
 from pantaray_llm.errors import LlmProxyExecutionError
 from pantaray_llm.profiles import ACTION_EXECUTING_PROFILE_ID
+from pantaray_llm.providers.anthropic.tool_use import build_anthropic_tools
 
 
-def _request(*, action: bool = True) -> LlmToolUseRequest | LlmActionTurnRequest:
+def _request(
+    *, action: bool = True, strict: bool = False
+) -> LlmToolUseRequest | LlmActionTurnRequest:
     tools = [
         LlmToolDefinition(
             name="inspect",
@@ -59,6 +62,7 @@ def _request(*, action: bool = True) -> LlmToolUseRequest | LlmActionTurnRequest
                 "properties": {},
                 "additionalProperties": False,
             },
+            strict=strict,
         )
     ]
     if action:
@@ -117,13 +121,13 @@ def _install(
     return requests
 
 
-async def _generate(*, action: bool = True) -> ProxyResponse:
+async def _generate(*, action: bool = True, strict: bool = False) -> ProxyResponse:
     with TraceContextManager(user_id="user-1", local_job_id="job-1"):
         return await _build_client().aio.models.generate_content(
             contents=["Inspect fixture"],
             config=GenerateContentConfig(
                 inference_profile=ACTION_EXECUTING_PROFILE_ID,
-                tool_use=_request(action=action),
+                tool_use=_request(action=action, strict=strict),
             ),
         )
 
@@ -172,6 +176,36 @@ async def test_client_receives_action_turn_without_flattening_messages(
         },
         ensure_ascii=False,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", [True, False])
+async def test_a_strict_tool_reaches_cloud_without_the_strict_key(
+    monkeypatch, action
+) -> None:
+    # Cloud's pinned contract forbids `strict` on a tool and answers it with a
+    # 400, while the local Anthropic adapter still sends the same tool strict.
+    request = _request(action=action, strict=True)
+    assert build_anthropic_tools(request)[0]["strict"] is True
+    requests = _install(
+        monkeypatch, _payload(_turn() if action else {"calls": [_call()]})
+    )
+
+    await _generate(action=action, strict=True)
+
+    tool_use = requests[0]["tool_use"]
+    assert isinstance(tool_use, dict)
+    assert tool_use["tools"] == [
+        {
+            "name": "inspect",
+            "description": "Inspect fixture.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False,
+            },
+        }
+    ]
 
 
 @pytest.mark.asyncio

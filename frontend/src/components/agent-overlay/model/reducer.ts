@@ -72,6 +72,7 @@ export function createInitialAgentOverlayState(): AgentOverlayState {
     reactionTimestamp: null,
     dismissReason: null,
     artifacts: [],
+    todo: null,
     actionStatusState: null,
     actionErrorCode: null,
     actionFailureStage: null,
@@ -85,6 +86,7 @@ export function createInitialAgentOverlayState(): AgentOverlayState {
     isOverlayVisible: false,
     isActionPhase: false,
 
+    openedFromMainWindow: false,
     historyFooterOverride: null,
     historyExpandOverride: null,
     isExpanded: true,
@@ -157,10 +159,12 @@ export function reduceAgentOverlayState(
 
       let next: AgentOverlayState = {
         ...applySuggestionId(state, suggestionId),
+        openedFromMainWindow: action.payload.openedFromMainWindow === true,
         suggestionId,
         currentCommandId: commandId,
         lastSequence: snapshot.lastSequence,
         artifacts: snapshot.artifacts,
+        todo: snapshot.todo,
       };
 
       const incomingRank = getSnapshotPhaseRank(phase, terminalStatus);

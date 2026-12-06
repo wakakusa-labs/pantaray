@@ -5,21 +5,33 @@ A new row needs a look at its read-classified tools first
 tool that reads but returns a secret's value, costs money or starts another
 authorization is lowered here. A tool that returns only secrets' names or
 metadata, public keys, or values the service masks stays read. A probe is a read tool that returns what arrived
-since the window start; Slack's search dates and Linear's read tools cannot
-express that, so those two have none yet.
+since the window start; Linear's read tools cannot express that, so it has
+none yet. Slack's search takes whole days, so its probe reads messages and
+keeps those since the window start.
 """
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Final
 
 from pantaray_agents.schema.agent.base import JSONValue
 
-from ..contracts import ChangeProbe, ClassOverride, ToolkitEntry
+from ..contracts import ChangeProbe, ClassOverride, MessageFormat, ToolkitEntry
 
 _LOGO_BASE: Final = "https://logos.composio.dev/api"
 # Each probe returns at most this many items; change_probe truncates the rest.
 _PROBE_ITEMS: Final = 10
+_SLACK_PROBE_ITEMS: Final = 30
+# A week's changes after an absence read in a few pages.
+_WEEK_PROBE_ITEMS: Final = 50
+# What the Drive probe asks of each file: the run sees these, and the hooks read
+# who changed it and when it was made.
+_DRIVE_FILE_FIELDS: Final = (
+    "nextPageToken,incompleteSearch,files(id,name,mimeType,webViewLink,"
+    "createdTime,modifiedTime,"
+    "modifiedByMe,lastModifyingUser(displayName,emailAddress,me))"
+)
 
 
 def _entry(
@@ -29,6 +41,9 @@ def _entry(
     core_tools: tuple[str, ...],
     class_overrides: dict[str, ClassOverride] | None = None,
     probe: tuple[str, dict[str, JSONValue]] | None = None,
+    messages: MessageFormat | None = None,
+    query_bounds_window: bool = True,
+    read_back: timedelta | None = None,
     note: str | None = None,
 ) -> ToolkitEntry:
     return ToolkitEntry(
@@ -42,7 +57,13 @@ def _entry(
         probe=(
             None
             if probe is None
-            else ChangeProbe(tool_slug=probe[0], arguments=probe[1])
+            else ChangeProbe(
+                tool_slug=probe[0],
+                arguments=probe[1],
+                messages=messages,
+                query_bounds_window=query_bounds_window,
+                **({} if read_back is None else {"read_back": read_back}),
+            )
         ),
     )
 
@@ -75,6 +96,21 @@ TOOLKITS: Final[tuple[ToolkitEntry, ...]] = (
             "URL: a file's uploader is the file's user, and who posted or "
             "shared it is the message's user."
         ),
+        probe=(
+            "SLACK_SEARCH_MESSAGES",
+            {
+                "query": "after:{window_start_date_before}",
+                "sort": "timestamp",
+                "sort_dir": "desc",
+                # Newest first over whole days of every channel the user can
+                # read, so more than one window's worth before the cut.
+                # Design limit: a window with more messages than this loses
+                # its oldest; raise it when a window's probe comes back full.
+                "count": _SLACK_PROBE_ITEMS,
+            },
+        ),
+        messages="slack_search",
+        query_bounds_window=False,
     ),
     _entry(
         "gmail",
@@ -121,6 +157,7 @@ TOOLKITS: Final[tuple[ToolkitEntry, ...]] = (
                 "verbose": False,
             },
         ),
+        messages="gmail_messages",
     ),
     _entry(
         "googledrive",
@@ -140,10 +177,21 @@ TOOLKITS: Final[tuple[ToolkitEntry, ...]] = (
         probe=(
             "GOOGLEDRIVE_FIND_FILE",
             {
-                "q": "modifiedTime > '{window_start_iso}' and trashed = false",
-                "pageSize": _PROBE_ITEMS,
+                # An upload keeps the file's own earlier modified time and is
+                # created when it arrives.
+                "q": (
+                    "(modifiedTime > '{window_start_iso}' or "
+                    "createdTime > '{window_start_iso}') and trashed = false"
+                ),
+                "orderBy": "modifiedTime desc",
+                "fields": _DRIVE_FILE_FIELDS,
+                "pageSize": _WEEK_PROBE_ITEMS,
             },
         ),
+        messages="google_drive_files",
+        # As the calendar's: a file changed while the user was away still
+        # sets its hooks off once they are back.
+        read_back=timedelta(days=7),
     ),
     _entry(
         "googlecalendar",
@@ -163,9 +211,13 @@ TOOLKITS: Final[tuple[ToolkitEntry, ...]] = (
                 "calendarId": "primary",
                 "updatedMin": "{window_start_iso}",
                 "singleEvents": True,
-                "maxResults": _PROBE_ITEMS,
+                "maxResults": _WEEK_PROBE_ITEMS,
             },
         ),
+        messages="google_calendar_events",
+        # An appointment made away from the desk, such as at a trade fair of
+        # some days, still sets its hooks off once the user is back.
+        read_back=timedelta(days=7),
     ),
     _entry(
         "box",

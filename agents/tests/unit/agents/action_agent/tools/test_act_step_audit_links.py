@@ -123,7 +123,7 @@ async def _thinking_tool_state(
     state["next_action"] = build_next_action(
         tool=build_tool_call(
             tool_id=THINKING_TOOL.tool_id,
-            args={"query": "audit link"},
+            args={"viewpoints": ["a reviewer"], "question": "audit link"},
         ),
         decided_at="2026-03-26T10:00:00Z",
     )
@@ -435,7 +435,7 @@ async def test_action_step_persists_pre_run_validation_error_without_invocation(
     state["next_action"] = build_next_action(
         tool=build_tool_call(
             tool_id="unknown_tool",
-            args={"query": "audit link"},
+            args={"viewpoints": ["a reviewer"], "question": "audit link"},
         ),
         decided_at="2026-03-26T10:00:00Z",
     )
@@ -477,7 +477,7 @@ async def test_pre_run_validation_retry_exceeded_checkpoint_is_terminal(
     state["next_action"] = build_next_action(
         tool=build_tool_call(
             tool_id="unknown_tool",
-            args={"query": "audit link"},
+            args={"viewpoints": ["a reviewer"], "question": "audit link"},
         ),
         decided_at="2026-03-26T10:00:00Z",
     )
@@ -539,6 +539,7 @@ def _approved_once_session(_user_id: str, _request_id: str) -> StoredApprovalSes
         tool_id=THINKING_TOOL.tool_id,
         intent_class="thinking",
         approval_source="prompt",
+        review_reason=None,
         tool_request_id=_TOOL_REQUEST_ID,
         status="approved_once",
         approved_capabilities_json={},
@@ -649,7 +650,7 @@ async def test_approval_resume_settles_the_paused_tool_step_row(
     state["next_action"] = build_next_action(
         tool=build_tool_call(
             tool_id=THINKING_TOOL.tool_id,
-            args={"query": "audit link"},
+            args={"viewpoints": ["a reviewer"], "question": "audit link"},
         ),
         decided_at="2026-03-26T10:00:00Z",
     )
@@ -747,7 +748,7 @@ async def test_tool_step_persistence_raises_on_repository_error(
             step_name=f"tool::{THINKING_TOOL.tool_id}",
             tool_args={
                 "tool_id": THINKING_TOOL.tool_id,
-                "args": {"query": "audit link"},
+                "args": {"viewpoints": ["a reviewer"], "question": "audit link"},
             },
             result=build_finalized_tool_step(
                 status="success",

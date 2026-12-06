@@ -406,13 +406,15 @@ it('preserves secret drafts through partial persistence, a read failure and relo
   const reload = await screen.findByText('settings.aiConnection.retry');
   expect(screen.queryByRole('button', METHOD_BUTTON)).toBeNull();
   expect(input).toHaveValue('retry-secret');
-  expect(reload).toHaveFocus();
+  await waitFor(() => expect(reload).toHaveFocus());
   const persisted = saved();
   persisted.settings.hasSavedApiKey = true;
   api.getState.mockResolvedValue(persisted);
   fireEvent.click(reload);
   await waitFor(() => expect(input).toBeVisible());
-  expect(screen.getByRole('region', { name: 'settings.aiConnection.title' })).toHaveFocus();
+  await waitFor(() =>
+    expect(screen.getByRole('region', { name: 'settings.aiConnection.title' })).toHaveFocus()
+  );
   expect(input).toHaveValue('retry-secret');
   fireEvent.click(
     screen.getByRole('button', {
@@ -447,12 +449,14 @@ for (const recovery of [
     fireEvent.click(repair);
     await screen.findByText(`settings.aiConnection.error.${error}`);
     await waitFor(() => expect(repair).toBeEnabled());
-    expect(screen.getByText('settings.aiConnection.retry')).toHaveFocus();
+    await waitFor(() => expect(screen.getByText('settings.aiConnection.retry')).toHaveFocus());
     api.getState.mockResolvedValue(saved());
     fireEvent.click(repair);
     await screen.findByRole('button', METHOD_BUTTON);
     expect(api.update).toHaveBeenLastCalledWith(recovery);
-    expect(screen.getByRole('region', { name: 'settings.aiConnection.title' })).toHaveFocus();
+    await waitFor(() =>
+      expect(screen.getByRole('region', { name: 'settings.aiConnection.title' })).toHaveFocus()
+    );
   });
 }
 

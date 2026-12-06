@@ -68,6 +68,8 @@ test('Action preload API forwards typed invokes and retains the latest update pe
   await api.actions.submitMessage(submit);
   await api.actions.openConversation({ actionId: 'a1' });
   await api.suggestions.read({ suggestionId: 's1' });
+  await api.suggestions.readRating({ suggestionId: 's1' });
+  await api.suggestions.rate({ suggestionId: 's1', rating: { kind: 'good' } });
   await api.actions.readConversationPage(page);
   await api.actions.readToolOutputPage(output);
   const file = { bytes: new ArrayBuffer(1), name: 'a.pdf' };
@@ -84,6 +86,8 @@ test('Action preload API forwards typed invokes and retains the latest update pe
     ['action:submitMessage', submit],
     ['action:openConversation', { actionId: 'a1' }],
     ['suggestion:read', { suggestionId: 's1' }],
+    ['suggestion:readRating', { suggestionId: 's1' }],
+    ['suggestion:rate', { suggestionId: 's1', rating: { kind: 'good' } }],
     ['action:readConversationPage', page],
     ['action:readToolOutputPage', output],
     ['action:attachFile', file],

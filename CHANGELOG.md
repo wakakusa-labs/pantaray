@@ -3,6 +3,128 @@
 Each release's section becomes its notes on GitHub Releases. Write for people who use Pantaray,
 in English and Japanese: one short sentence per change, saying what changed for them, not how.
 
+## 0.7.0
+
+The stable release of 0.7.0. Coming from 0.6.3, this is what changes for you.
+
+- The home screen is now a TODO list that you and Pantaray share, grouped into organizations and
+  projects, each with its own folders. Hand any TODO to Pantaray, and set a goal for a project to
+  see your progress on a monthly calendar.
+- Add a TODO by typing on the empty line in the list, set its start and due dates on one calendar,
+  and move it to another organization or project from the list.
+- A TODO's conversation opens in the list's place, and a dot marks a TODO whose result you have not
+  seen yet.
+- Option+Space opens a panel to add a TODO with files and images, and Import TODOs turns a file, an
+  image or a few lines of text into several TODOs at once. You can also attach .txt, .md and .csv
+  files.
+- Suggestions arrive as goals on your TODO list, each with a due date and Pantaray's next step,
+  which starts when you reply or on a date it set. News about work already on your list is added to
+  that TODO instead.
+- Suggestions now arrive a couple of times a day, not every few minutes.
+- Rate a suggestion good or bad under its text, and say what was wrong. A suggestion's popup shows
+  just its TODO, with View details and Delete.
+- Pantaray checks off a TODO when what it sees shows the work is done, says why in the TODO's
+  conversation, and lets you undo it. Work you judge yourself, such as a document or a plan, stays
+  open until you say it is done.
+- Ask Pantaray to do something at a set time or on a repeat, or when something happens: a new email
+  in Gmail or message in Slack, a change to an event in Google Calendar or a file in Google Drive,
+  an app or window you open, or an app starting to use the microphone.
+- Pantaray sets up the follow-ups a goal needs, such as preparing for a meeting or checking for a
+  reply, and tells you what it set up.
+- A TODO's schedules show in the conversation where they were set. The schedule button in the
+  conversation's header and Settings > Schedules list them all, each with a switch to turn it off.
+- Pantaray follows how its earlier help turned out until the result is clear, and carries the next
+  step on in the conversation of the work you started.
+- When Pantaray starts a TODO you wrote, it first says in one sentence what the work aims to reach;
+  reply to correct it.
+- Deep Thought reads the work through several viewpoints, such as the person who will receive it,
+  and points out objections and gaps.
+- Pantaray can open and use web pages in its own browser, and View the browser shows you the page.
+  With your OK, it can also work in a tab of your own Chrome, Edge or Brave, signed in as you.
+- On Macs with Apple silicon running macOS 26 or later, Pantaray can transcribe your calls on your
+  Mac, asking you before each one.
+- Approval modes are gone. Work inside your folders runs without asking. When a task needs to go
+  further, Pantaray first checks it against what you asked for and asks you only when it should,
+  saying why. A message you send while it waits for your approval sets the request aside, and the
+  work goes on with your message.
+- Pantaray no longer reads files that hold secrets, such as .env, and each step shows where a
+  command connected and where data was sent.
+- Write custom instructions for all of Pantaray's work in Settings, or ask Pantaray to write them
+  for you.
+- ChatGPT and OpenAI API key connections can use gpt-6.2-sol and gpt-6.2-astra.
+- The app is drawn on a neutral dark grey with brighter text, the main window's text is a size
+  larger, and the window opens filling the screen.
+
+---
+
+0.7.0 の正式版です。0.6.3 から更新すると、次のように変わります。
+
+- ホーム画面が、あなたと Pantaray が一緒に使う TODO リストになりました。TODO は組織とプロジェクトに分けられ、プロジェクトごとに作業フォルダを持てます。どの TODO も Pantaray に任せられ、プロジェクトに目標を決めると進み具合を月のカレンダーで見られます。
+- TODO はリストの空いた行に書けば追加できます。開始日と期限は 1 つのカレンダーで決められ、リストから別の組織やプロジェクトに移せます。
+- TODO を選ぶと、リストの場所にその TODO の会話が開きます。まだ見ていない結果がある TODO には点が付きます。
+- Option+Space で TODO を追加するパネルが開き、ファイルや画像も添えられます。「TODO をインポート」では、ファイル、画像、数行の文から TODO をまとめて作れます。.txt・.md・.csv のファイルも添付できます。
+- 提案は TODO リストに目標として届きます。期限と Pantaray の次の一手が付いていて、次の一手はあなたが返事をするか、Pantaray が決めた日に始まります。リストにある作業についての知らせは、その TODO に追加されます。
+- 提案が届くのは、数分おきではなく、1 日に数回になりました。
+- 提案の文の下で、良い・良くないを付けられます。良くなかった点も伝えられます。提案のポップアップには TODO だけが出て、「詳細を見る」と「削除」を選べます。
+- 作業が終わったことが見て取れると、Pantaray が TODO を完了にし、その理由を TODO の会話に書きます。完了は取り消せます。資料や計画のようにあなたが判断する作業は、あなたが終わったと言うまで完了にしません。
+- 決まった時刻や繰り返しのほか、何かが起きたときにも Pantaray に作業を頼めます。Gmail のメールや Slack のメッセージが届いたとき、Googleカレンダーの予定や Googleドライブのファイルが変わったとき、アプリやウィンドウを開いたとき、アプリがマイクを使い始めたときです。
+- 会議の準備や返事の確認など、目標に向けて後で要る作業を Pantaray が予定に入れ、何を入れたかを伝えます。
+- TODO の予定は、それを決めた会話の中に出ます。会話の上部にある予定のボタンと、設定の「予定」ですべての予定を見られ、1 つずつオフにできます。
+- Pantaray は、これまでの手助けがどうなったかを結果が分かるまで見届け、次の一手を、あなたが始めた作業の会話で進めます。
+- あなたが書いた TODO を Pantaray が始めるときは、まず作業で目指すところを一文で伝えます。違っていれば返事で直せます。
+- Deep Thought が、受け取る人など複数の立場から作業を読み、反論や見落としを挙げるようになりました。
+- Pantaray が自分のブラウザでウェブページを開いて操作できるようになりました。そのページは「ブラウザを見る」で見られます。あなたが許可すれば、あなたの Chrome・Edge・Brave のタブで、ログインしたまま作業することもできます。
+- macOS 26 以降の Apple シリコンの Mac では、通話を Mac の中で文字起こしできます。通話ごとに、文字起こしするかをあなたに聞きます。
+- 承認モードをなくしました。作業フォルダの中の作業は確認なしで進みます。それを超える操作は、まず頼まれた内容に合うかを Pantaray が確かめ、必要なときだけ理由を添えてあなたに聞きます。確認を待っている間にメッセージを送ると、その確認はいったん取り下げ、メッセージを受けて作業を続けます。
+- .env など秘密が入ったファイルは読まないようにしました。作業の各手順に、コマンドがどこに接続したか、どこにデータを送ったかを出します。
+- 設定で、Pantaray のすべての作業に効くカスタム指示を書けます。Pantaray に頼んで書いてもらうこともできます。
+- ChatGPT と OpenAI の API キーの接続で、gpt-6.2-sol と gpt-6.2-astra を使えるようになりました。
+- 画面を落ち着いた暗い灰色にし、文字を明るくしました。メイン画面の文字を一回り大きくし、ウィンドウは画面いっぱいに開きます。
+
+## 0.7.0-beta.1
+
+A beta of 0.7.0, to try before the stable release. Install it from this page; it then updates
+itself to the next beta or to 0.7.0.
+
+- The home screen is now a TODO list that you and Pantaray share. Its suggestions arrive as TODOs,
+  and you can hand any TODO to Pantaray.
+- Group TODOs into organizations and projects, each with its own folders.
+- Set a TODO's start and due dates on one calendar, and sort the list as you like.
+- Each TODO has its own conversation beside the list, which you can widen or open in the whole
+  window.
+- Reply to a suggestion to carry it on, in its popup or in the main window.
+- Option+Space opens a panel to add a TODO, with files and images if you like.
+- Turn a file, an image or a few lines of text into TODOs at once.
+- Set a goal for a project and see your progress on a monthly calendar.
+- A notice that needs your answer waits for your reply.
+- Approval modes are gone. Work inside your folders runs without asking. When a task needs to go
+  further, such as running outside the sandbox, writing outside your folders, using your sign-ins or
+  changing something in a connected app, Pantaray first checks it against what you asked for and
+  asks you only when it should, saying why.
+- Tasks and suggestions no longer read files that hold secrets, such as .env.
+- Each step shows where a command connected and where data was sent.
+- Text in the main window is a size larger, and the window opens filling the screen.
+- Attach .txt, .md and .csv files.
+
+---
+
+0.7.0 のベータ版です。正式版の前に試すためのもので、このページから入れてください。入れたあとは、次のベータ版や 0.7.0 に自動で更新されます。
+
+- ホーム画面が、あなたと Pantaray が一緒に使う TODO リストになりました。提案は TODO として届き、どの TODO も Pantaray に任せられます。
+- TODO を組織とプロジェクトに分けられます。プロジェクトごとに作業フォルダを持てます。
+- TODO の開始日と期限を 1 つのカレンダーで決められます。リストの並び順も選べます。
+- TODO ごとの会話がリストの横に開きます。幅を広げたり、ウィンドウ全体に広げたりできます。
+- 提案には返事をすれば続きが進みます。ポップアップでもメイン画面でも返事できます。
+- Option+Space で TODO を追加するパネルが開きます。ファイルや画像も添えられます。
+- ファイル、画像、数行の文から、TODO をまとめて作れます。
+- プロジェクトに目標を決めて、進み具合を月のカレンダーで見られます。
+- 返事が要るお知らせは、あなたの返事を待つようになりました。
+- 承認モードをなくしました。作業フォルダの中の作業は確認なしで進みます。安全な実行環境の外で動かす、作業フォルダの外に書き込む、ログイン情報を使う、連携先を変えるといった操作は、まず頼まれた内容に合うかを Pantaray が確かめ、必要なときだけ理由を添えてあなたに聞きます。
+- .env など秘密が入ったファイルは、タスクや提案から読まないようにしました。
+- 作業の各手順に、コマンドがどこに接続したか、どこにデータを送ったかを出すようにしました。
+- メイン画面の文字を一回り大きくしました。ウィンドウは画面いっぱいに開きます。
+- .txt・.md・.csv のファイルも添付できるようになりました。
+
 ## 0.6.3
 
 - When a task looks over an HTML page it made, such as slides or a quote, or turns one into a PDF,

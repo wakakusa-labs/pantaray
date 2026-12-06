@@ -10,6 +10,7 @@ from pantaray_agents.action_status import (
     ACTION_FAILURE_CODE_RESUME_APPROVAL_STATE_INVALID,
 )
 from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.request_identity import (
+    set_aside_resumed_tool_request,
     set_resumed_tool_request_id,
     set_resumed_tool_step_id,
 )
@@ -36,20 +37,9 @@ from .resume_errors import ResumeStateError
 _APPROVAL_STATUS_PENDING = "pending"
 _APPROVAL_STATUS_APPROVED_ONCE = "approved_once"
 _APPROVAL_STATUS_DENIED = "denied"
+_APPROVAL_STATUS_INTERRUPTED = "interrupted"
 
 type ApprovalSessionLoader = Callable[[str, str], StoredApprovalSession | None]
-
-
-def _require_supervisor_owner(parsed_request: PendingApprovalRequestModel) -> None:
-    """Goal Worker 所有の承認は退役済み。legacy 行は typed に fail-close させる。"""
-
-    if parsed_request.owner != "supervisor":
-        raise ResumeStateError(
-            failure_code=ACTION_FAILURE_CODE_RESUME_APPROVAL_STATE_INVALID,
-            message=(
-                f"Unsupported pending_approval_request.owner: {parsed_request.owner!r}"
-            ),
-        )
 
 
 def select_approval_resume_target(
@@ -72,7 +62,6 @@ def select_approval_resume_target(
             parsed.approval_session_id == approval_session_id
             and parsed.tool_request_id == tool_request_id
         ):
-            _require_supervisor_owner(parsed)
             checkpoint_state["pending_approval_request"] = parsed
             return
     raise ResumeStateError(
@@ -87,7 +76,16 @@ def normalize_approval_resume_state(
     load_approval_session_by_request: ApprovalSessionLoader,
     now_provider: Callable[[], str],
     paused_tool_step_id: str | None = None,
+    resumed_approval_session_id: str | None = None,
 ) -> ActionAgentState:
+    """Apply the decided approval of the paused call to its checkpoint.
+
+    ``resumed_approval_session_id`` is the session the ``tool_approval``
+    continuation resumes. Only that continuation restores an ``interrupted``
+    session (see ``TOOL_APPROVAL_CONTINUATION_STATUSES``), and the call is then
+    settled as not run.
+    """
+
     pending_request = checkpoint_state.get("pending_approval_request")
     if pending_request is None:
         return checkpoint_state
@@ -98,7 +96,6 @@ def normalize_approval_resume_state(
             failure_code=ACTION_FAILURE_CODE_RESUME_APPROVAL_STATE_INVALID,
             message=f"Invalid pending approval request in checkpoint: {exc}",
         ) from exc
-    _require_supervisor_owner(parsed_request)
     user_id = checkpoint_state.get("user_id")
     if not isinstance(user_id, str) or not user_id:
         raise ResumeStateError(
@@ -122,12 +119,18 @@ def normalize_approval_resume_state(
     approval_status = getattr(approval_session, "status", None)
     if approval_status == _APPROVAL_STATUS_PENDING:
         return checkpoint_state
-    if approval_status == _APPROVAL_STATUS_DENIED:
+    set_aside = (
+        approval_status == _APPROVAL_STATUS_INTERRUPTED
+        and resumed_approval_session_id == parsed_request.approval_session_id
+    )
+    if approval_status == _APPROVAL_STATUS_DENIED or set_aside:
         restore_pending_tool_request_for_approval_resume(
             checkpoint_state,
             now_provider=now_provider,
             paused_tool_step_id=paused_tool_step_id,
         )
+        if set_aside:
+            set_aside_resumed_tool_request(checkpoint_state)
         clear_current_approval_blocker(
             checkpoint_state,
             approval_session_id=parsed_request.approval_session_id,
@@ -223,7 +226,6 @@ def restore_pending_tool_request_for_approval_resume(
         state=checkpoint_state,
         tool_request_id=parsed_request.tool_request_id,
     )
-    _require_supervisor_owner(parsed_request)
     checkpoint_state["next_action"] = build_next_action(
         tool=restored_tool_call,
         batch=_paused_tool_batch(checkpoint_state, approved_call=restored_tool_call),

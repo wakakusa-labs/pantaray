@@ -1,7 +1,7 @@
 import { Fragment } from 'react';
 import styled from 'styled-components';
 
-import type { MessageKey } from '@/i18n/types';
+import type { MessageKey, UiLanguage } from '@/i18n/types';
 import type { ActionApprovalBlocker } from '../../../electron/src/actions/actionLiveCore';
 import { ApprovalDecisionButton } from './ApprovalDecisionButton';
 import { buildApprovalDisplay, type ApprovalDecision } from './approvalDisplayModel';
@@ -11,7 +11,7 @@ const ApprovalPanelCard = styled.div`
   padding: 14px;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(9, 12, 20, 0.6);
+  background: rgba(11, 12, 15, 0.6);
 `;
 
 const ApprovalPanelTitle = styled.div`
@@ -183,6 +183,7 @@ type ApprovalPanelProps = {
   onDecide?: (decision: ApprovalDecision) => void;
   onOpenWorkspaceSettings?: () => void;
   t: (key: MessageKey, vars?: Record<string, string | number>) => string;
+  language: UiLanguage;
 };
 
 const DECISION_OPTIONS: readonly {
@@ -201,8 +202,9 @@ export function ApprovalPanel({
   onDecide,
   onOpenWorkspaceSettings,
   t,
+  language,
 }: ApprovalPanelProps) {
-  const display = buildApprovalDisplay(approvalPanel, t);
+  const display = buildApprovalDisplay(approvalPanel, t, language);
   const folderPaths =
     display.outsideWorkspace === null ? null : display.outsideWorkspace.folders.length === 1 ? (
       <ApprovalFolderPath>{display.outsideWorkspace.folders[0].path}</ApprovalFolderPath>
@@ -260,6 +262,10 @@ export function ApprovalPanel({
   );
 
   const question = display.reason ?? t(display.operationKey, display.operationVars);
+  // Like the login notice, this stays in view whether or not a reason leads.
+  const backgroundNotice = display.runsInBackground ? (
+    <ApprovalOperationText>{t('overlay.approvalRequired.backgroundNotice')}</ApprovalOperationText>
+  ) : null;
   let body;
   if (display.runsOutsideSandbox) {
     // The model says what the run is for; Pantaray, not the model, says what
@@ -299,6 +305,7 @@ export function ApprovalPanel({
             {t('overlay.approvalRequired.loginEnvironmentNotice')}
           </ApprovalOperationText>
         ) : null}
+        {backgroundNotice}
         {folderPaths ? (
           <ApprovalDetailGroup>
             <ApprovalDetailLabel>
@@ -319,6 +326,7 @@ export function ApprovalPanel({
     body = (
       <>
         <ApprovalOperationText>{question}</ApprovalOperationText>
+        {backgroundNotice}
         {folderPaths}
         {toolDetails}
       </>
@@ -335,6 +343,9 @@ export function ApprovalPanel({
         )}
       </ApprovalPanelTitle>
       {body}
+      {approvalPanel.reviewReason ? (
+        <ApprovalHint>{approvalPanel.reviewReason}</ApprovalHint>
+      ) : null}
       {approvalErrorMessage ? <ApprovalErrorText>{approvalErrorMessage}</ApprovalErrorText> : null}
       <ApprovalActionRow>
         {onDecide

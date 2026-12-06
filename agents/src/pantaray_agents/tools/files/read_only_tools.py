@@ -217,7 +217,10 @@ class ReadOnlyFileTools:
             "Any local path is readable"
             if self.scope.read_access_scope == READ_ACCESS_SCOPE_FULL_ACCESS
             else "Readable paths are inside the registered folders"
-        ) + "; Pantaray's own storage is hidden."
+        ) + (
+            "; Pantaray's own storage is hidden, and files holding secrets (such "
+            "as .env and credential stores) are withheld."
+        )
         notes = f"{where} {self.memory_note} {_SPILL_NOTE}"
         return (
             _definition(
@@ -364,7 +367,7 @@ class ReadOnlyFileTools:
                 details: dict[str, JSONValue] = {}
                 if exc.code == PATH_NOT_ABSOLUTE:
                     # A relative path here is often a memory path such as
-                    # insights/todos.md.
+                    # insights/index.md.
                     details["fix_hint"] = f"{exc.fix_hint} {self.memory_note}"
                 elif exc.fix_hint:
                     details["fix_hint"] = exc.fix_hint

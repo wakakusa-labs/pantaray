@@ -36,8 +36,6 @@ system_instruction: |
     decided, approved or reported each thing, and its scope: a merge must not
     widen an approval or turn an agent's report into the user's decision. Keep
     stated, observed and inferred apart as the file marks them.
-  - If the file opens with an endeavor's big picture, keep its parts and claim
-    tags, within about 300 words, and rewrite a part rather than append to it.
   - The file must end under the size limit. Get there by removing history and
     merging, never by dropping what What facts hold or What to keep names.
 

@@ -9,12 +9,9 @@ from pantaray_agents.tools.files.read_contract import (
     ReadToolArgs,
 )
 from pantaray_agents.tools.files.read_output import ReadToolOutput
-from pantaray_agents.tools.files.render_pages import (
-    RenderHtmlPageToolArgs,
-    RenderPdfPageToolArgs,
-    SaveHtmlAsPdfToolArgs,
-)
+from pantaray_agents.tools.files.render_pages import RenderPdfPageToolArgs
 
+from .broker_process import ProcessToolOutput
 from .broker_protocol import (
     ApplyPatchToolArgs,
     ApplyPatchToolOutput,
@@ -25,13 +22,13 @@ from .broker_protocol import (
     GlobToolOutput,
     GrepToolOutput,
     ListToolOutput,
-    RenderHtmlPageOutput,
     RenderPdfPageOutput,
     RunPythonToolArgs,
     RunPythonToolOutput,
-    SaveHtmlAsPdfOutput,
     ToolError,
 )
+from .browser_protocol import BrowserToolCall, BrowserToolOutput
+from .process_protocol import ReadProcessOutputToolArgs, StopProcessToolArgs
 
 
 class BrokerModelRegistry(BaseModel):
@@ -46,26 +43,27 @@ BROKER_MODEL_REGISTRY = BrokerModelRegistry(
     input_models={
         "ReadToolArgs": ReadToolArgs,
         "RenderPdfPageToolArgs": RenderPdfPageToolArgs,
-        "RenderHtmlPageToolArgs": RenderHtmlPageToolArgs,
         "ListToolArgs": ListToolArgs,
         "GlobToolArgs": GlobToolArgs,
         "GrepToolArgs": GrepToolArgs,
         "ApplyPatchToolArgs": ApplyPatchToolArgs,
-        "SaveHtmlAsPdfToolArgs": SaveHtmlAsPdfToolArgs,
         "BashToolArgs": BashToolArgs,
         "RunPythonToolArgs": RunPythonToolArgs,
+        "ReadProcessOutputToolArgs": ReadProcessOutputToolArgs,
+        "StopProcessToolArgs": StopProcessToolArgs,
+        "BrowserToolCall": BrowserToolCall,
     },
     output_models={
         "ReadToolOutput": ReadToolOutput,
         "RenderPdfPageOutput": RenderPdfPageOutput,
-        "RenderHtmlPageOutput": RenderHtmlPageOutput,
         "ListToolOutput": ListToolOutput,
         "GlobToolOutput": GlobToolOutput,
         "GrepToolOutput": GrepToolOutput,
         "ApplyPatchToolOutput": ApplyPatchToolOutput,
-        "SaveHtmlAsPdfOutput": SaveHtmlAsPdfOutput,
         "BashToolOutput": BashToolOutput,
         "RunPythonToolOutput": RunPythonToolOutput,
+        "ProcessToolOutput": ProcessToolOutput,
+        "BrowserToolOutput": BrowserToolOutput,
     },
     error_models={
         "ToolError": ToolError,
@@ -91,17 +89,6 @@ BROKER_TOOL_REGISTRY = BrokerToolRegistry(
             path_access_kind="read",
             input_model_ref="RenderPdfPageToolArgs",
             output_model_ref="RenderPdfPageOutput",
-            error_model_ref="ToolError",
-            required_capabilities=["scoped_read"],
-            approval_policy="none",
-            resource_kinds=["none"],
-        ),
-        "render_html_page": BrokerManagedToolDefinition(
-            tool_id="render_html_page",
-            execution_path="broker_direct_render_html",
-            path_access_kind="read",
-            input_model_ref="RenderHtmlPageToolArgs",
-            output_model_ref="RenderHtmlPageOutput",
             error_model_ref="ToolError",
             required_capabilities=["scoped_read"],
             approval_policy="none",
@@ -151,18 +138,6 @@ BROKER_TOOL_REGISTRY = BrokerToolRegistry(
             approval_policy="prompt_each_time",
             resource_kinds=["lock"],
         ),
-        # Written under apply_patch's rules, so it is approved like apply_patch.
-        "save_html_as_pdf": BrokerManagedToolDefinition(
-            tool_id="save_html_as_pdf",
-            execution_path="broker_direct_save_pdf",
-            path_access_kind="write",
-            input_model_ref="SaveHtmlAsPdfToolArgs",
-            output_model_ref="SaveHtmlAsPdfOutput",
-            error_model_ref="ToolError",
-            required_capabilities=["scoped_write"],
-            approval_policy="prompt_each_time",
-            resource_kinds=["lock"],
-        ),
         "bash": BrokerManagedToolDefinition(
             tool_id="bash",
             execution_path="broker_sandbox_command",
@@ -184,6 +159,44 @@ BROKER_TOOL_REGISTRY = BrokerToolRegistry(
             required_capabilities=["process_exec_local"],
             approval_policy="prompt_each_time",
             resource_kinds=["process_group", "temp_dir"],
+        ),
+        # Reach only the calling run's own processes, which its bash call was
+        # approved to start, so they are not approved again.
+        "read_process_output": BrokerManagedToolDefinition(
+            tool_id="read_process_output",
+            execution_path="broker_process_read",
+            path_access_kind="none",
+            input_model_ref="ReadProcessOutputToolArgs",
+            output_model_ref="ProcessToolOutput",
+            error_model_ref="ToolError",
+            required_capabilities=["process_exec_local"],
+            approval_policy="none",
+            resource_kinds=["none"],
+        ),
+        "stop_process": BrokerManagedToolDefinition(
+            tool_id="stop_process",
+            execution_path="broker_process_stop",
+            path_access_kind="none",
+            input_model_ref="StopProcessToolArgs",
+            output_model_ref="ProcessToolOutput",
+            error_model_ref="ToolError",
+            required_capabilities=["process_exec_local"],
+            approval_policy="none",
+            resource_kinds=["none"],
+        ),
+        # Local paths it opens are resolved as read resolves them. print (under
+        # apply_patch's rules), allow_writes and a site opened in the user's
+        # browser are approved; nothing else is.
+        "browser": BrokerManagedToolDefinition(
+            tool_id="browser",
+            execution_path="broker_browser",
+            path_access_kind="read",
+            input_model_ref="BrowserToolCall",
+            output_model_ref="BrowserToolOutput",
+            error_model_ref="ToolError",
+            required_capabilities=["scoped_read"],
+            approval_policy="prompt_each_time",
+            resource_kinds=["lock"],
         ),
     }
 )

@@ -122,7 +122,7 @@
   flex: none;
   padding-bottom: 2px;
   color: var(--fog-text-3);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .chat-reply {
@@ -182,7 +182,7 @@
 }
 
 .chat-quote b {
-  color: #cfd8e6;
+  color: #dbdde3;
   font-weight: var(--weight-semibold);
 }
 
@@ -209,7 +209,7 @@
   padding: 12px 14px;
   border: none;
   border-radius: 14px;
-  background: linear-gradient(135deg, #222b35 0%, #26323f 60%, #2d3d4d 100%);
+  background: linear-gradient(135deg, #27292e 0%, #2c2f35 60%, #35383f 100%);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   color: var(--text-primary);
   cursor: pointer;
@@ -234,15 +234,15 @@
 }
 
 .chat-card__title {
-  font-size: 13.5px;
+  font-size: 14.5px;
   font-weight: var(--weight-semibold);
 }
 
 .chat-card__summary {
   display: -webkit-box;
   overflow: hidden;
-  color: rgba(215, 225, 235, 0.75);
-  font-size: 12.5px;
+  color: rgba(224, 227, 233, 0.75);
+  font-size: 13.5px;
   line-height: 1.55;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -359,7 +359,7 @@
 
 .chat-dock {
   --composer-surface: var(--fog-mist);
-  --composer-border: rgba(214, 226, 248, 0.1);
+  --composer-border: rgba(222, 226, 236, 0.1);
   box-sizing: border-box;
   display: flex;
   flex: none;
@@ -391,7 +391,7 @@
 
 .chat-quote-chip b {
   margin-right: 1em;
-  color: #cfd8e6;
+  color: #dbdde3;
   font-weight: var(--weight-semibold);
 }
 

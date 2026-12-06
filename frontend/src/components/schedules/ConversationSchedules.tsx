@@ -139,7 +139,10 @@ function ScheduleLine({
   setEnabled,
 }: {
   hook: HookView;
-  /** A card says when it runs; the full line also says where it goes and when it runs next. */
+  /**
+   * A card says when it runs and shows what it sends; the full line also says where it goes and
+   * when it runs next, with what it sends folded.
+   */
   detail: 'card' | 'full';
   watching: ScheduleWatching;
   setEnabled: (hookId: string, enabled: boolean) => Promise<boolean>;
@@ -216,10 +219,16 @@ function ScheduleLine({
           {text}
         </p>
         {note ? <p className="conversation-schedule__note">{note}</p> : null}
-        <details className="conversation-schedule__message">
-          <summary>{t('overlay.approvalRequired.hook.message')}</summary>
-          <p>{hook.message}</p>
-        </details>
+        {detail === 'card' ? (
+          <div className="conversation-schedule__message">
+            <p>{hook.message}</p>
+          </div>
+        ) : (
+          <details className="conversation-schedule__message">
+            <summary>{t('overlay.approvalRequired.hook.message')}</summary>
+            <p>{hook.message}</p>
+          </details>
+        )}
         {/* Its controls name it by the head of what it sends, not the whole of it. */}
         <span id={messageId} hidden>
           {messageHead(hook.message)}

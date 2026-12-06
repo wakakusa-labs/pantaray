@@ -2059,13 +2059,13 @@ test('a TODO’s suggestion shows its schedule under its text and in the header,
   const rating = pane.getByRole('button', { name: '良い' });
   expect((await cards.boundingBox())!.y).toBeGreaterThan((await text.boundingBox())!.y);
   expect((await rating.boundingBox())!.y).toBeGreaterThan((await cards.boundingBox())!.y);
-  // What it sends stays folded until 送る内容 opens it.
-  const message = cards.locator('details p');
-  await expect(message).toBeHidden();
-  await cards.getByText('送る内容').click();
+  // What it sends shows under its time, with nothing to open.
+  const message = cards.locator('.conversation-schedule__message');
+  await expect(message).toBeVisible();
   await expect(message).toHaveText(
     '面接の質問リストを見直して、足りない観点を書き出してください。'
   );
+  await expect(cards.getByText('送る内容')).toHaveCount(0);
   const toggle = cards.getByRole('switch');
   await expect(toggle).toBeChecked();
   await capture(page, info, 'suggestion-card-on');
@@ -2082,8 +2082,10 @@ test('a TODO’s suggestion shows its schedule under its text and in the header,
   // The popover hangs from the header, a window drag region: without no-drag the app's window
   // takes a click on 送る内容 as a drag, which a page click here cannot show.
   await expect(all).toHaveCSS('-webkit-app-region', 'no-drag');
+  const folded = all.locator('details p');
+  await expect(folded).toBeHidden();
   await all.getByText('送る内容').click();
-  await expect(all.locator('details p')).toBeVisible();
+  await expect(folded).toBeVisible();
   await capture(page, info, 'suggestion-header-schedules');
   await all.getByRole('switch').click();
   await expect(toggle).toBeChecked();

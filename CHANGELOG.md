@@ -20,6 +20,7 @@ The stable release of 0.7.0. Coming from 0.6.3, this is what changes for you.
 - Suggestions arrive as goals on your TODO list, each with a due date and Pantaray's next step,
   which starts when you reply or on a date it set. News about work already on your list is added to
   that TODO instead.
+- Suggestions now arrive a couple of times a day, not every few minutes.
 - Rate a suggestion good or bad under its text, and say what was wrong. A suggestion's popup shows
   just its TODO, with View details and Delete.
 - Pantaray checks off a TODO when what it sees shows the work is done, says why in the TODO's
@@ -63,6 +64,7 @@ The stable release of 0.7.0. Coming from 0.6.3, this is what changes for you.
 - TODO を選ぶと、リストの場所にその TODO の会話が開きます。まだ見ていない結果がある TODO には点が付きます。
 - Option+Space で TODO を追加するパネルが開き、ファイルや画像も添えられます。「TODO をインポート」では、ファイル、画像、数行の文から TODO をまとめて作れます。.txt・.md・.csv のファイルも添付できます。
 - 提案は TODO リストに目標として届きます。期限と Pantaray の次の一手が付いていて、次の一手はあなたが返事をするか、Pantaray が決めた日に始まります。リストにある作業についての知らせは、その TODO に追加されます。
+- 提案が届くのは、数分おきではなく、1 日に数回になりました。
 - 提案の文の下で、良い・良くないを付けられます。良くなかった点も伝えられます。提案のポップアップには TODO だけが出て、「詳細を見る」と「削除」を選べます。
 - 作業が終わったことが見て取れると、Pantaray が TODO を完了にし、その理由を TODO の会話に書きます。完了は取り消せます。資料や計画のようにあなたが判断する作業は、あなたが終わったと言うまで完了にしません。
 - 決まった時刻や繰り返しのほか、何かが起きたときにも Pantaray に作業を頼めます。Gmail のメールや Slack のメッセージが届いたとき、Googleカレンダーの予定や Googleドライブのファイルが変わったとき、アプリやウィンドウを開いたとき、アプリがマイクを使い始めたときです。

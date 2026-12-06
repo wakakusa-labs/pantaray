@@ -153,6 +153,8 @@ function describeEvent(trigger: Extract<ScheduleTrigger, { kind: 'on' }>, t: Tra
       return describeMessage(trigger.match, t);
     case 'calendar':
       return describeCalendar(trigger.match, t);
+    case 'drive':
+      return describeDrive(trigger.match, t);
   }
 }
 
@@ -191,6 +193,37 @@ function describeCalendar(matches: readonly ScheduleFieldMatch[], t: Translate):
   return conditions
     ? t('overlay.approvalRequired.hook.calendarChange', { verb, conditions })
     : t('overlay.approvalRequired.hook.calendarChangeAny', { verb });
+}
+
+const DRIVE_FIELD_KEYS: Record<string, MessageKey> = {
+  file_name: 'overlay.approvalRequired.hook.field.fileName',
+  editor: 'overlay.approvalRequired.hook.field.editor',
+};
+const DRIVE_CHANGES = ['created', 'updated'] as const;
+const DRIVE_EDITOR_KEYS: Record<string, MessageKey> = {
+  me: 'overlay.approvalRequired.hook.drive.me',
+  someone_else: 'overlay.approvalRequired.hook.drive.someoneElse',
+};
+
+// 「Googleドライブで、ほかの人がファイル名に『見積』を含むファイルを変更したとき」: the change as
+// the verb, either change when none is named; who changed it as its subject, only when one
+// side is named.
+function describeDrive(matches: readonly ScheduleFieldMatch[], t: Translate): string {
+  const change = matches.find((match) => match.field === 'change');
+  const editedBy = matches.find((match) => match.field === 'edited_by');
+  const others = matches.filter((match) => match !== change && match !== editedBy);
+  const whoKey = editedBy?.values.length === 1 ? DRIVE_EDITOR_KEYS[editedBy.values[0]] : undefined;
+  const by = whoKey ? 'By' : '';
+  const verb = change
+    ? DRIVE_CHANGES.filter((value) => change.values.includes(value))
+        .map((value) => t(`overlay.approvalRequired.hook.drive.${value}${by}`))
+        .join(t('overlay.approvalRequired.hook.valueOr'))
+    : t(`overlay.approvalRequired.hook.drive.any${by}`);
+  const conditions = describeConditions(others, DRIVE_FIELD_KEYS, t);
+  const who = whoKey ? t(whoKey) : '';
+  return conditions
+    ? t(`overlay.approvalRequired.hook.driveChange${by}`, { verb, who, conditions })
+    : t(`overlay.approvalRequired.hook.driveChange${by}Any`, { verb, who });
 }
 
 // The services whose messages are mail; a message from any other is a chat message.
@@ -250,8 +283,11 @@ function holds(match: ScheduleFieldMatch, value: string): boolean {
   );
 }
 
-// The service a calendar schedule hears, by the name the checks note it under.
-const CALENDAR_SERVICE = 'Google Calendar';
+// The service a calendar or drive schedule hears, by the name the checks note it under.
+const SINGLE_SERVICES: Partial<Record<NonNullable<HookView['on']>, [string, MessageKey]>> = {
+  calendar: ['Google Calendar', 'schedules.notWatchingCalendar'],
+  drive: ['Google Drive', 'schedules.notWatchingDrive'],
+};
 
 /**
  * Why an event schedule that is on hears nothing now, or null when it can or it is not known
@@ -261,10 +297,8 @@ export function notWatchingKey(hook: HookView, watching: ScheduleWatching): Mess
   if (!isRunning(hook) || hook.on === null) return null;
   if (!watching.recording_ready) return 'schedules.notWatching';
   if (watching.watched_message_services === null) return null;
-  if (hook.on === 'calendar')
-    return watching.watched_message_services.includes(CALENDAR_SERVICE)
-      ? null
-      : 'schedules.notWatchingCalendar';
+  const single = SINGLE_SERVICES[hook.on];
+  if (single) return watching.watched_message_services.includes(single[0]) ? null : single[1];
   if (hook.on !== 'message') return null;
   const serviceMatches = hook.match.filter((match) => match.field === 'service');
   return watching.watched_message_services.some((service) =>

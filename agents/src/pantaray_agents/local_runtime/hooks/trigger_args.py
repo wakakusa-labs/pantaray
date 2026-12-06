@@ -8,16 +8,20 @@ up, so the trigger reads the same wherever it was written.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Final, Literal, TypedDict
 
 from pantaray_agents.hooks.definitions import FieldMatch, HookDefinitionError, MatchOp
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.utils.local_time import describe_local_time, local_zone_name
 
-from .events import USER_HOOK_EVENT_FIELDS, USER_HOOK_EVENTS_MATCHING_ALL
+from .events import (
+    USER_HOOK_EVENT_FIELDS,
+    USER_HOOK_EVENTS_HELD_BACK,
+    USER_HOOK_EVENTS_MATCHING_ALL,
+)
 from .states import first_fire_after
-from .tasks import Task, TaskSchedule, build_task, trigger_json
+from .tasks import AGAIN_AFTER_MAX, Task, TaskSchedule, build_task, trigger_json
 
 TASK_INSTANT_SCHEMA: Final[dict[str, JSONValue]] = {
     "type": "string",
@@ -45,6 +49,8 @@ class TriggerArg(TypedDict, total=False):
     on: str
     # Left out where the event hears every one.
     match: list[_MatchArg]
+    # Only, and always, for an event of USER_HOOK_EVENTS_HELD_BACK.
+    again_after_minutes: int
 
 
 def _on_trigger(event: str) -> dict[str, JSONValue]:
@@ -67,10 +73,23 @@ def _on_trigger(event: str) -> dict[str, JSONValue]:
     }
     if not any_match:
         match["minItems"] = 1
+    properties: dict[str, JSONValue] = {
+        "kind": {"const": "on"},
+        "on": {"const": event},
+        "match": match,
+    }
+    required: list[JSONValue] = ["kind", "on"] if any_match else ["kind", "on", "match"]
+    if event in USER_HOOK_EVENTS_HELD_BACK:
+        properties["again_after_minutes"] = {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": int(AGAIN_AFTER_MAX.total_seconds()) // 60,
+        }
+        required.append("again_after_minutes")
     return {
         "type": "object",
-        "properties": {"kind": {"const": "on"}, "on": {"const": event}, "match": match},
-        "required": ["kind", "on"] if any_match else ["kind", "on", "match"],
+        "properties": properties,
+        "required": required,
         "additionalProperties": False,
     }
 
@@ -161,6 +180,9 @@ def _schedule(trigger: TriggerArg, until: datetime | None) -> TaskSchedule:
                 FieldMatch(field=m["field"], op=m["op"], values=tuple(m["values"]))
                 for m in trigger.get("match", ())
             ),
+            again_after=None
+            if (minutes := trigger.get("again_after_minutes")) is None
+            else timedelta(minutes=minutes),
         )
     if trigger["kind"] == "at":
         return TaskSchedule(

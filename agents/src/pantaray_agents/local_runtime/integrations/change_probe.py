@@ -7,9 +7,9 @@ of the period to look at alone, which the caller derives from the last Insight
 that ran, so no read position is stored here; a window whose run is skipped is
 never probed, and the next run that proceeds reaches back over it.
 
-The items a mail, chat or calendar service's probe reads also go to the on
-message and on calendar hooks (`hooks.message_watch`), so those hooks see an
-item when a probe runs.
+The items a mail, chat, calendar or drive service's probe reads also go to
+the on message, on calendar and on drive hooks (`hooks.message_watch`), so
+those hooks see an item when a probe runs.
 """
 
 from __future__ import annotations
@@ -89,8 +89,8 @@ async def collect_external_changes(
     if gateway is None or not gateway.limits().can_execute:
         return None
     sections: list[str] = []
-    # Per mail, chat or calendar service checked for the hooks: whether an
-    # account of it was read. Noted below, so a check out of time counts too.
+    # Per mail, chat, calendar or drive service checked for the hooks: whether
+    # an account of it was read. Noted below, so a check out of time counts too.
     read_services: dict[str, bool] = {}
     deadline = asyncio.get_running_loop().time() + PROBE_BUDGET_SECONDS
     try:
@@ -215,7 +215,11 @@ async def _collect_sections(
                 if watched or not probe.query_bounds_window
                 else None
             )
-            if page is not None and entry.display_name in read_services:
+            # A result the service says may lack items is no read of the
+            # account: the hooks' next read reaches back over it.
+            if page is not None and not page.complete:
+                _warn(toolkit=entry.toolkit, reason="incomplete_result")
+            elif page is not None and entry.display_name in read_services:
                 read_services[entry.display_name] = True
             # The run sees its own period of the first page, as before any
             # hook listened, kept before more pages are read.
@@ -388,8 +392,8 @@ async def _read_period(
 ) -> tuple[tuple[ProbedItem, ...], bool]:
     """The messages since ``since`` over as many pages as reach back to it, up
     to ``MESSAGE_PAGES_MAX``, after ``first``, and whether they are all of
-    the period's. A page not read in time, failed or
-    unreadable ends the read with what came before it.
+    the period's: not where a page says it may lack some. A page not read in
+    time, failed or unreadable ends the read with what came before it.
 
     A page holding an earlier message is the last one needed: the services
     return their newest first, or only what the query's period holds.
@@ -434,9 +438,11 @@ async def _read_period(
         except ValueError:
             _warn(toolkit=toolkit, reason="unreadable_result")
             return _since(pages, since), False
+        if not page.complete:
+            _warn(toolkit=toolkit, reason="incomplete_result")
         pages.append(page)
         next_page = page.next_page
-    return _since(pages, since), True
+    return _since(pages, since), all(page.complete for page in pages)
 
 
 def _since(pages: Sequence[MessagePage], since: datetime) -> tuple[ProbedItem, ...]:

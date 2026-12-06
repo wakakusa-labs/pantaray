@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Final, TypedDict
 
 from pantaray_agents.hooks.definitions import (
@@ -41,6 +41,7 @@ from .events import (
     USER_HOOK_EVENT_CONTEXT_FIELDS,
     USER_HOOK_EVENT_FIELDS,
     USER_HOOK_EVENTS_HANDED_WHOLE,
+    USER_HOOK_EVENTS_HELD_BACK,
     USER_HOOK_EVENTS_MATCHING_ALL,
 )
 
@@ -48,6 +49,9 @@ TASK_HOOK_PREFIX: Final = "task."
 # A task's turn belongs to the owner settled on, and waits for a connection
 # rather than fail without one.
 TASK_GATES: Final = ("owner_settled", "background_can_send")
+# The longest again_after: the message watch keeps what fired a hook for 8 days
+# (DELIVERY_FORGET_AFTER), and holds a thing back only while it remembers it.
+AGAIN_AFTER_MAX: Final = timedelta(days=7)
 # Each observed field quoted into a fired turn is cut to this many characters.
 OBSERVED_FIELD_MAX_CHARS: Final = 200
 # The keys, the preface and the note of events left out, beside one event's
@@ -76,6 +80,9 @@ class TaskSchedule:
     # event allows it (USER_HOOK_EVENTS_MATCHING_ALL).
     on: str | None = None
     match: tuple[FieldMatch, ...] = ()
+    # Set exactly for an on task of USER_HOOK_EVENTS_HELD_BACK: how long the
+    # same thing waits before it fires the task again.
+    again_after: timedelta | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +174,7 @@ def build_task(hook_id: str, schedule: TaskSchedule, message: str) -> Task:
     conditions = (
         None if schedule.on is None else _checked_match(schedule.on, schedule.match)
     )
+    _check_again_after(schedule)
     # Per event, so a task saved under a smaller event's bound still reads.
     reserved = 0 if schedule.on is None else _observed_block_max_chars(schedule.on)
     if (
@@ -240,18 +248,36 @@ def _checked_match(event: str, match: tuple[FieldMatch, ...]) -> tuple[FieldMatc
     return match
 
 
+def _check_again_after(schedule: TaskSchedule) -> None:
+    held_back = schedule.on in USER_HOOK_EVENTS_HELD_BACK
+    if (schedule.again_after is not None) != held_back:
+        raise HookDefinitionError(
+            f"again_after_minutes goes with on {sorted(USER_HOOK_EVENTS_HELD_BACK)}"
+            " only, and is required there"
+        )
+    if schedule.again_after is not None and not (
+        timedelta(0) <= schedule.again_after <= AGAIN_AFTER_MAX
+    ):
+        raise HookDefinitionError(
+            "again_after_minutes is from 0 to"
+            f" {int(AGAIN_AFTER_MAX.total_seconds()) // 60}"
+        )
+
+
 def trigger_json(schedule: TaskSchedule) -> str:
     if schedule.on is not None:
-        return json.dumps(
-            {
-                "on": schedule.on,
-                "match": [
-                    {"field": m.field, "op": m.op, "values": list(m.values)}
-                    for m in schedule.match
-                ],
-            },
-            ensure_ascii=False,
-        )
+        trigger: dict[str, object] = {
+            "on": schedule.on,
+            "match": [
+                {"field": m.field, "op": m.op, "values": list(m.values)}
+                for m in schedule.match
+            ],
+        }
+        if schedule.again_after is not None:
+            trigger["again_after_minutes"] = int(
+                schedule.again_after.total_seconds() // 60
+            )
+        return json.dumps(trigger, ensure_ascii=False)
     if schedule.at is not None:
         return json.dumps({"at": iso_z(schedule.at)})
     return json.dumps({"every": schedule.every, "offset": schedule.offset})
@@ -269,6 +295,7 @@ class _StoredTrigger(TypedDict, total=False):
     offset: str | None
     on: str
     match: list[_StoredMatch]
+    again_after_minutes: int
 
 
 def stored_task(
@@ -288,5 +315,8 @@ def stored_task(
             FieldMatch(field=m["field"], op=m["op"], values=tuple(m["values"]))
             for m in trigger.get("match", ())
         ),
+        again_after=None
+        if (minutes := trigger.get("again_after_minutes")) is None
+        else timedelta(minutes=minutes),
     )
     return build_task(hook_id, schedule, message)

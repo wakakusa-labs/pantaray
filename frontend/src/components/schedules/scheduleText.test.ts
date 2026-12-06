@@ -291,3 +291,61 @@ describe('notWatchingKey for a calendar schedule', () => {
     ).toBeNull();
   });
 });
+
+describe('describeTrigger for a drive change', () => {
+  const change = (value: string): ScheduleFieldMatch => ({
+    field: 'change',
+    op: 'equals',
+    values: [value],
+  });
+  const editedBy = (value: string): ScheduleFieldMatch => ({
+    field: 'edited_by',
+    op: 'equals',
+    values: [value],
+  });
+  const name: ScheduleFieldMatch = { field: 'file_name', op: 'contains', values: ['見積'] };
+
+  // Catches a drive schedule with no condition worded as an empty one, who changed the file
+  // dropped or worded as a field, and the change worded as a condition.
+  it.each([
+    ['ja', [], 'Googleドライブでファイルが追加されたか変更されたとき'],
+    [
+      'ja',
+      [editedBy('someone_else'), name],
+      'Googleドライブで、ほかの人がファイル名に『見積』を含むファイルを追加したか変更したとき',
+    ],
+    ['ja', [change('created'), editedBy('me')], 'Googleドライブで、自分がファイルを追加したとき'],
+    [
+      'ja',
+      [change('updated'), name],
+      'Googleドライブで、ファイル名に『見積』を含むファイルが変更されたとき',
+    ],
+    ['en', [], 'When a file is added or changed in Google Drive'],
+    [
+      'en',
+      [editedBy('someone_else'), name],
+      'When a file is added or changed by someone else in Google Drive where file name contains “見積”',
+    ],
+    ['en', [change('created'), editedBy('me')], 'When a file is added by you in Google Drive'],
+  ] as const)('%s: %#', (language, match, expected) => {
+    const t = (key: MessageKey, vars?: Record<string, string | number>) =>
+      translate(language, key, vars);
+    expect(describeTrigger({ kind: 'on', on: 'drive', match }, t, language)).toBe(expected);
+  });
+});
+
+describe('notWatchingKey for a drive schedule', () => {
+  // Catches a drive schedule judged by whether the calendar or mail was read.
+  it('follows whether the last check read the drive', () => {
+    const files = hook({ on: 'drive', every: null, match: [] });
+    expect(
+      notWatchingKey(files, {
+        recording_ready: true,
+        watched_message_services: ['Google Calendar'],
+      })
+    ).toBe('schedules.notWatchingDrive');
+    expect(
+      notWatchingKey(files, { recording_ready: true, watched_message_services: ['Google Drive'] })
+    ).toBeNull();
+  });
+});

@@ -53,8 +53,9 @@ system_instruction: |
     no one watching: its message is that turn's instruction, sent at the
     trigger's time, on its repeat, when the user's recorded activity or
     microphone matches, when a matching message someone else sent arrives
-    in a connected mail or chat service, or when an event of the connected
-    calendar is added, changed or cancelled, until until; the turn a message
+    in a connected mail or chat service, when an event of the connected
+    calendar is added, changed or cancelled, or when a file of the connected
+    drive is added or changed, until until; the turn a message
     starts sees that message, which is someone else's text; send_to says whether it continues this
     conversation or starts a new one, which title, organization and project
     describe; replaces names the hook_id of the task here it changes;

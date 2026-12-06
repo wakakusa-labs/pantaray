@@ -198,6 +198,29 @@ class CalendarChanged(_DomainEvent):
     note: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class FileChanged(_DomainEvent):
+    """A file of the connected drive was added or changed, by anyone, the
+    user included, and matched an on drive hook not fired by the same file
+    within its again_after.
+
+    Written by the message watch into the one hook's inbox.
+    """
+
+    NAME: ClassVar[str] = "drive"
+    file_name: str | None
+    # Who changed it last, "Name <address>".
+    editor: str | None
+    # created or updated.
+    change: str
+    # me when the user changed it last, else someone_else.
+    edited_by: str
+    # Which file, quoted to the turn; not fields a match can name.
+    file_id: str
+    link: str | None
+    note: str | None = None
+
+
 HookEvent = (
     JobLifecycleEvent
     | InsightRecorded
@@ -211,6 +234,7 @@ HookEvent = (
     | MicrophoneStarted
     | MessageArrived
     | CalendarChanged
+    | FileChanged
 )
 
 # An Action run's terminal is written by the Action terminal repository, not
@@ -244,10 +268,12 @@ USER_HOOK_EVENT_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     MicrophoneStarted.NAME: frozenset({"app_name", "bundle_id", "window_title"}),
     MessageArrived.NAME: frozenset({"service", "sender", "subject", "text", "channel"}),
     CalendarChanged.NAME: frozenset({"title", "organizer", "change", "organized_by"}),
+    FileChanged.NAME: frozenset({"file_name", "editor", "change", "edited_by"}),
 }
 # The fields an event quotes to the turn beside those a match may name.
 USER_HOOK_EVENT_CONTEXT_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     CalendarChanged.NAME: frozenset({"start", "end", "location"}),
+    FileChanged.NAME: frozenset({"file_id", "link"}),
 }
 # The fields whose values are a fixed set of names, matched by equals only:
 # containing part of one would read as naming it. A set of values is the only
@@ -260,12 +286,22 @@ USER_HOOK_EVENT_CHOICE_FIELDS: Final[
         "change": frozenset({"created", "updated", "cancelled"}),
         "organized_by": frozenset({"me", "someone_else"}),
     },
+    FileChanged.NAME: {
+        "change": frozenset({"created", "updated"}),
+        "edited_by": frozenset({"me", "someone_else"}),
+    },
 }
 # The events a user hook may listen to with no match, hearing every one; the
 # others need at least one field match.
-USER_HOOK_EVENTS_MATCHING_ALL: Final = frozenset({MicrophoneStarted.NAME})
+USER_HOOK_EVENTS_MATCHING_ALL: Final = frozenset(
+    {MicrophoneStarted.NAME, FileChanged.NAME}
+)
+# The events of a thing that changes again and again, such as a file saved as
+# it is edited: the same thing fires a hook again only once the hook's
+# again_after has passed since it last did.
+USER_HOOK_EVENTS_HELD_BACK: Final = frozenset({FileChanged.NAME})
 # The events a fire hands every one of: each carries its own content. Of the
 # others only the newest matters, since each says what the screen shows now.
 USER_HOOK_EVENTS_HANDED_WHOLE: Final = frozenset(
-    {MessageArrived.NAME, CalendarChanged.NAME}
+    {MessageArrived.NAME, CalendarChanged.NAME, FileChanged.NAME}
 )

@@ -28,7 +28,8 @@ _WEEK_PROBE_ITEMS: Final = 50
 # What the Drive probe asks of each file: the run sees these, and the hooks read
 # who changed it and when it was made.
 _DRIVE_FILE_FIELDS: Final = (
-    "nextPageToken,files(id,name,mimeType,webViewLink,createdTime,modifiedTime,"
+    "nextPageToken,incompleteSearch,files(id,name,mimeType,webViewLink,"
+    "createdTime,modifiedTime,"
     "modifiedByMe,lastModifyingUser(displayName,emailAddress,me))"
 )
 
@@ -176,7 +177,12 @@ TOOLKITS: Final[tuple[ToolkitEntry, ...]] = (
         probe=(
             "GOOGLEDRIVE_FIND_FILE",
             {
-                "q": "modifiedTime > '{window_start_iso}' and trashed = false",
+                # An upload keeps the file's own earlier modified time and is
+                # created when it arrives.
+                "q": (
+                    "(modifiedTime > '{window_start_iso}' or "
+                    "createdTime > '{window_start_iso}') and trashed = false"
+                ),
                 "orderBy": "modifiedTime desc",
                 "fields": _DRIVE_FILE_FIELDS,
                 "pageSize": _WEEK_PROBE_ITEMS,

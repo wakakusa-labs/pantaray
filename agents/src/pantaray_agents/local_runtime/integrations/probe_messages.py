@@ -81,7 +81,8 @@ class ProbedFileChange:
     latest change. Earlier changes since the last read are not seen."""
 
     file_id: str
-    # When the file last changed.
+    # When the file last changed or, for an upload that kept its own earlier
+    # modified time, arrived.
     at: datetime
     created_at: datetime
     name: str | None
@@ -107,6 +108,9 @@ class MessagePage:
 
     items: tuple[ProbedItem, ...]
     next_page: dict[str, JSONValue] | None
+    # False when the service says the result may lack some of what the query
+    # asked for: the period is then not read whole.
+    complete: bool = True
 
 
 class _External(BaseModel):
@@ -193,6 +197,7 @@ class _DriveFiles(_External):
     # Required: a result without it is not this shape, never an empty one.
     files: list[_DriveFile]
     next_page_token: str | None = Field(default=None, alias="nextPageToken")
+    incomplete_search: bool = Field(default=False, alias="incompleteSearch")
 
 
 class _SlackChannel(_External):
@@ -354,6 +359,7 @@ def _drive(outcome: ToolSucceeded) -> MessagePage:
     return MessagePage(
         items=tuple(_file_change(file) for file in result.files),
         next_page={"pageToken": token} if token else None,
+        complete=not result.incomplete_search,
     )
 
 
@@ -361,13 +367,17 @@ def _file_change(file: _DriveFile) -> ProbedFileChange:
     user = file.last_modifying_user
     return ProbedFileChange(
         file_id=file.id,
-        at=file.modified_time,
+        at=_file_changed_at(file),
         created_at=file.created_time,
         name=file.name,
         editor=None if user is None else _person(user),
         edited_by_user=user is not None and user.is_user,
         link=file.web_view_link,
     )
+
+
+def _file_changed_at(file: _DriveFile) -> datetime:
+    return max(file.modified_time, file.created_time)
 
 
 def _person(person: _CalendarPerson | _DriveUser) -> str | None:
@@ -414,7 +424,7 @@ def result_since(
         case "google_drive_files":
             files = _DriveFiles.model_validate(outcome.data).files
             return _raw_since(
-                outcome.data, "files", [f.modified_time for f in files], since
+                outcome.data, "files", [_file_changed_at(f) for f in files], since
             )
 
 

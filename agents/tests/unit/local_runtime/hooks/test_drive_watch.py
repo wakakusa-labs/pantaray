@@ -86,10 +86,14 @@ def _file(
 
 @dataclass
 class _DriveGateway(_FakeGateway):
-    """Answers the drive probe with the files changed since its query's time."""
+    """Answers the drive probe with the files changed or made since its
+    query's time."""
 
     files: list[dict[str, JSONValue]] = field(default_factory=list)
     shape_changed: bool = False
+    incomplete: bool = False
+    # The one account that sees the files, when only one does.
+    seen_by: str | None = None
 
     async def execute(
         self,
@@ -103,15 +107,20 @@ class _DriveGateway(_FakeGateway):
         if slug != "GOOGLEDRIVE_FIND_FILE":
             return ToolSucceeded(data={"id": "written"})
         found = re.search(r"modifiedTime > '([^']+)'", str(arguments["q"]))
-        assert found is not None
+        assert found is not None and f"createdTime > '{found[1]}'" in arguments["q"]
         files: list[JSONValue] = [
             file
             for file in self.files
-            if parse_iso_z(str(file["modifiedTime"])) > parse_iso_z(found[1])
+            if self.seen_by in (None, account)
+            and max(
+                parse_iso_z(str(file["modifiedTime"])),
+                parse_iso_z(str(file["createdTime"])),
+            )
+            > parse_iso_z(found[1])
         ]
         if self.shape_changed:
             return ToolSucceeded(data={"items": files})
-        return ToolSucceeded(data={"files": files, "incompleteSearch": False})
+        return ToolSucceeded(data={"files": files, "incompleteSearch": self.incomplete})
 
 
 @pytest.fixture(autouse=True)
@@ -120,7 +129,12 @@ def _no_gateway_after_test() -> Iterator[None]:
     registry.set_integration_gateway(None)
 
 
-def _drive(world: _World, *, listening_since: datetime | None = None) -> _DriveGateway:
+def _drive(
+    world: _World,
+    *,
+    listening_since: datetime | None = None,
+    accounts: tuple[str, ...] = ("drive",),
+) -> _DriveGateway:
     if listening_since is not None:
         with closing(sqlite3.connect(world.db)) as connection, connection:
             connection.execute(
@@ -128,9 +142,12 @@ def _drive(world: _World, *, listening_since: datetime | None = None) -> _DriveG
             )
     gateway = _DriveGateway(
         entries=[TOOLKITS_BY_SLUG["googledrive"]],
-        accounts={"googledrive": [_account("drive", "googledrive")]},
+        accounts={
+            "googledrive": [_account(account, "googledrive") for account in accounts]
+        },
     )
-    _allow(world.db, "drive", toolkit="googledrive")
+    for account in accounts:
+        _allow(world.db, account, toolkit="googledrive")
     registry.set_integration_gateway(gateway)
     return gateway
 
@@ -190,6 +207,81 @@ def test_a_file_made_since_the_last_check_is_new_though_edited_since(
 
     (event,) = _inbox(world)
     assert '"file_name": "Visit report"' in event
+
+
+def test_an_upload_that_keeps_an_old_modified_time_is_a_new_file(
+    world: _World,
+) -> None:
+    # Catches a PDF edited long ago and uploaded now missed, since Drive
+    # keeps its own modified time and only its created time is new.
+    world.save(
+        _schedule(
+            FieldMatch(field="change", op="equals", values=("created",)),
+            again_after=timedelta(0),
+        ),
+        PROMPT,
+        now=datetime.now(UTC),
+    )
+    now = datetime.now(UTC)
+    gateway = _drive(world, listening_since=now - HOUR)
+    gateway.files = [
+        _file(
+            "f6",
+            now - timedelta(days=10),
+            "Signed quote.pdf",
+            created=now - timedelta(minutes=5),
+        )
+    ]
+
+    _probe(world, now - timedelta(minutes=15))
+
+    (event,) = _inbox(world)
+    assert '"file_name": "Signed quote.pdf"' in event
+
+
+def test_a_file_two_connected_accounts_see_is_one_file(world: _World) -> None:
+    # Catches a file shared with both of the user's accounts firing the hook
+    # twice, or once through each account within again_after.
+    world.save(QUOTES, PROMPT, now=datetime.now(UTC))
+    now = datetime.now(UTC)
+    gateway = _drive(world, listening_since=now - 3 * HOUR, accounts=("a", "b"))
+    first = now - 2 * HOUR
+    gateway.files = [_file("shared", first, "Quote for Acme", mine=False)]
+    _probe(world, now - 3 * HOUR)
+    gateway.seen_by = "b"
+    gateway.files = [
+        _file("shared", first + timedelta(minutes=30), "Quote for Acme", mine=False)
+    ]
+    _probe(world, now - 3 * HOUR)
+
+    assert len(_inbox(world)) == 1
+
+
+def test_a_search_drive_says_may_lack_files_is_no_read(
+    world: _World, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Catches an incomplete search read as a drive with no changes: the read
+    # would move past files it never saw, and the schedule say it watches.
+    world.save(QUOTES, PROMPT, now=datetime.now(UTC))
+    now = datetime.now(UTC)
+    gateway = _drive(world, listening_since=now - HOUR)
+    gateway.incomplete = True
+
+    with caplog.at_level(logging.WARNING):
+        _probe(world, now - timedelta(minutes=15))
+
+    assert [record.__dict__.get("reason") for record in caplog.records] == [
+        "incomplete_result"
+    ]
+    assert (
+        watched_message_services(db_path=world.db, busy_timeout_ms=1_000, user_id=USER)
+        == ()
+    )
+    with closing(sqlite3.connect(world.db)) as connection:
+        (reads,) = connection.execute(
+            "SELECT COUNT(*) FROM message_watch_reads"
+        ).fetchone()
+    assert reads == 0
 
 
 def test_a_result_of_another_shape_is_a_failure_not_an_empty_drive(

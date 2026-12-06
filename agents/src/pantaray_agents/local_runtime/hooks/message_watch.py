@@ -71,6 +71,8 @@ STATE_KEPT_UNKNOWN_END: Final = timedelta(days=366)
 # else's change to the same account this close to one of Pantaray's writes
 # fires nothing; match the written event's id when that is seen to happen.
 OWN_WRITE_SLACK: Final = timedelta(seconds=30)
+# What a file's delivery keys start with in place of an account's.
+_FILE_KEY_PREFIX: Final = "file:"
 PARTLY_READ_NOTE: Final = (
     "Pantaray read only part of the period this one came in, so another may "
     "have matched too and not been handed here."
@@ -133,13 +135,17 @@ def record_messages(
             for message in messages:
                 if isinstance(message, ProbedFileChange):
                     # A change Pantaray made fires nothing; anyone else's
-                    # fires each hook as that hook last saw the file.
+                    # fires each hook as that hook last saw the file. Design
+                    # limit: another editor's save to the account within a
+                    # write's slack fires nothing either, and a write through
+                    # one connected account fires through another that sees
+                    # the file; match the written file's id when either is
+                    # seen to happen, as on a shared drive.
                     if not any(start <= message.at <= end for start, end in writes):
                         _deliver_file(
                             connection,
                             user_id=user_id,
                             hooks=hooks,
-                            account=account,
                             change=message,
                             read_from=read_from,
                             writes=writes,
@@ -407,7 +413,6 @@ def _deliver_file(
     *,
     user_id: str,
     hooks: Sequence[_Hook],
-    account: str,
     change: ProbedFileChange,
     read_from: datetime,
     writes: Sequence[tuple[datetime, datetime]],
@@ -415,10 +420,12 @@ def _deliver_file(
 ) -> None:
     """Fire each drive hook the file's change matches, unless the file fired
     that hook within its again_after: a file saved again and again as it is
-    edited fires it once in that time."""
+    edited fires it once in that time.
 
-    # The keys of the file start with its account and id.
-    file_key = f"{account}:{change.file_id}:"
+    A file is keyed by its id alone, not the account it was read from: a
+    file shared with two connected accounts is one file to the user."""
+
+    file_key = f"{_FILE_KEY_PREFIX}{change.file_id}:"
     for hook in hooks:
         if hook.on != FileChanged.NAME or hook.again_after is None:
             continue
@@ -446,7 +453,7 @@ def _deliver_file(
             connection,
             user_id=user_id,
             hooks=(hook,),
-            key=f"{account}:{change.key}",
+            key=f"{_FILE_KEY_PREFIX}{change.key}",
             at=change.at,
             event=FileChanged(
                 file_name=change.name,

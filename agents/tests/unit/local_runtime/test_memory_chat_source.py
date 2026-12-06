@@ -120,9 +120,7 @@ def _chat_ranges(db_path: Path) -> list[dict[str, int] | None]:
     return [dict(p["chat"]) if "chat" in p else None for p in memory_payloads(db_path)]
 
 
-def test_recent_chat_alone_waits_for_the_insight_window(
-    tmp_path: Path, tick: Tick
-) -> None:
+def test_recent_chat_alone_waits_for_the_hour(tmp_path: Path, tick: Tick) -> None:
     db_path = _db(tmp_path)
     _user("I prefer short replies in Japanese.", minutes_ago=5, db_path=db_path)
 
@@ -131,14 +129,14 @@ def test_recent_chat_alone_waits_for_the_insight_window(
     assert _chat_ranges(db_path) == []
 
 
-def test_chat_older_than_the_window_starts_a_run_of_its_own(
+def test_chat_older_than_an_hour_starts_a_run_of_its_own(
     tmp_path: Path, tick: Tick
 ) -> None:
     # Catches a turn failure, which is no message, starting or holding a run.
     db_path = _db(tmp_path)
-    _user("I prefer short replies.", minutes_ago=20, db_path=db_path)
-    _failure(minutes_ago=19, db_path=db_path)
-    last = _reply("Understood.", minutes_ago=19, db_path=db_path)
+    _user("I prefer short replies.", minutes_ago=70, db_path=db_path)
+    _failure(minutes_ago=69, db_path=db_path)
+    last = _reply("Understood.", minutes_ago=69, db_path=db_path)
 
     tick(db_path, NOW)
     finish_memory_jobs(db_path)
@@ -147,7 +145,7 @@ def test_chat_older_than_the_window_starts_a_run_of_its_own(
     assert _chat_ranges(db_path) == [{"after_sequence": 0, "through_sequence": last}]
 
 
-def test_chat_rides_along_with_an_insight_and_the_next_range_starts_after_it(
+def test_chat_goes_with_an_insight_and_the_next_range_starts_after_it(
     tmp_path: Path, tick: Tick
 ) -> None:
     db_path = _db(tmp_path)
@@ -158,10 +156,10 @@ def test_chat_rides_along_with_an_insight_and_the_next_range_starts_after_it(
         at=NOW.isoformat().replace("+00:00", "Z"),
     )
 
-    tick(db_path, NOW)
-    finish_memory_jobs(db_path)
-    later = _user("And the notes go out with it.", minutes_ago=-30, db_path=db_path)
     tick(db_path, NOW + timedelta(hours=1))
+    finish_memory_jobs(db_path)
+    later = _user("And the notes go out with it.", minutes_ago=-90, db_path=db_path)
+    tick(db_path, NOW + timedelta(hours=3))
 
     assert _chat_ranges(db_path) == [
         {"after_sequence": 0, "through_sequence": first},
@@ -176,9 +174,9 @@ def test_one_run_takes_the_chat_up_to_its_character_bound(
     # lose them, or handed again in the next range.
     db_path = _db(tmp_path)
     half = "x" * (MEMORY_CHAT_MAX_CHARS // 2)
-    _user(half, minutes_ago=30, db_path=db_path)
-    second = _reply(half, minutes_ago=29, db_path=db_path)
-    third = _user(half, minutes_ago=28, db_path=db_path)
+    _user(half, minutes_ago=90, db_path=db_path)
+    second = _reply(half, minutes_ago=89, db_path=db_path)
+    third = _user(half, minutes_ago=88, db_path=db_path)
 
     tick(db_path, NOW)
     finish_memory_jobs(db_path)

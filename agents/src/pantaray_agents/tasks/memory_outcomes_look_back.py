@@ -52,6 +52,7 @@ from pantaray_agents.local_runtime.runtime.help_outcome_hand_off import (
     statuses_after_hand_off,
 )
 from pantaray_agents.local_runtime.runtime.help_outcomes import (
+    MAX_OUTCOMES_PER_RUN,
     DueOutcome,
     LookBackResult,
     NextStepHandOff,
@@ -295,9 +296,9 @@ async def _research_tools(
             busy_timeout_ms=runtime.busy_timeout_ms,
             user_id=user_id,
         ),
-        # A Suggestion's cap on calls that reach a connected service: about
-        # four for each of the MAX_OUTCOMES_PER_RUN items.
-        integration_runs=IntegrationRunBudget(),
+        # Calls that reach a connected service: four for each item one run
+        # may look back on.
+        integration_runs=IntegrationRunBudget(4 * MAX_OUTCOMES_PER_RUN),
     )
 
 

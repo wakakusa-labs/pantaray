@@ -47,6 +47,8 @@ from .migrated_db import prepare_test_database
 __all__ = ["tick"]
 
 NOW = datetime(2026, 10, 9, 3, 0, tzinfo=UTC)
+# An hour after NOW: whatever was recorded by NOW has waited long enough.
+WAITED = NOW + timedelta(hours=1)
 
 
 def _db(tmp_path: Path) -> Path:
@@ -138,41 +140,42 @@ def _insight(db_path: Path) -> None:
     )
 
 
-def test_a_recent_dismissal_alone_waits_for_the_insight_window(
+def test_a_recent_dismissal_waits_for_the_hour_even_with_an_insight(
     tmp_path: Path, tick: Tick
 ) -> None:
     db_path = _db(tmp_path)
     _dismiss(db_path, "s-1", "Shall I draft the notes?", minutes_ago=5)
+    _insight(db_path)
 
     tick(db_path, NOW)
 
     assert _handed(db_path) == []
 
 
-def test_a_dismissal_older_than_the_window_starts_a_run_of_its_own(
+def test_a_dismissal_older_than_an_hour_starts_a_run_of_its_own(
     tmp_path: Path, tick: Tick
 ) -> None:
     db_path = _db(tmp_path)
     _dismiss(db_path, "s-1", "Shall I draft the notes?", minutes_ago=20)
 
-    tick(db_path, NOW)
+    tick(db_path, WAITED)
 
     assert _handed(db_path) == [["s-1"]]
 
 
-def test_dismissals_ride_along_once(tmp_path: Path, tick: Tick) -> None:
+def test_each_dismissal_is_handed_once(tmp_path: Path, tick: Tick) -> None:
     db_path = _db(tmp_path)
     _dismiss(db_path, "s-1", "Shall I draft the notes?", minutes_ago=2)
     _insight(db_path)
 
-    tick(db_path, NOW)
+    tick(db_path, WAITED)
     finish_memory_jobs(db_path)
-    _dismiss(db_path, "s-2", "Shall I file the invoice?", minutes_ago=-30)
+    _dismiss(db_path, "s-2", "Shall I file the invoice?", minutes_ago=-90)
     _insight(db_path)
-    tick(db_path, NOW + timedelta(hours=1))
+    tick(db_path, WAITED + timedelta(hours=2))
     finish_memory_jobs(db_path)
     _insight(db_path)
-    tick(db_path, NOW + timedelta(hours=2))
+    tick(db_path, WAITED + timedelta(hours=4))
 
     assert _handed(db_path) == [["s-1"], ["s-2"], None]
 
@@ -190,7 +193,7 @@ def test_a_long_reason_backlog_is_split_across_runs_without_skipping(
     _dismiss(db_path, "s-5", "Plan it?", minutes_ago=36)
 
     for _ in range(5):
-        tick(db_path, NOW)
+        tick(db_path, WAITED)
         finish_memory_jobs(db_path)
 
     # A dismissal over the bound on its own still goes, alone.
@@ -212,7 +215,7 @@ def test_a_dismissal_replied_to_or_undone_before_the_run_is_not_handed(
             "WHERE suggestion_id = 's-2'"
         )
 
-    tick(db_path, NOW)
+    tick(db_path, WAITED)
 
     assert _handed(db_path) == []
     with sqlite3.connect(db_path) as connection:
@@ -239,7 +242,7 @@ def test_the_next_run_reads_each_unanswered_dismissal_with_its_reason(
     )
     _dismiss(db_path, "s-2", "Shall I file the invoice?", minutes_ago=10)
     _dismiss(db_path, "s-3", "Shall I book the room?", minutes_ago=5)
-    tick(db_path, NOW)
+    tick(db_path, WAITED)
     # Answered after the run was queued, so its Action carries it instead.
     _reply(db_path, "s-3")
 
@@ -300,7 +303,7 @@ def test_the_next_run_reads_a_deleted_suggestion_todo_as_such(
         step=lambda todo: core.delete_by_user(todo, now=_at(20)),
     )
 
-    tick(db_path, NOW)
+    tick(db_path, WAITED)
 
     with sqlite3.connect(db_path) as connection:
         payload = parse_memory_update_job_payload_json(
@@ -342,7 +345,7 @@ def test_dismissals_recorded_before_the_cursor_existed_are_not_handed(
     apply_migrations(db_path, 1_000, migrations)
     _dismiss(db_path, "s-new", "Shall I file the invoice?", minutes_ago=20)
 
-    tick(db_path, NOW)
+    tick(db_path, WAITED)
 
     assert _handed(db_path) == [["s-new"]]
 
@@ -399,7 +402,7 @@ def test_a_rating_starts_a_run_and_is_read_with_its_reason(
     _rate(db_path, "s-1", Bad(reason="I write those myself."), minutes_ago=24)
     _rate(db_path, "s-2", Good(), minutes_ago=20)
 
-    tick(db_path, NOW)
+    tick(db_path, WAITED)
 
     assert [p.get("rated_suggestion_ids") for p in memory_payloads(db_path)] == [
         ["s-1", "s-2"]
@@ -425,9 +428,8 @@ def test_a_rating_taken_back_before_the_run_is_not_handed(
     _rate(db_path, "s-1", Good(), minutes_ago=20)
     _rate(db_path, "s-1", None, minutes_ago=19)
     _rate(db_path, "s-2", Bad(reason=None), minutes_ago=18)
-    _insight(db_path)
 
-    tick(db_path, NOW)
+    tick(db_path, WAITED)
     _rate(db_path, "s-2", None, minutes_ago=1)
 
     assert [p.get("rated_suggestion_ids") for p in memory_payloads(db_path)] == [
@@ -464,7 +466,7 @@ def test_a_bad_rating_whose_todo_was_deleted_is_one_entry_with_the_typed_reason(
         step=lambda todo: core.delete_by_user(todo, now=_at(20)),
     )
 
-    tick(db_path, NOW)
+    tick(db_path, WAITED)
 
     feedback = _prepared_feedback(tmp_path, db_path)
     assert feedback.count("### suggestion s-1") == 1

@@ -17,6 +17,7 @@ from pantaray_agents.local_runtime.runtime.action_message_models import (
     ACTION_USER_STEP_NAME,
 )
 from pantaray_agents.local_runtime.runtime.help_outcomes import (
+    MAX_OUTCOMES_PER_RUN,
     DueOutcome,
     OutcomeStatus,
     load_due_outcomes,
@@ -355,9 +356,11 @@ def test_a_passed_time_left_out_by_the_cap_or_a_failed_look_back_comes_back(
 ) -> None:
     db_path = _database(tmp_path)
     _memory_run(db_path, "process-before", age=timedelta(days=3))
-    passed = [f"s-{index}" for index in range(6)]
+    passed = [f"s-{index}" for index in range(MAX_OUTCOMES_PER_RUN + 1)]
+    # Their latest checkpoint, day 210, fell before that run: only their
+    # passed times make them due.
     for index, suggestion_id in enumerate(passed):
-        _deliver(db_path, suggestion_id, age=timedelta(days=200 + index))
+        _deliver(db_path, suggestion_id, age=timedelta(days=215 + index))
     _record(
         db_path,
         *(
@@ -371,9 +374,10 @@ def test_a_passed_time_left_out_by_the_cap_or_a_failed_look_back_comes_back(
         age=timedelta(days=100),
     )
 
-    assert _due(db_path) == ["s-5", "s-4", "s-3", "s-2", "s-1"]
+    # The earliest passed times first: all but s-0.
+    assert _due(db_path) == passed[:0:-1]
 
-    # That run settles the five it saw; the sixth was beyond the cap.
+    # That run settles those it saw; s-0 was beyond the cap.
     _memory_run(db_path, "process-capped", age=timedelta(days=1))
     _record(
         db_path,
@@ -427,12 +431,18 @@ def test_the_range_starts_at_the_last_run_whose_look_back_ended(
     assert _due(db_path) == ["after-done", "seven"]
 
 
-def test_at_most_five_are_due_the_earliest_first(tmp_path: Path) -> None:
+def test_at_most_the_cap_are_due_the_earliest_first(tmp_path: Path) -> None:
     db_path = _database(tmp_path)
-    for index, hours in enumerate((30, 60, 26, 40, 50, 28, 45)):
-        _deliver(db_path, f"s-{index}", age=timedelta(hours=hours))
+    count = MAX_OUTCOMES_PER_RUN + 2
+    # Delivered an hour apart from 26 hours ago, out of order; each is due a
+    # day after.
+    ages = [26 + index * 7 % count for index in range(count)]
+    for hours in ages:
+        _deliver(db_path, f"s-{hours}", age=timedelta(hours=hours))
 
-    assert _due(db_path) == ["s-1", "s-4", "s-6", "s-3", "s-0"]
+    assert _due(db_path) == [
+        f"s-{hours}" for hours in sorted(ages, reverse=True)[:MAX_OUTCOMES_PER_RUN]
+    ]
 
 
 def test_an_action_is_due_from_its_first_completed_turn_with_what_was_asked(

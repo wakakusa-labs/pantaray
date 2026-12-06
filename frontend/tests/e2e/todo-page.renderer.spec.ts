@@ -159,8 +159,7 @@ const GOALS: GoalView[] = [
   {
     project_id: 'estimate',
     text: '受注',
-    target: 10,
-    unit: '件',
+    target: { quantity: 10, unit: '件' },
     deadline: '2026-12-25',
     set_at: '2026-10-01T03:00:00.000Z',
   },
@@ -418,8 +417,10 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
       const goalProgress = (projectId: string, shown: ProgressRecordView[]): GoalProgress => {
         const goal = goals.get(projectId);
         if (!goal) return { kind: 'no_goal', project_id: projectId };
+        if (goal.target === null) return { kind: 'no_target', goal };
+        const { target } = goal;
         const counted = shown.filter(
-          (record) => record.project_id === projectId && record.unit === goal.unit
+          (record) => record.project_id === projectId && record.unit === target.unit
         );
         if (counted.length === 0) return { kind: 'no_records', goal, other_unit_record_ids: [] };
         const total = counted.reduce((sum, record) => sum + record.quantity, 0);
@@ -427,7 +428,7 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
           kind: 'measured',
           goal,
           total,
-          share: total / goal.target,
+          share: total / target.quantity,
           record_ids: counted.map((record) => record.record_id),
           other_unit_record_ids: [],
           expected_share: 0.4,
@@ -656,11 +657,12 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
               deleted.filter((item) => inScope(item.project_id, query)),
             progress: async (query: TodoProgressQuery) => progressPage(query),
             setGoal: async ({ project_id, ...goal }: TodoGoalRequest) => {
+              // The contract refuses a goal with neither words nor a target before this.
               const saved = {
                 ...goal,
                 project_id,
                 set_at: goals.get(project_id)?.set_at ?? '2026-11-04T03:00:00.000Z',
-              };
+              } as GoalView;
               goals.set(project_id, saved);
               return { kind: 'ok', result: saved };
             },

@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Annotated, Final, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from pydantic import TypeAdapter
 
 from pantaray_agents.agents.core import PublicAgentHTTPError
 from pantaray_agents.auth_http import get_current_user_id_from_token
@@ -23,6 +24,7 @@ from pantaray_agents.local_runtime.todos.goal_store import (
     read_progress,
     set_project_goal,
 )
+from pantaray_agents.local_runtime.todos.progress import GoalTarget
 from pantaray_agents.schema.agent.base import ErrorType
 from pantaray_agents.schema.todo_progress import (
     GoalView,
@@ -34,6 +36,8 @@ from pantaray_agents.schema.todo_progress import (
 )
 
 router = APIRouter(prefix="/v1/agents/users", tags=["TODO progress"])
+
+_GOAL_VIEW: Final = TypeAdapter[GoalView](GoalView)
 
 _REJECTIONS: Final[dict[str, tuple[int, str, ErrorType]]] = {
     "project_not_found": (
@@ -81,9 +85,9 @@ def _fail(reason: str) -> NoReturn:
     "/{user_id}/todos/projects/{project_id}/goal",
     response_model=GoalView,
     description=(
-        "Set or edit the project's goal. An edit keeps when the goal was first "
-        "set, so records keep counting toward it; the same goal again changes "
-        "nothing."
+        "Set or edit the project's goal, in words, as a target, or both. An "
+        "edit keeps when the goal was first set, so records keep counting "
+        "toward it; the same goal again changes nothing."
     ),
 )
 def put_project_goal(
@@ -97,14 +101,15 @@ def put_project_goal(
         user_id=user_id,
         project_id=project_id,
         text=body.text,
-        target=body.target,
-        unit=body.unit,
-        deadline=body.deadline.isoformat(),
+        target=None
+        if body.target is None
+        else GoalTarget(quantity=body.target.quantity, unit=body.target.unit),
+        deadline=None if body.deadline is None else body.deadline.isoformat(),
         clock=read_todo_clock(),
     )
     if isinstance(goal, Rejected):
         _fail(goal.reason)
-    return GoalView.model_validate(goal)
+    return _GOAL_VIEW.validate_python(goal, from_attributes=True)
 
 
 @router.delete(

@@ -161,12 +161,14 @@ function formatProjectedDay(i18n: ProgressI18n, date: string): string {
   return t(part, { month: yearMonth });
 }
 
-/** 「売上 300,000,000 円」. */
-export const goalName = (i18n: ProgressI18n, goal: GoalView) =>
-  i18n.t('todoProgress.goal.name', {
-    text: goal.text,
-    target: formatQuantity(i18n, goal.target, goal.unit),
-  });
+/** 「売上 300,000,000 円」, or the words or the amount the goal has alone. */
+export function goalName(i18n: ProgressI18n, goal: GoalView): string {
+  if (goal.target === null) return goal.text;
+  const target = formatQuantity(i18n, goal.target.quantity, goal.target.unit);
+  return goal.text === null
+    ? target
+    : i18n.t('todoProgress.goal.name', { text: goal.text, target });
+}
 
 /** Whether, and when, the pace reaches the target; no date when the records cannot say. */
 export function paceOutcome(i18n: ProgressI18n, pace: ProgressPace): string {
@@ -236,11 +238,13 @@ function amountsByProject(
 }
 
 /**
- * The projection lands after the deadline. Only a projected day can say so: too few records
- * name no day, and a pace beyond the horizon already says it will not be reached.
+ * The deadline the projection lands after, if any. Only a projected day can say so: too few
+ * records name no day, and a pace beyond the horizon already says it will not be reached.
  */
-export const missesDeadline = (progress: Extract<GoalProgress, { kind: 'measured' }>) =>
-  progress.pace.kind === 'projected' && progress.pace.projected_on > progress.goal.deadline;
+export const missedDeadline = ({ pace, goal }: Extract<GoalProgress, { kind: 'measured' }>) =>
+  pace.kind === 'projected' && goal.deadline !== null && pace.projected_on > goal.deadline
+    ? goal.deadline
+    : null;
 
 /**
  * What the lead speaks of: on the page holding today, the week (a month's page) or month (a
@@ -325,7 +329,8 @@ export function leadSentence(
       }),
       paceOutcome(i18n, only.pace)
     );
-    if (missesDeadline(only)) sentences.push(lateSentence(i18n, page.today, only.goal));
+    const missed = missedDeadline(only);
+    if (missed) sentences.push(lateSentence(i18n, page.today, missed));
   }
   if (page.goals.length === 1 && only.kind === 'no_records') {
     sentences.push(t('todoProgress.goal.towardNoRecords', { goal: goalName(i18n, only.goal) }));
@@ -334,5 +339,5 @@ export function leadSentence(
 }
 
 /** 「期限の 3/31 には間に合いません。」 */
-export const lateSentence = (i18n: ProgressI18n, today: string, goal: GoalView) =>
-  i18n.t('todoProgress.pace.late', { deadline: formatDate(i18n, today, goal.deadline) });
+export const lateSentence = (i18n: ProgressI18n, today: string, deadline: string) =>
+  i18n.t('todoProgress.pace.late', { deadline: formatDate(i18n, today, deadline) });

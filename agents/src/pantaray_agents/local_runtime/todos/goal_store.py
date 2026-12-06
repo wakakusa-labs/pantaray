@@ -34,6 +34,7 @@ from pantaray_agents.local_runtime.todos.progress import (
     ActionStepsEvidence,
     CheckedTodo,
     Goal,
+    GoalTarget,
     PeriodKind,
     ProgressRecord,
     ProgressView,
@@ -89,16 +90,21 @@ def set_project_goal(
     *,
     user_id: str,
     project_id: str,
-    text: str,
-    target: float,
-    unit: str,
-    deadline: LocalDate,
+    text: str | None,
+    target: GoalTarget | None,
+    deadline: LocalDate | None,
     clock: TodoClock,
 ) -> Goal | Rejected[GoalRejection]:
-    """Set or edit the project's goal; an edit keeps when it was first set."""
+    """Set or edit the project's goal, in words, as a target, or both; an edit
+    keeps when it was first set."""
 
-    goal_text, goal_unit = _line(text), _line(unit)
-    if not goal_text or not goal_unit:
+    goal_text = None if text is None else _line(text)
+    goal_target = (
+        None
+        if target is None
+        else GoalTarget(quantity=target.quantity, unit=_line(target.unit))
+    )
+    if goal_text == "" or (goal_target is not None and not goal_target.unit):
         return Rejected("invalid_text")
     verify_current_owner(user_id)
     with todo_db_connection() as connection, immediate_transaction(connection):
@@ -108,12 +114,11 @@ def set_project_goal(
         goal = Goal(
             project_id=project_id,
             text=goal_text,
-            target=target,
-            unit=goal_unit,
+            target=goal_target,
             deadline=deadline,
             set_at=clock.now if current is None else current.set_at,
         )
-        if deadline < local_date_at(goal.set_at, clock.zone):
+        if deadline is not None and deadline < local_date_at(goal.set_at, clock.zone):
             return Rejected("deadline_before_set")
         if goal != current:
             connection.execute(
@@ -125,8 +130,8 @@ def set_project_goal(
                     user_id,
                     project_id,
                     goal.text,
-                    target,
-                    goal.unit,
+                    None if goal_target is None else goal_target.quantity,
+                    None if goal_target is None else goal_target.unit,
                     deadline,
                     goal.set_at,
                 ),
@@ -432,11 +437,11 @@ def _line(text: str) -> str:
 
 
 def _goal(row: sqlite3.Row) -> Goal:
+    # The table keeps an amount and its unit together.
     return Goal(
         project_id=row[0],
         text=row[1],
-        target=float(row[2]),
-        unit=row[3],
+        target=None if row[2] is None else GoalTarget(float(row[2]), row[3]),
         deadline=row[4],
         set_at=row[5],
     )

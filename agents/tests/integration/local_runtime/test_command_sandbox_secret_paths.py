@@ -31,7 +31,7 @@ from .support import (
 
 pytestmark = pytest.mark.skipif(not seatbelt_available(), reason=SEATBELT_SKIP_REASON)
 
-SECRET = "s3cr3t-value"
+MARKER = "withheld-marker-value"
 
 
 def _run_sandboxed(
@@ -91,7 +91,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "Library/Keychains/login.keychain-db",
     ):
         (home / relative).parent.mkdir(parents=True, exist_ok=True)
-        (home / relative).write_text(f"{SECRET}\n", encoding="utf-8")
+        (home / relative).write_text(f"{MARKER}\n", encoding="utf-8")
     monkeypatch.setattr(secret_paths, "_home", lambda: home)
     return home
 
@@ -102,8 +102,8 @@ def test_secret_files_are_withheld_and_everything_around_them_works(
 ) -> None:
     project = home / "project"
     project.mkdir()
-    (project / ".env").write_text(f"TOKEN={SECRET}\n", encoding="utf-8")
-    (project / ".ENV.local").write_text(f"TOKEN={SECRET}\n", encoding="utf-8")
+    (project / ".env").write_text(f"TOKEN={MARKER}\n", encoding="utf-8")
+    (project / ".ENV.local").write_text(f"TOKEN={MARKER}\n", encoding="utf-8")
     (project / ".env.example").write_text("TOKEN=\n", encoding="utf-8")
     (project / "app.py").write_text("print()\n", encoding="utf-8")
     for args in (["init", "-q"], ["add", "app.py"]):
@@ -156,7 +156,7 @@ def test_secret_files_are_withheld_and_everything_around_them_works(
         f"ssh-key={credentials}",
         f"keychain={credentials}",
     ]
-    assert (project / ".env").read_text(encoding="utf-8") == f"TOKEN={SECRET}\n"
+    assert (project / ".env").read_text(encoding="utf-8") == f"TOKEN={MARKER}\n"
     assert not (project / "new" / ".env").exists()
 
 
@@ -166,12 +166,12 @@ async def test_a_denied_secret_file_gets_the_withheld_hint_not_write_folders(
 ) -> None:
     testbed = bootstrap_runtime_testbed(tmp_path=tmp_path, monkeypatch=monkeypatch)
     workspace = Path(testbed.context.workspace_path)
-    (workspace / ".env").write_text(f"TOKEN={SECRET}\n", encoding="utf-8")
+    (workspace / ".env").write_text(f"TOKEN={MARKER}\n", encoding="utf-8")
 
     outcome = await execute_bash(testbed=testbed, command="cat .env")
 
     assert outcome.status == "error"
-    assert SECRET not in outcome.output["stdout"]
+    assert MARKER not in outcome.output["stdout"]
     feedback = outcome.output["error"]["llm_feedback"]
     assert "withheld" in feedback
     assert "additional_write_folders" not in feedback

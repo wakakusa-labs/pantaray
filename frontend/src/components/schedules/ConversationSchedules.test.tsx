@@ -281,4 +281,22 @@ describe('ScheduleCards', () => {
     expect(switches[0]).toHaveAccessibleDescription('毎日 0:00 売上の数字を集計してください。');
     expect(switches[1]).toHaveAccessibleDescription('毎日 0:00 在庫の残りを確かめてください。');
   });
+
+  // Catches a conversation that breaks where schedules may not be read, as in the small window,
+  // which main refuses them.
+  it('shows nothing where the schedules cannot be read', async () => {
+    const list = vi.fn(async () => {
+      throw new Error('not allowed from this window');
+    });
+    window.electron = { hooks: { list } } as unknown as Window['electron'];
+    render(
+      <UiLanguageProvider initialLanguage="ja">
+        <ScheduleCards select={() => true} />
+        <ConversationSchedulesButton select={() => true} />
+      </UiLanguageProvider>
+    );
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('list')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
 });

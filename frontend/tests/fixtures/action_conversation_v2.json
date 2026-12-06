@@ -27,7 +27,8 @@
           "output_available": true,
           "images": [],
           "file_edit": null,
-          "network_hosts": []
+          "network_hosts": [],
+          "hook_id": null
         },
         {
           "step_kind": "user",

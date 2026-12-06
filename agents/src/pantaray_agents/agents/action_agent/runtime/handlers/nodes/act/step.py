@@ -6,9 +6,6 @@ import logging
 import uuid
 from typing import TYPE_CHECKING
 
-from pantaray_agents.agents.action_agent.runtime.conversation_service import (
-    advance_all_supervisor_cursors,
-)
 from pantaray_agents.agents.action_agent.runtime.models.tool_call import (
     ToolBatchModeModel,
 )
@@ -171,9 +168,6 @@ async def action_step(
 
     state = copy.deepcopy(state)
     sink.rebind_state(state)
-    state["goal_conversations"] = advance_all_supervisor_cursors(
-        state["goal_conversations"]
-    )
     slots = allocate_tool_call_slots(state, calls=pending_calls)
     remaining = RemainingToolBatch(
         mode=batch.mode if batch is not None else None,

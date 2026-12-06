@@ -749,7 +749,6 @@ def test_complete_input_is_counted_and_protected_parts_can_exceed_target(
         head=memory,
         system_instruction=system,
         tools=tuple(tools),
-        scope_handles=("S",),
         sends_conversation=False,
     ).prepare(
         state,

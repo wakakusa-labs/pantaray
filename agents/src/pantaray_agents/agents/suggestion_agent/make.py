@@ -156,9 +156,9 @@ def _finish_tool(*, with_todo: bool) -> LlmToolDefinition:
                     "type": ["string", "null"],
                     "maxLength": ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
                     "description": (
-                        "For action_offer, required: what Pantaray does right "
-                        "after the user says yes, after what you made. Null for "
-                        "message_only or when dropped."
+                        "For action_offer, required: the step kept as the "
+                        "offer, which Pantaray takes once the user says yes. "
+                        "Null for message_only or when dropped."
                     ),
                 },
                 "artifacts": {

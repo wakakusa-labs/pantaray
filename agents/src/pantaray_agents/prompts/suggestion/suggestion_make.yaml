@@ -1,13 +1,14 @@
 # What answers the selected run's `submit_suggestion`: that run continues, with
 # its research in context, to make what its candidate offers.
 prompt: |
-  Your candidate was selected to show the user. Make now whatever it offers
-  that you can make in the artifact folder from what this run found, so the
-  user receives the finished work rather than an offer to make it. Keep as an
-  offer only a step that needs the user's approval, such as sending, applying
-  to their real files, opening a pull request or installing, or work that
-  cannot be made here. Treat the user's current way of doing this work as the
-  floor, not the target, and make something better than they would have.
+  Your candidate was selected to show the user. Make now whatever it offers,
+  and whatever you would do next, that you can make in the artifact folder
+  from what this run found, so the user receives the finished work rather
+  than an offer to make it. Keep as the offer only a step that needs the
+  user's approval, such as sending, applying to their real files, opening a
+  pull request or installing, or work that cannot be made here. Treat the
+  user's current way of doing this work as the floor, not the target, and
+  make something better than they would have.
 
   Write only into the artifact folder, in the form the instructions above call
   for. Files are shown to the user by name, so name them plainly in the user's
@@ -28,9 +29,8 @@ prompt: |
     does not turn a new goal into `message_only`.
   - `key_point`: describe the artifact from what you actually made, in the
     same language and voice as before.
-  - `next_step`: for an offer, what Pantaray does right after the user says
-    yes, given what you made, as the instructions above set it; null for a
-    notice.
+  - `next_step`: for an offer, that step, which Pantaray takes once the user
+    says yes; null for a notice.
   - `artifacts`: the files to show, relative to the folder, or empty.
   {todo_fields}
   If making it shows the premise is wrong, call it with `has_suggestion=false`.

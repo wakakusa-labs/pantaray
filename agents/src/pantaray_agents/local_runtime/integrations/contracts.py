@@ -43,15 +43,17 @@ class IntegrationAccount(InternalStrictModel):
 
 
 # The result shapes Pantaray reads as items (`probe_messages`).
-type MessageFormat = Literal["gmail_messages", "slack_search", "google_calendar_events"]
+type MessageFormat = Literal[
+    "gmail_messages", "slack_search", "google_calendar_events", "google_drive_files"
+]
 
 
 class ChangeProbe(InternalStrictModel):
     tool_slug: str
     # May hold placeholders such as '{window_start_epoch}'.
     arguments: dict[str, JSONValue]
-    # How a mail, chat or calendar service's result reads as items: messages,
-    # or changes to events.
+    # How a mail, chat, calendar or file service's result reads as items:
+    # messages, or changes to events or files.
     messages: MessageFormat | None = None
     # False when the service's query names whole days only: the run then sees
     # only the messages read since the window start, so it needs `messages`.

@@ -352,6 +352,25 @@ async def test_a_microphone_hook_saves_with_or_without_a_match(
     }
 
 
+async def test_a_drive_hook_keeps_how_long_a_file_waits_to_fire_again(
+    env: SimpleNamespace,
+) -> None:
+    # Catches again_after dropped between the call and the saved hook, which
+    # then fires on no file, and a drive hook with no match refused though
+    # any changed file may fire it.
+    trigger: dict[str, JSONValue] = {
+        "kind": "on",
+        "on": "drive",
+        "again_after_minutes": 90,
+    }
+    await _create(env, {**DAILY, "trigger": trigger})
+
+    (row,) = _rows(env)
+    assert row.task.schedule.again_after == timedelta(minutes=90)
+    (listed,) = _run(env, LIST_HOOKS_TOOL, {})["hooks"]  # type: ignore[misc]
+    assert listed["trigger"] == {**trigger, "match": []}  # type: ignore[index]
+
+
 def _reviewed(env: SimpleNamespace, request: str):
     session = load_approval_session_by_request(
         db_path=env.db_path,

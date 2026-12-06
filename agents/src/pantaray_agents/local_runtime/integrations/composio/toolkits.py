@@ -24,7 +24,13 @@ _LOGO_BASE: Final = "https://logos.composio.dev/api"
 _PROBE_ITEMS: Final = 10
 _SLACK_PROBE_ITEMS: Final = 30
 # A week's changes after an absence read in a few pages.
-_CALENDAR_PROBE_ITEMS: Final = 50
+_WEEK_PROBE_ITEMS: Final = 50
+# What the Drive probe asks of each file: the run sees these, and the hooks read
+# who changed it and when it was made.
+_DRIVE_FILE_FIELDS: Final = (
+    "nextPageToken,files(id,name,mimeType,webViewLink,createdTime,modifiedTime,"
+    "modifiedByMe,lastModifyingUser(displayName,emailAddress,me))"
+)
 
 
 def _entry(
@@ -171,9 +177,15 @@ TOOLKITS: Final[tuple[ToolkitEntry, ...]] = (
             "GOOGLEDRIVE_FIND_FILE",
             {
                 "q": "modifiedTime > '{window_start_iso}' and trashed = false",
-                "pageSize": _PROBE_ITEMS,
+                "orderBy": "modifiedTime desc",
+                "fields": _DRIVE_FILE_FIELDS,
+                "pageSize": _WEEK_PROBE_ITEMS,
             },
         ),
+        messages="google_drive_files",
+        # As the calendar's: a file changed while the user was away still
+        # sets its hooks off once they are back.
+        read_back=timedelta(days=7),
     ),
     _entry(
         "googlecalendar",
@@ -193,7 +205,7 @@ TOOLKITS: Final[tuple[ToolkitEntry, ...]] = (
                 "calendarId": "primary",
                 "updatedMin": "{window_start_iso}",
                 "singleEvents": True,
-                "maxResults": _CALENDAR_PROBE_ITEMS,
+                "maxResults": _WEEK_PROBE_ITEMS,
             },
         ),
         messages="google_calendar_events",

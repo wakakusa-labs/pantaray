@@ -1,5 +1,5 @@
-"""Read a mail, chat or calendar service's change probe result as items:
-messages, or changes to events.
+"""Read a mail, chat, calendar or file service's change probe result as items:
+messages, or changes to events or files.
 
 The result is the external service's response passed through by the
 connection method, so it is parsed here, once, into the few fields Pantaray
@@ -75,7 +75,29 @@ class ProbedCalendarChange:
     location: str | None
 
 
-type ProbedItem = ProbedMessage | ProbedCalendarChange
+@dataclass(frozen=True, slots=True)
+class ProbedFileChange:
+    """One file of the drive as the probe read it: as it is now, after its
+    latest change. Earlier changes since the last read are not seen."""
+
+    file_id: str
+    # When the file last changed.
+    at: datetime
+    created_at: datetime
+    name: str | None
+    # Who changed it last: "Name <address>", or whichever of them the service
+    # gave; None when it names no one.
+    editor: str | None
+    edited_by_user: bool
+    link: str | None
+
+    @property
+    def key(self) -> str:
+        # The file in each form it took: one change after another of it.
+        return f"{self.file_id}:{iso_z(self.at)}"
+
+
+type ProbedItem = ProbedMessage | ProbedCalendarChange | ProbedFileChange
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +172,29 @@ class _CalendarEvents(_External):
     next_page_token: str | None = Field(default=None, alias="nextPageToken")
 
 
+class _DriveUser(_External):
+    email: str | None = Field(default=None, alias="emailAddress")
+    display_name: str | None = Field(default=None, alias="displayName")
+    is_user: bool = Field(default=False, alias="me")
+
+
+class _DriveFile(_External):
+    id: str
+    name: str | None = None
+    created_time: AwareDatetime = Field(alias="createdTime")
+    modified_time: AwareDatetime = Field(alias="modifiedTime")
+    web_view_link: str | None = Field(default=None, alias="webViewLink")
+    last_modifying_user: _DriveUser | None = Field(
+        default=None, alias="lastModifyingUser"
+    )
+
+
+class _DriveFiles(_External):
+    # Required: a result without it is not this shape, never an empty one.
+    files: list[_DriveFile]
+    next_page_token: str | None = Field(default=None, alias="nextPageToken")
+
+
 class _SlackChannel(_External):
     id: str
     name: str | None = None
@@ -197,6 +242,8 @@ def read_messages(
             return _slack(outcome)
         case "google_calendar_events":
             return _calendar(outcome, now=now)
+        case "google_drive_files":
+            return _drive(outcome)
 
 
 def _gmail(outcome: ToolSucceeded) -> MessagePage:
@@ -301,7 +348,29 @@ def _instant(text: str | None) -> datetime | None:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-def _person(person: _CalendarPerson) -> str | None:
+def _drive(outcome: ToolSucceeded) -> MessagePage:
+    result = _DriveFiles.model_validate(outcome.data)
+    token = result.next_page_token
+    return MessagePage(
+        items=tuple(_file_change(file) for file in result.files),
+        next_page={"pageToken": token} if token else None,
+    )
+
+
+def _file_change(file: _DriveFile) -> ProbedFileChange:
+    user = file.last_modifying_user
+    return ProbedFileChange(
+        file_id=file.id,
+        at=file.modified_time,
+        created_at=file.created_time,
+        name=file.name,
+        editor=None if user is None else _person(user),
+        edited_by_user=user is not None and user.is_user,
+        link=file.web_view_link,
+    )
+
+
+def _person(person: _CalendarPerson | _DriveUser) -> str | None:
     if person.display_name is None:
         return person.email
     if person.email is None:
@@ -342,6 +411,11 @@ def result_since(
             # period the query asked for.
             times = [since if e.updated is None else e.updated for e in events]
             return _raw_since(outcome.data, "items", times, since)
+        case "google_drive_files":
+            files = _DriveFiles.model_validate(outcome.data).files
+            return _raw_since(
+                outcome.data, "files", [f.modified_time for f in files], since
+            )
 
 
 def _raw_since(

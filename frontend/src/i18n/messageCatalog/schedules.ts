@@ -12,6 +12,8 @@ export const SCHEDULE_MESSAGES = defineMessages({
       "It can't read your connected mail or chat, so it isn't watching for now.",
     'schedules.notWatchingCalendar':
       "It can't read your connected calendar, so it isn't watching for now.",
+    'schedules.notWatchingDrive':
+      "It can't read your connected Google Drive, so it isn't watching for now.",
     'schedules.resume': 'Turn back on',
     'schedules.switch': 'Run this schedule',
     'schedules.changeFailed': "Couldn't change it. Try again.",
@@ -48,6 +50,7 @@ export const SCHEDULE_MESSAGES = defineMessages({
     'schedules.notWatchingService':
       '連携しているメールやチャットを読めないので、いまは見ていません。',
     'schedules.notWatchingCalendar': '連携しているカレンダーを読めないので、いまは見ていません。',
+    'schedules.notWatchingDrive': '連携しているGoogleドライブを読めないので、いまは見ていません。',
     'schedules.resume': 'オンに戻す',
     'schedules.switch': 'この予定を動かす',
     'schedules.changeFailed': '変えられませんでした。もう一度お試しください。',

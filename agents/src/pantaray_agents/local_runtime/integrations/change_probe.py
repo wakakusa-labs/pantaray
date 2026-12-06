@@ -7,9 +7,9 @@ of the period to look at alone, which the caller derives from the last Insight
 that ran, so no read position is stored here; a window whose run is skipped is
 never probed, and the next run that proceeds reaches back over it.
 
-The items a mail, chat or calendar service's probe reads also go to the on
-message and on calendar hooks (`hooks.message_watch`), so those hooks see an
-item when a probe runs.
+The items a mail, chat, calendar or drive service's probe reads also go to
+the on message, on calendar and on drive hooks (`hooks.message_watch`), so
+those hooks see an item when a probe runs.
 """
 
 from __future__ import annotations
@@ -89,8 +89,8 @@ async def collect_external_changes(
     if gateway is None or not gateway.limits().can_execute:
         return None
     sections: list[str] = []
-    # Per mail, chat or calendar service checked for the hooks: whether an
-    # account of it was read. Noted below, so a check out of time counts too.
+    # Per mail, chat, calendar or drive service checked for the hooks: whether
+    # an account of it was read. Noted below, so a check out of time counts too.
     read_services: dict[str, bool] = {}
     deadline = asyncio.get_running_loop().time() + PROBE_BUDGET_SECONDS
     try:

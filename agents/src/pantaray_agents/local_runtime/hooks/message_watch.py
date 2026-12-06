@@ -1,15 +1,17 @@
-"""Fire the on message and on calendar hooks from the items a change probe
-read, by fixed rules, no model.
+"""Fire the on message, on calendar and on drive hooks from the items a
+change probe read, by fixed rules, no model.
 
-The probe reads each connected mail, chat or calendar account whenever it
-runs; it hands the items since the start of the period it read to
+The probe reads each connected mail, chat, calendar or drive account whenever
+it runs; it hands the items since the start of the period it read to
 ``record_messages``, which owns everything after that: messages someone else
-sent, and events of the calendar in each form they took, whoever changed them.
-An item fires each listening hook it matches once, and only if it came after
-that hook started listening (migration 0168); the periods of two probes
-overlap, so the items that fired are kept until they are older than any period
-a probe reads. A message whose author the service cannot tell yet is left
-unrecorded, for a later probe whose period still covers it.
+sent, and events of the calendar and files of the drive in each form they
+took, whoever changed them. An item fires each listening hook it matches once,
+and only if it came after that hook started listening (migration 0168); the
+periods of two probes overlap, so the items that fired are kept until they are
+older than any period a probe reads. A file fires a hook again only once the
+hook's again_after has passed since it last did. A message whose author the
+service cannot tell yet is left unrecorded, for a later probe whose period
+still covers it.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from pantaray_agents.hooks.definitions import FieldMatch, fields_match, hook_has
 from pantaray_agents.local_runtime.integrations.contracts import MessageFormat
 from pantaray_agents.local_runtime.integrations.probe_messages import (
     ProbedCalendarChange,
+    ProbedFileChange,
     ProbedItem,
     ProbedMessage,
 )
@@ -42,7 +45,7 @@ from pantaray_agents.local_runtime.storage.transactions import immediate_transac
 from pantaray_agents.local_runtime.storage.users import ensure_user_row
 
 from .controls import read_tasks
-from .events import CalendarChanged, MessageArrived
+from .events import CalendarChanged, FileChanged, MessageArrived
 from .inbox import record_event_for
 
 logger = logging.getLogger(__name__)
@@ -52,6 +55,7 @@ WATCHED_EVENT: Final[Mapping[MessageFormat, str]] = {
     "gmail_messages": MessageArrived.NAME,
     "slack_search": MessageArrived.NAME,
     "google_calendar_events": CalendarChanged.NAME,
+    "google_drive_files": FileChanged.NAME,
 }
 # Past the furthest a probe reads back (a calendar's week, and a day more), so
 # an item is forgotten only once no probe can read it again.
@@ -79,6 +83,7 @@ class _Hook:
     on: str
     match: tuple[FieldMatch, ...]
     listening_since: datetime
+    again_after: timedelta | None
 
 
 def record_messages(
@@ -94,11 +99,11 @@ def record_messages(
     now: datetime,
 ) -> None:
     """Put each item of ``account`` of ``service`` that fires one, a message
-    someone else sent or any change to an event, in the inbox of each
-    listening hook it matches, once per hook.
+    someone else sent or any change to an event or a file, in the inbox of
+    each listening hook it matches, once per hook.
 
-    ``read_from`` is the start of the period the read covered: an event
-    first seen then and created since is new. ``read_through`` is when the
+    ``read_from`` is the start of the period the read covered: an event or a
+    file first seen then and created since is new. ``read_through`` is when the
     read that found them started, when it went through the whole of its
     period, and the next read may start from there; None says it read only
     part of it, which the turns are told.
@@ -126,6 +131,21 @@ def record_messages(
             writes = _own_writes(connection, user_id=user_id, account=account)
             note = None if read_through is not None else PARTLY_READ_NOTE
             for message in messages:
+                if isinstance(message, ProbedFileChange):
+                    # A change Pantaray made fires nothing; anyone else's
+                    # fires each hook as that hook last saw the file.
+                    if not any(start <= message.at <= end for start, end in writes):
+                        _deliver_file(
+                            connection,
+                            user_id=user_id,
+                            hooks=hooks,
+                            account=account,
+                            change=message,
+                            read_from=read_from,
+                            writes=writes,
+                            note=note,
+                        )
+                    continue
                 event: MessageArrived | CalendarChanged | None
                 if isinstance(message, ProbedMessage):
                     event = (
@@ -337,6 +357,7 @@ def _listening(
             on=str(row.task.schedule.on),
             match=row.task.schedule.match,
             listening_since=row.listening_since,
+            again_after=row.task.schedule.again_after,
         )
         for row in read_tasks(connection, user_id=user_id)
         if row.task.schedule.on in watched
@@ -353,7 +374,7 @@ def _deliver(
     hooks: Sequence[_Hook],
     key: str,
     at: datetime,
-    event: MessageArrived | CalendarChanged,
+    event: MessageArrived | CalendarChanged | FileChanged,
 ) -> None:
     arrived_at = format_utc_iso(at)
     for hook in hooks:
@@ -379,6 +400,64 @@ def _deliver(
                 event=event,
                 occurred_at=arrived_at,
             )
+
+
+def _deliver_file(
+    connection: sqlite3.Connection,
+    *,
+    user_id: str,
+    hooks: Sequence[_Hook],
+    account: str,
+    change: ProbedFileChange,
+    read_from: datetime,
+    writes: Sequence[tuple[datetime, datetime]],
+    note: str | None,
+) -> None:
+    """Fire each drive hook the file's change matches, unless the file fired
+    that hook within its again_after: a file saved again and again as it is
+    edited fires it once in that time."""
+
+    # The keys of the file start with its account and id.
+    file_key = f"{account}:{change.file_id}:"
+    for hook in hooks:
+        if hook.on != FileChanged.NAME or hook.again_after is None:
+            continue
+        # Any of the file's forms that fired the hook counts, an earlier or a
+        # later one.
+        (last,) = connection.execute(
+            """SELECT MAX(arrived_at) FROM message_hook_deliveries
+               WHERE user_id = ? AND hook_id = ?
+                 AND substr(message_key, 1, ?) = ?""",
+            (user_id, hook.hook_id, len(file_key), file_key),
+        ).fetchone()
+        if last is not None and parse_utc_iso(str(last)) >= (
+            change.at - hook.again_after
+        ):
+            continue
+        # Made within the period read, by someone other than Pantaray, and not
+        # yet known to the hook: periods overlap, so an earlier read may have
+        # seen it made.
+        made = (
+            last is None
+            and change.created_at >= read_from
+            and not any(start <= change.created_at <= end for start, end in writes)
+        )
+        _deliver(
+            connection,
+            user_id=user_id,
+            hooks=(hook,),
+            key=f"{account}:{change.key}",
+            at=change.at,
+            event=FileChanged(
+                file_name=change.name,
+                editor=change.editor,
+                change="created" if made else "updated",
+                edited_by="me" if change.edited_by_user else "someone_else",
+                file_id=change.file_id,
+                link=change.link,
+                note=note,
+            ),
+        )
 
 
 def _message_event(

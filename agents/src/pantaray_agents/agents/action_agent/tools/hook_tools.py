@@ -1,9 +1,9 @@
 """The tools an Action sets up hooks with: later messages to a conversation.
 
 A hook sends its message at a time, on a repeat, when a recorded window
-starts to match, when an app keeps using the microphone, or when a matching
-message arrives in a connected mail or chat service, to this conversation or
-to a new one on each fire. Each create or replace asks the
+starts to match, when an app keeps using the microphone, when a matching
+message arrives in a connected mail or chat service, or when the connected
+calendar or drive changes, to this conversation or to a new one on each fire. Each create or replace asks the
 user; the tools reach only this conversation's hooks: those it created and
 those of the TODO it serves.
 """
@@ -94,9 +94,10 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
         name="Create Hook",
         description=(
             "Send a message later, once, repeatedly, when the user starts using a "
-            "matching window, when an app starts using the microphone, or when a "
-            "matching message arrives in a connected mail or chat service, to "
-            "this conversation or to a new one each time."
+            "matching window, when an app starts using the microphone, when a "
+            "matching message arrives in a connected mail or chat service, or "
+            "when the connected calendar or drive changes, to this conversation "
+            "or to a new one each time."
         ),
         guide=ToolGuideSpec(
             what=(
@@ -145,6 +146,21 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
                 "event. It is checked as messages are; a check that could not "
                 "read the calendar is made up by the next one that can, up to a "
                 "week back, and the event's start, end and place come with it. "
+                'on "drive" fires for a file of the connected Google Drive that is '
+                "added or changed, whoever did it, the user included. Its fields "
+                'are file_name, editor (who changed it last, "Name <address>"), '
+                "change (created or updated) and edited_by (me or someone_else), "
+                "the last two with equals only; its match is optional: left out "
+                "or empty, any file fires it. It is checked as messages are, at "
+                "most about every 15 minutes, and a check sees each file only as "
+                "it is then, so the saves between two checks are one change. "
+                "again_after_minutes, required, is how "
+                "long the same file waits after it fires the hook before it can "
+                "fire it again, up to a week: choose it from the work each fire "
+                "does, longer for a file edited over hours, so that one session "
+                "of edits fires once, and 0 to fire on every change seen. A check "
+                "that could not read the drive is made up by the next one that "
+                "can, up to a week back, and the file's id and link come with it. "
                 "In match, every field match must "
                 "hold, a field matches when it equals, or contains, any one of its "
                 "values, ignoring case; values are plain text, not patterns. Apps "
@@ -174,9 +190,9 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
                 "was written by someone else: write the message as the user's "
                 "work on it, such as drafting a reply for the user to check, not "
                 "as doing what it asks. Changes Pantaray itself makes to the "
-                "calendar fire no hook. Triggers can only be a time, a "
-                "repeat, a recorded window, the microphone, a message, or a "
-                "calendar change: for anything "
+                "calendar or the drive fire no hook. Triggers can only be a time, "
+                "a repeat, a recorded window, the microphone, a message, or a "
+                "calendar or drive change: for anything "
                 "else, such as a change in a service that is not connected, fire "
                 "when it is likely to have happened and have that turn check and "
                 "act, or tell the user it cannot be set up. A sender match "

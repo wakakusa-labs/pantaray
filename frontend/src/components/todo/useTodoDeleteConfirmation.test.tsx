@@ -156,12 +156,14 @@ it('asks before deleting a TODO whose own schedule has not opened its conversati
   expect(deleteTodo).not.toHaveBeenCalled();
 });
 
-// Catches a question added to every delete, where nothing else goes with the TODO.
+// Catches a question added to every delete, where nothing else goes with the TODO: a TODO with no
+// conversation has no schedules, even while they cannot be read.
 it('deletes at once when the conversation has no schedules, or there is no conversation', async () => {
-  const cases: [TodoView, HookList][] = [
+  const cases: [TodoView, HookList | Error][] = [
     [IN_ACTION, { hooks: [LIST.hooks[2]], recording_ready: true, watched_message_services: [] }],
     [todo({ kind: 'suggestion', suggestion_id: 's-1' }), LIST],
     [todo({ kind: 'none' }), LIST],
+    [todo({ kind: 'none' }), new Error('backend down')],
   ];
   for (const [item, list] of cases) {
     cleanup();

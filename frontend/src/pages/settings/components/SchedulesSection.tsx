@@ -99,11 +99,14 @@ function ScheduleRow({
       : t(hook.todo_id === null ? 'schedules.askedIn' : 'schedules.forTodo', {
           title: hook.created_from_title,
         });
-  // A TODO's schedule opens the TODO, which shows its conversation once there is one.
+  // A TODO's schedule opens the conversation it continues; before it has one, the TODO, whose
+  // conversation is still its Suggestion.
+  const conversationId =
+    hook.todo_id === null ? hook.created_from_action_id : hook.target_action_id;
   const conversationSearch =
-    hook.todo_id === null
-      ? historySelectionSearch(`action:${hook.created_from_action_id}`)
-      : todoSelectionSearch({ ...DEFAULT_TODO_SELECTION, todoId: hook.todo_id });
+    conversationId === null
+      ? todoSelectionSearch({ ...DEFAULT_TODO_SELECTION, todoId: hook.todo_id })
+      : historySelectionSearch(`action:${conversationId}`);
   const notWatching = notWatchingKey(hook, watching);
   const reason = hook.stopped_reason
     ? t(

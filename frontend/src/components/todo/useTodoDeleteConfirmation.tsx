@@ -46,12 +46,16 @@ export function useTodoDeleteConfirmation({
     const request = ++latestRequestRef.current;
     // The delete button that was pressed, to return to if the user keeps the TODO.
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    // Only an Action's conversation can hold schedules besides the TODO's own.
+    // A TODO's own schedules are its Suggestion's, whose conversation stays while the TODO does,
+    // and only an Action's conversation holds others: a TODO with no conversation has none.
     const { conversation } = todo;
-    const schedules = await countConversationSchedules({
-      actionId: conversation.kind === 'action' ? conversation.action_id : null,
-      todoId: todo.todo_id,
-    });
+    const schedules =
+      conversation.kind === 'none'
+        ? 0
+        : await countConversationSchedules({
+            actionId: conversation.kind === 'action' ? conversation.action_id : null,
+            todoId: todo.todo_id,
+          });
     if (schedules === 0) {
       void deleteTodo(todo.todo_id);
       return;

@@ -832,6 +832,10 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
             rate: async ({ rating }: { rating: unknown }) => ({ rating, deletableTodoId: null }),
           },
           agentOverlay: {},
+          // No schedules: a TODO is deleted at once.
+          hooks: {
+            list: async () => ({ hooks: [], recording_ready: true, watched_message_services: [] }),
+          },
           actions: {
             // The Action panes' reads stay pending: these tests look at what opens them.
             openConversation: () => new Promise(() => {}),
@@ -1983,4 +1987,17 @@ test('an organization’s list keeps every place while it is written on, and nam
   await expect(page.getByRole('region', { name: 'すべての TODO' })).toBeVisible();
   await expect(groups(page)).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: 'プロジェクトを追加' })).toHaveCount(0);
+});
+
+// Catches a TODO's conversation opened by its address, as a schedule in Settings opens it, showing
+// nothing while the TODO is not in the list, as one done over a week ago is not.
+test('a conversation whose TODO the list does not hold opens by itself', async ({ page }) => {
+  await openHome(page, '?item=action:action-closed');
+  await expect(page.getByText('会話を読み込んでいます')).toBeVisible();
+  await page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('test:conversation', { detail })),
+    actionFromSuggestion('action-closed')
+  );
+  await expect(page.getByText('10 月分の変更点を下書きにまとめました。')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'すべての TODO' })).toBeHidden();
 });

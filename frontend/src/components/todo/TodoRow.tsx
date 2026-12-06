@@ -19,7 +19,8 @@ type StateTone = 'ask' | 'working' | 'quiet' | 'done';
 /**
  * Where the TODO stands, in a word; the conversation beside the list tells the rest. `startsOn`
  * names the day a TODO scheduled for later starts. Null: there is nothing to say, as for a TODO
- * handed over to the user or one waiting for the user's reply, which the conversation shows.
+ * handed over to the user, one waiting for the user's reply or one whose run failed: the
+ * conversation shows those.
  */
 function stateWord(todo: TodoView): { key: MessageKey; tone: StateTone; startsOn?: string } | null {
   // Pantaray's request to delete waits for the user, whatever the work's own state.
@@ -36,10 +37,8 @@ function stateWord(todo: TodoView): { key: MessageKey; tone: StateTone; startsOn
     case 'handed_over':
       return null;
     case 'stopped':
-      return {
-        key: state.outcome === 'failed' ? 'todo.state.failed' : 'todo.state.canceled',
-        tone: 'quiet',
-      };
+      // A failed run has no word of its own: the conversation beside the list says what happened.
+      return state.outcome === 'failed' ? null : { key: 'todo.state.canceled', tone: 'quiet' };
     case 'not_started':
       if (state.reason === 'starting') return { key: 'todo.state.starting', tone: 'quiet' };
       return todo.starts_on === null

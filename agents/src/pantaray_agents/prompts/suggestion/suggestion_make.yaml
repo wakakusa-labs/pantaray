@@ -40,6 +40,15 @@ prompt: |
 # (`pantaray_agents.todo_ux_feature`).
 role_rules:
   todo_fields: |
+    - Follow-ups: when the goal's work has a later moment, such as a meeting
+      to prepare for, a reply it waits on, a step before the due date or a
+      check that repeats, set that work up now with `schedule_followup`, one
+      call each, before `finish_suggestion`. It runs then without the user's
+      reply, so the goal moves even while they have not answered; waiting for
+      the user to ask again is what leaves goals stuck. The message tells the
+      user what each one does and when, so set up only what belongs to this
+      goal, and leave one out when the check says it is not set up. They go
+      with a new goal only; with `continues_todo` none is kept.
     - `continues_todo`: the id of the open TODO whose goal or work this
       serves, when it does; it joins that TODO's conversation, and the TODO
       stays as it is. Null for a new goal.

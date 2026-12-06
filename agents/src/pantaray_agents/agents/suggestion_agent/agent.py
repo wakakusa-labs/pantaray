@@ -4,7 +4,7 @@ import logging
 import random
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TypedDict
+from typing import TYPE_CHECKING, TypedDict, cast
 
 from pantaray_agents import todo_ux_feature
 from pantaray_agents.agents.artifact_react import ReactLoopStep
@@ -62,6 +62,7 @@ from pantaray_agents.local_runtime.embedding_local import (
     load_local_embedding_model,
 )
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
+from pantaray_agents.local_runtime.tooling.approval_review import review_approval
 from pantaray_agents.repositories.runtime_ports import (
     SuggestionRepositoryPort,
 )
@@ -84,6 +85,9 @@ from pantaray_llm.contracts.tool_use import (
     LlmToolDefinition,
 )
 from pantaray_llm.profiles import SUGGESTION_PROFILE_ID
+
+if TYPE_CHECKING:
+    from pantaray_agents.dependencies import LLMClientProtocol
 
 logger = logging.getLogger(__name__)
 
@@ -416,6 +420,10 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             open_todo_ids=frozenset(
                 todo.todo_id for todo in self.stable_memory.open_todos.items
             ),
+            # On the user's model, as an Action's reviews run.
+            review=lambda request: review_approval(
+                cast("LLMClientProtocol", self.client), request, sink=sink
+            ),
         )
         extracted = decision.extraction
         await self._write(extracted, generate_tool_call)
@@ -451,6 +459,7 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             goal=suggestion_goal(summary),
             answer_language=self._answer_language_label(),
             todo_due=extracted["todo_due"],
+            followups=extracted["followups"],
             config=self._writer_prompt_config,
             generate_tool_call=generate_tool_call,
             record_step=self._record_react_step,

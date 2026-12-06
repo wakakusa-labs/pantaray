@@ -35,6 +35,7 @@ from pantaray_agents.mock.mock_llm_client import MockLLMClient
 from pantaray_agents.mock.suggestion_research import (
     build_mock_suggestion_research_tools,
 )
+from pantaray_agents.schema.agent.suggestion import SuggestionFollowup
 from pantaray_agents.utils.prompt_loader import PromptLoader
 
 
@@ -224,12 +225,32 @@ def test_real_writer_prompt_renders_only_the_decided_content(label: str) -> None
         goal="decided-goal",
         answer_language=label,
         todo_due=date(2026, 12, 4),
+        followups=(
+            SuggestionFollowup(
+                trigger_json='{"at": "2026-12-03T00:00:00Z"}',
+                until=None,
+                message="decided-followup",
+                first_run="decided-first-run",
+            ),
+        ),
     )
 
     assert f"natural {label}" in request.system
-    assert "{" not in request.system + request.prompt
-    for value in ("offer", "decided-goal", "decided-step", "decided-point"):
+    assert "{" not in request.system.replace('{"at"', "") + request.prompt.replace(
+        '{"at"', ""
+    )
+    for value in (
+        "offer",
+        "decided-goal",
+        "decided-step",
+        "decided-point",
+        "decided-followup",
+        "decided-first-run",
+    ):
         assert value in request.prompt
+    # One line for each follow-up, which the user reads after the message.
+    lines = request.tool.parameters["properties"]["followup_lines"]
+    assert (lines["minItems"], lines["maxItems"]) == (1, 1)
 
 
 @pytest.mark.parametrize("enabled", [True, False])
@@ -248,6 +269,7 @@ def test_the_writer_is_asked_for_a_todo_only_while_the_todo_list_is_on(
         goal="decided-goal",
         answer_language="Japanese",
         todo_due=date(2026, 12, 4) if enabled else None,
+        followups=(),
     )
 
     fields = set(request.tool.parameters["properties"])

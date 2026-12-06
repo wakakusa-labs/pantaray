@@ -23,7 +23,13 @@ system_instruction: |
     handed the next step of work the user started earlier, on its own: the
     user's earlier messages ask for that work, not for anything in this turn
     to be sent, published, or done through their accounts, so answer ask_user
-    for those. None of these by itself shows that
+    for those. With source suggestion, Pantaray is making this proposal now
+    and the user has not seen it: the operation is a scheduled_task the
+    proposal tells the user of, which runs without their reply, and the
+    conversation is empty. The proposal takes the place of the user's
+    messages below, except that it never asks for anything to be sent,
+    published, or done through their accounts: answer ask_user for a task
+    whose turns would do that. None of these by itself shows that
     the user wants data sent, things published, or their accounts used beyond
     what it describes.
   - operation: what the assistant wants to run and its justification. The

@@ -21,11 +21,13 @@ from pantaray_agents.schema.agent.action_message import (
 )
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionDecidedContent,
+    SuggestionFollowup,
     SuggestionTodo,
 )
 from pantaray_agents.utils.prompt_loader import PromptConfig
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
 
+from .followups import describe_followups
 from .react import SuggestionStepRecorder, SuggestionToolCallGenerator
 
 SUGGESTION_WRITER_PROMPT_NAME = "suggestion/suggestion_writer"
@@ -50,6 +52,8 @@ class WriterRequest:
     tool: LlmToolDefinition
     # The due date of the TODO the writer is asked for; None asks for none.
     todo_due: date | None
+    # The later turns set up with that TODO, which the message tells of.
+    followups: tuple[SuggestionFollowup, ...]
 
 
 class _WrittenOutput(BaseModel):
@@ -58,6 +62,7 @@ class _WrittenOutput(BaseModel):
     message: str
     todo: str | None = None
     todo_note: str | None = None
+    followup_lines: list[str] | None = None
 
 
 def build_writer_request(
@@ -67,6 +72,7 @@ def build_writer_request(
     goal: str,
     answer_language: str,
     todo_due: date | None,
+    followups: tuple[SuggestionFollowup, ...],
 ) -> WriterRequest:
     """The writer's messages and tool, built from the decided content only.
 
@@ -83,6 +89,7 @@ def build_writer_request(
         kind=_KIND_LABELS[decided["interaction_contract"]],
         goal=goal,
         next_step=decided["next_step"] or "none",
+        followups=describe_followups(followups),
         key_point=decided["key_point"],
     )
     system = config.system_instruction
@@ -96,13 +103,15 @@ def build_writer_request(
     return WriterRequest(
         system=system,
         prompt=prompt,
-        tool=writer_tool(with_todo=with_todo),
+        tool=writer_tool(with_todo=with_todo, followups=len(followups)),
         todo_due=todo_due,
+        followups=followups,
     )
 
 
-def writer_tool(*, with_todo: bool) -> LlmToolDefinition:
-    """The writer's one tool; with the TODO list on, it also writes the TODO."""
+def writer_tool(*, with_todo: bool, followups: int = 0) -> LlmToolDefinition:
+    """The writer's one tool; with the TODO list on, it also writes the TODO,
+    and one line for each of its ``followups``."""
 
     properties: dict[str, object] = {
         "message": {"type": "string", "description": "The message to the user."},
@@ -119,6 +128,17 @@ def writer_tool(*, with_todo: bool) -> LlmToolDefinition:
             ),
         },
     }
+    if followups:
+        properties["followup_lines"] = {
+            "type": "array",
+            "minItems": followups,
+            "maxItems": followups,
+            "items": {"type": "string", "minLength": 1},
+            "description": (
+                "One sentence for each follow-up, in the order given; shown "
+                "after the message."
+            ),
+        }
     return _tool(properties, "Submit the message and its TODO.")
 
 
@@ -150,7 +170,10 @@ def check_written_answer(text: str) -> str:
 
 
 def parse_written_suggestion(
-    arguments: Mapping[str, object], *, todo_due: date | None
+    arguments: Mapping[str, object],
+    *,
+    todo_due: date | None,
+    followups: tuple[SuggestionFollowup, ...],
 ) -> WrittenSuggestion:
     """The answer and the TODO, due on `todo_due`, which the make stage chose;
     None while the TODO list is off. The TODO list's own rules check its line
@@ -161,7 +184,16 @@ def parse_written_suggestion(
     """
 
     output = _WrittenOutput.model_validate(arguments)
-    answer = check_written_answer(output.message)
+    lines = [line.strip() for line in output.followup_lines or ()]
+    # Each follow-up runs without the user's reply, so the message the user
+    # reads says so: the host shows the lines, whatever the message says.
+    if len(lines) != len(followups) or not all(lines):
+        raise ValueError(f"followup_lines needs {len(followups)} sentences")
+    answer = check_written_answer(
+        "\n\n".join((output.message.strip(), "\n".join(lines)))
+        if lines
+        else output.message
+    )
     if todo_due is None:
         return WrittenSuggestion(answer, None)
     note = (output.todo_note or "").strip()
@@ -175,6 +207,7 @@ def parse_written_suggestion(
             note=note,
             due_on=todo_due,
             completion="work",
+            followups=followups,
         ),
     )
 
@@ -187,6 +220,7 @@ async def write_suggestion_answer(
     goal: str,
     answer_language: str,
     todo_due: date | None,
+    followups: tuple[SuggestionFollowup, ...],
     config: PromptConfig,
     generate_tool_call: SuggestionToolCallGenerator,
     record_step: SuggestionStepRecorder,
@@ -203,6 +237,7 @@ async def write_suggestion_answer(
         goal=goal,
         answer_language=answer_language,
         todo_due=todo_due,
+        followups=followups,
     )
     prompt = request.prompt
     await record_step(
@@ -222,7 +257,9 @@ async def write_suggestion_answer(
             stage=SUGGESTION_WRITER_STAGE,
         )
         arguments = turn.call.arguments
-        written = parse_written_suggestion(arguments, todo_due=request.todo_due)
+        written = parse_written_suggestion(
+            arguments, todo_due=request.todo_due, followups=request.followups
+        )
     except Exception as exc:
         # Recorded for the trace, then raised unchanged to the caller's error path.
         await record_step(

@@ -25,6 +25,7 @@ from pantaray_agents.tools.contract import resolve_react_tool_definitions
 from pantaray_agents.utils.prompt_loader import PromptConfig
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
 
+from .followups import FollowupReview
 from .make import make_suggestion_artifacts
 from .nudges import PastSuggestions
 from .output import parse_suggestion_output
@@ -335,6 +336,7 @@ async def decide_with_lenses(
     record_step: SuggestionStepRecorder,
     project_names: tuple[str, ...],
     open_todo_ids: frozenset[str],
+    review: FollowupReview,
 ) -> LensDecision:
     """Run one decision run per lens in parallel, select among their candidates
     and make each chosen one.
@@ -414,6 +416,7 @@ async def decide_with_lenses(
             make_config=make_config,
             record_step=record_make,
             open_todo_ids=open_todo_ids,
+            review=review,
         )
 
     made = await _all_or_none(
@@ -441,6 +444,7 @@ def _declined(extraction: SuggestionExtraction) -> SuggestionExtraction:
         "interaction_contract": None,
         "todo_due": None,
         "todo_append": None,
+        "followups": (),
         "todo": None,
     }
 

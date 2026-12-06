@@ -40,6 +40,7 @@ from pantaray_agents.utils.prompt_loader import PromptConfig
 from pantaray_llm.contracts.conversation import LlmTurnToolResultItem
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
 
+from .followups import FollowupReview, SuggestionFollowups
 from .nudges import render_nudge
 from .output import checked_next_step
 from .react import (
@@ -272,6 +273,7 @@ async def make_suggestion_artifacts(
     make_config: PromptConfig,
     record_step: SuggestionStepRecorder,
     open_todo_ids: frozenset[str],
+    review: FollowupReview,
 ) -> SuggestionExtraction | None:
     """Continue the selected run to make its files; None when it drops the
     Suggestion.
@@ -290,6 +292,21 @@ async def make_suggestion_artifacts(
     folder = make_tools.folder
     with_todo = todo_ux_feature.TODO_UX_ENABLED
     instruction = make_instruction(make_config, with_todo=with_todo)
+    decided = extraction["decided"]
+    assert decided is not None  # Only a run that decided to suggest is made.
+    # A follow-up belongs to the TODO the Suggestion becomes, so only while
+    # the TODO list is on.
+    followups = SuggestionFollowups(
+        suggestion_id=suggestion_id,
+        offer="\n\nNext step: ".join(
+            text for text in (decided["key_point"], decided["next_step"]) if text
+        ),
+        review=review,
+    )
+    tools = resolve_react_tool_definitions(
+        definitions=make_tools.definitions,
+        tool_ids=offered_tool_ids(make_tools.definitions, MAKE_STAGE_TOOL_IDS),
+    )
 
     def decide(turn: IdleTurn) -> Finish[_Made] | Continue:
         if turn.ending_call is None:
@@ -324,10 +341,7 @@ async def make_suggestion_artifacts(
         return Finish(made)
 
     made = await conversation.converse(
-        tools=resolve_react_tool_definitions(
-            definitions=make_tools.definitions,
-            tool_ids=offered_tool_ids(make_tools.definitions, MAKE_STAGE_TOOL_IDS),
-        ),
+        tools=(*tools, followups.definition()) if with_todo else tools,
         ending_tool=_finish_tool(with_todo=with_todo),
         opening=(
             ConversationEntry(
@@ -351,6 +365,9 @@ async def make_suggestion_artifacts(
         "artifacts": made.artifacts,
         "todo_due": made.todo_due,
         "todo_append": made.todo_append,
+        # Kept for a TODO of its own only: an open TODO's work goes on in its
+        # own conversation.
+        "followups": tuple(followups.scheduled) if made.todo_due is not None else (),
     }
 
 

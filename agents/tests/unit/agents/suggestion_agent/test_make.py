@@ -23,6 +23,10 @@ from pantaray_agents.agents.suggestion_agent.context_types import (
     SuggestionOpenTodo,
     SuggestionOpenTodos,
 )
+from pantaray_agents.agents.suggestion_agent.followups import (
+    SCHEDULE_FOLLOWUP_TOOL_NAME,
+    FollowupReview,
+)
 from pantaray_agents.agents.suggestion_agent.lenses import (
     SUGGESTION_LENS_PROMPT_NAME,
     SUGGESTION_SELECTOR_PROMPT_NAME,
@@ -36,6 +40,10 @@ from pantaray_agents.agents.suggestion_agent.research import (
     SuggestionMakeTools,
 )
 from pantaray_agents.conversation.loop import ConversationRequest
+from pantaray_agents.local_runtime.tooling.approval_review import (
+    ApprovalReviewRequest,
+    ApprovalReviewVerdict,
+)
 from pantaray_agents.local_runtime.tooling.suggestion_research.artifact_patch import (
     SuggestionArtifactPatch,
 )
@@ -124,7 +132,16 @@ class _Model:
         )
 
 
-async def _decide(model: _Model, folder: Path, steps: list[ReactLoopStep]):
+async def _allow(_request: ApprovalReviewRequest) -> ApprovalReviewVerdict:
+    return ApprovalReviewVerdict(decision="allow", reason="It prepares the work.")
+
+
+async def _decide(
+    model: _Model,
+    folder: Path,
+    steps: list[ReactLoopStep],
+    review: FollowupReview = _allow,
+):
     loader = PromptLoader()
     lens_config = loader.load_config(SUGGESTION_LENS_PROMPT_NAME)
     lens_config.role_rules = {lens: f"### {lens}" for lens in (CHOSEN, OTHER)}
@@ -162,6 +179,7 @@ async def _decide(model: _Model, folder: Path, steps: list[ReactLoopStep]):
         record_step=record,
         project_names=(),
         open_todo_ids=frozenset({OPEN_TODO_ID}),
+        review=review,
     )
 
 
@@ -360,3 +378,62 @@ async def test_a_suggestion_added_to_an_open_todo_writes_no_todo_line(
 
     assert response.answer == "The venue moved it."
     assert response.todo == SuggestionTodoAppend(todo_id=OPEN_TODO_ID, notify=True)
+
+
+def _followup(at: str, message: str) -> tuple[str, dict[str, object]]:
+    return (
+        SCHEDULE_FOLLOWUP_TOOL_NAME,
+        {"trigger": {"kind": "at", "at": at}, "until": None, "message": message},
+    )
+
+
+@pytest.mark.asyncio
+async def test_follow_ups_the_review_allows_go_with_the_new_goal(
+    tmp_path: Path,
+) -> None:
+    # Catches a follow-up set up without the review, one the review stopped
+    # kept anyway, the review told the user asked for it, a follow-up that
+    # cannot run accepted, or the same follow-up set up twice.
+    model = _Model(
+        research=[],
+        make=[
+            _followup("2000-01-01T09:00:00+09:00", "Draft the agenda."),
+            _followup("2999-01-07T09:00:00+09:00", "Draft the agenda."),
+            _followup("2999-01-07T09:00:00+09:00", "Draft the agenda."),
+            _followup("2999-01-08T09:00:00+09:00", "Send the agenda to everyone."),
+            _finish(artifacts=()),
+        ],
+    )
+    reviewed: list[ApprovalReviewRequest] = []
+
+    async def review(request: ApprovalReviewRequest) -> ApprovalReviewVerdict:
+        reviewed.append(request)
+        sends = "Send" in str(request.operation)
+        return ApprovalReviewVerdict(
+            decision="ask_user" if sends else "allow",
+            reason="It would send mail." if sends else "It prepares the work.",
+        )
+
+    decision = await _decide(model, tmp_path / "made", [], review)
+
+    answers = [
+        item.output
+        for item in model.requests[(CHOSEN, True)][-1].conversation
+        if isinstance(item, LlmTurnToolResultItem)
+    ][-4:]
+    assert answers[0]["error_code"] == "INVALID_FOLLOWUP"
+    assert [answer.get("status") for answer in answers[1:]] == [
+        "scheduled",
+        "already_scheduled",
+        "not_scheduled",
+    ]
+    assert answers[3]["reason"] == "It would send mail."
+    # The user has said nothing: the Suggestion stands in for their words.
+    assert [request.conversation for request in reviewed] == [(), ()]
+    not_by_user = reviewed[0].request_text_not_by_user
+    assert not_by_user is not None and not_by_user.source == "suggestion"
+    assert POINT in not_by_user.text
+    (kept,) = decision.extraction["followups"]
+    assert (kept.message, kept.until) == ("Draft the agenda.", None)
+    assert kept.trigger_json == '{"at": "2999-01-07T00:00:00Z"}'
+    assert kept.first_run is not None

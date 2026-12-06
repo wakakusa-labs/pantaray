@@ -171,6 +171,7 @@ class MemoryRetrievalSession:
                 ),
                 execute=self.search,
                 concurrency=_CONTEXT_EPOCH,
+                strict=True,
             ),
             ReactToolDefinition(
                 name=GET_MEMORY_REFERENCE_TOOL_NAME,

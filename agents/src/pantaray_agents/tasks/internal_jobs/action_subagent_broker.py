@@ -470,6 +470,7 @@ def _build_tool(
         response_schema=_child_response_schema(definition),
         execute=execute,
         concurrency=definition.concurrency,
+        strict=definition.strict,
     )
 
 

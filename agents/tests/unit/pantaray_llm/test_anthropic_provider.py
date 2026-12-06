@@ -497,6 +497,131 @@ async def test_tool_use_requests_ask_for_one_call_without_forcing_it(
     assert response.meta.outcome == "complete"
 
 
+_STRICT_TOOL: dict[str, object] = {
+    "name": "search",
+    "description": "Search records.",
+    "strict": True,
+    "parameters": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["words"],
+        "properties": {
+            "words": {
+                "type": "array",
+                "items": {"type": "string", "minLength": 1, "pattern": r"\S"},
+                "minItems": 1,
+                "maxItems": 5,
+                "uniqueItems": True,
+                "description": "Words to find.",
+            },
+            "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+            # A property named like a keyword is data, not a constraint.
+            "minimum": {"type": "number", "multipleOf": 0.5, "exclusiveMinimum": 0},
+            "tags": {"type": "array", "items": {"type": "string"}, "minItems": 2},
+            "window": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["hours"],
+                "properties": {"hours": {"type": "integer", "minimum": 1}},
+            },
+        },
+    },
+}
+
+
+@pytest.mark.asyncio
+async def test_a_strict_tool_sends_a_schema_strict_mode_accepts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _install(monkeypatch, _ok(_message(content=[_tool_block()])))
+
+    await _execute(
+        _request(
+            tool_use={"tools": [_TOOL, _STRICT_TOOL], "continuation_mode": "disabled"}
+        )
+    )
+
+    lookup, search = calls[0]["body"]["tools"]
+    # A tool that does not opt in goes exactly as declared.
+    assert lookup == {
+        "name": "lookup",
+        "description": "Look up a record.",
+        "input_schema": _TOOL["parameters"],
+    }
+    # Strict mode answers value constraints with a 400; they leave the wire and
+    # stay in the declared schema the response is checked against.
+    assert search == {
+        "name": "search",
+        "description": "Search records.",
+        "strict": True,
+        "input_schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["words"],
+            "properties": {
+                "words": {
+                    "type": "array",
+                    "items": {"type": "string", "pattern": r"\S"},
+                    "minItems": 1,
+                    "description": "Words to find.",
+                },
+                "limit": {"type": "integer"},
+                "minimum": {"type": "number"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "window": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["hours"],
+                    "properties": {"hours": {"type": "integer"}},
+                },
+            },
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_strict_tool_call_is_still_checked_against_the_declared_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    content = [_tool_block(name="search", input={"words": ["a"], "limit": 50})]
+    _install(monkeypatch, _ok(_message(content=content, stop_reason="tool_use")))
+
+    response = await _execute(
+        _request(tool_use={"tools": [_STRICT_TOOL], "continuation_mode": "disabled"})
+    )
+
+    assert response.model_error.violation_reason == "arguments_schema_mismatch"
+    assert response.model_error.message == (
+        "The search call has arguments that do not match the declared schema "
+        "at limit (maximum)."
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_strict_tool_that_allows_other_keys_is_refused_before_sending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _install(monkeypatch, _ok(_message()))
+    open_object = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {"filter": {"type": "object", "properties": {}}},
+    }
+    tool = {**_STRICT_TOOL, "parameters": open_object}
+
+    with pytest.raises(ProviderError) as exc_info:
+        await _execute(
+            _request(tool_use={"tools": [tool], "continuation_mode": "disabled"})
+        )
+
+    assert exc_info.value.code == "PROXY_INVALID_INPUT"
+    assert exc_info.value.details == {
+        "schema_path": "$.properties.filter",
+        "schema_keyword": "additionalProperties",
+    }
+    assert calls == []
+
+
 def _install_sequence(
     monkeypatch: pytest.MonkeyPatch, responses: list[httpx.Response]
 ) -> list[dict[str, object]]:

@@ -160,6 +160,9 @@ class ToolSpec:
     concurrency: ToolConcurrency
     runtime_config: Mapping[str, JSONValue] | None = None
     pre_validate_args: ToolArgsValidator | None = None
+    # See LlmToolDefinition.strict: the tool opts into provider-constrained
+    # arguments. An Action carries more tools than a provider lets be strict.
+    strict: bool = False
 
 
 # Not frozen: re-raising through a context manager assigns ``__traceback__``.
@@ -187,6 +190,7 @@ class ToolDefinition:
         output_schema: JSON Schema 互換の出力定義
         concurrency: 同じターンの他の呼び出しと並べてよいか（ツール自身の宣言）
         runtime_config: ツール実装が参照する実行時設定（内部プロンプト/定数など、LLMには出さない前提）
+        strict: プロバイダに引数をスキーマどおりに生成させるか（ToolSpec.strict）
         input_schema_fingerprint: input_schema の canonical JSON から算出した SHA-256（validator cache key 用）
     """
 
@@ -205,6 +209,7 @@ class ToolDefinition:
         repr=False,
         compare=False,
     )
+    strict: bool = False
     input_schema_fingerprint: str = field(init=False, repr=False, compare=False)
     _input_schema_canonical_json_for_validation: str = field(
         init=False, repr=False, compare=False
@@ -278,6 +283,7 @@ class ToolDefinition:
             concurrency=spec.concurrency,
             runtime_config=spec.runtime_config,
             pre_validate_args=spec.pre_validate_args,
+            strict=spec.strict,
         )
 
 

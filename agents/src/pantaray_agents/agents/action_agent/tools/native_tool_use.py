@@ -37,6 +37,7 @@ def build_native_action_tools(
                 tool.tool_id,
                 tool.build_validation_input_schema(),
             ),
+            strict=tool.strict,
         )
         for tool in registry.values()
     )

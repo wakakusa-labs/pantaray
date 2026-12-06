@@ -289,5 +289,6 @@ MEMORY_SEARCH_TOOL = ToolDefinition.from_spec(
             "max_limit": MEMORY_SEARCH_MAX_LIMIT,
         },
         pre_validate_args=validate_memory_search_args,
+        strict=True,
     )
 )

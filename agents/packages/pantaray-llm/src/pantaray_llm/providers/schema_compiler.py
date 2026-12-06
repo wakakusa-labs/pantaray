@@ -143,7 +143,7 @@ def compile_provider_schema(
     schema: dict[str, JSONValue],
     usage: SchemaUsage,
 ) -> CompiledProviderSchema:
-    _validate_schema_complexity(schema)
+    validate_schema_complexity(schema)
     _validate_canonical_schema(schema=schema, usage=usage)
     if schema.get("type") != "object":
         raise ProviderSchemaCompilationError(
@@ -171,7 +171,7 @@ def compile_provider_schema(
     )
 
 
-def _validate_schema_complexity(schema: dict[str, JSONValue]) -> None:
+def validate_schema_complexity(schema: dict[str, JSONValue]) -> None:
     nodes: list[tuple[JSONValue, str, int]] = [(schema, "$", 1)]
     node_count = 0
     while nodes:
@@ -328,7 +328,7 @@ def _compile_openai_node(value: JSONValue, *, path: str) -> JSONValue:
             and not (isinstance(item, str) and item in _OPENAI_SUPPORTED_FORMATS)
         )
     }
-    compiled = _compile_common_node(stripped, path=path, compiler=_compile_openai_node)
+    compiled = compile_common_node(stripped, path=path, compiler=_compile_openai_node)
     if compiled.get("type") == "object":
         properties = compiled.get("properties")
         if not isinstance(properties, dict):
@@ -365,7 +365,7 @@ def _compile_openai_node(value: JSONValue, *, path: str) -> JSONValue:
     return compiled
 
 
-def _compile_common_node(
+def compile_common_node(
     value: dict[str, JSONValue],
     *,
     path: str,
@@ -562,8 +562,11 @@ __all__ = [
     "MAX_PROVIDER_SCHEMA_ONE_OF_BRANCHES",
     "ProviderSchemaCompilationError",
     "ProviderSchemaDecodeError",
+    "SchemaCompiler",
     "SchemaUsage",
+    "compile_common_node",
     "compile_provider_schema",
     "schema_error_path",
     "schema_error_property_names",
+    "validate_schema_complexity",
 ]

@@ -98,7 +98,7 @@ from pantaray_llm.contracts.conversation import (
     LlmTurnToolResultItem,
     LlmTurnUserItem,
 )
-from pantaray_llm.contracts.tool_use import LlmToolCall, LlmToolDefinition
+from pantaray_llm.contracts.tool_use import LlmToolCall
 from pantaray_llm.errors import (
     MODEL_REFUSAL_RESPONSE_STATUS,
     PROXY_AUTHENTICATION_FAILED,
@@ -351,7 +351,7 @@ class _ChatTurn:
             if entry.item.sequence > self.plan.cursor
             and entry.item.content.kind in CHAT_TRIGGER_KINDS
         ]
-        definitions = (REPLY_TOOL, *(_definition(tool) for tool in tools))
+        definitions = (REPLY_TOOL, *(tool.llm_definition() for tool in tools))
         # Rendering and measuring the whole window is CPU work: off the loop.
         self.window, history = await asyncio.to_thread(
             self.window.fit,
@@ -495,14 +495,6 @@ class _ChatTurn:
             message_id=message_id,
             content=content,
         )
-
-
-def _definition(tool: ReactToolDefinition) -> LlmToolDefinition:
-    return LlmToolDefinition(
-        name=tool.name,
-        description=tool.description,
-        parameters=dict(tool.request_schema),
-    )
 
 
 async def _result_item(

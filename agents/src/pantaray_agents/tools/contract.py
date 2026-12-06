@@ -13,7 +13,7 @@ from pantaray_llm.contracts.input_block import (
     LlmImageDescriptor,
     LlmInputImageBlock,
 )
-from pantaray_llm.contracts.tool_use import LlmToolCall
+from pantaray_llm.contracts.tool_use import LlmToolCall, LlmToolDefinition
 
 type ReactToolResultStatus = Literal["success", "error"]
 
@@ -200,6 +200,9 @@ class ReactToolDefinition:
     # Running in the order the model gave is right for any tool; a tool opts
     # into running at once only when it meets every ``parallel`` condition.
     concurrency: ToolConcurrency = ToolConcurrency("sequential")
+    # See LlmToolDefinition.strict: a tool opts in when the provider should
+    # constrain its arguments to request_schema.
+    strict: bool = False
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -221,6 +224,14 @@ class ReactToolDefinition:
                 f"{self.name} response_schema must accept the common tool error "
                 f"response: {validation_error.message}"
             )
+
+    def llm_definition(self) -> LlmToolDefinition:
+        return LlmToolDefinition(
+            name=self.name,
+            description=self.description,
+            parameters=dict(self.request_schema),
+            strict=self.strict,
+        )
 
 
 @dataclass(frozen=True)

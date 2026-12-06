@@ -22,6 +22,7 @@ from pantaray_llm.contracts.tool_use import (
 )
 from pantaray_llm.errors import (
     PROXY_CONTINUATION_PROVIDER_MISMATCH,
+    PROXY_INVALID_INPUT,
     PROXY_LLM_TOOL_CALL_INVALID,
     ProviderError,
 )
@@ -31,6 +32,11 @@ from pantaray_llm.providers.anthropic.wire import (
     AnthropicTextBlock,
     AnthropicThinkingBlock,
     AnthropicToolUseBlock,
+)
+from pantaray_llm.providers.schema_compiler import (
+    ProviderSchemaCompilationError,
+    compile_common_node,
+    validate_schema_complexity,
 )
 from pantaray_llm.providers.tool_call_contract import (
     ToolCallErrorContext,
@@ -48,17 +54,87 @@ _INTERRUPTED_PROGRESS_UPDATE_TEXT = (
 )
 
 
+# Strict tool use answers these with a 400 ("JSON Schema limitations" in
+# https://platform.claude.com/docs/en/build-with-claude/structured-outputs).
+# Each only narrows the values a schema accepts, so dropping it widens the wire
+# schema while the response side still validates against the declared one.
+_STRICT_DROPPED_KEYWORDS = frozenset(
+    {
+        "exclusiveMaximum",
+        "exclusiveMinimum",
+        "maxItems",
+        "maxLength",
+        "maximum",
+        "minLength",
+        "minimum",
+        "multipleOf",
+        "uniqueItems",
+    }
+)
+# Of the array constraints, strict mode accepts only these minItems values.
+_STRICT_MIN_ITEMS = (0, 1)
+
+
 def build_anthropic_tools(tool_use: AnthropicToolRequest) -> list[JSONValue]:
-    # Messages API は Draft-7 の input_schema をそのまま受け取る。`strict` は
-    # 送らないので、引数の検証は応答側で宣言スキーマに照らして行う。
-    return [
-        {
+    # A tool that opts into strict gets arguments constrained to its schema; the
+    # rest keep the Draft-7 schema as declared. Either way the arguments are
+    # validated against the declared schema when the response comes back.
+    tools: list[JSONValue] = []
+    for tool in tool_use.tools:
+        entry: dict[str, JSONValue] = {
             "name": tool.name,
             "description": tool.description,
-            "input_schema": tool.parameters,
+            "input_schema": (
+                _strict_input_schema(tool.parameters)
+                if tool.strict
+                else tool.parameters
+            ),
         }
-        for tool in tool_use.tools
-    ]
+        if tool.strict:
+            entry["strict"] = True
+        tools.append(entry)
+    return tools
+
+
+def _strict_input_schema(schema: dict[str, JSONValue]) -> JSONValue:
+    try:
+        validate_schema_complexity(schema)
+        return _compile_strict_node(schema, path="$")
+    except ProviderSchemaCompilationError as exc:
+        raise ProviderError(
+            status_code=400,
+            code=PROXY_INVALID_INPUT,
+            message=exc.args[0],
+            details={"schema_path": exc.path, "schema_keyword": exc.keyword},
+        ) from exc
+
+
+def _compile_strict_node(value: JSONValue, *, path: str) -> JSONValue:
+    if isinstance(value, list):
+        return [
+            _compile_strict_node(item, path=f"{path}[{index}]")
+            for index, item in enumerate(value)
+        ]
+    if not isinstance(value, dict):
+        return value
+    # Strict mode requires additionalProperties false on every object; setting
+    # it here would narrow a schema that accepts other keys, so refuse instead.
+    if value.get("type") == "object" and value.get("additionalProperties") is not False:
+        raise ProviderSchemaCompilationError(
+            path=path,
+            keyword="additionalProperties",
+            message=(
+                "Anthropic strict tool schemas must set additionalProperties to "
+                f"false at {path}."
+            ),
+        )
+    kept = {
+        key: item
+        for key, item in value.items()
+        if key not in _STRICT_DROPPED_KEYWORDS
+        and not (key == "minItems" and item not in _STRICT_MIN_ITEMS)
+    }
+    return compile_common_node(kept, path=path, compiler=_compile_strict_node)
 
 
 def build_anthropic_tool_choice(tool_use: AnthropicToolRequest) -> JSONValue:

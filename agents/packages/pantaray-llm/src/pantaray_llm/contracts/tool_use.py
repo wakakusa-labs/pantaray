@@ -49,9 +49,8 @@ class LlmToolDefinition(BaseModel):
     ) -> dict[str, object]:
         """Serialize a tool that does not opt in exactly as before.
 
-        Pantaray Cloud validates this contract with ``extra="forbid"``, so a
-        deployed Cloud that predates ``strict`` rejects the key; only a tool that
-        opts in carries it.
+        Recorded conversation prefixes are fingerprinted from this dump, so a
+        tool that does not opt in keeps the bytes it had before ``strict``.
         """
 
         payload: dict[str, object] = handler(self)

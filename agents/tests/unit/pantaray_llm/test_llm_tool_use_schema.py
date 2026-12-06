@@ -219,8 +219,8 @@ def test_a_request_without_a_conversation_leaves_the_key_off_the_wire() -> None:
 
 
 def test_only_a_strict_tool_carries_the_strict_key_on_the_wire() -> None:
-    # A Pantaray Cloud that predates `strict` rejects the key, so a tool that
-    # does not opt in must serialize exactly as before.
+    # Recorded conversation prefixes are fingerprinted from this dump, so a tool
+    # that does not opt in must serialize exactly as before.
     assert "strict" not in _tool().model_dump(mode="json")
     strict = _tool().model_copy(update={"strict": True})
     payload = strict.model_dump(mode="json")

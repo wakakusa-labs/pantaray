@@ -90,7 +90,7 @@ it('says where the TODO stands in a word, Pantaray’s deletion request first', 
     state: { kind: 'working', note: '下書き中' },
     deletion_request: { request_id: 'r1', reason: '重複です' },
   });
-  expect(stateWord()).toHaveTextContent(/^消してよい？$/);
+  expect(stateWord()).toHaveTextContent(/^削除推奨$/);
   // Pantaray's request waits for an answer, not for a start date.
   expect(screen.queryByRole('button', { name: /^開始日/ })).toBeNull();
 });

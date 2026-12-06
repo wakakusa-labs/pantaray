@@ -959,7 +959,7 @@ test('the home lists every organization’s TODOs newest first with their places
     resubmit.getByRole('button', { name: '期限 11/6(金): 見積書を再提出する' })
   ).toHaveText('11/6(金)');
   await expect(rowOf(page, '古いブランチを消す').locator('.todo-row__state')).toHaveText(
-    '消してよい？'
+    '削除推奨'
   );
   // The list starts with the one line a TODO is written on, which adds to no place (その他).
   await expect(page.locator('.todo-new-line')).toHaveCount(1);

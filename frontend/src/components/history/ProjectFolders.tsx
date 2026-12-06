@@ -25,7 +25,6 @@ export function ProjectFolders({
   onOpenFolder,
   onRemoveFolder,
   onAddFolder,
-  autoFocusAdd = false,
   emptyText,
   t,
 }: {
@@ -37,8 +36,6 @@ export function ProjectFolders({
   onOpenFolder?: (folderId: string) => void;
   onRemoveFolder: (folderId: string) => Promise<boolean>;
   onAddFolder: () => void;
-  /** A project just created opens with ＋ focused. */
-  autoFocusAdd?: boolean;
   /** Said in the list's place while it is empty. */
   emptyText?: string;
   t: ReturnType<typeof useI18n>['t'];
@@ -111,8 +108,6 @@ export function ProjectFolders({
         type="button"
         id={addFolderId(projectId)}
         className="project-folders__add"
-        // Only a project just created asks for this; focus follows it from the name field.
-        autoFocus={autoFocusAdd}
         onClick={onAddFolder}
       >
         <Plus size={13} aria-hidden="true" />

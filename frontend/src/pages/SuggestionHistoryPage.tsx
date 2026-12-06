@@ -7,6 +7,7 @@ import { AiConnectionNotice } from '@/components/AiConnectionNotice';
 import { OpenWorkContext } from '@/components/action-conversation/sentMessageRefs';
 import { ChatView, type ChatViewHandle } from '@/components/chat/ChatView';
 import { useChatSession } from '@/components/chat/chatSession';
+import { ProjectCreateDialog } from '@/components/history/ProjectCreateDialog';
 import { HISTORY_SIDEBAR_ID, HistorySidebar } from '@/components/history/HistorySidebar';
 import {
   ORGANIZATION_EDIT_BUTTON_ID,
@@ -343,7 +344,8 @@ const SuggestionHistoryPage = () => {
     document.getElementById(anchorId)?.focus();
   };
 
-  // The composers' Add project starts naming one in the sidebar, as its ＋ does.
+  // The sidebar's ＋, the TODO list's and the composers' Add project all open one dialog. It makes
+  // the project in the organization in view, and in none while all of them are.
   const [creatingProject, setCreatingProject] = useState(false);
   const addProject = () => setCreatingProject(true);
   // The Overlay's Add project brings the main window here with `?project=new`; the request is
@@ -453,8 +455,7 @@ const SuggestionHistoryPage = () => {
       <HistorySidebar
         history={history}
         projects={workspace}
-        creatingProject={creatingProject}
-        onCreatingProjectChange={setCreatingProject}
+        onAddProject={addProject}
         todoNav={todoNav}
         selected={selection}
         onSelect={select}
@@ -483,6 +484,17 @@ const SuggestionHistoryPage = () => {
           </OpenWorkContext.Provider>
         </div>
       )}
+      {creatingProject && settings ? (
+        <ProjectCreateDialog
+          workspace={workspace}
+          organizationId={
+            TODO_UX_ENABLED && scope.scope === 'organization'
+              ? (scope.organization_id ?? null)
+              : null
+          }
+          onClose={() => setCreatingProject(false)}
+        />
+      ) : null}
       {organizationDialog && settings ? (
         <OrganizationDialog
           organization={organizationDialog.organization}

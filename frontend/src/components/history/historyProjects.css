@@ -337,10 +337,6 @@
   box-shadow: var(--focus-ring);
 }
 
-.history-project--new {
-  padding-left: 16px;
-}
-
 .project-folders__add {
   display: inline-flex;
   align-items: center;
@@ -379,8 +375,41 @@
   margin-top: 8px;
 }
 
+/* The create dialog adds a name and a goal to the folders: it scrolls itself on a short window. */
+.project-create-dialog {
+  max-width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+.project-create-dialog h2 {
+  margin-bottom: 16px;
+}
+
+.project-create-dialog__group {
+  min-width: 0;
+  margin: 0 0 14px;
+  padding: 0;
+  border: none;
+}
+
+.project-create-dialog__group legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--fog-text-2);
+  font-size: 14px;
+}
+
 .project-folders .project-folders__empty {
   margin: 0 0 2px;
   color: var(--fog-text-3);
   font-size: var(--text-meta-size);
+}
+
+.project-create-dialog__failed {
+  margin: 6px 0 12px;
+  padding-left: 18px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }

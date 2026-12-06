@@ -52,7 +52,6 @@ export function HistoryProjectRow({
   isFolderPending,
   onAddFolder,
   onOpenFolder,
-  justCreated,
 }: {
   project: WorkspaceProject;
   folders: WorkspaceFolder[];
@@ -72,13 +71,8 @@ export function HistoryProjectRow({
   isFolderPending: (folderId: string) => boolean;
   onOpenFolder: (folderId: string) => void;
   onAddFolder: () => void;
-  /**
-   * A project just created takes focus from the name field: its name with the TODO list, or
-   * without it its open folder list's ＋.
-   */
-  justCreated: boolean;
 }) {
-  const [expanded, setExpanded] = useState(justCreated);
+  const [expanded, setExpanded] = useState(false);
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } =
     useSortable({ id: project.project_id, disabled: dragDisabled });
   const detailsId = `history-project-details:${project.project_id}`;
@@ -114,7 +108,6 @@ export function HistoryProjectRow({
         <ProjectNameField
           initialName={project.display_name}
           label={t('history.projects.nameLabel')}
-          saveOnBlur
           onSave={async (name) => {
             if (await onRename(name)) endRename();
           }}
@@ -127,8 +120,6 @@ export function HistoryProjectRow({
           className="history-project__select"
           aria-current={todo.selected ? 'true' : undefined}
           aria-describedby={openCount > 0 ? openCountId(project.project_id) : undefined}
-          // Focus follows a new project from the name field.
-          autoFocus={justCreated}
           onClick={todo.onSelect}
         >
           <span className="history-project__name">{project.display_name}</span>
@@ -174,7 +165,6 @@ export function HistoryProjectRow({
             onOpenFolder={onOpenFolder}
             onRemoveFolder={onRemoveFolder}
             onAddFolder={onAddFolder}
-            autoFocusAdd={justCreated}
             t={t}
           />
           {organizations.length > 0 ? (
@@ -189,20 +179,15 @@ export function HistoryProjectRow({
   );
 }
 
-/**
- * A project's name, being renamed or created. Enter saves and Escape cancels; leaving the field
- * saves a rename, as a file name field does, and cancels a new name left empty.
- */
-export function ProjectNameField({
+/** A project's name, being renamed. Enter saves and Escape cancels; leaving the field saves, as a file name field does. */
+function ProjectNameField({
   initialName,
   label,
-  saveOnBlur,
   onSave,
   onCancel,
 }: {
   initialName: string;
   label: string;
-  saveOnBlur: boolean;
   onSave: (name: string) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -211,9 +196,9 @@ export function ProjectNameField({
       className="history-project__rename"
       label={label}
       initialText={initialName}
-      // Opened from ＋ or the menu on purpose, so taking focus here is what the user asked for.
+      // Opened from the menu on purpose, so taking focus here is what the user asked for.
       autoFocus
-      submitOnBlur={saveOnBlur}
+      submitOnBlur
       onSubmit={async (name) => {
         await onSave(name);
         // A saved name closes the field, and one that was not saved stays to be fixed.

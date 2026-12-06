@@ -105,8 +105,7 @@ function Sidebar() {
           busy: false,
         } as unknown as WorkspaceProjects
       }
-      creatingProject={false}
-      onCreatingProjectChange={mocks.startCreatingProject}
+      onAddProject={mocks.startCreatingProject}
       todoNav={{
         current: mocks.todoPlace,
         scope: { scope: 'all' },
@@ -217,7 +216,7 @@ it('上から検索、プロジェクト、チャット、作業の順に並べ�
   const add = within(section).getByRole('button', { name: 'history.projects.add' });
   add.focus();
   await userEvent.keyboard('{Enter}');
-  expect(mocks.startCreatingProject).toHaveBeenCalledWith(true);
+  expect(mocks.startCreatingProject).toHaveBeenCalledOnce();
 });
 
 it('TODO の一覧では、見ている範囲の名前、すべての TODO、進捗、プロジェクト、削除した TODO だけを並べる', () => {

@@ -341,7 +341,16 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
       const importStarts: TodoImportStartRequest[] = [];
       const createRequests: TodoCreateRequest[] = [];
       const placeRequests: TodoPlaceRequest[] = [];
-      Object.assign(window, { importStarts, createRequests, placeRequests });
+      // The folders the next folder dialogs choose, and the ones registered meanwhile.
+      const folderPicks: string[] = [];
+      const addedFolders: { project_ids: string[]; real_path: string }[] = [];
+      Object.assign(window, {
+        importStarts,
+        createRequests,
+        placeRequests,
+        folderPicks,
+        addedFolders,
+      });
       type DraftGroups = {
         organization: string | null;
         project: string | null;
@@ -498,18 +507,38 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
               read_access_scope: 'workspace',
               organizations,
               projects,
-              // 見積もり's folders, managed in a dialog from its menu.
-              folders: ['/Users/me/Developer/clients/xer/estimates', '/Users/me/Documents/xer'].map(
-                (path, index) => ({
-                  folder_id: `folder-${index}`,
-                  display_name: path.split('/').pop(),
-                  real_path: path,
-                  canonical_real_path: path,
-                  organization_ids: [],
-                  project_ids: ['estimate'],
-                })
-              ),
+              // 見積もり's folders, managed in a dialog from its menu, and those added since.
+              folders: [
+                ...['/Users/me/Developer/clients/xer/estimates', '/Users/me/Documents/xer'].map(
+                  (path) => ({ real_path: path, project_ids: ['estimate'] })
+                ),
+                ...addedFolders,
+              ].map((folder, index) => ({
+                folder_id: `folder-${index}`,
+                display_name: folder.real_path.split('/').pop(),
+                real_path: folder.real_path,
+                canonical_real_path: folder.real_path,
+                organization_ids: [],
+                project_ids: folder.project_ids,
+              })),
             }),
+            selectFolder: async () => {
+              const path = folderPicks.shift();
+              return path ? { canceled: false, path } : { canceled: true, path: null };
+            },
+            createFolder: async (input: { realPath: string; projectIds: string[] }) => {
+              // A folder this computer cannot read is refused by the backend.
+              if (input.realPath.endsWith('/unreadable')) throw new Error('refused');
+              addedFolders.push({ real_path: input.realPath, project_ids: input.projectIds });
+              return {
+                folder_id: `folder-added-${addedFolders.length}`,
+                display_name: input.realPath.split('/').pop(),
+                real_path: input.realPath,
+                canonical_real_path: input.realPath,
+                organization_ids: [],
+                project_ids: input.projectIds,
+              };
+            },
             createOrganization: async (input: {
               displayName: string;
               iconDataUrl: string | null;
@@ -1979,20 +2008,13 @@ test('an organization’s list keeps every place while it is written on, and add
   await expect(hiring.locator('.todo-group__head')).toHaveText(/^採用$/);
   await expect(hiringLine).toHaveValue('面接官を決める');
 
-  // The button names the project in the sidebar's list: a taken name stays there, told why.
+  // A new project is made in the organization, as the sidebar's ＋ makes it, above その他.
   await projectAddButton(page).click();
-  const projectName = sidebarOf(page).getByRole('textbox', { name: 'プロジェクト名' });
-  await expect(projectName).toBeFocused();
-  await projectName.fill('採用');
-  await projectName.press('Enter');
-  await expect(sidebarOf(page).getByRole('alert')).toHaveText(
-    '採用 という名前のプロジェクトがすでにあります。'
-  );
-  await expect(projectName).toHaveValue('採用');
-
-  // A new name is made in the organization, above その他.
-  await projectName.fill('販路開拓');
-  await projectName.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'プロジェクトを作成' });
+  await dialog.getByRole('textbox', { name: 'プロジェクト名' }).fill('販路開拓');
+  await dialog.getByRole('button', { name: '作成' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(projectAddButton(page)).toBeFocused();
   await expect(groups(page).locator('h3')).toHaveText(['見積もり', '採用', '販路開拓', 'その他']);
   await expect(
     sidebarOf(page).getByRole('button', { name: '販路開拓', exact: true })
@@ -2004,6 +2026,67 @@ test('an organization’s list keeps every place while it is written on, and add
   await expect(page.getByRole('region', { name: 'すべての TODO' })).toBeVisible();
   await expect(groups(page)).toHaveCount(0);
   await expect(projectAddButton(page)).toHaveCount(0);
+});
+
+test('the dialog that adds a project takes its folders and goal, and says what failed once it exists', async ({
+  page,
+}, info) => {
+  await openHome(page, '?scope=organization:xer');
+  await projectAddButton(page).click();
+  const dialog = page.getByRole('dialog', { name: 'プロジェクトを作成' });
+  const name = dialog.getByRole('textbox', { name: 'プロジェクト名' });
+  await expect(name).toBeFocused();
+  await expect(dialog.getByText('フォルダはまだありません。')).toBeVisible();
+  await capture(page, info, 'project-dialog-empty');
+
+  // Nothing is made without a name, nor with a goal half written.
+  await dialog.getByRole('button', { name: '作成' }).click();
+  await expect(dialog.getByText('プロジェクト名を入力してください。')).toBeVisible();
+  await name.fill('新製品');
+  await dialog.getByLabel('単位').fill('件');
+  await dialog.getByRole('button', { name: '作成' }).click();
+  await expect(dialog.getByText('量は 0 より大きい数で書いてください。')).toBeVisible();
+  await capture(page, info, 'project-dialog-invalid');
+
+  // A taken name is told in the dialog, which stays.
+  await name.fill('採用');
+  await dialog.getByLabel('単位').fill('');
+  await dialog.getByLabel('目標').fill('発売する');
+  await dialog.getByRole('button', { name: '作成' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText(
+    '採用 という名前のプロジェクトがすでにあります。'
+  );
+
+  await name.fill('新製品');
+  for (const path of ['/Users/me/Developer/launch', '/Users/me/Developer/unreadable'])
+    await page.evaluate((picked) => {
+      (window as unknown as { folderPicks: string[] }).folderPicks.push(picked);
+    }, path);
+  for (let picks = 0; picks < 2; picks += 1)
+    await dialog.getByRole('button', { name: 'フォルダを追加' }).click();
+  await expect(dialog.getByRole('listitem')).toHaveCount(2);
+  await dialog.getByLabel('量').fill('10');
+  await dialog.getByLabel('単位').fill('件');
+  await capture(page, info, 'project-dialog-filled');
+  await page.setViewportSize({ width: 520, height: 640 });
+  await capture(page, info, 'project-dialog-narrow');
+  await page.setViewportSize({ width: 1360, height: 900 });
+
+  // One folder was refused after the project was made: the project stays, with its goal.
+  await dialog.getByRole('button', { name: '作成' }).click();
+  // The dialog is named by what it now says.
+  const created = page.getByRole('dialog', { name: '新製品 を作成しました。' });
+  await expect(created.getByRole('alert')).toContainText('/Users/me/Developer/unreadable');
+  await expect(created.getByRole('button', { name: '閉じる' })).toBeFocused();
+  await expect(sidebarOf(page).getByRole('alert')).toHaveCount(0);
+  await capture(page, info, 'project-dialog-failed');
+  await created.getByRole('button', { name: '閉じる' }).click();
+  await expect(created).toHaveCount(0);
+
+  await expect(sidebarOf(page).getByRole('button', { name: '新製品', exact: true })).toBeVisible();
+  await sidebarOf(page).getByRole('button', { name: '新製品 のメニュー' }).click();
+  await page.getByRole('menuitem', { name: '目標を設定' }).click();
+  await expect(page.getByRole('dialog').getByLabel('目標')).toHaveValue('発売する');
 });
 
 // Catches a TODO's conversation opened by its address, as a schedule in Settings opens it, showing

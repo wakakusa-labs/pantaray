@@ -27,8 +27,17 @@ vi.mock('@/components/task/TaskWorkspace', () => ({
   ),
 }));
 vi.mock('@/components/task/SuggestionTaskPane', () => ({
-  SuggestionTaskPane: ({ conversationEnd }: { conversationEnd?: ReactNode }) => (
-    <section aria-label="suggestion">{conversationEnd}</section>
+  SuggestionTaskPane: ({
+    conversationEnd,
+    schedules,
+  }: {
+    conversationEnd?: ReactNode;
+    schedules?: ReactNode;
+  }) => (
+    <section aria-label="suggestion">
+      {conversationEnd}
+      {schedules}
+    </section>
   ),
 }));
 
@@ -141,6 +150,31 @@ it('shows no line on a conversation the user or a suggestion started', async () 
     expect(await screen.findByRole('region', { name: 'conversation' })).toBeEmptyDOMElement();
     expect(hooks.list).not.toHaveBeenCalled();
   }
+});
+
+// Catches a TODO whose conversation is still its suggestion hiding the schedule set up with it,
+// so it cannot be switched off there, showing another TODO's, or saying it starts a new
+// conversation each time.
+it('shows the schedules of a TODO whose conversation is still its suggestion', async () => {
+  const own = hook({
+    hook_id: 'task.own',
+    created_from_action_id: null,
+    created_from_title: '会議メモ',
+    target_action_id: null,
+    todo_id: 'todo-fired',
+  });
+  const other = { ...own, hook_id: 'task.other-todo', todo_id: 'todo-other' };
+  renderPane(
+    scheduled({
+      origin: { kind: 'suggestion' },
+      conversation: { kind: 'suggestion', suggestion_id: 'suggestion-1' },
+    }),
+    { hooks: [own, other], recording_ready: true, watched_message_services: [] }
+  );
+  const strip = await screen.findByRole('list', { name: 'この会話の予定' });
+  expect(within(strip).getAllByRole('listitem')).toHaveLength(1);
+  expect(strip).toHaveTextContent('毎日 0:00、この会話を続けます。');
+  expect(within(strip).getByRole('switch')).toBeChecked();
 });
 
 const COMPLETED: Partial<TodoView> = {

@@ -66,6 +66,8 @@ type SuggestionTaskPaneProps = {
   pageControls?: ReactNode;
   /** What follows the suggestion, such as Pantaray's comment on its TODO. */
   conversationEnd?: ReactNode;
+  /** The schedules of the suggestion's TODO, above the composer. */
+  schedules?: ReactNode;
 };
 
 /**
@@ -83,6 +85,7 @@ export function SuggestionTaskPane({
   onPreviewOpenChange,
   pageControls,
   conversationEnd,
+  schedules,
 }: SuggestionTaskPaneProps) {
   const { language, t } = useI18n();
   const copy = COPY[language];
@@ -263,6 +266,7 @@ export function SuggestionTaskPane({
         </div>
       </div>
       <div className="suggestion-task__dock">
+        {schedules}
         {/* The suggestion's reason box is the only input while it is open. */}
         {!ratingBoxOpen &&
         (phase === 'actionable' || dismissed || (repliesToOffer && phase === 'starting')) ? (

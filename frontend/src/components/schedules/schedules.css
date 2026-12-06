@@ -3,10 +3,12 @@
  * the icon, what it says, and its switch or 「オンに戻す」 at the end. Rules between, no boxes.
  */
 
-/* The dock does not shrink, so the list scrolls on its own and the composer stays in view. */
+/* The dock does not shrink, so the list scrolls on its own and the composer stays in view. Its
+   sides are the dock's, which centres what it holds. */
 .conversation-schedules {
   max-height: 30vh;
-  margin: 0 0 var(--space-sm);
+  margin-top: 0;
+  margin-bottom: var(--space-sm);
   padding: 0;
   overflow-y: auto;
   overscroll-behavior: contain;

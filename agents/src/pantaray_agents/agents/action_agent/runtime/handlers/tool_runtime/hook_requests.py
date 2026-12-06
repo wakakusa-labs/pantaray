@@ -7,10 +7,8 @@ names a place the workspace does not have.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Literal, TypedDict, cast
+from typing import Literal, cast
 
 from pantaray_agents.agents.action_agent.runtime.handlers.tool_args import (
     ToolArgs,
@@ -18,14 +16,14 @@ from pantaray_agents.agents.action_agent.runtime.handlers.tool_args import (
     optional_string_arg,
     require_string_arg,
 )
-from pantaray_agents.hooks.definitions import FieldMatch, HookDefinitionError, MatchOp
+from pantaray_agents.hooks.definitions import HookDefinitionError
 from pantaray_agents.local_runtime.hooks.agent_tasks import new_task_id
 from pantaray_agents.local_runtime.hooks.controls import NewConversation
-from pantaray_agents.local_runtime.hooks.tasks import (
-    Task,
-    TaskSchedule,
-    build_task,
-    trigger_json,
+from pantaray_agents.local_runtime.hooks.tasks import Task
+from pantaray_agents.local_runtime.hooks.trigger_args import (
+    TriggerArg,
+    stored_trigger,
+    task_from_args,
 )
 from pantaray_agents.local_runtime.todos import core
 from pantaray_agents.local_runtime.todos.model import WrittenOrigin
@@ -40,22 +38,6 @@ SendTo = Literal["this_session", "new_session"]
 
 class HookRequestError(ValueError):
     """The requested hook cannot be saved; the message says why."""
-
-
-class _MatchArg(TypedDict):
-    field: str
-    op: MatchOp
-    values: list[str]
-
-
-class _TriggerArg(TypedDict, total=False):
-    kind: Literal["at", "every", "on"]
-    at: str
-    every: str
-    offset: str | None
-    on: str
-    # Left out where the event hears every one.
-    match: list[_MatchArg]
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,14 +85,6 @@ class HookRequest:
         }
 
 
-def stored_trigger(task: Task) -> dict[str, JSONValue]:
-    """The trigger as stored, in the shape create_hook takes it."""
-
-    trigger: dict[str, JSONValue] = json.loads(trigger_json(task.schedule))
-    kind = next(key for key in ("at", "every", "on") if key in trigger)
-    return {"kind": kind, **trigger}
-
-
 def resolve_request(
     args: ToolArgs, *, tool_request_id: str, workspace: WorkspaceSettings
 ) -> HookRequest:
@@ -122,9 +96,10 @@ def resolve_request(
 
     replaces = optional_string_arg(args, "replaces")
     try:
-        task = build_task(
+        task = task_from_args(
             replaces or new_task_id(tool_request_id),
-            _schedule(cast("_TriggerArg", args["trigger"]), _instant(args, "until")),
+            cast("TriggerArg", args["trigger"]),
+            optional_string_arg(args, "until"),
             require_string_arg(args, "message"),
         )
     except HookDefinitionError as exc:
@@ -158,33 +133,6 @@ def resolve_request(
         new_conversation=new_conversation,
         replaces=replaces,
     )
-
-
-def _schedule(trigger: _TriggerArg, until: datetime | None) -> TaskSchedule:
-    if trigger["kind"] == "on":
-        return TaskSchedule(
-            at=None,
-            every=None,
-            offset=None,
-            until=until,
-            on=trigger["on"],
-            match=tuple(
-                FieldMatch(field=m["field"], op=m["op"], values=tuple(m["values"]))
-                for m in trigger.get("match", ())
-            ),
-        )
-    if trigger["kind"] == "at":
-        return TaskSchedule(
-            at=_parse_instant(trigger["at"], "trigger.at"),
-            every=None,
-            offset=None,
-            until=until,
-            on=None,
-        )
-    every, offset = trigger["every"], trigger.get("offset")
-    if offset is not None and every[0].isdigit():
-        raise HookRequestError("offset goes only with a calendar unit in every.")
-    return TaskSchedule(at=None, every=every, offset=offset, until=until, on=None)
 
 
 def _new_conversation(
@@ -250,26 +198,10 @@ def _name(value: JSONValue) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _instant(args: ToolArgs, key: str) -> datetime | None:
-    value = optional_string_arg(args, key)
-    return None if value is None else _parse_instant(value, key)
-
-
-def _parse_instant(value: str, key: str) -> datetime:
-    try:
-        instant = datetime.fromisoformat(value)
-    except ValueError as exc:
-        raise HookRequestError(f"{key} is not an ISO 8601 date and time.") from exc
-    if instant.utcoffset() is None:
-        raise HookRequestError(f"{key} needs its offset, such as +09:00.")
-    return instant
-
-
 __all__ = [
     "HookRequest",
     "HookRequestError",
     "PlaceNames",
     "SendTo",
     "resolve_request",
-    "stored_trigger",
 ]

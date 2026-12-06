@@ -18,6 +18,8 @@ export const SCHEDULE_MESSAGES = defineMessages({
     'schedules.switch': 'Run this schedule',
     'schedules.changeFailed': "Couldn't change it. Try again.",
     'schedules.strip.label': "This conversation's schedules",
+    'schedules.strip.empty':
+      'No schedules in this conversation yet. To set one up, ask Pantaray something like “every Monday, do …”.',
     'schedules.strip.line': '{when}: {destination}.',
     'schedules.strip.withNext': '{sentence} Next: {time}.',
     'schedules.strip.stoppedTurn':
@@ -55,6 +57,8 @@ export const SCHEDULE_MESSAGES = defineMessages({
     'schedules.switch': 'この予定を動かす',
     'schedules.changeFailed': '変えられませんでした。もう一度お試しください。',
     'schedules.strip.label': 'この会話の予定',
+    'schedules.strip.empty':
+      'この会話の予定はまだありません。「毎週月曜に〜して」のように Pantaray に頼むと作れます。',
     'schedules.strip.line': '{when}、{destination}。',
     'schedules.strip.withNext': '{sentence}次は {time} です。',
     'schedules.strip.stoppedTurn': '{when}の予定は、続けて失敗したのでオフにしました。',

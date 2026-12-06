@@ -110,6 +110,13 @@
   box-shadow: var(--shadow-popover);
 }
 
+.conversation-schedules-empty {
+  margin: 10px 0;
+  color: var(--fog-text-2);
+  font-size: 14px;
+  word-break: auto-phrase;
+}
+
 .conversation-schedules-popover:focus {
   outline: none;
 }

@@ -184,18 +184,29 @@ describe('ConversationSchedulesButton', () => {
     expect(screen.queryByRole('switch')).toBeNull();
   });
 
-  // Catches an icon on a conversation with no schedules, which opens nothing.
-  it('shows no icon on a conversation with no schedules', async () => {
-    const bridge = installBridge([
-      { hooks: [hook()], recording_ready: true, watched_message_services: [] },
-    ]);
+  // Catches a conversation with no schedules hiding the icon, so the user never learns they can
+  // ask for one, or a popover that says there are none before the list has answered.
+  it('shows the icon with no count on a conversation with none, and says so once known', async () => {
+    let answer: (list: HookList) => void = () => undefined;
+    const list = vi.fn(() => new Promise<HookList>((resolve) => (answer = resolve)));
+    window.electron = { hooks: { list } } as unknown as Window['electron'];
     render(
       <UiLanguageProvider initialLanguage="ja">
         <ConversationSchedulesButton select={conversationSchedules('action-2')} />
       </UiLanguageProvider>
     );
-    await waitFor(() => expect(bridge.list).toHaveBeenCalled());
-    expect(screen.queryByRole('button')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: ja('schedules.strip.label') }));
+    const popover = screen.getByRole('dialog', { name: ja('schedules.strip.label') });
+    expect(popover).toHaveTextContent(ja('schedules.settings.loading'));
+
+    await act(async () =>
+      answer({ hooks: [hook()], recording_ready: true, watched_message_services: [] })
+    );
+    expect(popover).toHaveTextContent(ja('schedules.strip.empty'));
+    expect(within(popover).queryByRole('listitem')).toBeNull();
+    expect(screen.getByRole('button', { name: ja('schedules.strip.label') })).toHaveTextContent(
+      /^$/
+    );
   });
 });
 

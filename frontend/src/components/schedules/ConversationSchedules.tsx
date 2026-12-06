@@ -46,16 +46,17 @@ export function ScheduleCards({ select }: { select: ScheduleSelection }) {
 
 /**
  * The conversation header's way to every schedule of the conversation at once: an icon with
- * their count, opening them in a popover. A conversation with none shows no icon.
+ * their count, opening them in a popover. With none it still shows, so the user learns they can
+ * ask for one; where the schedules cannot be read at all, as in the small window, it does not.
  */
 export function ConversationSchedulesButton({ select }: { select: ScheduleSelection }) {
   const { t } = useI18n();
-  const { list, setEnabled } = useSchedules();
+  const { list, loadFailed, setEnabled } = useSchedules();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverId = useId();
+  if (list === null && loadFailed) return null;
   const hooks = list?.hooks.filter(select) ?? [];
-  if (hooks.length === 0) return null;
   const label = t('schedules.strip.label');
   return (
     <span className="conversation-schedules-button">
@@ -63,7 +64,7 @@ export function ConversationSchedulesButton({ select }: { select: ScheduleSelect
         ref={triggerRef}
         type="button"
         className="action-task__icon-button conversation-schedules-button__trigger"
-        aria-label={`${label} ${hooks.length}`}
+        aria-label={hooks.length > 0 ? `${label} ${hooks.length}` : label}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
@@ -71,7 +72,7 @@ export function ConversationSchedulesButton({ select }: { select: ScheduleSelect
         onClick={() => setOpen(!open)}
       >
         <CalendarClock size={17} strokeWidth={1.8} aria-hidden />
-        <span aria-hidden>{hooks.length}</span>
+        {hooks.length > 0 ? <span aria-hidden>{hooks.length}</span> : null}
       </button>
       {open ? (
         <SchedulesPopover
@@ -80,15 +81,23 @@ export function ConversationSchedulesButton({ select }: { select: ScheduleSelect
           triggerRef={triggerRef}
           onDismiss={() => setOpen(false)}
         >
-          {hooks.map((hook) => (
-            <ScheduleLine
-              key={hook.hook_id}
-              hook={hook}
-              detail="full"
-              watching={list ?? NOT_WATCHING}
-              setEnabled={setEnabled}
-            />
-          ))}
+          {hooks.length > 0 ? (
+            <ul className="conversation-schedules">
+              {hooks.map((hook) => (
+                <ScheduleLine
+                  key={hook.hook_id}
+                  hook={hook}
+                  detail="full"
+                  watching={list ?? NOT_WATCHING}
+                  setEnabled={setEnabled}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="conversation-schedules-empty">
+              {t(list === null ? 'schedules.settings.loading' : 'schedules.strip.empty')}
+            </p>
+          )}
         </SchedulesPopover>
       ) : null}
     </span>
@@ -118,7 +127,7 @@ function SchedulesPopover({
       aria-label={label}
       tabIndex={-1}
     >
-      <ul className="conversation-schedules">{children}</ul>
+      {children}
     </div>
   );
 }

@@ -53,11 +53,17 @@ class RequestTextNotByUser:
     one the user only replied to; ``declined`` says they had declined it.
     ``todo``: a TODO the AI wrote. ``hook``: a task's prompt Pantaray sent as it
     came due. ``look_back``: the next step Pantaray handed, on its own, to work
-    the user started earlier.
+    the user started earlier. ``suggestion``: a suggestion Pantaray is making,
+    which the user has not seen, setting up a follow-up shown with it.
     """
 
     source: Literal[
-        "suggestion_accepted", "suggestion_reply", "todo", "hook", "look_back"
+        "suggestion_accepted",
+        "suggestion_reply",
+        "todo",
+        "hook",
+        "look_back",
+        "suggestion",
     ]
     text: str
     declined: bool

@@ -161,7 +161,12 @@ async def _decide(send, steps: list[ReactLoopStep], research_tools=None):
         record_step=record,
         project_names=(),
         open_todo_ids=frozenset(),
+        review=_no_review,
     )
+
+
+async def _no_review(_request: object) -> None:
+    raise AssertionError("no follow-up is set up here")
 
 
 def test_each_suggestion_samples_distinct_lenses_from_the_whole_pool() -> None:

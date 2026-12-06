@@ -10,6 +10,11 @@ from pydantic import ValidationError
 from pantaray_agents import todo_ux_feature
 from pantaray_agents.local_runtime.hooks.events import SuggestionDismissed
 from pantaray_agents.local_runtime.hooks.inbox import record_event
+from pantaray_agents.local_runtime.hooks.tasks import stored_task
+from pantaray_agents.local_runtime.hooks.todo_tasks import (
+    save_todo_task_in_connection,
+    todo_task_id,
+)
 from pantaray_agents.local_runtime.memory_catalog.domain_registration import (
     register_inline_domain_memory,
 )
@@ -45,12 +50,14 @@ from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.agent.suggestion import (
     SUGGESTION_ARTIFACTS_ADAPTER,
     SuggestionAgentResponse,
+    SuggestionTodo,
     SuggestionTodoAppend,
 )
 from pantaray_agents.schema.repositories.repository import DBRow, RepositoryResult
 from pantaray_agents.suggestion_reactions import (
     normalize_public_suggestion_reaction_for_write,
 )
+from pantaray_agents.utils.timestamps import parse_iso_z
 
 from .recent_suggestion_history import load_recent_suggestion_history
 from .shared import build_audit_timestamps, encode_json_column
@@ -523,6 +530,20 @@ def _write(
             todo=item.todo,
             project_name=None if target is None else target.project_name,
         )
+        assert isinstance(suggestion.todo, SuggestionTodo)  # As _prepare built it.
+        for index, followup in enumerate(suggestion.todo.followups):
+            hook_id = todo_task_id(item.todo.todo_id, index)
+            # One whose end passed while the Suggestion was made never runs,
+            # so it is left out ("ended").
+            save_todo_task_in_connection(
+                connection,
+                user_id=str(suggestion.user_id),
+                todo_id=item.todo.todo_id,
+                task=stored_task(
+                    hook_id, followup.trigger_json, followup.until, followup.message
+                ),
+                now=parse_iso_z(now),
+            )
     return True
 
 

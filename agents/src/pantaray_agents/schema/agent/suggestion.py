@@ -88,6 +88,23 @@ class SuggestionTargetContext(BaseModel):
     )
 
 
+class SuggestionFollowup(BaseModel):
+    """A later turn a Suggestion sets up with its TODO and tells the user of:
+    Pantaray carries the work on then, without waiting for a reply. It is
+    saved as a task of the TODO (`hooks.todo_tasks`)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # The trigger as a task's row stores it (`hooks.tasks.trigger_json`).
+    trigger_json: str = Field(min_length=1)
+    # UTC ISO 8601; None for no end.
+    until: str | None
+    message: str = Field(min_length=1)
+    # When it first runs, in the user's local time; None for one that waits
+    # for an event.
+    first_run: str | None
+
+
 class SuggestionTodo(BaseModel):
     """The AI-written TODO a Suggestion becomes; its project is `target_context`'s."""
 
@@ -100,6 +117,7 @@ class SuggestionTodo(BaseModel):
     # The user's local date it is due, chosen when the Suggestion was made.
     due_on: date
     completion: SuggestionTodoCompletion
+    followups: tuple[SuggestionFollowup, ...] = ()
 
     @model_validator(mode="after")
     def _note_follows_outcome(self) -> Self:
@@ -257,6 +275,9 @@ class SuggestionExtraction(TypedDict):
     # None until then, when nothing is suggested and while the TODO list is off.
     todo_due: date | None
     todo_append: SuggestionTodoAppend | None
+    # The later turns the make stage set up for the TODO of its own, which the
+    # message tells the user of; empty otherwise.
+    followups: tuple[SuggestionFollowup, ...]
     # Written with the answer; None until then and when nothing is suggested.
     todo: SuggestionTodo | SuggestionTodoAppend | None
 

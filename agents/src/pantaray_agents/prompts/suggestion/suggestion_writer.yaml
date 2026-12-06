@@ -11,6 +11,9 @@ system_instruction: |
     Pantaray should go ahead with the next step given above, saying what it
     would do, so the user can answer by replying; advice asks only for an
     answer the notes say the work is waiting on.
+  - When follow-ups are given, say in one plain sentence what Pantaray will
+    do for each and when, as the user would put it, such as "On Thursday
+    morning I'll draft the meeting notes"; it happens without their reply.
   - Keep it to about two or three short sentences. Leave out details that do
     not change the decision, such as steps, sources and background; they stay
     with the work and any files attached to the message.
@@ -26,6 +29,7 @@ prompt: |
   Kind: {kind}
   Goal: {goal}
   Next step: {next_step}
+  Follow-ups: {followups}
   Notes: {key_point}
 
 # One of these takes the place of `{write_rule}`: the TODO line is asked for

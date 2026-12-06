@@ -42,6 +42,7 @@ from pantaray_agents.local_runtime.todos.writes import (
 from pantaray_agents.schema.agent.base import StatusType
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionAgentResponse,
+    SuggestionFollowup,
     SuggestionTargetContext,
     SuggestionTodo,
 )
@@ -1025,6 +1026,50 @@ async def test_an_offer_is_saved_with_exactly_one_ai_todo_in_its_state(
         suggestion_id=SUGGESTION_ID, answered=False
     )
     assert display_state(entry.todo, entry.conversation, "2026-11-02") == expected
+
+
+@pytest.mark.asyncio
+async def test_an_offers_follow_ups_are_saved_as_its_todos_tasks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Catches follow-ups lost on save, saved without the TODO that switches
+    # them off and deletes them, or saved again by a retried save.
+    followups = tuple(
+        SuggestionFollowup(
+            trigger_json=trigger,
+            until=None,
+            message=message,
+            first_run=None,
+        )
+        for trigger, message in (
+            ('{"at": "2999-01-07T00:00:00Z"}', "Draft the agenda."),
+            ('{"every": "day", "offset": "510m"}', "Check for the venue's reply."),
+        )
+    )
+    todo = SuggestionTodo(
+        text="Send the reply",
+        outcome="continue",
+        note="Not sent.",
+        due_on=date(2026, 12, 31),
+        completion="work",
+        followups=followups,
+    )
+    db_path, repo = await _save_with_todo(tmp_path, monkeypatch, _offer(todo))
+    await repo.save_suggestion(
+        _offer(todo), prompt_name="suggestion", prompt_version="1.0"
+    )
+
+    with sqlite3.connect(db_path) as connection:
+        rows = connection.execute(
+            """SELECT origin_todo_id, origin_action_id, trigger_json, message,
+                 enabled, next_fire_at IS NOT NULL
+               FROM user_hooks ORDER BY message"""
+        ).fetchall()
+    todo_id = suggestion_todo_id(SUGGESTION_ID)
+    assert rows == [
+        (todo_id, None, followups[1].trigger_json, followups[1].message, 1, 1),
+        (todo_id, None, followups[0].trigger_json, followups[0].message, 1, 1),
+    ]
 
 
 @pytest.mark.asyncio

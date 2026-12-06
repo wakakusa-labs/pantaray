@@ -21,11 +21,13 @@ from pantaray_agents.schema.agent.action_message import (
 )
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionDecidedContent,
+    SuggestionFollowup,
     SuggestionTodo,
 )
 from pantaray_agents.utils.prompt_loader import PromptConfig
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
 
+from .followups import describe_followups
 from .react import SuggestionStepRecorder, SuggestionToolCallGenerator
 
 SUGGESTION_WRITER_PROMPT_NAME = "suggestion/suggestion_writer"
@@ -50,6 +52,8 @@ class WriterRequest:
     tool: LlmToolDefinition
     # The due date of the TODO the writer is asked for; None asks for none.
     todo_due: date | None
+    # The later turns set up with that TODO, which the message tells of.
+    followups: tuple[SuggestionFollowup, ...]
 
 
 class _WrittenOutput(BaseModel):
@@ -67,6 +71,7 @@ def build_writer_request(
     goal: str,
     answer_language: str,
     todo_due: date | None,
+    followups: tuple[SuggestionFollowup, ...],
 ) -> WriterRequest:
     """The writer's messages and tool, built from the decided content only.
 
@@ -83,6 +88,7 @@ def build_writer_request(
         kind=_KIND_LABELS[decided["interaction_contract"]],
         goal=goal,
         next_step=decided["next_step"] or "none",
+        followups=describe_followups(followups),
         key_point=decided["key_point"],
     )
     system = config.system_instruction
@@ -98,6 +104,7 @@ def build_writer_request(
         prompt=prompt,
         tool=writer_tool(with_todo=with_todo),
         todo_due=todo_due,
+        followups=followups,
     )
 
 
@@ -150,7 +157,10 @@ def check_written_answer(text: str) -> str:
 
 
 def parse_written_suggestion(
-    arguments: Mapping[str, object], *, todo_due: date | None
+    arguments: Mapping[str, object],
+    *,
+    todo_due: date | None,
+    followups: tuple[SuggestionFollowup, ...],
 ) -> WrittenSuggestion:
     """The answer and the TODO, due on `todo_due`, which the make stage chose;
     None while the TODO list is off. The TODO list's own rules check its line
@@ -175,6 +185,7 @@ def parse_written_suggestion(
             note=note,
             due_on=todo_due,
             completion="work",
+            followups=followups,
         ),
     )
 
@@ -187,6 +198,7 @@ async def write_suggestion_answer(
     goal: str,
     answer_language: str,
     todo_due: date | None,
+    followups: tuple[SuggestionFollowup, ...],
     config: PromptConfig,
     generate_tool_call: SuggestionToolCallGenerator,
     record_step: SuggestionStepRecorder,
@@ -203,6 +215,7 @@ async def write_suggestion_answer(
         goal=goal,
         answer_language=answer_language,
         todo_due=todo_due,
+        followups=followups,
     )
     prompt = request.prompt
     await record_step(
@@ -222,7 +235,9 @@ async def write_suggestion_answer(
             stage=SUGGESTION_WRITER_STAGE,
         )
         arguments = turn.call.arguments
-        written = parse_written_suggestion(arguments, todo_due=request.todo_due)
+        written = parse_written_suggestion(
+            arguments, todo_due=request.todo_due, followups=request.followups
+        )
     except Exception as exc:
         # Recorded for the trace, then raised unchanged to the caller's error path.
         await record_step(

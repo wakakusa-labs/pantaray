@@ -131,6 +131,7 @@ def parse_suggestion_output(
             "artifacts": [],
             "todo_due": None,
             "todo_append": None,
+            "followups": (),
             "todo": None,
         }
 
@@ -157,5 +158,6 @@ def parse_suggestion_output(
         "artifacts": [],
         "todo_due": None,
         "todo_append": None,
+        "followups": (),
         "todo": None,
     }

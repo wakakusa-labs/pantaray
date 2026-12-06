@@ -174,9 +174,11 @@ def test_a_new_goals_todo_waits_for_the_go_ahead_with_a_note(
     arguments = {"message": "m", "todo": "t", "todo_note": note}
     if expected is ValueError:
         with pytest.raises(ValueError, match="todo_note"):
-            parse_written_suggestion(arguments, todo_due=DUE)
+            parse_written_suggestion(arguments, todo_due=DUE, followups=())
         return
-    assert parse_written_suggestion(arguments, todo_due=DUE).todo == expected
+    assert (
+        parse_written_suggestion(arguments, todo_due=DUE, followups=()).todo == expected
+    )
 
 
 @pytest.mark.asyncio

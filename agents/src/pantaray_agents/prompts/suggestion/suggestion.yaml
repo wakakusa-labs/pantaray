@@ -155,9 +155,8 @@ system_instruction: |
   the user must first do, such as an experiment, interviews or a trial, with
   Pantaray only summing up afterwards, and not a report of what is already
   made. Work Pantaray would do on a later date or when the user opens a
-  matching window is a next step too, set up as a scheduled follow-up once
-  the user agrees, but not one that waits for the user to finish their own
-  task. With no such step, submit `has_suggestion=false`: advice the user
+  matching window is a next step too, set up with the suggestion when it is
+  made, but not one that waits for the user to finish their own task. With no such step, submit `has_suggestion=false`: advice the user
   carries out alone is not a suggestion.
   - `action_offer`: feasible work whose result helps, only for the user's own
     work, and only when this run found the files, systems or access needed to

@@ -12,11 +12,12 @@ from __future__ import annotations
 
 from typing import Final
 
-from pantaray_agents.local_runtime.hooks.events import (
-    USER_HOOK_EVENT_FIELDS,
-    USER_HOOK_EVENTS_MATCHING_ALL,
-)
 from pantaray_agents.local_runtime.hooks.microphone_watch import MIC_HOLD
+from pantaray_agents.local_runtime.hooks.trigger_args import (
+    TASK_INSTANT_SCHEMA,
+    TASK_TEXT_SCHEMA,
+    TASK_TRIGGER_SCHEMA,
+)
 from pantaray_agents.local_runtime.integrations.change_probe import (
     MESSAGE_PAGES_MAX,
 )
@@ -44,84 +45,20 @@ _MESSAGE_SERVICES: Final = " or ".join(
     for entry in TOOLKITS
     if entry.probe is not None and entry.probe.messages is not None
 )
-_INSTANT: Final[dict[str, JSONValue]] = {
-    "type": "string",
-    "format": "date-time",
-    "minLength": 1,
-}
-_TEXT: Final[dict[str, JSONValue]] = {
-    "type": "string",
-    "minLength": 1,
-    "pattern": r"\S",
-}
-_NAME: Final[dict[str, JSONValue]] = {**_TEXT, "type": ["string", "null"]}
+_NAME: Final[dict[str, JSONValue]] = {**TASK_TEXT_SCHEMA, "type": ["string", "null"]}
 _HOOK_ID: Final[dict[str, JSONValue]] = {
     "type": "string",
     "pattern": r"^task\.[a-z0-9][a-z0-9_-]{0,63}$",
 }
 
 
-def _on_trigger(event: str) -> dict[str, JSONValue]:
-    """The on shape for one event: its match names that event's fields, and
-    may be left out or empty only where the event hears every one."""
-
-    any_match = event in USER_HOOK_EVENTS_MATCHING_ALL
-    match: dict[str, JSONValue] = {
-        "type": "array",
-        "items": {
-            "type": "object",
-            "properties": {
-                "field": {"enum": [*sorted(USER_HOOK_EVENT_FIELDS[event])]},
-                "op": {"enum": ["equals", "contains"]},
-                "values": {"type": "array", "minItems": 1, "items": _TEXT},
-            },
-            "required": ["field", "op", "values"],
-            "additionalProperties": False,
-        },
-    }
-    if not any_match:
-        match["minItems"] = 1
-    return {
-        "type": "object",
-        "properties": {"kind": {"const": "on"}, "on": {"const": event}, "match": match},
-        "required": ["kind", "on"] if any_match else ["kind", "on", "match"],
-        "additionalProperties": False,
-    }
-
-
-# The shapes, told apart by kind, and the on shapes by on, so that a provider
-# can check the branches are disjoint.
-_TRIGGER: Final[dict[str, JSONValue]] = {
-    "oneOf": [
-        {
-            "type": "object",
-            "properties": {"kind": {"const": "at"}, "at": _INSTANT},
-            "required": ["kind", "at"],
-            "additionalProperties": False,
-        },
-        {
-            "type": "object",
-            "properties": {
-                "kind": {"const": "every"},
-                "every": {
-                    "type": "string",
-                    "pattern": r"^(hour|day|week|month|quarter|[0-9]+[smhd])$",
-                },
-                "offset": {"type": ["string", "null"], "pattern": r"^[0-9]+[smhd]$"},
-            },
-            "required": ["kind", "every"],
-            "additionalProperties": False,
-        },
-        *(_on_trigger(event) for event in sorted(USER_HOOK_EVENT_FIELDS)),
-    ]
-}
 _PLACE: Final[dict[str, JSONValue]] = {
     "type": "object",
     "properties": {"organization": _NAME, "project": _NAME},
     "additionalProperties": False,
 }
 _NULLABLE_INSTANT: Final[dict[str, JSONValue]] = {
-    **_INSTANT,
+    **TASK_INSTANT_SCHEMA,
     "type": ["string", "null"],
 }
 
@@ -243,7 +180,7 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
             fields=(
                 field_spec(
                     name="trigger",
-                    schema=_TRIGGER,
+                    schema=TASK_TRIGGER_SCHEMA,
                     required=True,
                     description=(
                         "kind at, every or on, with that kind's fields. Times are "
@@ -282,7 +219,7 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
                 ),
                 field_spec(
                     name="message",
-                    schema=_TEXT,
+                    schema=TASK_TEXT_SCHEMA,
                     required=True,
                     description="The message each fire sends.",
                 ),

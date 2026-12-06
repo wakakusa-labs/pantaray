@@ -21,7 +21,7 @@ from pantaray_agents.agents.action_agent.tools.hook_tools import (
     CREATE_HOOK_TOOL_ID,
     DELETE_HOOK_TOOL_ID,
 )
-from pantaray_agents.hooks.definitions import hook_has_ended
+from pantaray_agents.hooks.definitions import HookDefinitionError, hook_has_ended
 from pantaray_agents.local_runtime.hooks.agent_tasks import (
     OwnedTask,
     TaskRefusal,
@@ -31,7 +31,7 @@ from pantaray_agents.local_runtime.hooks.agent_tasks import (
     save_task,
 )
 from pantaray_agents.local_runtime.hooks.controls import NewConversation, TaskRow
-from pantaray_agents.local_runtime.hooks.states import first_fire_after
+from pantaray_agents.local_runtime.hooks.trigger_args import check_task_times
 from pantaray_agents.local_runtime.runtime.bootstrap import read_local_runtime_db_config
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
@@ -123,14 +123,14 @@ async def run_create_hook_preflight(
     try:
         identity = _resolve_identity(state)
         request = _resolve(identity, args, tool_request_id)
-        _check_times(request, now=datetime.now(UTC))
+        check_task_times(request.task, now=datetime.now(UTC))
         if request.replaces is not None:
             replaced = _replaced(identity, request.replaces)
             if replaced is None:
                 raise HookRequestError(_NOT_FOUND_MESSAGE)
             if replaced.of_todo and request.new_conversation is not None:
                 raise HookRequestError(_TODO_HOOK_MESSAGE)
-    except (HookIdentityError, HookRequestError) as exc:
+    except (HookIdentityError, HookRequestError, HookDefinitionError) as exc:
         return _failed_preparation(step_id, tool_def, requested_at, error=exc)
     try:
         _authorize(identity, request, tool_request_id, requested_at)
@@ -360,23 +360,6 @@ def _resolve(identity: _Identity, args: ToolArgs, tool_request_id: str) -> HookR
     )
 
 
-def _check_times(request: HookRequest, *, now: datetime) -> None:
-    schedule = request.task.schedule
-    if schedule.at is not None and schedule.at <= now:
-        raise HookRequestError("at is not in the future.")
-    if schedule.until is None:
-        return
-    if schedule.until <= now:
-        raise HookRequestError("until is not in the future.")
-    # The first fire the approval would set: one at or after until never comes.
-    first = first_fire_after(request.task.trigger, now)
-    if first is not None and first >= schedule.until:
-        raise HookRequestError(
-            f"The first run, {_describe(first)}, is not before until, so it "
-            "would never run. Move until later or the first run earlier."
-        )
-
-
 def _replaced(identity: _Identity, hook_id: str) -> OwnedTask | None:
     """The hook a replace names; None when it is not this conversation's."""
 
@@ -517,7 +500,7 @@ def _failed_preparation(
             tool_def,
             requested_at,
             error_type=INVALID_HOOK
-            if isinstance(error, HookRequestError)
+            if isinstance(error, HookRequestError | HookDefinitionError)
             else error.__class__.__name__,
             message=str(error),
         ),

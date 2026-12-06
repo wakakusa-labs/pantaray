@@ -235,15 +235,18 @@ export function useWorkspaceSettingsController(t: Translate) {
   };
 
   /**
-   * The sidebar's ＋: a project of this name with no folder yet, inside the organization given
-   * (null for none); null when it was refused.
+   * The project dialog's create: a project of this name inside the organization given (null for
+   * none), then each folder registered to it. A refused name or a failed create is null and
+   * nothing was made; once the project exists, the folders that could not be added come back
+   * beside it, for the caller to tell, and the project stays.
    */
   const createProject = locked(
     null,
     async (
       displayName: string,
-      organizationId: string | null = null
-    ): Promise<WorkspaceProject | null> => {
+      organizationId: string | null,
+      folderPaths: readonly string[]
+    ): Promise<{ project: WorkspaceProject; unaddedFolderPaths: string[] } | null> => {
       const name = displayName.trim();
       if (!settings || !name || refuseTakenName(name)) return null;
       const created = await commitMutation(
@@ -260,7 +263,15 @@ export function useWorkspaceSettingsController(t: Translate) {
         setErrorMessage(t('history.projects.nameTaken', { name }));
         return null;
       }
-      return created;
+      if (!created) return null;
+      const unaddedFolderPaths: string[] = [];
+      for (const realPath of folderPaths) {
+        if (!(await registerFolder(created.project_id, realPath)))
+          unaddedFolderPaths.push(realPath);
+      }
+      // The folders that failed are told by the caller; the sidebar's notice would say it twice.
+      if (unaddedFolderPaths.length > 0) setErrorMessage(null);
+      return { project: created, unaddedFolderPaths };
     }
   );
 
@@ -291,10 +302,9 @@ export function useWorkspaceSettingsController(t: Translate) {
     return renamed !== null;
   });
 
-  // Holds the lock from before the dialog opens, so nothing changes the folder meanwhile.
-  const addFolderToProject = locked(false, async (projectId: string) => {
-    const realPath = await selectFolder();
-    if (!realPath) return false;
+  // Registers a folder the picker answered with, or joins it to the project when it is already
+  // registered.
+  const registerFolder = async (projectId: string, realPath: string): Promise<boolean> => {
     const registered = findRegisteredFolder(realPath);
     if (registered) {
       // A folder already in the workspace joins this project as well, keeping its other links.
@@ -322,6 +332,12 @@ export function useWorkspaceSettingsController(t: Translate) {
       (created) => ({ type: 'folderCreated', folder: created })
     );
     return folder !== null;
+  };
+
+  // Holds the lock from before the dialog opens, so nothing changes the folder meanwhile.
+  const addFolderToProject = locked(false, async (projectId: string) => {
+    const realPath = await selectFolder();
+    return realPath ? await registerFolder(projectId, realPath) : false;
   });
 
   /**
@@ -413,6 +429,8 @@ export function useWorkspaceSettingsController(t: Translate) {
     removeFolderFromProject,
     removeProject,
     renameProject,
+    /** Asks for a folder with the native picker: its canonical path, or null when none was chosen. */
+    selectFolder,
     settings,
     updateOrganization,
     updateProjectOrganizations,

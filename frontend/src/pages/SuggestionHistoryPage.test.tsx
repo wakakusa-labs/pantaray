@@ -212,7 +212,12 @@ const todosChanged = () => changeListeners.forEach((listener) => listener());
 const removeTodo = vi.fn(async () => ({ kind: 'refused', code: 'TODO_BUSY' }) as const);
 const createTodo = vi.fn(async () => ({ kind: 'ok', result: {} }) as const);
 const deleteItem = vi.fn(async () => ({ ok: true }) as const);
-const selectFolder = vi.fn(async () => ({ canceled: true, path: null }));
+const selectFolder = vi.fn(
+  async (): Promise<{ canceled: boolean; path: string | null }> => ({
+    canceled: true,
+    path: null,
+  })
+);
 const openFolder = vi.fn(async () => undefined);
 const deleteFolder = vi.fn(async () => undefined);
 const createOrganization = vi.fn(
@@ -229,6 +234,22 @@ const updateOrganization = vi.fn(
     icon_data_url: input.iconDataUrl,
   })
 );
+
+const createProject = vi.fn(async ({ displayName }: { displayName: string }) => ({
+  project_id: 'P3',
+  display_name: displayName,
+  sort_order: 2,
+  organization_ids: ['O1'],
+}));
+const createFolder = vi.fn(async (input: { displayName: string; realPath: string }) => ({
+  folder_id: 'F2',
+  display_name: input.displayName,
+  real_path: input.realPath,
+  canonical_real_path: input.realPath,
+  organization_ids: [],
+  project_ids: ['P3'],
+}));
+const setGoal = vi.fn(async () => ({ kind: 'ok', result: {} }) as const);
 
 const stored = new Map<string, string>();
 
@@ -270,6 +291,7 @@ beforeEach(() => {
       },
       delete: removeTodo,
       create: createTodo,
+      setGoal,
     },
     workspaceSettings: {
       get: vi.fn(async () => ({
@@ -295,6 +317,8 @@ beforeEach(() => {
       deleteFolder,
       createOrganization,
       updateOrganization,
+      createProject,
+      createFolder,
     },
   } as unknown as Window['electron'];
   const originalShowModal = HTMLDialogElement.prototype.showModal;
@@ -540,18 +564,76 @@ it("opens a task's sent work chip in place, as the chat's", async () => {
 const PROJECT_NAME = /^(プロジェクト名|Project name)$/u;
 const NEW_TASK = /^(メイン画面で新しい作業|New task in the main window)$/u;
 
-it('the Action pane starts naming a project in place', async () => {
+const CREATE_PROJECT = /^(プロジェクトを作成|Create project)$/u;
+
+it('the Action pane opens the dialog that creates a project', async () => {
   renderPage(['/history?item=action:A1']);
   await userEvent.click(screen.getByRole('button', { name: 'add project' }));
-  expect(screen.getByRole('textbox', { name: PROJECT_NAME })).toHaveFocus();
+  const dialog = screen.getByRole('dialog', { name: CREATE_PROJECT });
+  expect(within(dialog).getByRole('textbox', { name: PROJECT_NAME })).toHaveFocus();
   expect(selectFolder).not.toHaveBeenCalled();
   expect(location()).toHaveTextContent('/history?item=action:A1');
+  await userEvent.click(within(dialog).getByRole('button', { name: /^(キャンセル|Cancel)$/u }));
+  expect(screen.queryByRole('dialog', { name: CREATE_PROJECT })).toBeNull();
 });
 
-it('starts naming a project when the Overlay asks for a new one', async () => {
+it('opens the dialog that creates a project when the Overlay asks for a new one', async () => {
   renderPage(['/history?project=new']);
-  expect(await screen.findByRole('textbox', { name: PROJECT_NAME })).toHaveFocus();
+  const dialog = await screen.findByRole('dialog', { name: CREATE_PROJECT });
+  expect(within(dialog).getByRole('textbox', { name: PROJECT_NAME })).toHaveFocus();
   expect(location()).not.toHaveTextContent('project=new');
+});
+
+it('the TODO list’s add button creates a project in the organization in view, with its folder and goal', async () => {
+  selectFolder.mockResolvedValueOnce({ canceled: false, path: '/Users/me/work/launch' });
+  renderPage(['/history?scope=organization:O1']);
+  const sidebar = await screen.findByRole('complementary', SIDEBAR);
+  const add = (await screen.findAllByRole('button', { name: 'プロジェクトを追加' })).find(
+    (button) => !sidebar.contains(button)
+  )!;
+  await userEvent.click(add);
+
+  const dialog = screen.getByRole('dialog', { name: CREATE_PROJECT });
+  await userEvent.type(within(dialog).getByRole('textbox', { name: PROJECT_NAME }), '新製品');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'フォルダを追加' }));
+  await userEvent.type(within(dialog).getByRole('textbox', { name: '目標' }), '発売する');
+  await userEvent.click(within(dialog).getByRole('button', { name: '作成' }));
+
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: CREATE_PROJECT })).toBeNull());
+  expect(createProject).toHaveBeenCalledWith({ displayName: '新製品', organizationIds: ['O1'] });
+  expect(createFolder).toHaveBeenCalledWith(
+    expect.objectContaining({ realPath: '/Users/me/work/launch', projectIds: ['P3'] })
+  );
+  expect(setGoal).toHaveBeenCalledWith({
+    project_id: 'P3',
+    text: '発売する',
+    target: null,
+    deadline: null,
+  });
+  expect(add).toHaveFocus();
+});
+
+it('opens the dialog that creates a project with the sidebar hidden, from each way of asking', async () => {
+  stored.set('pantaray.history.sidebarHidden', '1');
+  const expectDialogOpen = () => {
+    expect(screen.queryByRole('complementary', SIDEBAR)).toBeNull();
+    const dialog = screen.getByRole('dialog', { name: CREATE_PROJECT });
+    expect(within(dialog).getByRole('textbox', { name: PROJECT_NAME })).toHaveFocus();
+  };
+
+  renderPage(['/history?scope=organization:O1']);
+  await userEvent.click(await screen.findByRole('button', { name: 'プロジェクトを追加' }));
+  expectDialogOpen();
+  cleanup();
+
+  renderPage(['/history?item=action:A1']);
+  await userEvent.click(await screen.findByRole('button', { name: 'add project' }));
+  expectDialogOpen();
+  cleanup();
+
+  renderPage(['/history?project=new']);
+  await screen.findByRole('dialog', { name: CREATE_PROJECT });
+  expectDialogOpen();
 });
 
 it('writes the selection as `?item=kind:id`, encoding only the id', () => {

@@ -446,12 +446,13 @@ it('a task or suggestion named in a sent message opens it in the detail pane', a
   expect(screen.getByRole('region', { name: 'suggestion S1' })).toBeInTheDocument();
 });
 
-it('a task pane’s Add project names a new project in the sidebar', async () => {
+it('a task pane’s Add project creates a new project in the sidebar', async () => {
   pages = [{ items: [], next_cursor: null }];
   renderPage({ pathname: '/history', search: '?item=action:A1' });
   const projects = await screen.findByRole('region', { name: 'プロジェクト' });
   await userEvent.click(screen.getByRole('button', { name: 'add project' }));
-  const name = within(projects).getByRole('textbox', { name: 'プロジェクト名' });
+  const dialog = screen.getByRole('dialog', { name: 'プロジェクトを作成' });
+  const name = within(dialog).getByRole('textbox', { name: 'プロジェクト名' });
   expect(name).toHaveFocus();
   await userEvent.type(name, 'aurora{Enter}');
   expect(await within(projects).findByRole('button', { name: 'aurora' })).toBeInTheDocument();
@@ -918,7 +919,7 @@ it('names a workspace project with @ and sends it the way an Action message name
   expect(within(mine).getByText('Aurora Web')).toHaveClass('action-conversation__project-ref');
 });
 
-it('starts naming a project from @, keeping the draft and its document', async () => {
+it('opens the project dialog from @, keeping the draft and its document', async () => {
   pages = [{ items: [], next_cursor: null }];
   renderPage();
   const input = (await screen.findByRole('textbox', { name: 'メッセージ' })) as HTMLTextAreaElement;
@@ -932,8 +933,8 @@ it('starts naming a project from @, keeping the draft and its document', async (
   fireEvent.change(input, { target: { value: 'これを @', selectionStart: 5 } });
   await userEvent.click(await screen.findByRole('option', { name: 'プロジェクトを追加' }));
 
-  const projects = screen.getByRole('region', { name: 'プロジェクト' });
-  expect(within(projects).getByRole('textbox', { name: 'プロジェクト名' })).toHaveFocus();
+  const dialog = screen.getByRole('dialog', { name: 'プロジェクトを作成' });
+  expect(within(dialog).getByRole('textbox', { name: 'プロジェクト名' })).toHaveFocus();
   expect(selectFolder).not.toHaveBeenCalled();
   // The draft, @ included, and the staged file are as they were left.
   expect(screen.getByRole('textbox', { name: 'メッセージ' })).toHaveValue('これを @');

@@ -19,7 +19,7 @@ import { projectInScope } from '@/todos/todoSelection';
 import type { TodoScopeQuery } from '../../../electron/src/todos/todoContracts';
 import { HistoryDeleteDialog } from './HistoryDeleteDialog';
 import { HistoryProjectOrganizationDialog } from './HistoryProjectOrganizationDialog';
-import { HistoryProjectRow, ProjectNameField } from './HistoryProjectRow';
+import { HistoryProjectRow } from './HistoryProjectRow';
 import { ProjectFoldersDialog } from './ProjectFoldersDialog';
 import './historyProjects.css';
 
@@ -28,7 +28,6 @@ export type WorkspaceProjects = Pick<
   | 'settings'
   | 'errorMessage'
   | 'pending'
-  | 'createProject'
   | 'removeProject'
   | 'renameProject'
   | 'addFolderToProject'
@@ -58,7 +57,7 @@ export type ProjectTodos = {
 const menuButtonId = (projectId: string) => `history-project-menu:${projectId}`;
 
 /**
- * The sidebar's projects, managed in place: ＋ names a new project, which then takes its folders;
+ * The sidebar's projects, managed in place: ＋ asks to create one (the page's dialog does), and
  * with the TODO list it is made in the rail's organization in view, so ＋ is hidden while all of
  * them are. Each row's menu renames it, manages its folders in a dialog (without the TODO list,
  * adds one), sets its organization (and, with the TODO list, its goal), or deletes it, and rows
@@ -68,15 +67,12 @@ const menuButtonId = (projectId: string) => `history-project-menu:${projectId}`;
  */
 export function HistoryProjects({
   projects,
-  creating,
-  onCreatingChange,
+  onAddProject,
   todos,
   t,
 }: {
   projects: WorkspaceProjects;
-  /** Whether the new project's name field shows; the composers' add opens it as well. */
-  creating: boolean;
-  onCreatingChange: (creating: boolean) => void;
+  onAddProject: () => void;
   /** Null without the TODO list. */
   todos: ProjectTodos | null;
   t: ReturnType<typeof useI18n>['t'];
@@ -86,22 +82,7 @@ export function HistoryProjects({
   const titleRef = useRef<HTMLHeadingElement>(null);
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [createdId, setCreatedId] = useState<string | null>(null);
-  // Without the TODO list, and from the composers on all organizations, a project has none.
   const scope = todos?.scope;
-  const create = async (name: string) => {
-    const project = await projects.createProject(
-      name,
-      scope?.scope === 'organization' ? (scope.organization_id ?? null) : null
-    );
-    if (!project) return;
-    setCreatedId(project.project_id);
-    onCreatingChange(false);
-  };
-  const cancelCreate = () => {
-    flushSync(() => onCreatingChange(false));
-    addButtonRef.current?.focus();
-  };
   // A rename answers after the user may have started renaming another project.
   const renamingIdRef = useRef(renamingId);
   useEffect(() => {
@@ -177,7 +158,7 @@ export function HistoryProjects({
             data-tooltip={t('history.projects.add')}
             aria-busy={pending.has(workspacePendingKey.projectCreate)}
             disabled={settings === null}
-            onClick={() => onCreatingChange(true)}
+            onClick={onAddProject}
           >
             <Plus size={15} aria-hidden="true" />
           </button>
@@ -188,7 +169,7 @@ export function HistoryProjects({
           {errorMessage}
         </div>
       ) : null}
-      {settings && (shownProjects.length > 0 || creating) ? (
+      {settings && shownProjects.length > 0 ? (
         <DndContext
           sensors={dragController.sensors}
           accessibility={dragController.accessibility}
@@ -202,17 +183,6 @@ export function HistoryProjects({
             strategy={verticalListSortingStrategy}
           >
             <ul className="history-projects__list">
-              {creating ? (
-                <li className="history-item history-project history-project--new">
-                  <ProjectNameField
-                    initialName=""
-                    label={t('history.projects.nameLabel')}
-                    saveOnBlur={false}
-                    onSave={create}
-                    onCancel={cancelCreate}
-                  />
-                </li>
-              ) : null}
               {shownProjects.map((project) => (
                 <HistoryProjectRow
                   key={project.project_id}
@@ -239,7 +209,6 @@ export function HistoryProjects({
                   isFolderPending={(folderId) => pending.has(workspacePendingKey.folder(folderId))}
                   onAddFolder={() => void projects.addFolderToProject(project.project_id)}
                   onOpenFolder={(folderId) => void projects.openFolder(folderId)}
-                  justCreated={createdId === project.project_id}
                 />
               ))}
             </ul>

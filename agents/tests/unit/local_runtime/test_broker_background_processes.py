@@ -48,6 +48,10 @@ from .broker_test_support import BROKER_ACTOR_PROCESS_ID, _bootstrap_runtime_db
 
 # Bounds every broker call; none should take more than a few seconds.
 WAIT_TIMEOUT_S = 20
+# For a command that ends at once: the start returns at its end, so a long
+# window costs nothing, and a short one fails whenever the machine pauses the
+# test past it.
+END_WINDOW_MS = WAIT_TIMEOUT_S * 1000
 TOOL_IDS = ("bash", "read_process_output", "stop_process")
 # A background start always runs under seatbelt: run_outside_sandbox is refused.
 needs_seatbelt = pytest.mark.skipif(
@@ -166,9 +170,9 @@ async def test_a_background_command_is_started_read_and_stopped(
     started = await action.call(
         "bash",
         {
-            # Says it is listening only after the start window has passed.
-            "command": "echo $$ > server.pid; sleep 0.5; echo listening; "
-            "while :; do sleep 0.05; done",
+            # Says it is listening only once told to, after the start returned.
+            "command": "echo $$ > server.pid; while [ ! -e go ]; do sleep 0.05; done; "
+            "echo listening; while :; do sleep 0.05; done",
             "run_in_background": True,
         },
         request_id="start",
@@ -180,6 +184,7 @@ async def test_a_background_command_is_started_read_and_stopped(
     pid_file = action.workspace / "server.pid"
     await _until(lambda: pid_file.exists() and bool(pid_file.read_text().strip()))
     command_pid = int(pid_file.read_text())
+    (action.workspace / "go").touch()
 
     seen = str(started["stdout"])
     reads = 0
@@ -345,8 +350,9 @@ async def test_a_start_cancelled_in_its_window_is_audited_as_canceled(
 @needs_seatbelt
 @pytest.mark.asyncio
 async def test_a_command_that_ends_in_the_start_window_returns_its_end(
-    action: _Action,
+    action: _Action, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(runtime_policy, "PROCESS_START_WINDOW_MS", END_WINDOW_MS)
     ended = await action.call(
         "bash",
         {"command": "echo port in use >&2; exit 3", "run_in_background": True},
@@ -364,8 +370,9 @@ async def test_a_command_that_ends_in_the_start_window_returns_its_end(
 @needs_seatbelt
 @pytest.mark.asyncio
 async def test_a_background_command_blocked_by_the_network_setting_gets_the_hint(
-    action: _Action,
+    action: _Action, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(runtime_policy, "PROCESS_START_WINDOW_MS", END_WINDOW_MS)
     # Node's error under the network-off profile, as the real helper showed it.
     stderr = "Error: listen EPERM: operation not permitted 127.0.0.1:62606"
     ended = await action.call(

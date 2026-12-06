@@ -332,7 +332,10 @@ async def test_a_failed_print_keeps_its_error_and_closes_the_session(
     code: str,
     closed: bool,
 ) -> None:
-    monkeypatch.setattr(relay_module, "BROWSER_RELAY_TIMEOUT_SECONDS", 0.05)
+    # Only the unanswered operation should wait out the relay; any shorter wait
+    # races the answers (a print writes its PDF first) on a busy machine.
+    if code == "BROWSER_RELAY_TIMED_OUT":
+        monkeypatch.setattr(relay_module, "BROWSER_RELAY_TIMEOUT_SECONDS", 0.05)
     registry, folder, page = await _registry(make_db)
 
     result, sent = await _run(

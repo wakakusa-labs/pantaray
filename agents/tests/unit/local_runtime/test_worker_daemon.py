@@ -66,6 +66,9 @@ from .worker_daemon_test_support import (
 # Bounds each wait for the daemon to act. A wait returns once it acts, so the
 # bound only says when a broken daemon fails; seconds-long pauses of a busy CI
 # machine must not.
+#
+# A job held to prove that other work runs beside it waits without a bound: one
+# that gave up would free its place, and serialized work would pass.
 WAIT_TIMEOUT_S = 20
 
 
@@ -374,7 +377,7 @@ def test_worker_drain_does_not_run_periodic_tasks_after_stop(
 
     def run_action(_payload: object) -> None:
         action_started.set()
-        assert release_action.wait(timeout=WAIT_TIMEOUT_S) is True
+        release_action.wait()
 
     monkeypatch.setattr(
         periodic_schedule,
@@ -458,7 +461,7 @@ def test_worker_daemon_runs_insight_while_memory_update_job_is_active(
         assert context is not None
         assert context.db_path == db_path
         memory_started.set()
-        assert release_memory.wait(timeout=WAIT_TIMEOUT_S) is True
+        release_memory.wait()
 
     def _run_insight(_payload: object) -> None:
         context = get_local_runtime_db_execution_context()
@@ -540,7 +543,7 @@ def test_worker_daemon_runs_general_job_while_action_job_is_active(
 
     def _run_action(_payload: object) -> None:
         action_started.set()
-        assert release_action.wait(timeout=WAIT_TIMEOUT_S) is True
+        release_action.wait()
 
     def _run_insight(_payload: object) -> None:
         assert action_started.is_set()
@@ -624,7 +627,7 @@ def test_worker_daemon_runs_actions_concurrently_and_one_turn_per_action(
                 all_started.set()
         try:
             # No runner returns before release, so all_started proves overlap.
-            release_actions.wait(timeout=WAIT_TIMEOUT_S)
+            release_actions.wait()
         finally:
             with lock:
                 running_by_action[action_id] -= 1

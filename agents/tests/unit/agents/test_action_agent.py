@@ -44,6 +44,10 @@ from pantaray_agents.agents.action_agent.runtime.state import (
     build_tool_call,
     create_initial_state,
 )
+from pantaray_agents.agents.action_agent.runtime.steps import (
+    get_llm_steps_taken,
+    get_tool_steps_taken,
+)
 from pantaray_agents.application.action.approval_resume_restoration import (
     clear_current_approval_blocker,
 )
@@ -1625,6 +1629,77 @@ def test_new_user_turn_follows_the_durable_rows_of_a_three_call_batch(
         history_phase="init",
     )
     assert projected["step"] == 4
+
+
+def test_resolve_initial_state_gives_new_user_turn_a_fresh_step_budget(
+    action_use_case: ActionUseCaseService,
+) -> None:
+    """The step budget bounds one run; a spent budget must not end every later USER."""
+
+    checkpoint_state = create_initial_state(
+        user_id="user-resume",
+        suggestion_id="sug-resume",
+        action_id="act-resume",
+        started_at="2026-03-20T10:00:00Z",
+        max_steps=3,
+        max_tool_steps=4,
+        token_budget=11,
+    )
+    checkpoint_state = project_persisted_user_request_step(
+        checkpoint_state,
+        step_id="user-step-1",
+        step_number=1,
+        local_step_number=1,
+        short_step_id="S-1-USER",
+        request_text="First request",
+        occurred_at="2026-03-20T10:00:00Z",
+        history_phase="init",
+    )
+    checkpoint_state["phase"] = "finalizing"
+    checkpoint_state["status"] = "success"
+    checkpoint_state["final_output"] = "First answer"
+    checkpoint_state["llm_steps_taken"] = 3
+    checkpoint_state["tool_steps_taken"] = 4
+    checkpoint_state["steps_taken"] = 7
+
+    resolved = action_use_case._resume_service.resolve_initial_state(  # noqa: SLF001
+        request=build_action_request(
+            action_id="act-resume",
+            suggestion_id="sug-resume",
+            user_id="user-resume",
+            content="Second request",
+            message_id="message-2",
+            user_step_id="user-step-2",
+            user_step_number=2,
+            user_step_local_step_number=2,
+            user_step_created_at="2026-03-21T09:00:00Z",
+        ),
+        started_at="2026-03-21T09:00:00Z",
+        state_config={
+            "max_steps": 3,
+            "max_tool_steps": 4,
+            "token_budget": 11,
+            "prompt_name": "action/executing",
+            "prompt_version": "1.0",
+            "cancel_check_max_consecutive_failures": 3,
+            "cancel_check_failure_grace_seconds": 60,
+        },
+        token_budget=11,
+        checkpoint_row=RepositoryResult(
+            data={
+                "runtime_state_checkpoint_version": RUNTIME_STATE_CHECKPOINT_VERSION,
+                "runtime_state_checkpoint": build_runtime_state_checkpoint(
+                    checkpoint_state
+                ),
+            }
+        ),
+        intervening_user_steps=(),
+    )
+
+    assert resolved["status"] == "processing"
+    assert get_llm_steps_taken(resolved) == 0
+    assert get_tool_steps_taken(resolved) == 0
+    assert resolved["steps_taken"] == 0
 
 
 def test_resolve_initial_state_rejects_new_user_turn_from_active_checkpoint(

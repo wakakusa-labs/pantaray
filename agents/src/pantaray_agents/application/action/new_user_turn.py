@@ -28,6 +28,12 @@ def reset_state_for_new_user_turn(
     reset["final_output"] = None
     reset["errors"] = []
     reset["chunks_sent"] = 0
+    # The step budget (max_steps / max_tool_steps) bounds one run, so each USER turn
+    # spends its own; carrying the counts over would end every turn after the budget
+    # is spent the moment it opens.
+    reset["llm_steps_taken"] = 0
+    reset["tool_steps_taken"] = 0
+    reset["steps_taken"] = 0
     reset["run_authority"] = "authoritative"
     reset["skip_persist"] = False
     reset["superseded_reason"] = None

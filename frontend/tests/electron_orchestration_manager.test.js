@@ -1205,6 +1205,152 @@ test('OrchestrationManager: a run that hands its waiting message to a successor 
   ]);
 });
 
+// An Action whose run proc-1 ended and handed its waiting message to the run proc-2, which no
+// one started: its page names proc-2, and the live stream only ever carried proc-1.
+function handoffHarness({ pages }) {
+  const resumed = [];
+  const identity = (processId) => ({
+    kind: 'action',
+    process_id: processId,
+    suggestion_id: 'sug-1',
+    action_id: 'action-1',
+    command_id: 'cmd-1',
+  });
+  const harness = createManagerHarness({
+    onResumeProcess: (request) => resumed.push(request),
+    readLatestActionConversationPage: async (actionId) => {
+      const page = await pages();
+      return {
+        ...conversationPage(actionId, page.status),
+        action: { ...conversationPage(actionId, page.status).action, latest_run_id: page.run },
+      };
+    },
+  });
+  harness.manager.ensureConnected();
+  const hooks = harness.getWsHooks();
+  hooks.forwardStatusToRenderers({ status: 'connected' });
+  hooks.forwardStatusToRenderers({ status: 'session_started', session_id: 'sess-1' });
+  const settle = async () => {
+    for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  };
+  const started = (processId) =>
+    hooks.forwardEventToRenderers({
+      event: 'process_started',
+      data: {
+        ...identity(processId),
+        accepted_at: '2026-03-08T00:00:00Z',
+        started_at: '2026-03-08T00:00:01Z',
+      },
+      meta: identity(processId),
+    });
+  const completed = (processId) =>
+    hooks.forwardEventToRenderers({
+      event: 'process_completed',
+      data: { ...identity(processId), status: 'success' },
+      meta: identity(processId),
+    });
+  const reconnect = (sessionId) => {
+    hooks.forwardStatusToRenderers({ status: 'closed' });
+    hooks.forwardStatusToRenderers({ status: 'connected' });
+    hooks.forwardStatusToRenderers({ status: 'session_started', session_id: sessionId });
+  };
+  return { harness, hooks, resumed, settle, started, completed, reconnect };
+}
+
+const SUCCESSOR_RESUME = { kind: 'action', actionId: 'action-1', processId: 'proc-2' };
+
+test('OrchestrationManager: a connection lost before the successor run starts resumes it again', async () => {
+  const run = handoffHarness({ pages: () => ({ status: 'queued', run: 'proc-2' }) });
+  run.started('proc-1');
+  run.completed('proc-1');
+  await run.settle();
+  assert.deepEqual(run.resumed, [{ ...SUCCESSOR_RESUME, fromStart: true }]);
+
+  run.reconnect('sess-2');
+  assert.deepEqual(run.resumed, [
+    { ...SUCCESSOR_RESUME, fromStart: true },
+    { ...SUCCESSOR_RESUME, fromStart: false },
+  ]);
+});
+
+test('OrchestrationManager: a failed page read after a run ends is retried on the next read', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  let failing = true;
+  const run = handoffHarness({
+    pages: () => {
+      if (failing) throw new Error('backend unavailable');
+      return { status: 'queued', run: 'proc-2' };
+    },
+  });
+  run.started('proc-1');
+  run.completed('proc-1');
+  await run.settle();
+  assert.deepEqual(run.resumed, []);
+
+  failing = false;
+  run.harness.manager.refreshActionConversation('action-1');
+  await run.settle();
+  assert.deepEqual(run.resumed, [{ ...SUCCESSOR_RESUME, fromStart: true }]);
+});
+
+test('OrchestrationManager: a failed page read after a run ends is retried when the connection returns', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  let failing = true;
+  const run = handoffHarness({
+    pages: () => {
+      if (failing) throw new Error('backend unavailable');
+      return { status: 'queued', run: 'proc-2' };
+    },
+  });
+  run.started('proc-1');
+  run.completed('proc-1');
+  await run.settle();
+
+  failing = false;
+  run.reconnect('sess-2');
+  await run.settle();
+  assert.deepEqual(run.resumed, [{ ...SUCCESSOR_RESUME, fromStart: true }]);
+});
+
+test('OrchestrationManager: the successor run is subscribed once and released when it completes', async () => {
+  let page = { status: 'queued', run: 'proc-2' };
+  const run = handoffHarness({ pages: () => page });
+  run.started('proc-1');
+  run.completed('proc-1');
+  await run.settle();
+  run.started('proc-2');
+  run.harness.manager.refreshActionConversation('action-1');
+  await run.settle();
+  assert.equal(run.resumed.length, 1);
+
+  page = { status: 'success', run: 'proc-2' };
+  run.completed('proc-2');
+  await run.settle();
+  run.reconnect('sess-2');
+  await run.settle();
+  assert.equal(run.resumed.length, 1);
+});
+
+test('OrchestrationManager: a subject reset forgets a successor run waiting to be resumed', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  let failing = true;
+  const run = handoffHarness({
+    pages: () => {
+      if (failing) throw new Error('backend unavailable');
+      return { status: 'queued', run: 'proc-2' };
+    },
+  });
+  run.started('proc-1');
+  run.completed('proc-1');
+  await run.settle();
+
+  run.harness.manager.resetActionLive();
+  failing = false;
+  run.reconnect('sess-2');
+  await run.settle();
+  assert.deepEqual(run.resumed, []);
+});
+
 test('OrchestrationManager: a run Send now waits on ends with the first page that shows it ended', async () => {
   let status = 'processing';
   const harness = createManagerHarness({

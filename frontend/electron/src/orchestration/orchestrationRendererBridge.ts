@@ -8,6 +8,7 @@ import {
   createActionLiveCoordinator,
   type ActionLiveEventRoute,
   type ActionLiveRefreshOutcome,
+  type ActionLiveSnapshot,
   type ActionLiveUpdate,
 } from '../actions/actionLiveCore';
 import type {
@@ -69,6 +70,10 @@ export function createOrchestrationRendererBridge(params: {
     onRecordsChanged: () => syncPrestartReplayLoop(),
   });
   const liveProcesses = new Map<string, string>();
+  // Actions whose run ended on a page version, until a page read after it shows what follows. The
+  // messages waiting for a run start a new run of the Action when it ends, and no stream carries
+  // that run's events until it is resumed.
+  const endedRuns = new Map<string, { processId: string; pageVersion: number }>();
   // Runs a Send now waits on: each is released by the first page that shows its run is no longer
   // the Action's active one, or by an owner change, which resets every Action.
   const runEndWaiters = new Set<{ actionId: string; processId: string; release: () => void }>();
@@ -105,6 +110,7 @@ export function createOrchestrationRendererBridge(params: {
         console.error('Failed to deliver Action conversation to Overlay:', error);
       }
     }
+    settleEndedRun(update.snapshot);
     const status = update.snapshot.page?.action.status ?? null;
     if (status && status !== 'queued' && status !== 'processing') {
       for (const [processId, actionId] of liveProcesses) {
@@ -326,11 +332,10 @@ export function createOrchestrationRendererBridge(params: {
       } catch {
         // no-op
       }
-      // A run that ends hands the messages waiting for it to a new run of the same Action, which
-      // starts with no one attached. Its page, read after this event, names that run.
-      if (actionId) {
-        void liveResult.refreshDone?.then((outcome) => {
-          if (outcome === 'refreshed') resumeUnattachedRun(actionId, processId);
+      if (actionId && processId) {
+        endedRuns.set(actionId, {
+          processId,
+          pageVersion: actionLive.getSnapshot(actionId)?.pageVersion ?? 0,
         });
       }
     }
@@ -372,6 +377,8 @@ export function createOrchestrationRendererBridge(params: {
           for (const [processId, actionId] of liveProcesses) {
             params.requestResume({ kind: 'action', processId, actionId, fromStart: false });
           }
+          // Their pages may not have been read since the connection was lost.
+          for (const actionId of endedRuns.keys()) void actionLive.refresh(actionId);
         }
         syncPrestartReplayLoop();
       } else if (status === 'session_resumed') {
@@ -404,6 +411,7 @@ export function createOrchestrationRendererBridge(params: {
     }
     notificationWindow.clearActionAssociations();
     liveProcesses.clear();
+    endedRuns.clear();
     suggestionRecords.reset();
     clearPrestartReplayLoop();
     actionLive.clearAll();
@@ -430,23 +438,34 @@ export function createOrchestrationRendererBridge(params: {
     actionId: string
   ): Promise<ActionLiveRefreshOutcome> {
     const outcome = await actionLive.refresh(actionId);
-    resumeUnattachedRun(actionId);
+    const action = actionLive.getSnapshot(actionId)?.page?.action;
+    if (action) resumeUnattachedRun(action);
     return outcome;
   }
 
   // The page's active run, when nothing is attached to it: no event of it reaches this process.
-  // `endedProcessId` is a run just seen to end, which a page that lags behind may still name.
-  function resumeUnattachedRun(actionId: string, endedProcessId: string | null = null): void {
-    const action = actionLive.getSnapshot(actionId)?.page?.action;
-    if (action?.status !== 'queued' && action?.status !== 'processing') return;
-    if (action.latest_run_id === null || action.latest_run_id === endedProcessId) return;
-    if (hasLiveActionProcess(actionId)) return;
+  // It counts as live from here on, so a reconnect resumes it before its first event arrives.
+  function resumeUnattachedRun(action: ActionConversationPage['action']): void {
+    if (action.status !== 'queued' && action.status !== 'processing') return;
+    if (action.latest_run_id === null || hasLiveActionProcess(action.action_id)) return;
+    liveProcesses.set(action.latest_run_id, action.action_id);
     params.requestResume({
       kind: 'action',
-      actionId,
+      actionId: action.action_id,
       processId: action.latest_run_id,
       fromStart: true,
     });
+  }
+
+  // The first page read after a run ended settles what follows it. A page that still names the
+  // ended run lags behind that end, so the read it caused decides instead.
+  function settleEndedRun(snapshot: ActionLiveSnapshot): void {
+    const ended = endedRuns.get(snapshot.actionId);
+    if (!ended || !snapshot.page || snapshot.pageVersion <= ended.pageVersion) return;
+    const { action } = snapshot.page;
+    if (isActiveRun(action, ended.processId)) return;
+    endedRuns.delete(snapshot.actionId);
+    resumeUnattachedRun(action);
   }
 
   /** Resolves once the Action's page no longer shows `processId` as its active run. */

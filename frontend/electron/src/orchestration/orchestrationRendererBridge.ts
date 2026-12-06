@@ -326,6 +326,13 @@ export function createOrchestrationRendererBridge(params: {
       } catch {
         // no-op
       }
+      // A run that ends hands the messages waiting for it to a new run of the same Action, which
+      // starts with no one attached. Its page, read after this event, names that run.
+      if (actionId) {
+        void liveResult.refreshDone?.then((outcome) => {
+          if (outcome === 'refreshed') resumeUnattachedRun(actionId, processId);
+        });
+      }
     }
   }
 
@@ -423,16 +430,23 @@ export function createOrchestrationRendererBridge(params: {
     actionId: string
   ): Promise<ActionLiveRefreshOutcome> {
     const outcome = await actionLive.refresh(actionId);
+    resumeUnattachedRun(actionId);
+    return outcome;
+  }
+
+  // The page's active run, when nothing is attached to it: no event of it reaches this process.
+  // `endedProcessId` is a run just seen to end, which a page that lags behind may still name.
+  function resumeUnattachedRun(actionId: string, endedProcessId: string | null = null): void {
     const action = actionLive.getSnapshot(actionId)?.page?.action;
-    if (action?.status !== 'queued' && action?.status !== 'processing') return outcome;
-    if (action.latest_run_id === null || hasLiveActionProcess(actionId)) return outcome;
+    if (action?.status !== 'queued' && action?.status !== 'processing') return;
+    if (action.latest_run_id === null || action.latest_run_id === endedProcessId) return;
+    if (hasLiveActionProcess(actionId)) return;
     params.requestResume({
       kind: 'action',
       actionId,
       processId: action.latest_run_id,
       fromStart: true,
     });
-    return outcome;
   }
 
   /** Resolves once the Action's page no longer shows `processId` as its active run. */

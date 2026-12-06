@@ -1012,6 +1012,7 @@ test('OrchestrationManager: process_completed 済みの action process は再接
   const resumeCalls = [];
   const harness = createManagerHarness({
     onResumeProcess: (req) => resumeCalls.push(req),
+    readLatestActionConversationPage: async (actionId) => conversationPage(actionId, 'success'),
   });
   harness.manager.ensureConnected();
   const hooks = harness.getWsHooks();
@@ -1161,6 +1162,47 @@ test('OrchestrationManager: すでに live 中の Action は再 resume しない
   harness.manager.refreshAndResumeActionConversation('action-1');
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(resumed, []);
+});
+
+test('OrchestrationManager: a run that hands its waiting message to a successor run attaches to the successor', async () => {
+  const resumed = [];
+  const harness = createManagerHarness({
+    onResumeProcess: (request) => resumed.push(request),
+    // The finished run's terminal already named the successor run, which no one started.
+    readLatestActionConversationPage: async (actionId) => ({
+      ...conversationPage(actionId, 'queued'),
+      action: { ...conversationPage(actionId, 'queued').action, latest_run_id: 'proc-2' },
+    }),
+  });
+  harness.manager.ensureConnected();
+  const hooks = harness.getWsHooks();
+  const identity = {
+    kind: 'action',
+    process_id: 'proc-1',
+    suggestion_id: 'sug-1',
+    action_id: 'action-1',
+    command_id: 'cmd-1',
+  };
+  hooks.forwardEventToRenderers({
+    event: 'process_started',
+    data: {
+      ...identity,
+      accepted_at: '2026-03-08T00:00:00Z',
+      started_at: '2026-03-08T00:00:01Z',
+    },
+    meta: identity,
+  });
+  hooks.forwardEventToRenderers({
+    event: 'process_completed',
+    data: { ...identity, status: 'success' },
+    meta: identity,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(resumed, [
+    { kind: 'action', actionId: 'action-1', processId: 'proc-2', fromStart: true },
+  ]);
 });
 
 test('OrchestrationManager: a run Send now waits on ends with the first page that shows it ended', async () => {

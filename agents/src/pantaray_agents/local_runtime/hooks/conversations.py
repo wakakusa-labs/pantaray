@@ -29,9 +29,11 @@ from pydantic import ValidationError
 
 from pantaray_agents.hooks.engine import Fire, FireOutcome
 from pantaray_agents.local_runtime.runtime.action_message_models import (
+    ActionHookTurn,
     ActionMessageSubmissionError,
     ExistingActionTarget,
     ExpectedProcessConflictError,
+    HookTurnWithdrawnError,
     NewActionTarget,
     SubmitActionMessageCommand,
 )
@@ -146,6 +148,7 @@ def fire_task(
                 SubmitActionMessageCommand(
                     user_id=user_id,
                     origin="hook",
+                    hook_turn=ActionHookTurn(hook_id=hook_id, version=task.version),
                     target=ExistingActionTarget(
                         action_id=claim.target, expected_process_id=None
                     )
@@ -177,6 +180,10 @@ def fire_task(
         # Started by the user since the claim: wait for it.
         except ExpectedProcessConflictError:
             return "retry"
+        # Switched off, changed or deleted since the claim: this occurrence is
+        # not sent, and that is no failure of the task.
+        except HookTurnWithdrawnError:
+            pass
         except (ValidationError, ActionMessageSubmissionError, sqlite3.Error) as exc:
             logger.warning(
                 "task turn not started: hook=%s error=%s",

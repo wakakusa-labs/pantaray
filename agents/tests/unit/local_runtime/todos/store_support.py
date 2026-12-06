@@ -8,6 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from pantaray_agents.local_runtime.runtime.action_message_models import (
+    ActionHookTurn,
     ActionMessageOrigin,
 )
 from pantaray_agents.local_runtime.runtime.action_messages import (
@@ -147,6 +148,7 @@ def send_message(
     message_id: str,
     content: str = "Go on",
     origin: ActionMessageOrigin = "user",
+    hook_turn: ActionHookTurn | None = None,
 ) -> str:
     """A message accepted the way the message route accepts it; its Action."""
 
@@ -154,6 +156,7 @@ def send_message(
         SubmitActionMessageCommand(
             user_id=USER,
             origin=origin,
+            hook_turn=hook_turn,
             target=target,
             message=ActionUserMessageInput(message_id=message_id, content=content),
         )

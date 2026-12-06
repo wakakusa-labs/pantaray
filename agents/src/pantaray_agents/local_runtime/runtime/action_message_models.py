@@ -159,6 +159,15 @@ class ExistingActionTarget(BaseModel):
     expected_process_id: ActionMessageId | None
 
 
+class ActionHookTurn(BaseModel):
+    """The task, and the version its fire read, whose claimed turn this is."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    hook_id: ActionMessageId
+    version: int
+
+
 ActionMessageTarget = Annotated[
     NewActionTarget | ExistingActionTarget,
     Field(discriminator="kind"),
@@ -183,6 +192,9 @@ class SubmitActionMessageCommand(BaseModel):
     # never starts a conversation, so a suggestion the user has not taken up
     # stays unstarted, and never joins a run.
     origin: ActionMessageOrigin = "user"
+    # Set exactly for a ``hook`` message, which is sent only while that turn
+    # is still the task's to send (checked where the turn is stored).
+    hook_turn: ActionHookTurn | None = None
 
     _validate_message = field_validator("message")(
         validate_action_user_message_for_submit
@@ -191,6 +203,8 @@ class SubmitActionMessageCommand(BaseModel):
     @model_validator(mode="after")
     def _require_todo_pickup_shape(self) -> Self:
         target = self.target
+        if (self.origin == "hook") != (self.hook_turn is not None):
+            raise ValueError("A task's turn, and only it, names the task turn")
         # It never joins a run that is going or waiting for approval: with no
         # expected process, the submit refuses an Action that has one.
         if self.origin == "look_back" and not (
@@ -297,6 +311,11 @@ class LookBackTargetClosedError(ActionMessageConflictError):
     set it aside (``takes_look_back_turn``)."""
 
 
+class HookTurnWithdrawnError(ActionMessageConflictError):
+    """The task's turn is no longer its to send: the task was switched off,
+    stopped, changed or deleted since it claimed the turn."""
+
+
 class MessageWithdrawnError(ActionMessageConflictError):
     """The user withdrew this message before any run took it; it never runs."""
 
@@ -317,6 +336,7 @@ __all__ = [
     "ACTION_TODO_PICKUP_REQUEST_TEXT",
     "ACTION_TODO_PICKUP_STEP_NAME",
     "ACTION_USER_STEP_NAME",
+    "ActionHookTurn",
     "ActionMessageOrigin",
     "action_hook_request_text",
     "ActionMessageConflictError",
@@ -326,6 +346,7 @@ __all__ = [
     "DeferredActionMessageResult",
     "ExistingActionTarget",
     "ExpectedProcessConflictError",
+    "HookTurnWithdrawnError",
     "MessageIdentityConflictError",
     "LookBackTargetClosedError",
     "MessageWithdrawnError",

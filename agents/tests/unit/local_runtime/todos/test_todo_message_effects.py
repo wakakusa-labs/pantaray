@@ -16,6 +16,7 @@ from pantaray_agents.agents.action_agent.runtime.state import ActionAgentState
 from pantaray_agents.agents.action_agent.tools import TOOL_REGISTRY
 from pantaray_agents.local_runtime.runtime.action_message_models import (
     ACTION_TODO_CONTINUE_REQUEST_TEXT,
+    ActionHookTurn,
     ActionMessageOrigin,
     ExistingActionTarget,
 )
@@ -103,8 +104,25 @@ def test_a_turn_pantaray_starts_leaves_the_check(
 ) -> None:
     todo_id, conversation = _todo_with_conversation(db)
     _check(todo_id, "update_todo", conversation.action_id)
+    hook_turn = None
+    if origin == "hook":
+        # The task's claim of the turn, which the send checks.
+        hook_turn = ActionHookTurn(hook_id="task.weekly", version=1)
+        with closing(sqlite3.connect(db)) as connection, connection:
+            connection.execute(
+                """INSERT INTO user_hooks(user_id, hook_id, origin_action_id,
+                     target_action_id, trigger_json, message, last_message_id)
+                   VALUES (?, 'task.weekly', ?, ?, '{}', ?, 'm-2')""",
+                (USER, conversation.action_id, conversation.action_id, content),
+            )
 
-    send_message(conversation, message_id="m-2", content=content, origin=origin)
+    send_message(
+        conversation,
+        message_id="m-2",
+        content=content,
+        origin=origin,
+        hook_turn=hook_turn,
+    )
 
     entry = read_todo(user_id=USER, todo_id=todo_id)
     assert entry is not None and entry.todo.check is not None

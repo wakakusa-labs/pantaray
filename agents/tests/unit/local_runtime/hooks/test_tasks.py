@@ -954,3 +954,39 @@ def test_a_turn_of_a_task_that_fires_again_says_so() -> None:
 
     assert ACTION_HOOK_REPEATS_NOTE in build_task(HOOK, HOURLY, PROMPT).text(())
     assert ACTION_HOOK_REPEATS_NOTE not in once.text(())
+
+
+@pytest.mark.parametrize("change", ["switched_off", "replaced", "deleted"])
+def test_a_task_changed_after_the_claim_holds_back_its_turn(
+    world: _World, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    # Catches a turn sent after the claim although the user switched the task
+    # off, replaced it or deleted it before the turn was stored,
+    # so a task the user stopped still works; and a held-back turn counted as
+    # the task failing.
+    action_id = world.save()
+    send = conversations.submit_action_message
+
+    def change_then_send(command: SubmitActionMessageCommand) -> object:
+        if change == "switched_off":
+            world.enable(False)
+        elif change == "replaced":
+            world.save(prompt="Check the build and the tests.", now=NINE)
+        else:
+            delete_task(
+                db_path=world.db,
+                busy_timeout_ms=1_000,
+                user_id=USER,
+                action_id=action_id,
+                hook_id=HOOK,
+            )
+        return send(command)
+
+    monkeypatch.setattr(conversations, "submit_action_message", change_then_send)
+    world.tick(NINE)
+
+    assert world.turns() == []
+    listed = list_hooks(db_path=world.db, busy_timeout_ms=1_000, user_id=USER)
+    assert [(view.hook_id, view.failure_count) for view in listed] == (
+        [] if change == "deleted" else [(HOOK, 0)]
+    )

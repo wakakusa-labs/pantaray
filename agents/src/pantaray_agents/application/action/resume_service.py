@@ -263,18 +263,21 @@ class ActionResumeService:
                 failure_code=ACTION_FAILURE_CODE_RESUME_NOT_ALLOWED,
                 message="A new USER turn requires prior persisted Action history.",
             )
-        if checkpoint_state.get("step") != expected_step_number:
-            raise ResumeStateError(
-                failure_code=ACTION_FAILURE_CODE_RESUME_CHECKPOINT_INVALID,
-                message="USER step number does not follow the runtime checkpoint.",
-            )
         legacy_temp_dir = Path(str(checkpoint_state.get("action_temp_dir") or ""))
         if legacy_temp_dir.is_absolute() and legacy_temp_dir.name == ".runtime-temp":
             raise ResumeStateError(
                 failure_code=ACTION_FAILURE_CODE_RESUME_CHECKPOINT_INVALID,
                 message="A legacy Action-wide temp path cannot open a new USER turn.",
             )
-        return reset_state_for_new_user_turn(checkpoint_state, started_at=started_at)
+        reset_state = reset_state_for_new_user_turn(
+            checkpoint_state, started_at=started_at
+        )
+        if reset_state.get("step") != expected_step_number:
+            raise ResumeStateError(
+                failure_code=ACTION_FAILURE_CODE_RESUME_CHECKPOINT_INVALID,
+                message="USER step number does not follow the runtime checkpoint.",
+            )
+        return reset_state
 
     def build_resume_failure_state(
         self,

@@ -6,6 +6,7 @@ import copy
 from collections.abc import MutableMapping
 from typing import cast
 
+from pantaray_agents.agents.action_agent.runtime.handlers.nodes import common
 from pantaray_agents.agents.action_agent.runtime.state import ActionAgentState
 
 
@@ -17,6 +18,14 @@ def reset_state_for_new_user_turn(
     """Return a reset continuation state without projecting the durable USER."""
 
     reset = copy.deepcopy(state)
+    # A pending call takes the number its THINK (or approval-pause row) already
+    # holds, so dropping the call leaves ``step`` on a durable row; the next
+    # durable step follows it. Calls already run advanced ``step`` past theirs.
+    if reset.get("next_action") is not None and any(
+        entry["step_number"] == reset["step"]
+        for entry in common.get_history_for_scope(reset, common.SUPERVISOR_SCOPE_HANDLE)
+    ):
+        reset["step"] += 1
     reset["phase"] = "init"
     reset["status"] = "processing"
     reset["started_at"] = started_at

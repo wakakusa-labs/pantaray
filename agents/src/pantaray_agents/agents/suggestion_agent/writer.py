@@ -135,8 +135,8 @@ def writer_tool(*, with_todo: bool, followups: int = 0) -> LlmToolDefinition:
             "maxItems": followups,
             "items": {"type": "string", "minLength": 1},
             "description": (
-                "One sentence for each follow-up, in the order given, saying "
-                "what Pantaray will do and when; shown after the message."
+                "One sentence for each follow-up, in the order given; shown "
+                "after the message."
             ),
         }
     return _tool(properties, "Submit the message and its TODO.")

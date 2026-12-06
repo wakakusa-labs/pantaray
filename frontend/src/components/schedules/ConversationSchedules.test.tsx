@@ -224,7 +224,7 @@ describe('ScheduleCards', () => {
 
     const cards = await screen.findByRole('list', { name: ja('schedules.strip.label') });
     expect(within(cards).getByRole('listitem')).toHaveTextContent(/^毎日 7:30/);
-    expect(cards).not.toHaveTextContent(hook().message);
+    expect(within(cards).getByText(hook().message)).not.toBeVisible();
     fireEvent.click(within(cards).getByRole('switch'));
     expect(bridge.setEnabled).toHaveBeenCalledWith({ hook_id: 'task.one', enabled: false });
     await waitFor(() => expect(within(cards).getByRole('switch')).not.toBeChecked());
@@ -256,5 +256,29 @@ describe('ScheduleCards', () => {
 
     expect(bridge.setEnabled).toHaveBeenCalledWith({ hook_id: 'task.one', enabled: false });
     await waitFor(() => expect(within(cards).getByRole('switch')).not.toBeChecked());
+  });
+
+  // Catches two schedules at the same time whose switches read the same, so a screen reader
+  // cannot tell which one it turns off.
+  it('tells apart the switches of schedules at the same time by what they send', async () => {
+    installBridge([
+      {
+        hooks: [
+          hook({ hook_id: 'task.a', message: '売上の数字を集計してください。' }),
+          hook({ hook_id: 'task.b', message: '在庫の残りを確かめてください。' }),
+        ],
+        recording_ready: true,
+        watched_message_services: [],
+      },
+    ]);
+    render(
+      <UiLanguageProvider initialLanguage="ja">
+        <ScheduleCards select={() => true} />
+      </UiLanguageProvider>
+    );
+
+    const switches = await screen.findAllByRole('switch', { name: ja('schedules.switch') });
+    expect(switches[0]).toHaveAccessibleDescription('毎日 0:00 売上の数字を集計してください。');
+    expect(switches[1]).toHaveAccessibleDescription('毎日 0:00 在庫の残りを確かめてください。');
   });
 });

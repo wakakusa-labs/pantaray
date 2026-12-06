@@ -137,6 +137,9 @@ function ScheduleLine({
 }) {
   const { t, language } = useI18n();
   const textId = useId();
+  const messageId = useId();
+  // Its words and the head of what it sends tell apart schedules that run at the same time.
+  const describedBy = `${textId} ${messageId}`;
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const change = async (enabled: boolean) => {
@@ -210,6 +213,10 @@ function ScheduleLine({
             <p>{hook.message}</p>
           </details>
         ) : null}
+        {/* A card leaves what it sends to the conversation; its controls still name it. */}
+        <span id={messageId} hidden>
+          {messageHead(hook.message)}
+        </span>
         {failed ? (
           <p className="conversation-schedule__note settings-section-error" role="alert">
             {t('schedules.changeFailed')}
@@ -220,7 +227,7 @@ function ScheduleLine({
         <button
           type="button"
           className="history-filter-button todo-import__register"
-          aria-describedby={textId}
+          aria-describedby={describedBy}
           disabled={pending}
           onClick={() => void change(true)}
         >
@@ -229,11 +236,22 @@ function ScheduleLine({
       ) : (
         <ScheduleSwitch
           on={hook.enabled}
-          describedBy={textId}
+          describedBy={describedBy}
           disabled={pending}
           onChange={(on) => void change(on)}
         />
       )}
     </li>
   );
+}
+
+const MESSAGE_HEAD_CHARACTERS = 40;
+
+/** The first line of what a schedule sends, cut with an ellipsis. */
+function messageHead(message: string): string {
+  const line = message.trim().split('\n')[0];
+  const characters = Array.from(line);
+  return characters.length > MESSAGE_HEAD_CHARACTERS
+    ? `${characters.slice(0, MESSAGE_HEAD_CHARACTERS).join('')}…`
+    : line;
 }

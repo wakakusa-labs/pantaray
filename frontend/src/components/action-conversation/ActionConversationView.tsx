@@ -18,6 +18,7 @@ import type { ImageGridCopy } from './AttachedImages';
 import { UserItem } from './UserMessage';
 import { CopyTextButton } from './CopyTextButton';
 import { ToolRow, type ToolRowStatus } from './ToolRow';
+import { lastScheduleSteps } from './scheduleSteps';
 import { terminalOutcomeText } from './terminalOutcomeText';
 import { resolveToolDisplay, resolveToolLine } from './toolDisplayName';
 import { useUnadoptedMessages } from './useUnadoptedMessages';
@@ -339,6 +340,7 @@ function WorkSection({
   liveToolKey,
   awaitingApproval,
   toolOutputLoader,
+  scheduleSteps,
   onFocusedContentUnmount,
   registerDisclosure,
 }: {
@@ -351,6 +353,8 @@ function WorkSection({
   liveToolKey: string | undefined;
   awaitingApproval: boolean;
   toolOutputLoader: ActionToolOutputLoader;
+  /** Each schedule's last saving step; only that step shows it. */
+  scheduleSteps: ReadonlyMap<string, string>;
   onFocusedContentUnmount: (key: string) => void;
   registerDisclosure: (key: string, element: HTMLButtonElement | null) => void;
 }) {
@@ -362,7 +366,9 @@ function WorkSection({
   const count = section.lines.filter((line) => line.kind === 'tool').length;
   // The schedules this work saved once the user said yes, shown under it whether it is open or not.
   const hookIds = section.lines.flatMap((line) =>
-    line.kind === 'tool' && line.entry.hook_id ? [line.entry.hook_id] : []
+    line.kind === 'tool' && line.entry.hook_id && scheduleSteps.get(line.entry.hook_id) === line.key
+      ? [line.entry.hook_id]
+      : []
   );
   // The section holding the run's latest Tool is in progress, and while not waiting on an
   // approval it is live: it shimmers, the on-screen sign of progress.
@@ -455,6 +461,7 @@ export function RunItem({
   stopped,
   position,
   toolOutputLoader,
+  scheduleSteps,
   onFocusedRunUnmount,
 }: {
   run: ActionConversationRunItem;
@@ -463,6 +470,7 @@ export function RunItem({
   stopped: boolean;
   position: number;
   toolOutputLoader: ActionToolOutputLoader;
+  scheduleSteps: ReadonlyMap<string, string>;
   onFocusedRunUnmount: () => void;
 }) {
   const { language, formatDateTime } = useI18n();
@@ -522,6 +530,7 @@ export function RunItem({
             liveToolKey={liveToolKey}
             awaitingApproval={awaitingApproval}
             toolOutputLoader={toolOutputLoader}
+            scheduleSteps={scheduleSteps}
             onFocusedContentUnmount={requestWorkFocus}
             registerDisclosure={registerDisclosure}
           />
@@ -605,6 +614,7 @@ export function ActionConversationView({
   const actionId = view.action?.action_id ?? null;
   const { items, withdraw, sendNow } = useUnadoptedMessages(view, lifecycle);
   const runs = items.filter((item): item is ActionConversationRunItem => item.kind === 'run');
+  const scheduleSteps = lastScheduleSteps(items);
   const restoreConversationFocus = useCallback(() => conversationRef.current?.focus(), []);
   const latestRun = runs.find((run) => run.runId === view.action?.latest_run_id) ?? null;
   // 実行が始まったことと、確認を待っていることは、ツール行が 1 つも出ていなくても伝わらないと
@@ -652,6 +662,7 @@ export function ActionConversationView({
                 }
                 position={runs.indexOf(item) + 1}
                 toolOutputLoader={toolOutputLoader}
+                scheduleSteps={scheduleSteps}
                 onFocusedRunUnmount={restoreConversationFocus}
               />
             ) : (

@@ -8,7 +8,7 @@ export function ScheduleSwitch({
   onChange,
 }: {
   on: boolean;
-  /** The schedule's own words, which tell apart the switches where several are shown. */
+  /** Ids of the schedule's own words, which tell apart the switches where several are shown. */
   describedBy: string;
   disabled: boolean;
   onChange: (on: boolean) => void;

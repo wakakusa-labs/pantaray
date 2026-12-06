@@ -232,6 +232,44 @@ describe('ActionConversationView', () => {
     delete window.electron;
   });
 
+  // Catches a schedule shown twice once a later step changed it, the older card with what it no
+  // longer is.
+  it('shows a schedule once, after the last work that set it', async () => {
+    window.electron = {
+      hooks: {
+        list: async () => ({
+          hooks: [hook({ hook_id: 'task.saved', offset: '10h' })],
+          recording_ready: true,
+          watched_message_services: [],
+        }),
+      },
+    } as unknown as Window['electron'];
+    const saving = (key: string, step: number): ActionConversationToolItem => {
+      const line = tool(key, 'create_hook', 'success', step);
+      return { ...line, entry: { ...line.entry, hook_id: 'task.saved' } };
+    };
+    const run: ActionConversationRunItem = {
+      kind: 'run',
+      runId: 'run-1',
+      status: 'success',
+      startedAt: '2026-08-30T00:00:00.000000Z',
+      completedAt: '2026-08-30T00:01:00.000000Z',
+      lines: [
+        canonicalUser('request', 'Remind me every morning'),
+        saving('first', 2),
+        canonicalUser('reply', 'Make it ten'),
+        saving('changed', 4),
+      ],
+    };
+    renderView(viewWith([run], 'success'), 'ja');
+
+    const cards = await screen.findAllByRole('list', { name: 'この会話の予定' });
+    expect(cards).toHaveLength(1);
+    const text = screen.getByRole('article', { name: /^実行 1/ }).textContent!;
+    expect(text.indexOf('毎日 10:00')).toBeGreaterThan(text.indexOf('Make it ten'));
+    delete window.electron;
+  });
+
   it.each(['work', 'commentary', 'tool'] as const)(
     'keeps work chronological and restores %s focus when final work folds around user replies',
     async (focusTarget) => {

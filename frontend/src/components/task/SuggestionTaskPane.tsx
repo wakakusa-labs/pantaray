@@ -241,10 +241,11 @@ export function SuggestionTaskPane({
                 text={snapshot.suggestionText}
                 isStreamFinished={snapshot.interactionContract !== null}
               />
+              {/* The schedules it set up belong to its text; the rating closes the suggestion. */}
+              {todoId ? <ScheduleCards select={todoSchedules(todoId)} /> : null}
               {snapshot.interactionContract !== null ? (
                 <SuggestionRating suggestionId={suggestionId} onBoxOpenChange={showRatingBox} />
               ) : null}
-              {todoId ? <ScheduleCards select={todoSchedules(todoId)} /> : null}
             </div>
           ) : null}
           <FileChips

@@ -1,0 +1,239 @@
+"""An on calendar task: which changes to the calendar fire it, once per form."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from pantaray_agents.hooks.definitions import FieldMatch
+from pantaray_agents.local_runtime.hooks.message_watch import watched_message_services
+from pantaray_agents.local_runtime.hooks.tasks import TaskSchedule
+from pantaray_agents.local_runtime.integrations import registry
+from pantaray_agents.local_runtime.integrations.composio.toolkits import (
+    TOOLKITS_BY_SLUG,
+)
+from pantaray_agents.local_runtime.integrations.contracts import (
+    ToolOutcome,
+    ToolSucceeded,
+)
+from pantaray_agents.schema.agent.base import JSONValue
+from pantaray_agents.utils.timestamps import iso_z, parse_iso_z
+
+from ..test_integration_change_probe import _account, _allow, _FakeGateway
+from . import test_tasks
+from .test_message_watch import _inbox, _probe
+from .test_tasks import USER, _World
+
+world = test_tasks.world
+
+PROMPT = "Prepare the material for this appointment."
+
+
+def _schedule(*match: FieldMatch) -> TaskSchedule:
+    return TaskSchedule(
+        at=None, every=None, offset=None, until=None, on="calendar", match=match
+    )
+
+
+FAIR = _schedule(FieldMatch(field="title", op="contains", values=("fair",)))
+
+
+def _event(
+    key: str,
+    updated: datetime,
+    title: str,
+    *,
+    start: str = "2030-01-10T10:00:00+09:00",
+    status: str = "confirmed",
+    mine: bool = True,
+    created: datetime | None = None,
+) -> dict[str, JSONValue]:
+    # The fields of a Google Calendar event, as events.list gives them, among
+    # others; made up for the test.
+    return {
+        "id": key,
+        "status": status,
+        "summary": title,
+        "location": "Hall B",
+        "created": iso_z(created or updated),
+        "updated": iso_z(updated),
+        "start": {"dateTime": start},
+        "end": {"dateTime": start.replace("10:00", "11:00")},
+        "organizer": {
+            "email": "me@example.com" if mine else "buyer@example.com",
+            "displayName": "Me" if mine else "Buyer",
+            **({"self": True} if mine else {}),
+        },
+        "attendees": [{"email": "buyer@example.com", "responseStatus": "accepted"}],
+    }
+
+
+@dataclass
+class _CalendarGateway(_FakeGateway):
+    """Answers the calendar probe with the events changed since its updatedMin."""
+
+    events: list[dict[str, JSONValue]] = field(default_factory=list)
+    shape_changed: bool = False
+
+    async def execute(
+        self,
+        *,
+        slug: str,
+        account: str,
+        arguments: dict[str, JSONValue],
+        tool_request_id: str,
+    ) -> ToolOutcome:
+        self.executed[account] += 1
+        updated_min = parse_iso_z(str(arguments["updatedMin"]))
+        items: list[JSONValue] = [
+            event
+            for event in self.events
+            if parse_iso_z(str(event["updated"])) >= updated_min
+        ]
+        if self.shape_changed:
+            return ToolSucceeded(data={"events": items})
+        return ToolSucceeded(data={"items": items, "kind": "calendar#events"})
+
+
+@pytest.fixture(autouse=True)
+def _no_gateway_after_test() -> Iterator[None]:
+    yield
+    registry.set_integration_gateway(None)
+
+
+def _calendar(world: _World) -> _CalendarGateway:
+    gateway = _CalendarGateway(
+        entries=[TOOLKITS_BY_SLUG["googlecalendar"]],
+        accounts={"googlecalendar": [_account("cal", "googlecalendar")]},
+    )
+    _allow(world.db, "cal", toolkit="googlecalendar")
+    registry.set_integration_gateway(gateway)
+    return gateway
+
+
+def test_each_form_of_an_event_fires_once_whoever_made_it(world: _World) -> None:
+    # Catches the user's own appointment left out, an attendee's reply firing
+    # again, and a moved or cancelled event not firing.
+    world.save(FAIR, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    added = saved + timedelta(minutes=1)
+    gateway.events = [_event("e1", added, "Trade fair follow-up")]
+    _probe(world, saved - timedelta(minutes=15))
+
+    replied = {**_event("e1", added + timedelta(minutes=5), "Trade fair follow-up")}
+    replied["attendees"] = [
+        {"email": "buyer@example.com", "responseStatus": "declined"}
+    ]
+    replied["created"] = iso_z(added)
+    gateway.events = [replied]
+    _probe(world, saved)
+
+    moved = _event(
+        "e1",
+        added + timedelta(minutes=10),
+        "Trade fair follow-up",
+        start="2030-01-11T10:00:00+09:00",
+        created=added,
+    )
+    gateway.events = [moved]
+    _probe(world, saved + timedelta(minutes=5))
+    gateway.events = [
+        _event(
+            "e1",
+            added + timedelta(minutes=20),
+            "Trade fair follow-up",
+            start="2030-01-11T10:00:00+09:00",
+            status="cancelled",
+            created=added,
+        ),
+        _event("e2", added + timedelta(minutes=20), "Lunch", mine=False),
+    ]
+    _probe(world, saved + timedelta(minutes=15))
+
+    events = _inbox(world)
+    assert len(events) == 3
+    assert ['"change": "created"' in e for e in events] == [True, False, False]
+    assert '"change": "updated"' in events[1] and "2030-01-11" in events[1]
+    assert '"change": "cancelled"' in events[2]
+    assert all('"organized_by": "me"' in e for e in events)
+
+
+def test_a_new_event_alone_fires_on_any_title_and_organizer(world: _World) -> None:
+    # Catches change equals created refused, or firing on later changes.
+    world.save(
+        _schedule(FieldMatch(field="change", op="equals", values=("created",))),
+        PROMPT,
+        now=datetime.now(UTC),
+    )
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    added = saved + timedelta(minutes=1)
+    gateway.events = [_event("e3", added, "Call with a buyer", mine=False)]
+    _probe(world, saved - timedelta(minutes=15))
+    gateway.events = [
+        _event("e3", added + timedelta(hours=1), "Call with Acme", created=added)
+    ]
+    _probe(world, saved)
+
+    (event,) = _inbox(world)
+    assert '"organized_by": "someone_else"' in event
+
+
+def test_a_week_away_is_read_back_after_the_last_whole_read(world: _World) -> None:
+    # Catches the calendar read back only a day, as messages are, so an
+    # appointment made on the second day of a trade fair never fires.
+    world.save(FAIR, PROMPT, now=datetime.now(UTC))
+    now = datetime.now(UTC)
+    with closing(sqlite3.connect(world.db)) as connection, connection:
+        connection.execute(
+            "UPDATE user_hooks SET listening_since = ?",
+            (iso_z(now - timedelta(days=4)),),
+        )
+        connection.execute(
+            """INSERT INTO message_watch_reads(user_id, account, read_through)
+               VALUES (?, 'cal', ?)""",
+            (USER, iso_z(now - timedelta(days=3))),
+        )
+    gateway = _calendar(world)
+    gateway.events = [_event("e4", now - timedelta(days=2), "Trade fair meeting")]
+
+    _probe(world, now - timedelta(minutes=15))
+
+    (event,) = _inbox(world)
+    assert "Trade fair meeting" in event
+
+
+def test_a_result_of_another_shape_is_a_failure_not_an_empty_calendar(
+    world: _World, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Catches a calendar result without its items read as no change: the hook
+    # would say it watches while it never fires.
+    world.save(FAIR, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    gateway.shape_changed = True
+    gateway.events = [_event("e5", saved + timedelta(minutes=1), "Trade fair")]
+
+    with caplog.at_level(logging.WARNING):
+        _probe(world, saved - timedelta(minutes=15))
+
+    assert _inbox(world) == []
+    assert [record.__dict__.get("reason") for record in caplog.records] == [
+        "unreadable_result"
+    ]
+    assert (
+        watched_message_services(db_path=world.db, busy_timeout_ms=1_000, user_id=USER)
+        == ()
+    )
+    with closing(sqlite3.connect(world.db)) as connection:
+        (reads,) = connection.execute(
+            "SELECT COUNT(*) FROM message_watch_reads"
+        ).fetchone()
+    assert reads == 0

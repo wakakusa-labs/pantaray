@@ -7,8 +7,9 @@ of the period to look at alone, which the caller derives from the last Insight
 that ran, so no read position is stored here; a window whose run is skipped is
 never probed, and the next run that proceeds reaches back over it.
 
-The messages a mail or chat service's probe reads also go to the on message
-hooks (`hooks.message_watch`), so those hooks see a message when a probe runs.
+The items a mail, chat or calendar service's probe reads also go to the on
+message and on calendar hooks (`hooks.message_watch`), so those hooks see an
+item when a probe runs.
 """
 
 from __future__ import annotations
@@ -24,7 +25,8 @@ from pathlib import Path
 from typing import Final
 
 from pantaray_agents.local_runtime.hooks.message_watch import (
-    message_hooks_listening,
+    WATCHED_EVENT,
+    listening_events,
     message_read_from,
     record_message_service,
     record_messages,
@@ -42,7 +44,7 @@ from .contracts import (
     ToolFailed,
     ToolSucceeded,
 )
-from .probe_messages import MessagePage, ProbedMessage, read_messages, result_since
+from .probe_messages import MessagePage, ProbedItem, read_messages, result_since
 from .registry import get_integration_gateway
 
 logger = logging.getLogger(__name__)
@@ -57,10 +59,6 @@ MESSAGE_PAGES_MAX: Final = 5
 # Further pages stop this long before the budget, so what they read is still
 # recorded, and the run keeps the first page.
 PAGES_MARGIN_SECONDS: Final = 2.0
-# As far back as a run's probe reaches after an absence (short_insight's
-# PROBE_MAX_LOOKBACK): while a hook waits on a message, an account's read
-# reaches back to where the hooks' reading of it left off, no further.
-MESSAGE_READ_MAX_LOOKBACK: Final = timedelta(hours=24)
 # All probes of one run together. The run is the only Suggestion trigger and
 # runs one at a time, so a hung service must not hold back this window or the
 # next; 25 s is far below the 15-minute cadence and leaves the Insight its time.
@@ -90,7 +88,7 @@ async def collect_external_changes(
     if gateway is None or not gateway.limits().can_execute:
         return None
     sections: list[str] = []
-    # Per mail or chat service checked for the message hooks: whether an
+    # Per mail, chat or calendar service checked for the hooks: whether an
     # account of it was read. Noted below, so a check out of time counts too.
     read_services: dict[str, bool] = {}
     deadline = asyncio.get_running_loop().time() + PROBE_BUDGET_SECONDS
@@ -137,8 +135,8 @@ async def _collect_sections(
     pages_deadline: float,
     read_services: dict[str, bool],
 ) -> None:
-    # Only while a hook waits on a message are further pages worth reading.
-    listening = message_hooks_listening(
+    # Only while a hook waits on a service's items are they read for hooks.
+    listening = listening_events(
         db_path=db_path,
         busy_timeout_ms=busy_timeout_ms,
         user_id=user_id,
@@ -146,12 +144,13 @@ async def _collect_sections(
     )
     # Every service to check starts unread, before any wait, so one that time
     # runs out before is noted as unread, not left at its last note.
-    if listening:
-        read_services.update(
-            (entry.display_name, False)
-            for entry in gateway.toolkits()
-            if entry.probe is not None and entry.probe.messages is not None
-        )
+    read_services.update(
+        (entry.display_name, False)
+        for entry in gateway.toolkits()
+        if entry.probe is not None
+        and entry.probe.messages is not None
+        and WATCHED_EVENT[entry.probe.messages] in listening
+    )
     # Appends as each probe finishes, so a timeout keeps what already arrived.
     for entry in gateway.toolkits():
         probe = entry.probe
@@ -175,9 +174,11 @@ async def _collect_sections(
             ):
                 continue
             read_at = datetime.now(UTC)
-            # While a hook waits on a message, the one read reaches back to
-            # where the account's last whole read began, so a period whose
-            # read failed or fell short is read again.
+            event = None if probe.messages is None else WATCHED_EVENT[probe.messages]
+            watched = event is not None and event in listening
+            # While a hook waits on the service's items, the one read reaches
+            # back to where the account's last whole read began, so a period
+            # whose read failed or fell short is read again.
             start = (
                 _read_start(
                     message_read_from(
@@ -185,12 +186,14 @@ async def _collect_sections(
                         busy_timeout_ms=busy_timeout_ms,
                         user_id=user_id,
                         account=account.account,
+                        event=event,
                         now=read_at,
                     ),
                     since=since,
                     read_at=read_at,
+                    read_back=probe.read_back,
                 )
-                if listening and probe.messages is not None
+                if watched and event is not None
                 else since
             )
             arguments = substitute_window(probe.arguments, start)
@@ -204,7 +207,13 @@ async def _collect_sections(
             )
             if outcome is None:
                 continue
-            page = _read_page(probe, outcome, toolkit=entry.toolkit)
+            # Read as items only where a hook waits on them or the run needs
+            # them, so a result of an unexpected shape stops nothing else.
+            page = (
+                _read_page(probe, outcome, toolkit=entry.toolkit)
+                if watched or not probe.query_bounds_window
+                else None
+            )
             if page is not None and entry.display_name in read_services:
                 read_services[entry.display_name] = True
             # The run sees its own period of the first page, as before any
@@ -214,8 +223,8 @@ async def _collect_sections(
             elif page is not None:
                 data = result_since(probe.messages, outcome, since)
             else:
-                # Not readable as messages: whole, where it holds the run's
-                # period alone.
+                # Not read as items: whole, where it holds the run's period
+                # alone.
                 data = (
                     outcome.data
                     if probe.query_bounds_window and start == since
@@ -225,7 +234,7 @@ async def _collect_sections(
                 sections.append(
                     f"### {entry.display_name} ({account.label})\n{_compact(data)}"
                 )
-            if page is None or probe.messages is None or not listening:
+            if page is None or probe.messages is None or not watched:
                 continue
             messages, whole = await _read_period(
                 gateway,
@@ -271,13 +280,17 @@ def _note_service(
 
 
 def _read_start(
-    read_from: datetime | None, *, since: datetime, read_at: datetime
+    read_from: datetime | None,
+    *,
+    since: datetime,
+    read_at: datetime,
+    read_back: timedelta,
 ) -> datetime:
     """Where the read starts: the run's period, or earlier where the hooks'
-    reading of the account left off; never past the reach back."""
+    reading of the account left off; never past the probe's reach back."""
 
     start = since if read_from is None else min(since, read_from)
-    return max(start, read_at - MESSAGE_READ_MAX_LOOKBACK)
+    return max(start, read_at - read_back)
 
 
 def _may_probe(
@@ -370,7 +383,7 @@ async def _read_period(
     request: str,
     since: datetime,
     deadline: float,
-) -> tuple[tuple[ProbedMessage, ...], bool]:
+) -> tuple[tuple[ProbedItem, ...], bool]:
     """The messages since ``since`` over as many pages as reach back to it, up
     to ``MESSAGE_PAGES_MAX``, after ``first``, and whether they are all of
     the period's. A page not read in time, failed or
@@ -382,9 +395,7 @@ async def _read_period(
 
     pages = [first]
     next_page = first.next_page
-    while next_page is not None and all(
-        message.at >= since for message in pages[-1].messages
-    ):
+    while next_page is not None and all(item.at >= since for item in pages[-1].items):
         if len(pages) == MESSAGE_PAGES_MAX or not _may_probe(
             gateway,
             toolkit=toolkit,
@@ -420,10 +431,8 @@ async def _read_period(
     return _since(pages, since), True
 
 
-def _since(pages: Sequence[MessagePage], since: datetime) -> tuple[ProbedMessage, ...]:
-    return tuple(
-        message for page in pages for message in page.messages if message.at >= since
-    )
+def _since(pages: Sequence[MessagePage], since: datetime) -> tuple[ProbedItem, ...]:
+    return tuple(item for page in pages for item in page.items if item.at >= since)
 
 
 def _record_messages(
@@ -433,7 +442,7 @@ def _record_messages(
     user_id: str,
     service: str,
     account: str,
-    messages: tuple[ProbedMessage, ...],
+    messages: tuple[ProbedItem, ...],
     read_through: datetime | None,
 ) -> None:
     try:

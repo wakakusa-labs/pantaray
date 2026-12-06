@@ -139,6 +139,21 @@ export const OVERLAY_MESSAGES = defineMessages({
       'The name and ID of the app that started using the microphone, and its window title then',
     'overlay.approvalRequired.hook.matchedMessage':
       'The service, sender, subject, start of the text and channel of the message that arrived',
+    'overlay.approvalRequired.hook.matchedCalendar':
+      "The event's title, organizer, change, whether you organize it, start and end, and place",
+    'overlay.approvalRequired.hook.calendarChange':
+      'When an event is {verb} in Google Calendar where {conditions}',
+    'overlay.approvalRequired.hook.calendarChangeAny': 'When an event is {verb} in Google Calendar',
+    'overlay.approvalRequired.hook.calendar.created': 'added',
+    'overlay.approvalRequired.hook.calendar.updated': 'changed',
+    'overlay.approvalRequired.hook.calendar.cancelled': 'cancelled',
+    'overlay.approvalRequired.hook.calendar.any': 'added, changed or cancelled',
+    'overlay.approvalRequired.hook.calendar.meMiddle': 'you organize it, and ',
+    'overlay.approvalRequired.hook.calendar.meLast': 'you organize it',
+    'overlay.approvalRequired.hook.calendar.someoneElseMiddle': 'someone else organizes it, and ',
+    'overlay.approvalRequired.hook.calendar.someoneElseLast': 'someone else organizes it',
+    'overlay.approvalRequired.hook.field.title': 'title',
+    'overlay.approvalRequired.hook.field.organizer': 'organizer',
     'overlay.approvalRequired.hook.message': 'Message it sends',
     'overlay.approvalRequired.hook.once': 'Once, {time}',
     'overlay.approvalRequired.hook.everyHour': 'Every hour at :{minute}',
@@ -361,6 +376,21 @@ export const OVERLAY_MESSAGES = defineMessages({
       'マイクを使い始めたアプリの名前と識別子、そのときのウィンドウの題名',
     'overlay.approvalRequired.hook.matchedMessage':
       '届いたメッセージのサービス、送り主、件名、本文の始め、チャンネル',
+    'overlay.approvalRequired.hook.matchedCalendar':
+      '予定の名前、主催者、変化、自分が主催かどうか、開始と終了、場所',
+    'overlay.approvalRequired.hook.calendarChange':
+      'Googleカレンダーで、{conditions}予定が{verb}とき',
+    'overlay.approvalRequired.hook.calendarChangeAny': 'Googleカレンダーで予定が{verb}とき',
+    'overlay.approvalRequired.hook.calendar.created': '入った',
+    'overlay.approvalRequired.hook.calendar.updated': '変わった',
+    'overlay.approvalRequired.hook.calendar.cancelled': '取り消された',
+    'overlay.approvalRequired.hook.calendar.any': '入ったか変わったか取り消された',
+    'overlay.approvalRequired.hook.calendar.meMiddle': '自分が主催し、',
+    'overlay.approvalRequired.hook.calendar.meLast': '自分が主催する',
+    'overlay.approvalRequired.hook.calendar.someoneElseMiddle': 'ほかの人が主催し、',
+    'overlay.approvalRequired.hook.calendar.someoneElseLast': 'ほかの人が主催する',
+    'overlay.approvalRequired.hook.field.title': '予定名',
+    'overlay.approvalRequired.hook.field.organizer': '主催者',
     'overlay.approvalRequired.hook.message': '送る内容',
     'overlay.approvalRequired.hook.once': '{time} に1回',
     'overlay.approvalRequired.hook.everyHour': '毎時 {minute} 分',

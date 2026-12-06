@@ -637,6 +637,17 @@ async def test_a_replace_that_only_moves_where_it_goes_is_a_new_definition(
                 "match": [{"field": "service", "op": "contains", "values": ["mail"]}],
             },
         },
+        *(
+            {
+                **DAILY,
+                "trigger": {"kind": "on", "on": "calendar", "match": [match]},
+            }
+            for match in (
+                {"field": "change", "op": "contains", "values": ["create"]},
+                {"field": "change", "op": "equals", "values": ["deleted"]},
+                {"field": "organized_by", "op": "equals", "values": ["mine"]},
+            )
+        ),
     ],
 )
 async def test_a_hook_that_cannot_run_as_meant_is_refused_before_asking(
@@ -646,7 +657,8 @@ async def test_a_hook_that_cannot_run_as_meant_is_refused_before_asking(
     # (a past or zone-less time, a misplaced offset), a title or place that
     # this_session would drop, and a new TODO with no title, a title it could
     # not have, or a place the workspace does not have, and a service matched
-    # by part of its name, which the screens would show as naming one.
+    # by part of its name, which the screens would show as naming one, or a
+    # calendar change or organizer named by anything but one of its values.
     refused = await _preflight(env, args, f"request-{next(_REQUESTS)}")
     assert isinstance(refused.control, FailedToolControl)
     assert isinstance(refused.result.output, dict)

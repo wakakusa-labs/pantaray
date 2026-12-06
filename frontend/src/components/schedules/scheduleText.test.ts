@@ -209,3 +209,85 @@ describe('describeTrigger for a message', () => {
     ).toBe(expected);
   });
 });
+
+describe('describeTrigger for a calendar change', () => {
+  const change = (...values: string[]): ScheduleFieldMatch => ({
+    field: 'change',
+    op: 'equals',
+    values,
+  });
+  const role = (value: string): ScheduleFieldMatch => ({
+    field: 'organized_by',
+    op: 'equals',
+    values: [value],
+  });
+  const title: ScheduleFieldMatch = { field: 'title', op: 'contains', values: ['展示会'] };
+  const organizer: ScheduleFieldMatch = {
+    field: 'organizer',
+    op: 'contains',
+    values: ['buyer@example.com'],
+  };
+
+  // Catches the change worded as a condition instead of what happens, every change left
+  // unsaid when none is named, and whose event it is dropped or worded as a field.
+  it.each([
+    ['ja', [change('created')], 'Googleカレンダーで予定が入ったとき'],
+    [
+      'ja',
+      [role('me'), title],
+      'Googleカレンダーで、自分が主催し、予定名に『展示会』を含む予定が入ったか変わったか取り消されたとき',
+    ],
+    [
+      'ja',
+      [change('cancelled'), role('someone_else')],
+      'Googleカレンダーで、ほかの人が主催する予定が取り消されたとき',
+    ],
+    [
+      'ja',
+      [change('created', 'updated'), title, organizer],
+      'Googleカレンダーで、予定名に『展示会』を含み、主催者に『buyer@example.com』を含む予定が入ったか変わったとき',
+    ],
+    ['en', [change('created')], 'When an event is added in Google Calendar'],
+    [
+      'en',
+      [role('me'), title],
+      'When an event is added, changed or cancelled in Google Calendar where you organize it, and title contains “展示会”',
+    ],
+    [
+      'en',
+      [change('cancelled'), role('someone_else')],
+      'When an event is cancelled in Google Calendar where someone else organizes it',
+    ],
+    [
+      'en',
+      [change('created', 'updated'), title, organizer],
+      'When an event is added or changed in Google Calendar where title contains “展示会”, and organizer contains “buyer@example.com”',
+    ],
+  ] as const)('%s: %#', (language, match, expected) => {
+    const t = (key: MessageKey, vars?: Record<string, string | number>) =>
+      translate(language, key, vars);
+    expect(describeTrigger({ kind: 'on', on: 'calendar', match }, t, language)).toBe(expected);
+  });
+});
+
+describe('notWatchingKey for a calendar schedule', () => {
+  const added = hook({
+    on: 'calendar',
+    every: null,
+    match: [{ field: 'change', op: 'equals', values: ['created'] }],
+  });
+
+  // Catches a calendar schedule judged by the mail and chat services, or said to watch while
+  // the last check could not read the calendar.
+  it('follows whether the last check read the calendar', () => {
+    expect(
+      notWatchingKey(added, { recording_ready: true, watched_message_services: ['Gmail'] })
+    ).toBe('schedules.notWatchingCalendar');
+    expect(
+      notWatchingKey(added, {
+        recording_ready: true,
+        watched_message_services: ['Google Calendar'],
+      })
+    ).toBeNull();
+  });
+});

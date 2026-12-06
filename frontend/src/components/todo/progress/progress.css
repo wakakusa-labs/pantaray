@@ -505,6 +505,8 @@ button.todo-progress-cell:focus-visible {
 
 .todo-goal-form__field {
   display: grid;
+  /* An error under only one of a pair keeps the other's label and input in line. */
+  align-content: start;
   flex: 1 1 140px;
   gap: 4px;
   min-width: 0;

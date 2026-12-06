@@ -11,7 +11,7 @@ import {
   formatQuantity,
   goalName,
   lateSentence,
-  missesDeadline,
+  missedDeadline,
   paceOutcome,
   recordCount,
   recordsFor,
@@ -21,17 +21,18 @@ import {
 
 import './progress.css';
 
-/** The share so far on a thin track, with a tick where a straight line to the deadline is now. */
+/**
+ * The share so far on a thin track, with a tick where a straight line to the deadline is now when
+ * there is a deadline.
+ */
 function GoalTrack({
   share,
-  expectedShare,
-  expectedLabel,
+  expected,
   nowLabel,
   targetLabel,
 }: {
   share: number;
-  expectedShare: number;
-  expectedLabel: string;
+  expected: { share: number; label: string } | null;
   nowLabel: string;
   targetLabel: string;
 }) {
@@ -42,12 +43,16 @@ function GoalTrack({
           className="todo-progress-track__fill"
           style={{ width: `${Math.min(share, 1) * 100}%` }}
         />
-        <i
-          className="todo-progress-track__tick"
-          style={{ left: `${Math.min(expectedShare, 1) * 100}%` }}
-          title={expectedLabel}
-        />
-        <span className="todo-progress-sr-only">{expectedLabel}</span>
+        {expected ? (
+          <>
+            <i
+              className="todo-progress-track__tick"
+              style={{ left: `${Math.min(expected.share, 1) * 100}%` }}
+              title={expected.label}
+            />
+            <span className="todo-progress-sr-only">{expected.label}</span>
+          </>
+        ) : null}
       </div>
       <div className="todo-progress-track__under">
         <span>{nowLabel}</span>
@@ -68,7 +73,7 @@ function otherUnitSentence(i18n: ProgressI18n, records: readonly ProgressRecordV
   });
 }
 
-/** The goal's name over its project and deadline. */
+/** The goal's name over its project and, when it has one, its deadline. */
 function GoalName({
   goal,
   projectName,
@@ -86,11 +91,13 @@ function GoalName({
         <b>{goalName(i18n, goal)}</b>
         <small>
           <span>{projectName}</span>
-          <span>
-            {i18n.t('todoProgress.goal.deadline', {
-              deadline: formatDate(i18n, today, goal.deadline),
-            })}
-          </span>
+          {goal.deadline ? (
+            <span>
+              {i18n.t('todoProgress.goal.deadline', {
+                deadline: formatDate(i18n, today, goal.deadline),
+              })}
+            </span>
+          ) : null}
         </small>
       </div>
     </div>
@@ -144,6 +151,15 @@ export function GoalProgress({
     );
   }
 
+  if (progress.kind === 'no_target') {
+    // Words alone: nothing to count, so no number.
+    return (
+      <section className="todo-progress-goal" aria-label={label}>
+        <GoalName goal={progress.goal} projectName={projectName} today={today} />
+      </section>
+    );
+  }
+
   const { goal } = progress;
   const otherUnit = recordsFor(progress.other_unit_record_ids, recordsById);
   const otherUnitNote =
@@ -157,7 +173,7 @@ export function GoalProgress({
           {otherUnit.length === 0
             ? t('todoProgress.goal.noRecords')
             : t('todoProgress.goal.noRecordsInUnit', {
-                unit: t('todoProgress.unitQuoted', { unit: goal.unit }),
+                unit: t('todoProgress.unitQuoted', { unit: goal.target.unit }),
               })}
         </p>
         <div className="todo-progress-goal__pace">{otherUnitNote}</div>
@@ -166,13 +182,15 @@ export function GoalProgress({
   }
 
   const { pace } = progress;
-  const late = (progress.deadline_passed && pace.kind !== 'reached') || missesDeadline(progress);
+  const passed = progress.deadline_passed && pace.kind !== 'reached' ? goal.deadline : null;
+  const missed = missedDeadline(progress);
+  const late = passed !== null || missed !== null;
   const paceText = [
-    progress.deadline_passed && pace.kind !== 'reached'
-      ? t('todoProgress.goal.deadlinePassed', { deadline: formatDate(i18n, today, goal.deadline) })
+    passed
+      ? t('todoProgress.goal.deadlinePassed', { deadline: formatDate(i18n, today, passed) })
       : null,
     paceOutcome(i18n, pace),
-    missesDeadline(progress) ? lateSentence(i18n, today, goal) : null,
+    missed ? lateSentence(i18n, today, missed) : null,
   ]
     .filter((sentence): sentence is string => sentence !== null)
     .join(t('todoProgress.sentenceSeparator'));
@@ -181,12 +199,18 @@ export function GoalProgress({
       <GoalName goal={goal} projectName={projectName} today={today} />
       <GoalTrack
         share={progress.share}
-        expectedShare={progress.expected_share}
-        expectedLabel={t('todoProgress.goal.expected', {
-          share: formatPercent(i18n, progress.expected_share),
-        })}
-        nowLabel={formatQuantity(i18n, progress.total, goal.unit)}
-        targetLabel={formatQuantity(i18n, goal.target, goal.unit)}
+        expected={
+          progress.expected_share === null
+            ? null
+            : {
+                share: progress.expected_share,
+                label: t('todoProgress.goal.expected', {
+                  share: formatPercent(i18n, progress.expected_share),
+                }),
+              }
+        }
+        nowLabel={formatQuantity(i18n, progress.total, goal.target.unit)}
+        targetLabel={formatQuantity(i18n, goal.target.quantity, goal.target.unit)}
       />
       <div className="todo-progress-goal__pace">
         <b>{formatPercent(i18n, progress.share)}</b>

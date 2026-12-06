@@ -24,15 +24,14 @@ afterEach(cleanup);
 
 const ja = (ui: ReactNode) => <UiLanguageProvider initialLanguage="ja">{ui}</UiLanguageProvider>;
 
-const GOAL: GoalView = {
+const GOAL = {
   project_id: 'p-sales',
   text: '売上',
-  target: 300_000_000,
-  unit: '円',
+  target: { quantity: 300_000_000, unit: '円' },
   deadline: '2027-08-31',
   // Noon UTC is 10/1 on the calendar of any machine the tests run on.
   set_at: '2026-10-01T12:00:00Z',
-};
+} satisfies GoalView;
 
 const record = (
   record_id: string,
@@ -217,6 +216,23 @@ it('marks a pace that misses its deadline, in the goal and in the lead', () => {
   );
 });
 
+it('shows a goal without a deadline with its share and pace, but no deadline, tick or lateness', () => {
+  renderView(
+    page({ goals: [measured({ goal: { ...GOAL, deadline: null }, expected_share: null })] })
+  );
+  expect(goalRow()).not.toHaveTextContent('まで');
+  expect(goalRow().querySelector('.todo-progress-track__tick')).toBeNull();
+  expect(goalRow().querySelector('.todo-progress-goal__late')).toBeNull();
+  expect(goalRow()).toHaveTextContent('10%');
+  expect(lead()).toHaveTextContent(/このペースなら 2027 年 6 月のはじめに届きます。$/);
+
+  renderView(
+    page({ goals: [{ kind: 'no_target', goal: { ...GOAL, target: null, deadline: null } }] })
+  );
+  expect(goalRow()).toHaveTextContent('売上');
+  expect(goalRow()).not.toHaveTextContent('まで');
+});
+
 it('leads with the whole month or year on any other page, never with the weeks spilling in', () => {
   // October's page seen from November: 10/30's r3, while 11/1's row spills in from November.
   const october = record('r6', '2026-11-01', '11/1 の受注', 1_000, '円');
@@ -271,6 +287,18 @@ it('shows no number for a goal without records, and offers a goal to a project w
   expect(lead()).not.toHaveTextContent('目標');
   fireEvent.click(within(goalRow()).getByRole('button', { name: '目標を設定' }));
   expect(handlers.onSetGoal).toHaveBeenCalledWith('p-sales');
+});
+
+it('shows a goal in words alone with no number, and one without words by its amount', () => {
+  renderView(page({ goals: [{ kind: 'no_target', goal: { ...GOAL, target: null } }] }));
+  expect(goalRow()).toHaveTextContent('売上');
+  expect(goalRow()).toHaveTextContent('2027/8/31 まで');
+  expect(goalRow()).not.toHaveTextContent(/%|円/);
+  expect(lead()).not.toHaveTextContent('目標');
+
+  renderView(page({ goals: [measured({ goal: { ...GOAL, text: null } })] }));
+  expect(within(goalRow()).getByText('300,000,000 円', { selector: 'b' })).toBeInTheDocument();
+  expect(lead()).toHaveTextContent('300,000,000 円の目標に対して、いまは 10% です。');
 });
 
 it('tells each pace without a number it does not have', () => {
@@ -476,49 +504,53 @@ function renderForm(goal: GoalView | null, failure: string | null = null) {
   return handlers;
 }
 
-it('tells what to fix in the goal form before sending anything', async () => {
+it('asks for words or an amount with its unit, and tells only what is still left to fix', async () => {
   const handlers = renderForm(null);
   const dialog = screen.getByRole('dialog', { name: '販路開拓の目標を決める' });
+  const field = (label: string) => within(dialog).getByLabelText(label, { exact: true });
   await userEvent.click(within(dialog).getByRole('button', { name: '保存' }));
   expect(handlers.onSave).not.toHaveBeenCalled();
-  expect(within(dialog).getByLabelText('目標')).toHaveAccessibleDescription(
-    '目標を書いてください。'
-  );
-  expect(within(dialog).getByLabelText('目標')).toHaveFocus();
-  expect(within(dialog).getByLabelText('量')).toHaveAccessibleDescription(
-    '量は 0 より大きい数で書いてください。'
-  );
-  expect(within(dialog).getByLabelText('単位')).toHaveAccessibleDescription(
-    '単位を書いてください。'
-  );
-  expect(within(dialog).getByLabelText('期限')).toHaveAccessibleDescription(
-    '期限を選んでください。'
-  );
+  expect(field('目標')).toHaveAccessibleDescription('目標か、量と単位のどちらかを書いてください。');
+  expect(field('目標')).toHaveFocus();
+  expect(field('量')).not.toHaveAttribute('aria-invalid');
+  expect(field('単位')).not.toHaveAttribute('aria-invalid');
+  // The deadline is optional.
+  expect(field('期限')).not.toHaveAttribute('aria-invalid');
 
-  await userEvent.type(within(dialog).getByLabelText('目標'), ' 売上 ');
-  await userEvent.type(within(dialog).getByLabelText('量'), '0');
-  await userEvent.type(within(dialog).getByLabelText('単位'), '円');
-  fireEvent.change(within(dialog).getByLabelText('期限'), { target: { value: '2027-08-31' } });
-  await userEvent.click(within(dialog).getByRole('button', { name: '保存' }));
-  expect(handlers.onSave).not.toHaveBeenCalled();
-  expect(within(dialog).getByLabelText('量')).toHaveAccessibleDescription(
-    '量は 0 より大きい数で書いてください。'
-  );
-  expect(within(dialog).getByLabelText('目標')).not.toHaveAttribute('aria-invalid');
-
-  await userEvent.clear(within(dialog).getByLabelText('量'));
-  await userEvent.type(within(dialog).getByLabelText('量'), '300000000');
+  // An amount alone needs its unit; the words' error goes as soon as the amount is there.
+  await userEvent.type(field('量'), '0');
+  expect(field('目標')).not.toHaveAttribute('aria-invalid');
+  expect(field('量')).toHaveAccessibleDescription('量は 0 より大きい数で書いてください。');
+  expect(field('単位')).toHaveAccessibleDescription('量の単位を書いてください。');
+  await userEvent.clear(field('量'));
+  await userEvent.type(field('量'), '300000000');
+  await userEvent.type(field('単位'), '円');
+  for (const label of ['目標', '量', '単位', '期限']) {
+    expect(field(label)).not.toHaveAttribute('aria-invalid');
+  }
   await userEvent.click(within(dialog).getByRole('button', { name: '保存' }));
   expect(handlers.onSave).toHaveBeenCalledWith({
-    text: '売上',
-    target: 300_000_000,
-    unit: '円',
-    deadline: '2027-08-31',
+    text: null,
+    target: { quantity: 300_000_000, unit: '円' },
+    deadline: null,
   });
   expect(handlers.onClose).toHaveBeenCalledOnce();
 });
 
-it('edits the goal it was opened with, removes it, and stays open on a refused write', async () => {
+it('saves a goal in words alone', async () => {
+  const handlers = renderForm(null);
+  const dialog = screen.getByRole('dialog', { name: '販路開拓の目標を決める' });
+  await userEvent.type(within(dialog).getByLabelText('目標'), ' 新しい取引先を増やす ');
+  fireEvent.change(within(dialog).getByLabelText('期限'), { target: { value: '2027-08-31' } });
+  await userEvent.click(within(dialog).getByRole('button', { name: '保存' }));
+  expect(handlers.onSave).toHaveBeenCalledWith({
+    text: '新しい取引先を増やす',
+    target: null,
+    deadline: '2027-08-31',
+  });
+});
+
+it('edits the goal it was opened with, takes its deadline away, removes it, and stays open on a refused write', async () => {
   const handlers = renderForm(GOAL, '期限は、目標を決めた日か、それより後の日にしてください。');
   const dialog = screen.getByRole('dialog', { name: '販路開拓の目標を直す' });
   expect(within(dialog).getByLabelText('量')).toHaveValue(300_000_000);
@@ -526,12 +558,12 @@ it('edits the goal it was opened with, removes it, and stays open on a refused w
   expect(within(dialog).getByRole('alert')).toHaveTextContent('目標を決めた日か');
 
   handlers.onSave.mockResolvedValueOnce(false);
+  fireEvent.change(within(dialog).getByLabelText('期限'), { target: { value: '' } });
   await userEvent.click(within(dialog).getByRole('button', { name: '保存' }));
   expect(handlers.onSave).toHaveBeenCalledWith({
     text: '売上',
-    target: 300_000_000,
-    unit: '円',
-    deadline: '2027-08-31',
+    target: { quantity: 300_000_000, unit: '円' },
+    deadline: null,
   });
   expect(handlers.onClose).not.toHaveBeenCalled();
 
@@ -575,8 +607,7 @@ it('opens a project’s goal form on the goal it has now, and writes that projec
   expect(bridge.setGoal).toHaveBeenCalledWith({
     project_id: 'p-sales',
     text: '売上',
-    target: 400_000_000,
-    unit: '円',
+    target: { quantity: 400_000_000, unit: '円' },
     deadline: '2027-08-31',
   });
   // Closed once the goal saved was read again.

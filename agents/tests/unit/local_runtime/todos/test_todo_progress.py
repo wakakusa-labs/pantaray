@@ -11,9 +11,11 @@ from pantaray_agents.local_runtime.todos.progress import (
     BeyondHorizon,
     CheckedTodo,
     Goal,
+    GoalTarget,
     Measured,
     NoGoal,
     NoRecords,
+    NoTarget,
     PeriodKind,
     ProgressRecord,
     ProgressView,
@@ -32,8 +34,7 @@ from .store_support import TOKYO
 GOAL = Goal(
     project_id="project-1",
     text="Close 300M yen in deals",
-    target=300_000_000.0,
-    unit="円",
+    target=GoalTarget(quantity=300_000_000.0, unit="円"),
     deadline="2026-12-31",
     set_at="2026-11-01T00:00:00.000Z",
 )
@@ -123,6 +124,17 @@ def test_no_goal_and_no_records_carry_no_numbers() -> None:
     )
 
 
+def test_a_goal_in_words_alone_counts_nothing() -> None:
+    words = replace(GOAL, target=None)
+    view = _view(
+        [_record("r-1", "2026-11-02T01:00:00.000Z")], goals={"project-1": words}
+    )
+
+    assert view.goals == (NoTarget(goal=words),)
+    # The day still shows its record.
+    assert [record.record_id for record in view.records] == ["r-1"]
+
+
 def test_too_few_records_in_the_window_give_no_pace() -> None:
     records = [
         _record("r-1", "2026-11-02T01:00:00.000Z"),
@@ -194,6 +206,25 @@ def test_a_passed_deadline_expects_the_whole_target() -> None:
 
     assert (on_time.expected_share, on_time.deadline_passed) == (0.05, False)
     assert (late.expected_share, late.deadline_passed) == (1.0, True)
+
+
+def test_a_goal_without_a_deadline_counts_and_projects_but_is_never_late() -> None:
+    goal = replace(GOAL, deadline=None)
+    records = [
+        _record("r-1", "2026-11-01T01:00:00.000Z"),
+        _record("r-2", "2026-11-02T01:00:00.000Z"),
+        _record("r-3", "2026-11-04T01:00:00.000Z"),
+    ]
+
+    now = _measured(_view(records, goals={"project-1": goal}))
+    much_later = _measured(
+        _view(records, goals={"project-1": goal}, today="2028-01-01")
+    )
+
+    assert (now.total, now.share) == (30_000_000.0, 0.1)
+    assert isinstance(now.pace, Projected) and now.pace.projected_on == "2026-12-10"
+    for measured in (now, much_later):
+        assert (measured.expected_share, measured.deadline_passed) == (None, False)
 
 
 def test_a_reached_target_has_no_projection() -> None:

@@ -18,29 +18,40 @@ type FieldErrors = Partial<Record<Field, MessageKey>>;
 
 const FIELDS: readonly Field[] = ['text', 'target', 'unit', 'deadline'];
 
-/** The goal the draft names, or what to fix in it. Whether the deadline is too early is the backend's. */
+/**
+ * The goal the draft names, or what to fix in it: words, an amount with its unit, or both, and an
+ * optional deadline. Whether the deadline is too early is the backend's.
+ */
 function readGoalDraft(
   draft: Draft
 ): { kind: 'ok'; goal: GoalInput } | { kind: 'invalid'; errors: FieldErrors } {
   const text = draft.text.trim();
+  const amount = draft.target.trim();
   const unit = draft.unit.trim();
-  const target = Number(draft.target);
+  const quantity = Number(amount);
+  const hasTarget = amount !== '' || unit !== '';
   const errors: FieldErrors = {
-    ...(text ? {} : { text: 'todoProgress.form.error.text' }),
-    ...(draft.target.trim() && Number.isFinite(target) && target > 0
+    ...(text || hasTarget ? {} : { text: 'todoProgress.form.error.textOrTarget' }),
+    ...(!hasTarget || (Number.isFinite(quantity) && quantity > 0)
       ? {}
       : { target: 'todoProgress.form.error.target' }),
-    ...(unit ? {} : { unit: 'todoProgress.form.error.unit' }),
-    ...(draft.deadline ? {} : { deadline: 'todoProgress.form.error.deadline' }),
+    ...(!hasTarget || unit ? {} : { unit: 'todoProgress.form.error.unit' }),
   };
   if (Object.keys(errors).length > 0) return { kind: 'invalid', errors };
-  return { kind: 'ok', goal: { text, target, unit, deadline: draft.deadline } };
+  return {
+    kind: 'ok',
+    goal: {
+      text: text || null,
+      target: hasTarget ? { quantity, unit } : null,
+      deadline: draft.deadline || null,
+    },
+  };
 }
 
 const draftOf = (goal: GoalView | null): Draft => ({
   text: goal?.text ?? '',
-  target: goal ? String(goal.target) : '',
-  unit: goal?.unit ?? '',
+  target: goal?.target ? String(goal.target.quantity) : '',
+  unit: goal?.target?.unit ?? '',
   deadline: goal?.deadline ?? '',
 });
 
@@ -129,7 +140,15 @@ export function GoalForm({
           {...(input.type === 'number' ? { min: 0, step: 'any', inputMode: 'decimal' } : {})}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `${id}-error` : undefined}
-          onChange={(event) => setDraft((current) => ({ ...current, [name]: event.target.value }))}
+          onChange={(event) => {
+            const next = { ...draft, [name]: event.target.value };
+            setDraft(next);
+            // Once a save has said what to fix, each edit shows only what is still left to fix.
+            if (Object.keys(errors).length > 0) {
+              const read = readGoalDraft(next);
+              setErrors(read.kind === 'invalid' ? read.errors : {});
+            }
+          }}
         />
         {error ? (
           <span id={`${id}-error`} className="todo-goal-form__error">

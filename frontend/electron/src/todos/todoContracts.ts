@@ -171,18 +171,19 @@ export const TodoDeletionAnswerRequestSchema = z
 export const TodoActionRefRequestSchema = z.object({ action_id: TodoIdSchema }).strict();
 
 /**
- * Sets or edits the project's goal. Whether `deadline` precedes the day the goal was first set,
- * and whether the text is one non-blank line, is the backend's to decide.
+ * Sets or edits the project's goal, in words, as a target, or both, with or without a deadline.
+ * Whether `deadline` precedes the day the goal was first set, and whether the text is one non-blank line, is the backend's
+ * to decide.
  */
 export const TodoGoalRequestSchema = z
   .object({
     project_id: TodoIdSchema,
-    text: textSchema(GOAL_TEXT_MAX_CODEPOINTS),
-    target: QuantitySchema,
-    unit: GoalUnitSchema,
-    deadline: LocalDateSchema,
+    text: textSchema(GOAL_TEXT_MAX_CODEPOINTS).nullable(),
+    target: z.object({ quantity: QuantitySchema, unit: GoalUnitSchema }).strict().nullable(),
+    deadline: LocalDateSchema.nullable(),
   })
-  .strict();
+  .strict()
+  .refine((goal) => goal.text !== null || goal.target !== null, 'needs text or a target');
 
 /** Names one project: clearing its goal carries nothing else. */
 export const TodoProjectRefRequestSchema = z.object({ project_id: TodoIdSchema }).strict();
@@ -325,17 +326,28 @@ const DeletedTodoViewSchema = z
 
 const TodoChangedSchema = z.object({ revision: z.number().int() }).strict();
 
-const GoalViewSchema = z
+const goalViewShape = {
+  project_id: z.string(),
+  deadline: LocalDateSchema.nullable(),
+  // Records count from here.
+  set_at: z.string(),
+};
+
+/** A goal with a target, in words too or not: the records in its unit count toward it. */
+const TargetedGoalViewSchema = z
   .object({
-    project_id: z.string(),
-    text: z.string(),
-    target: z.number(),
-    unit: z.string(),
-    deadline: LocalDateSchema,
-    // Records count from here.
-    set_at: z.string(),
+    ...goalViewShape,
+    text: z.string().nullable(),
+    target: z.object({ quantity: z.number(), unit: z.string() }).strict(),
   })
   .strict();
+
+/** A goal in words alone: nothing counts toward it. */
+const WordsGoalViewSchema = z
+  .object({ ...goalViewShape, text: z.string(), target: z.null() })
+  .strict();
+
+const GoalViewSchema = z.union([TargetedGoalViewSchema, WordsGoalViewSchema]);
 
 const ProgressRecordEvidenceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('user') }).strict(),
@@ -399,22 +411,24 @@ const ProgressPaceSchema = z.discriminatedUnion('kind', [
 
 const GoalProgressSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('no_goal'), project_id: z.string() }).strict(),
+  z.object({ kind: z.literal('no_target'), goal: WordsGoalViewSchema }).strict(),
   z
     .object({
       kind: z.literal('no_records'),
-      goal: GoalViewSchema,
+      goal: TargetedGoalViewSchema,
       other_unit_record_ids: z.array(z.string()),
     })
     .strict(),
   z
     .object({
       kind: z.literal('measured'),
-      goal: GoalViewSchema,
+      goal: TargetedGoalViewSchema,
       total: z.number(),
       share: z.number(),
       record_ids: z.array(z.string()),
       other_unit_record_ids: z.array(z.string()),
-      expected_share: z.number(),
+      // Null without a deadline.
+      expected_share: z.number().nullable(),
       deadline_passed: z.boolean(),
       pace: ProgressPaceSchema,
     })

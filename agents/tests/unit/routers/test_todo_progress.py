@@ -27,8 +27,7 @@ TODOS = f"/v1/agents/users/{USER}/todos"
 GOAL = f"{TODOS}/projects/project-1/goal"
 GOAL_BODY = {
     "text": "Close 300M yen",
-    "target": 300_000_000,
-    "unit": "円",
+    "target": {"quantity": 300_000_000, "unit": "円"},
     "deadline": "2026-12-31",
 }
 
@@ -180,6 +179,33 @@ def test_any_month_or_year_is_a_page_and_the_goal_counts_to_today(
     assert year["rows"][10]["record_ids"] == [record_id]
     assert october["goals"] == year["goals"] == current["goals"]
     assert october["records"] == current["records"]
+
+
+@pytest.mark.parametrize(
+    ("body", "kind"),
+    [
+        ({"text": "Win new clients", "target": None}, "no_target"),
+        ({"text": None}, "no_records"),
+        ({"deadline": None}, "no_records"),
+        ({"text": "Win new clients", "target": None, "deadline": None}, "no_target"),
+        ({"text": None, "deadline": None}, "no_records"),
+        ({"text": None, "target": None}, None),
+        ({"text": None, "target": None, "deadline": None}, None),
+        ({"target": {"quantity": 300_000_000}}, None),
+        ({"target": {"unit": "円"}}, None),
+    ],
+)
+def test_a_goal_takes_words_or_a_target_with_its_unit_and_any_deadline(
+    client: TestClient, body: dict[str, object], kind: str | None
+) -> None:
+    response = client.put(GOAL, json={**GOAL_BODY, **body})
+
+    (goal,) = _progress(client).json()["goals"]
+    if kind is None:
+        assert (response.status_code, goal["kind"]) == (422, "no_goal")
+    else:
+        assert response.status_code == 200, response.text
+        assert (goal["kind"], goal["goal"]) == (kind, response.json())
 
 
 @pytest.mark.parametrize(

@@ -23,8 +23,10 @@ from pantaray_agents.local_runtime.todos.model import Todo
 from pantaray_agents.local_runtime.todos.progress import (
     ActionStepsEvidence,
     Goal,
+    GoalTarget,
     Measured,
     NoGoal,
+    NoTarget,
     ProgressRecord,
 )
 from pantaray_agents.local_runtime.todos.reads import (
@@ -60,13 +62,20 @@ def _todo(client_todo_id: str = "c-1") -> Todo:
     return created
 
 
-def _set_goal(deadline: str = "2026-12-31") -> Goal | Rejected[str]:
+YEN_TARGET = GoalTarget(quantity=300_000_000.0, unit="円")
+
+
+def _set_goal(
+    deadline: str | None = "2026-12-31",
+    *,
+    text: str | None = "Close 300M yen",
+    target: GoalTarget | None = YEN_TARGET,
+) -> Goal | Rejected[str]:
     return set_project_goal(
         user_id=USER,
         project_id="project-1",
-        text="Close 300M yen",
-        target=300_000_000.0,
-        unit="円",
+        text=text,
+        target=target,
         deadline=deadline,
         clock=NOW,
     )
@@ -147,8 +156,7 @@ def test_editing_a_goal_keeps_when_it_was_set_and_a_replay_writes_nothing(
         user_id=USER,
         project_id="project-1",
         text="Close 400M yen",
-        target=400_000_000.0,
-        unit="円",
+        target=GoalTarget(quantity=400_000_000.0, unit="円"),
         deadline="2027-03-31",
         clock=LATER,
     )
@@ -165,12 +173,37 @@ def test_a_goal_needs_the_users_project_and_a_deadline_not_before_it(
         user_id=USER,
         project_id="someone-elses",
         text="Goal",
-        target=1.0,
-        unit="件",
+        target=GoalTarget(quantity=1.0, unit="件"),
         deadline="2026-12-31",
         clock=NOW,
     ) == Rejected("project_not_found")
     assert count(db, "SELECT COUNT(*) FROM todo_goals") == 0
+
+
+def test_a_goal_takes_words_or_a_target_and_any_deadline_and_reads_back_as_set(
+    db: Path,
+) -> None:
+    assert _set_goal(text=" ") == Rejected("invalid_text")
+    assert _set_goal(target=GoalTarget(quantity=1.0, unit=" ")) == Rejected(
+        "invalid_text"
+    )
+    assert count(db, "SELECT COUNT(*) FROM todo_goals") == 0
+
+    target_only = _set_goal(text=None)
+    assert isinstance(target_only, Goal) and target_only.text is None
+    # The edit takes the deadline away.
+    words = _set_goal(None, text=" Win  new clients ", target=None)
+    assert isinstance(words, Goal) and words.text == "Win new clients"
+
+    view = read_progress(
+        user_id=USER,
+        scope=AllScope(),
+        project=OneProject("project-1"),
+        period="day",
+        on=None,
+        clock=NOW,
+    )
+    assert view.goals == (NoTarget(goal=words),)
 
 
 def test_deleting_the_project_removes_its_goal_and_bumps_the_revision(

@@ -28,9 +28,10 @@ class HookFieldMatchResponse(_View):
 
 class TaskHookResponse(_View):
     """A task an Action scheduled with the user's yes in that conversation, or
-    one a Suggestion set up with its TODO. It fires while ``enabled`` and not stopped: once ``at``, or ``every`` calendar
-    unit or duration (``offset`` after each unit's start), or on each event
-    ``on`` whose fields hold every field of ``match``; never after ``until``."""
+    one a Suggestion set up with its TODO. It fires while ``enabled`` and not
+    stopped: once ``at``, or ``every`` calendar unit or duration (``offset``
+    after each unit's start), or on each event ``on`` whose fields hold every
+    field of ``match``; never after ``until``."""
 
     hook_id: str
     at: datetime | None

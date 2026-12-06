@@ -31,6 +31,10 @@ from pantaray_agents.local_runtime.hooks.listing import (
     set_hook_enabled,
 )
 from pantaray_agents.local_runtime.hooks.tasks import Task, TaskSchedule, build_task
+from pantaray_agents.local_runtime.hooks.todo_tasks import (
+    save_todo_task_in_connection,
+    todo_task_id,
+)
 from pantaray_agents.local_runtime.runtime.action_approval_review import (
     action_request_rows,
     action_request_words,
@@ -53,11 +57,22 @@ from pantaray_agents.local_runtime.storage.migrations import load_default_migrat
 from pantaray_agents.local_runtime.todos import core
 from pantaray_agents.local_runtime.todos.clock import TodoClock
 from pantaray_agents.local_runtime.todos.conversation import todo_message_id
-from pantaray_agents.local_runtime.todos.model import ActionConversation, Todo
+from pantaray_agents.local_runtime.todos.model import (
+    ActionConversation,
+    SuggestionOrigin,
+    Todo,
+)
 from pantaray_agents.local_runtime.todos.pickup import pick_up_todos
 from pantaray_agents.local_runtime.todos.reads import read_todo
-from pantaray_agents.local_runtime.todos.writes import create_todo_item, update_todo
-from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
+from pantaray_agents.local_runtime.todos.writes import (
+    create_todo_item,
+    insert_todo,
+    set_todo_check,
+    update_todo,
+)
+from pantaray_agents.schema.agent.action_message import (
+    ActionUserMessageInput,
+)
 from pantaray_agents.schema.hooks import TaskHookResponse
 from pantaray_agents.schema.todos import todo_view
 
@@ -990,3 +1005,103 @@ def test_a_task_changed_after_the_claim_holds_back_its_turn(
     assert [(view.hook_id, view.failure_count) for view in listed] == (
         [] if change == "deleted" else [(HOOK, 0)]
     )
+
+
+SUGGESTION = "suggestion-1"
+OFFER = "I will draft the build report each morning until the release."
+
+
+def _suggestion_todo(world: _World, *tasks: Task) -> str:
+    """A Suggestion's TODO the user has not answered, saved with its tasks as
+    the Suggestion's save transaction saves them."""
+
+    todo = core.create_todo(
+        todo_id="todo-goal",
+        text="Ship the release with a clean build",
+        author="ai",
+        origin=SuggestionOrigin(suggestion_id=SUGGESTION, completion="work"),
+        project_id=None,
+        organization_id=None,
+        starts_on=None,
+        due=None,
+        now="2026-11-21T08:00:00Z",
+    )
+    assert isinstance(todo, Todo)
+    with closing(sqlite3.connect(world.db)) as connection, connection:
+        connection.execute(
+            """INSERT INTO agent_suggestions(suggestion_id, user_id, status, answer,
+                 has_suggestion, interaction_contract, created_at, updated_at)
+               VALUES (?, ?, 'success', ?, 1, 'action_offer',
+                 '2026-11-21T08:00:00Z', '2026-11-21T08:00:00Z')""",
+            (SUGGESTION, USER, OFFER),
+        )
+        insert_todo(connection, user_id=USER, todo=todo, client_todo_id=None)
+        for task in tasks:
+            assert (
+                save_todo_task_in_connection(
+                    connection,
+                    user_id=USER,
+                    todo_id=todo.todo_id,
+                    task=task,
+                    now=APPROVED,
+                )
+                is None
+            )
+    return todo.todo_id
+
+
+def test_a_todos_task_opens_its_suggestions_conversation_then_continues_it(
+    world: _World,
+) -> None:
+    # Catches a TODO's task that opens a new conversation on every fire, takes
+    # the Suggestion as answered by the user, or reads as the user's words, so
+    # the review would let the turn go beyond what the Suggestion said.
+    todo_id = _suggestion_todo(
+        world, build_task(todo_task_id("todo-goal", 0), HOURLY, PROMPT)
+    )
+    world.tick(NINE)
+    world.end_latest_turn("completed")
+    world.tick(NINE + timedelta(hours=1))
+
+    turns = world.turns()
+    assert len(turns) == 2 and turns[0][0] == turns[1][0]
+    opened = turns[0][0]
+    with closing(sqlite3.connect(world.db)) as connection:
+        connection.row_factory = sqlite3.Row
+        assert tuple(
+            connection.execute(
+                "SELECT user_reaction FROM agent_suggestions WHERE suggestion_id = ?",
+                (SUGGESTION,),
+            ).fetchone()
+        ) == (None,)
+        rows = action_request_rows(connection, user_id=USER, action_id=opened)
+    user_messages, not_by_user = action_request_words(
+        rows, lambda _row: (), lambda _ids: ()
+    )
+    assert user_messages == ()
+    assert not_by_user is not None and not_by_user.source == "hook"
+    # The user's reply then goes to that conversation.
+    entry = read_todo(user_id=USER, todo_id=todo_id)
+    assert entry is not None and isinstance(entry.conversation, ActionConversation)
+    assert entry.conversation.action_id == opened
+
+
+def test_checking_a_todo_off_stops_its_tasks_and_deleting_it_deletes_them(
+    world: _World,
+) -> None:
+    # Catches a follow-up that keeps working on a goal the AI or the user
+    # closed, or outlives its deleted TODO; a turn claimed before then is held
+    # back where it is stored (`hook_turn_is_current`).
+    todo_id = _suggestion_todo(
+        world, build_task(todo_task_id("todo-goal", 0), HOURLY, PROMPT)
+    )
+    clock = TodoClock(now="2026-11-21T08:59:30Z", zone=ZoneInfo("UTC"))
+    set_todo_check(user_id=USER, todo_id=todo_id, by="ai", checked=True, clock=clock)
+    world.tick(NINE)
+
+    assert world.turns() == []
+    assert world.view(todo_task_id("todo-goal", 0)).enabled is False
+    assert isinstance(
+        update_todo(user_id=USER, todo_id=todo_id, step=_delete_by_user), Todo
+    )
+    assert list_hooks(db_path=world.db, busy_timeout_ms=1_000, user_id=USER) == ()

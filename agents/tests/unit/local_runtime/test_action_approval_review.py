@@ -429,6 +429,7 @@ def test_a_reply_knows_from_storage_that_its_offer_was_declined(
             process_id="process-1",
             target=NewActionTarget(reply_to_suggestion_id="s-1"),
             created_at="t",
+            scheduled=False,
         )
         rows = action_request_rows(connection, user_id="user-1", action_id="action-1")
 

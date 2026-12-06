@@ -14,7 +14,7 @@ const FieldMatchSchema = z.strictObject({
 
 /**
  * One schedule: once `at`, every calendar unit or duration (`offset` after each unit's start),
- * or on each event `on` (`activity`, `microphone`, `message`) whose fields hold every field of `match`,
+ * or on each event `on` (`activity`, `microphone`, `message`, `calendar`) whose fields hold every field of `match`,
  * which may be empty for `microphone`. It sends to its target
  * conversation, or with none starts a new conversation (a TODO titled `title`) each time.
  */
@@ -24,7 +24,7 @@ const HookSchema = z.strictObject({
   every: z.string().nullable(),
   offset: z.string().nullable(),
   // The events a user's hook may wait on (`USER_HOOK_EVENT_FIELDS` in `hooks/events.py`).
-  on: z.enum(['activity', 'microphone', 'message']).nullable(),
+  on: z.enum(['activity', 'microphone', 'message', 'calendar']).nullable(),
   match: z.array(FieldMatchSchema),
   until: InstantSchema.nullable(),
   message: z.string(),

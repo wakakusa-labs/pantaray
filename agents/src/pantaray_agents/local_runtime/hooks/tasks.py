@@ -38,6 +38,7 @@ from pantaray_agents.utils.timestamps import iso_z, parse_iso_z
 
 from .events import (
     USER_HOOK_EVENT_CHOICE_FIELDS,
+    USER_HOOK_EVENT_CONTEXT_FIELDS,
     USER_HOOK_EVENT_FIELDS,
     USER_HOOK_EVENTS_HANDED_WHOLE,
     USER_HOOK_EVENTS_MATCHING_ALL,
@@ -115,7 +116,9 @@ def _observed_block_max_chars(event: str) -> int:
     """The quoted block's bound for the event: each character of a field
     encodes to at most six in JSON."""
 
-    fields = len(USER_HOOK_EVENT_FIELDS[event])
+    fields = len(USER_HOOK_EVENT_FIELDS[event]) + len(
+        USER_HOOK_EVENT_CONTEXT_FIELDS.get(event, ())
+    )
     return fields * OBSERVED_FIELD_MAX_CHARS * 6 + _OBSERVED_OVERHEAD_CHARS
 
 
@@ -218,12 +221,18 @@ def _checked_match(event: str, match: tuple[FieldMatch, ...]) -> tuple[FieldMatc
             raise HookDefinitionError(
                 f"{event} has no field {field_match.field}; it has {sorted(fields)}"
             )
-        if field_match.op != "equals" and field_match.field in (
-            USER_HOOK_EVENT_CHOICE_FIELDS.get(event, ())
-        ):
-            raise HookDefinitionError(
-                f"{field_match.field} names one of a fixed set; match it with equals"
-            )
+        choices = USER_HOOK_EVENT_CHOICE_FIELDS.get(event, {})
+        if field_match.field in choices:
+            if field_match.op != "equals":
+                raise HookDefinitionError(
+                    f"{field_match.field} names one of a fixed set; match it with"
+                    " equals"
+                )
+            allowed = choices[field_match.field]
+            if allowed is not None and not set(field_match.values) <= allowed:
+                raise HookDefinitionError(
+                    f"{field_match.field} takes {sorted(allowed)}"
+                )
         if not field_match.values or not all(
             value.strip() for value in field_match.values
         ):

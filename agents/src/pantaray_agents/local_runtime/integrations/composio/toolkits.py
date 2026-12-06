@@ -12,6 +12,7 @@ keeps those since the window start.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Final
 
 from pantaray_agents.schema.agent.base import JSONValue
@@ -22,6 +23,8 @@ _LOGO_BASE: Final = "https://logos.composio.dev/api"
 # Each probe returns at most this many items; change_probe truncates the rest.
 _PROBE_ITEMS: Final = 10
 _SLACK_PROBE_ITEMS: Final = 30
+# A week's changes after an absence read in a few pages.
+_CALENDAR_PROBE_ITEMS: Final = 50
 
 
 def _entry(
@@ -33,6 +36,7 @@ def _entry(
     probe: tuple[str, dict[str, JSONValue]] | None = None,
     messages: MessageFormat | None = None,
     query_bounds_window: bool = True,
+    read_back: timedelta | None = None,
     note: str | None = None,
 ) -> ToolkitEntry:
     return ToolkitEntry(
@@ -51,6 +55,7 @@ def _entry(
                 arguments=probe[1],
                 messages=messages,
                 query_bounds_window=query_bounds_window,
+                **({} if read_back is None else {"read_back": read_back}),
             )
         ),
     )
@@ -188,9 +193,13 @@ TOOLKITS: Final[tuple[ToolkitEntry, ...]] = (
                 "calendarId": "primary",
                 "updatedMin": "{window_start_iso}",
                 "singleEvents": True,
-                "maxResults": _PROBE_ITEMS,
+                "maxResults": _CALENDAR_PROBE_ITEMS,
             },
         ),
+        messages="google_calendar_events",
+        # An appointment made away from the desk, such as at a trade fair of
+        # some days, still sets its hooks off once the user is back.
+        read_back=timedelta(days=7),
     ),
     _entry(
         "box",

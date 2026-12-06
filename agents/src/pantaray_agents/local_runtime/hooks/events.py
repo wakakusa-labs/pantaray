@@ -173,6 +173,31 @@ class MessageArrived(_DomainEvent):
     note: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class CalendarChanged(_DomainEvent):
+    """An event of the connected calendar was added, changed or cancelled,
+    by anyone, the user included, and matched an on calendar hook it had not
+    fired yet in this form.
+
+    Written by the message watch into the one hook's inbox. A change only to
+    what the event's form leaves out, such as an attendee's reply, is no new
+    form and fires nothing.
+    """
+
+    NAME: ClassVar[str] = "calendar"
+    title: str | None
+    organizer: str | None
+    # created, updated or cancelled.
+    change: str
+    # me when the user organizes the event, else someone_else.
+    organized_by: str
+    # What the event is about, quoted to the turn; not fields a match can name.
+    start: str | None
+    end: str | None
+    location: str | None
+    note: str | None = None
+
+
 HookEvent = (
     JobLifecycleEvent
     | InsightRecorded
@@ -185,6 +210,7 @@ HookEvent = (
     | ActivityStarted
     | MicrophoneStarted
     | MessageArrived
+    | CalendarChanged
 )
 
 # An Action run's terminal is written by the Action terminal repository, not
@@ -217,15 +243,29 @@ USER_HOOK_EVENT_FIELDS: Final[Mapping[str, frozenset[str]]] = {
     ActivityStarted.NAME: frozenset({"app_name", "bundle_id", "window_title"}),
     MicrophoneStarted.NAME: frozenset({"app_name", "bundle_id", "window_title"}),
     MessageArrived.NAME: frozenset({"service", "sender", "subject", "text", "channel"}),
+    CalendarChanged.NAME: frozenset({"title", "organizer", "change", "organized_by"}),
+}
+# The fields an event quotes to the turn beside those a match may name.
+USER_HOOK_EVENT_CONTEXT_FIELDS: Final[Mapping[str, frozenset[str]]] = {
+    CalendarChanged.NAME: frozenset({"start", "end", "location"}),
 }
 # The fields whose values are a fixed set of names, matched by equals only:
-# containing part of one would read as naming it.
-USER_HOOK_EVENT_CHOICE_FIELDS: Final[Mapping[str, frozenset[str]]] = {
-    MessageArrived.NAME: frozenset({"service"}),
+# containing part of one would read as naming it. A set of values is the only
+# ones the field takes; None, names the service gives.
+USER_HOOK_EVENT_CHOICE_FIELDS: Final[
+    Mapping[str, Mapping[str, frozenset[str] | None]]
+] = {
+    MessageArrived.NAME: {"service": None},
+    CalendarChanged.NAME: {
+        "change": frozenset({"created", "updated", "cancelled"}),
+        "organized_by": frozenset({"me", "someone_else"}),
+    },
 }
 # The events a user hook may listen to with no match, hearing every one; the
 # others need at least one field match.
 USER_HOOK_EVENTS_MATCHING_ALL: Final = frozenset({MicrophoneStarted.NAME})
 # The events a fire hands every one of: each carries its own content. Of the
 # others only the newest matters, since each says what the screen shows now.
-USER_HOOK_EVENTS_HANDED_WHOLE: Final = frozenset({MessageArrived.NAME})
+USER_HOOK_EVENTS_HANDED_WHOLE: Final = frozenset(
+    {MessageArrived.NAME, CalendarChanged.NAME}
+)

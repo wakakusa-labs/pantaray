@@ -1,4 +1,5 @@
-"""Read a mail or chat service's change probe result as messages.
+"""Read a mail, chat or calendar service's change probe result as items:
+messages, or changes to events.
 
 The result is the external service's response passed through by the
 connection method, so it is parsed here, once, into the few fields Pantaray
@@ -7,8 +8,11 @@ uses; anything else in it is ignored.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import Final, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -38,12 +42,38 @@ class ProbedMessage:
     direct: bool
 
 
+type CalendarChange = Literal["created", "updated", "cancelled"]
+
+
+@dataclass(frozen=True, slots=True)
+class ProbedCalendarChange:
+    """One event of the calendar as the probe read it after a change."""
+
+    # The event's id (a repeat's instance id) and its form: the title, start,
+    # end, place and status. A change to anything else, such as an attendee's
+    # reply, leaves the key as it was.
+    key: str
+    # When the event last changed.
+    at: datetime
+    title: str | None
+    # "Name <address>", or whichever of them the service gave.
+    organizer: str | None
+    change: CalendarChange
+    organized_by_user: bool
+    start: str | None
+    end: str | None
+    location: str | None
+
+
+type ProbedItem = ProbedMessage | ProbedCalendarChange
+
+
 @dataclass(frozen=True, slots=True)
 class MessagePage:
-    """The messages one result holds, in its order, and how to ask for the
-    next page: the arguments that replace the probe's own, or None on the last."""
+    """The items one result holds, in its order, and how to ask for the next
+    page: the arguments that replace the probe's own, or None on the last."""
 
-    messages: tuple[ProbedMessage, ...]
+    items: tuple[ProbedItem, ...]
     next_page: dict[str, JSONValue] | None
 
 
@@ -70,6 +100,36 @@ class _GmailMessage(_External):
 class _GmailMessages(_External):
     messages: list[_GmailMessage] = []
     # Empty on the last page.
+    next_page_token: str | None = Field(default=None, alias="nextPageToken")
+
+
+class _CalendarPerson(_External):
+    email: str | None = None
+    display_name: str | None = Field(default=None, alias="displayName")
+    is_user: bool = Field(default=False, alias="self")
+
+
+class _CalendarTime(_External):
+    date_time: str | None = Field(default=None, alias="dateTime")
+    # An all-day event's date.
+    date: str | None = None
+
+
+class _CalendarEvent(_External):
+    id: str
+    updated: AwareDatetime
+    created: AwareDatetime | None = None
+    status: str | None = None
+    summary: str | None = None
+    location: str | None = None
+    start: _CalendarTime | None = None
+    end: _CalendarTime | None = None
+    organizer: _CalendarPerson | None = None
+
+
+class _CalendarEvents(_External):
+    # Required: a result without it is not this shape, never an empty one.
+    items: list[_CalendarEvent]
     next_page_token: str | None = Field(default=None, alias="nextPageToken")
 
 
@@ -116,6 +176,8 @@ def read_messages(format: MessageFormat, outcome: ToolSucceeded) -> MessagePage:
             return _gmail(outcome)
         case "slack_search":
             return _slack(outcome)
+        case "google_calendar_events":
+            return _calendar(outcome)
 
 
 def _gmail(outcome: ToolSucceeded) -> MessagePage:
@@ -136,7 +198,7 @@ def _gmail(outcome: ToolSucceeded) -> MessagePage:
     )
     token = result.next_page_token
     return MessagePage(
-        messages=messages, next_page={"page_token": token} if token else None
+        items=messages, next_page={"page_token": token} if token else None
     )
 
 
@@ -161,11 +223,65 @@ def _slack(outcome: ToolSucceeded) -> MessagePage:
     )
     paging = search.messages.paging
     return MessagePage(
-        messages=messages,
+        items=messages,
         next_page=None
         if paging is None or paging.page >= paging.pages
         else {"page": paging.page + 1},
     )
+
+
+# A change this close to the event's creation is its creation; the service
+# stamps the two apart by the time it takes to save it.
+_CREATED_WITHIN: Final = timedelta(minutes=1)
+
+
+def _calendar(outcome: ToolSucceeded) -> MessagePage:
+    result = _CalendarEvents.model_validate(outcome.data)
+    token = result.next_page_token
+    return MessagePage(
+        items=tuple(_calendar_change(event) for event in result.items),
+        next_page={"pageToken": token} if token else None,
+    )
+
+
+def _calendar_change(event: _CalendarEvent) -> ProbedCalendarChange:
+    start = _calendar_time(event.start)
+    end = _calendar_time(event.end)
+    form = json.dumps(
+        [event.summary, start, end, event.location, event.status], ensure_ascii=False
+    )
+    change: CalendarChange = (
+        "cancelled"
+        if event.status == "cancelled"
+        else "created"
+        if event.created is not None
+        and event.updated - event.created <= _CREATED_WITHIN
+        else "updated"
+    )
+    organizer = event.organizer
+    return ProbedCalendarChange(
+        key=f"{event.id}:{hashlib.sha256(form.encode()).hexdigest()[:16]}",
+        at=event.updated,
+        title=event.summary,
+        organizer=None if organizer is None else _person(organizer),
+        change=change,
+        organized_by_user=organizer is not None and organizer.is_user,
+        start=start,
+        end=end,
+        location=event.location,
+    )
+
+
+def _calendar_time(time: _CalendarTime | None) -> str | None:
+    return None if time is None else time.date_time or time.date
+
+
+def _person(person: _CalendarPerson) -> str | None:
+    if person.display_name is None:
+        return person.email
+    if person.email is None:
+        return person.display_name
+    return f"{person.display_name} <{person.email}>"
 
 
 def _slack_sender(match: _SlackMatch) -> str | None:
@@ -187,25 +303,32 @@ def result_since(
 
     match format:
         case "gmail_messages":
-            data = outcome.data
-            raw = data.get("messages") if isinstance(data, dict) else None
-            if not isinstance(data, dict) or not isinstance(raw, list):
-                return data
-            parsed = _GmailMessages.model_validate(data).messages
-            return {
-                **data,
-                "messages": [
-                    item
-                    for item, message in zip(raw, parsed, strict=True)
-                    if message.at >= since
-                ],
-            }
+            parsed = _GmailMessages.model_validate(outcome.data).messages
+            return _raw_since(outcome.data, "messages", [m.at for m in parsed], since)
         case "slack_search":
             return [
                 _message_data(message)
-                for message in _slack(outcome).messages
-                if message.at >= since
+                for message in _slack(outcome).items
+                if isinstance(message, ProbedMessage) and message.at >= since
             ]
+        case "google_calendar_events":
+            events = _CalendarEvents.model_validate(outcome.data).items
+            return _raw_since(outcome.data, "items", [e.updated for e in events], since)
+
+
+def _raw_since(
+    data: JSONValue, key: str, times: list[datetime], since: datetime
+) -> JSONValue:
+    """The result as the service gave it, less the items of its ``key`` list
+    from before ``since``; ``times`` are theirs, in order."""
+
+    raw = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(data, dict) or not isinstance(raw, list):
+        return data
+    return {
+        **data,
+        key: [item for item, at in zip(raw, times, strict=True) if at >= since],
+    }
 
 
 def _message_data(message: ProbedMessage) -> JSONValue:

@@ -617,15 +617,16 @@ def test_a_hook_saved_while_the_hooks_are_read_does_not_stop_the_read(
 
     monkeypatch.setattr(message_watch, "read_tasks", saved_meanwhile)
     now = datetime.now(UTC)
-    assert message_watch.message_hooks_listening(
+    assert message_watch.listening_events(
         db_path=world.db, busy_timeout_ms=1_000, user_id=USER, now=now
-    )
+    ) == {"message"}
     assert (
         message_watch.message_read_from(
             db_path=world.db,
             busy_timeout_ms=1_000,
             user_id=USER,
             account="work",
+            event="message",
             now=now,
         )
         is not None

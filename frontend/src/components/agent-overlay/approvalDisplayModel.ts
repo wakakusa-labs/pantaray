@@ -207,7 +207,10 @@ function readTrigger(trigger: Record<string, unknown>): ScheduleTrigger {
   if (trigger.kind === 'on')
     return {
       kind: 'on',
-      on: trigger.on === 'microphone' || trigger.on === 'message' ? trigger.on : 'activity',
+      on:
+        trigger.on === 'microphone' || trigger.on === 'message' || trigger.on === 'calendar'
+          ? trigger.on
+          : 'activity',
       match: (Array.isArray(trigger.match) ? trigger.match.filter(isRecord) : []).map((match) => ({
         field: readStringValue(match, 'field') ?? '',
         op: match.op === 'contains' ? 'contains' : 'equals',
@@ -229,6 +232,7 @@ const MATCHED_KEYS: Record<Extract<ScheduleTrigger, { kind: 'on' }>['on'], Messa
   activity: 'overlay.approvalRequired.hook.matchedWindow',
   microphone: 'overlay.approvalRequired.hook.matchedMicrophone',
   message: 'overlay.approvalRequired.hook.matchedMessage',
+  calendar: 'overlay.approvalRequired.hook.matchedCalendar',
 };
 
 function describeHook(

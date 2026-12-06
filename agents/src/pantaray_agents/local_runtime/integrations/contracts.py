@@ -8,6 +8,7 @@ connection method's business.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Literal, Protocol, Self
 
 from pydantic import Field, model_validator
@@ -41,19 +42,23 @@ class IntegrationAccount(InternalStrictModel):
     label: str
 
 
-# The result shapes Pantaray reads as messages (`probe_messages`).
-type MessageFormat = Literal["gmail_messages", "slack_search"]
+# The result shapes Pantaray reads as items (`probe_messages`).
+type MessageFormat = Literal["gmail_messages", "slack_search", "google_calendar_events"]
 
 
 class ChangeProbe(InternalStrictModel):
     tool_slug: str
     # May hold placeholders such as '{window_start_epoch}'.
     arguments: dict[str, JSONValue]
-    # How a mail or chat service's result reads as messages.
+    # How a mail, chat or calendar service's result reads as items: messages,
+    # or changes to events.
     messages: MessageFormat | None = None
     # False when the service's query names whole days only: the run then sees
     # only the messages read since the window start, so it needs `messages`.
     query_bounds_window: bool = True
+    # How far back the hooks' read of an account may reach from now, after
+    # an absence or a failed read.
+    read_back: timedelta = timedelta(hours=24)
 
     @model_validator(mode="after")
     def _unbounded_query_reads_messages(self) -> Self:

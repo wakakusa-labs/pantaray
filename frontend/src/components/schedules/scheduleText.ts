@@ -151,7 +151,46 @@ function describeEvent(trigger: Extract<ScheduleTrigger, { kind: 'on' }>, t: Tra
           });
     case 'message':
       return describeMessage(trigger.match, t);
+    case 'calendar':
+      return describeCalendar(trigger.match, t);
   }
+}
+
+const CALENDAR_FIELD_KEYS: Record<string, MessageKey> = {
+  title: 'overlay.approvalRequired.hook.field.title',
+  organizer: 'overlay.approvalRequired.hook.field.organizer',
+};
+const CALENDAR_CHANGES = ['created', 'updated', 'cancelled'] as const;
+const CALENDAR_ROLE_KEYS: Record<string, { middle: MessageKey; last: MessageKey }> = {
+  me: {
+    middle: 'overlay.approvalRequired.hook.calendar.meMiddle',
+    last: 'overlay.approvalRequired.hook.calendar.meLast',
+  },
+  someone_else: {
+    middle: 'overlay.approvalRequired.hook.calendar.someoneElseMiddle',
+    last: 'overlay.approvalRequired.hook.calendar.someoneElseLast',
+  },
+};
+
+// 「Googleカレンダーで、自分が主催し、予定名に『…』を含む予定が入ったとき」: the change as the
+// verb, every change when none is named; whose event it is first among the conditions, and
+// only when one side is named.
+function describeCalendar(matches: readonly ScheduleFieldMatch[], t: Translate): string {
+  const change = matches.find((match) => match.field === 'change');
+  const role = matches.find((match) => match.field === 'organized_by');
+  const others = matches.filter((match) => match !== change && match !== role);
+  const verb = change
+    ? CALENDAR_CHANGES.filter((value) => change.values.includes(value))
+        .map((value) => t(`overlay.approvalRequired.hook.calendar.${value}`))
+        .join(t('overlay.approvalRequired.hook.valueOr'))
+    : t('overlay.approvalRequired.hook.calendar.any');
+  const roleKeys = role?.values.length === 1 ? CALENDAR_ROLE_KEYS[role.values[0]] : undefined;
+  const conditions =
+    (roleKeys ? t(others.length > 0 ? roleKeys.middle : roleKeys.last) : '') +
+    describeConditions(others, CALENDAR_FIELD_KEYS, t);
+  return conditions
+    ? t('overlay.approvalRequired.hook.calendarChange', { verb, conditions })
+    : t('overlay.approvalRequired.hook.calendarChangeAny', { verb });
 }
 
 // The services whose messages are mail; a message from any other is a chat message.
@@ -211,14 +250,22 @@ function holds(match: ScheduleFieldMatch, value: string): boolean {
   );
 }
 
+// The service a calendar schedule hears, by the name the checks note it under.
+const CALENDAR_SERVICE = 'Google Calendar';
+
 /**
  * Why an event schedule that is on hears nothing now, or null when it can or it is not known
- * yet: recording is off, or the last checks read no service it would hear a message from.
+ * yet: recording is off, or the last checks read no service it would hear from.
  */
 export function notWatchingKey(hook: HookView, watching: ScheduleWatching): MessageKey | null {
   if (!isRunning(hook) || hook.on === null) return null;
   if (!watching.recording_ready) return 'schedules.notWatching';
-  if (hook.on !== 'message' || watching.watched_message_services === null) return null;
+  if (watching.watched_message_services === null) return null;
+  if (hook.on === 'calendar')
+    return watching.watched_message_services.includes(CALENDAR_SERVICE)
+      ? null
+      : 'schedules.notWatchingCalendar';
+  if (hook.on !== 'message') return null;
   const serviceMatches = hook.match.filter((match) => match.field === 'service');
   return watching.watched_message_services.some((service) =>
     serviceMatches.every((match) => holds(match, service))

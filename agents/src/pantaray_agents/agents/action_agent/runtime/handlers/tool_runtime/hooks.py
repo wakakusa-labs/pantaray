@@ -31,7 +31,10 @@ from pantaray_agents.local_runtime.hooks.agent_tasks import (
     save_task,
 )
 from pantaray_agents.local_runtime.hooks.controls import NewConversation, TaskRow
-from pantaray_agents.local_runtime.hooks.trigger_args import check_task_times
+from pantaray_agents.local_runtime.hooks.trigger_args import (
+    check_task_times,
+    stored_trigger,
+)
 from pantaray_agents.local_runtime.runtime.bootstrap import read_local_runtime_db_config
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
@@ -61,7 +64,6 @@ from .hook_requests import (
     HookRequest,
     HookRequestError,
     resolve_request,
-    stored_trigger,
 )
 from .shared import (
     CompletedToolControl,

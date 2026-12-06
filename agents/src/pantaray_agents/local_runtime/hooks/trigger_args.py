@@ -7,6 +7,7 @@ up, so the trigger reads the same wherever it was written.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Final, Literal, TypedDict
 
@@ -16,7 +17,7 @@ from pantaray_agents.utils.local_time import describe_local_time, local_zone_nam
 
 from .events import USER_HOOK_EVENT_FIELDS, USER_HOOK_EVENTS_MATCHING_ALL
 from .states import first_fire_after
-from .tasks import Task, TaskSchedule, build_task
+from .tasks import Task, TaskSchedule, build_task, trigger_json
 
 TASK_INSTANT_SCHEMA: Final[dict[str, JSONValue]] = {
     "type": "string",
@@ -115,6 +116,14 @@ def task_from_args(
     return build_task(hook_id, _schedule(trigger, end), message)
 
 
+def stored_trigger(task: Task) -> dict[str, JSONValue]:
+    """The trigger as stored, in the shape the tools take it."""
+
+    trigger: dict[str, JSONValue] = json.loads(trigger_json(task.schedule))
+    kind = next(key for key in ("at", "every", "on") if key in trigger)
+    return {"kind": kind, **trigger}
+
+
 def check_task_times(task: Task, *, now: datetime) -> None:
     """Refuse a task that would never run: its time or end has passed, or its
     first run would come at or after its end.
@@ -183,5 +192,6 @@ __all__ = [
     "TASK_TRIGGER_SCHEMA",
     "TriggerArg",
     "check_task_times",
+    "stored_trigger",
     "task_from_args",
 ]

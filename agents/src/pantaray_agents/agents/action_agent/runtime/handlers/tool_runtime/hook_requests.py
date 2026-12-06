@@ -7,7 +7,6 @@ names a place the workspace does not have.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -20,9 +19,10 @@ from pantaray_agents.agents.action_agent.runtime.handlers.tool_args import (
 from pantaray_agents.hooks.definitions import HookDefinitionError
 from pantaray_agents.local_runtime.hooks.agent_tasks import new_task_id
 from pantaray_agents.local_runtime.hooks.controls import NewConversation
-from pantaray_agents.local_runtime.hooks.tasks import Task, trigger_json
+from pantaray_agents.local_runtime.hooks.tasks import Task
 from pantaray_agents.local_runtime.hooks.trigger_args import (
     TriggerArg,
+    stored_trigger,
     task_from_args,
 )
 from pantaray_agents.local_runtime.todos import core
@@ -83,14 +83,6 @@ class HookRequest:
             else self.new_conversation.title,
             "message": self.task.message,
         }
-
-
-def stored_trigger(task: Task) -> dict[str, JSONValue]:
-    """The trigger as stored, in the shape create_hook takes it."""
-
-    trigger: dict[str, JSONValue] = json.loads(trigger_json(task.schedule))
-    kind = next(key for key in ("at", "every", "on") if key in trigger)
-    return {"kind": kind, **trigger}
 
 
 def resolve_request(
@@ -212,5 +204,4 @@ __all__ = [
     "PlaceNames",
     "SendTo",
     "resolve_request",
-    "stored_trigger",
 ]

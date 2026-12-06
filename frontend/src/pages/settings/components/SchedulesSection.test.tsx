@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { hook } from '@/components/schedules/scheduleFixtures';
@@ -22,11 +22,17 @@ function installBridge(lists: HookList[]) {
   return hooks;
 }
 
+function Location() {
+  const { pathname, search } = useLocation();
+  return <output aria-label="location">{`${pathname}${search}`}</output>;
+}
+
 function renderSection() {
   render(
     <MemoryRouter>
       <UiLanguageProvider initialLanguage="ja">
         <SchedulesSection />
+        <Location />
       </UiLanguageProvider>
     </MemoryRouter>
   );
@@ -115,4 +121,35 @@ describe('SchedulesSection', () => {
     ).toHaveLength(2);
     expect(screen.getByText(ja('schedules.notWatching'))).toBeVisible();
   });
+
+  // Catches a TODO's schedule read as asked for in a conversation, or whose 「会話を開く」 opens no
+  // conversation: the schedule was asked for in none, and a TODO done long ago is not in the list.
+  it.each([
+    [null, '/history?todo=todo-7'],
+    ['action-7', '/history?item=action:action-7'],
+  ])(
+    'names the TODO a schedule belongs to and opens its conversation (%s)',
+    async (target, location) => {
+      installBridge([
+        {
+          hooks: [
+            hook({
+              created_from_action_id: null,
+              created_from_title: '請求書の締め',
+              target_action_id: target,
+              todo_id: 'todo-7',
+            }),
+          ],
+          recording_ready: true,
+          watched_message_services: [],
+        },
+      ]);
+      renderSection();
+
+      fireEvent.click(await screen.findByText(ja('schedules.forTodo', { title: '請求書の締め' })));
+      expect(screen.getByText(ja('schedules.detail.todoConversation'))).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: ja('schedules.openConversation') }));
+      expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent(location);
+    }
+  );
 });

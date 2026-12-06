@@ -15,6 +15,7 @@ import {
 import { useSchedules } from '@/components/schedules/useSchedules';
 import { useI18n } from '@/context/useI18n';
 import { historySelectionSearch } from '@/history/historySelection';
+import { DEFAULT_TODO_SELECTION, todoSelectionSearch } from '@/todos/todoSelection';
 
 import type { HookView } from '../../../../electron/src/settings/hooksFetch';
 import './schedulesSection.css';
@@ -23,9 +24,9 @@ import './schedulesSection.css';
 const rank = (hook: HookView) => (hook.stopped_reason ? 0 : hook.enabled ? 1 : 2);
 
 /**
- * Every schedule asked for in a conversation. Each row opens under itself to what it sends and
- * where; it can be switched off and on, also after failures turned it off, and its conversation opened.
- * Schedules are set up and deleted in their conversation only.
+ * Every schedule asked for in a conversation, and every TODO's. Each row opens under itself to
+ * what it sends and where; it can be switched off and on, also after failures turned it off, and
+ * its conversation opened. Schedules are set up and deleted in their conversation, or with their TODO, only.
  */
 export function SchedulesSection() {
   const { t } = useI18n();
@@ -92,9 +93,20 @@ function ScheduleRow({
   const when = describeTrigger(hookTrigger(hook), t, language);
   const next =
     isRunning(hook) && hook.next_fire_at ? formatInstant(hook.next_fire_at, language) : null;
-  const asked = hook.created_from_title
-    ? t('schedules.askedIn', { title: hook.created_from_title })
-    : t('schedules.askedInUntitled');
+  const asked =
+    hook.created_from_title === null
+      ? t('schedules.askedInUntitled')
+      : t(hook.todo_id === null ? 'schedules.askedIn' : 'schedules.forTodo', {
+          title: hook.created_from_title,
+        });
+  // A TODO's schedule opens the conversation it continues; before it has one, the TODO, whose
+  // conversation is still its Suggestion.
+  const conversationId =
+    hook.todo_id === null ? hook.created_from_action_id : hook.target_action_id;
+  const conversationSearch =
+    conversationId === null
+      ? todoSelectionSearch({ ...DEFAULT_TODO_SELECTION, todoId: hook.todo_id })
+      : historySelectionSearch(`action:${conversationId}`);
   const notWatching = notWatchingKey(hook, watching);
   const reason = hook.stopped_reason
     ? t(
@@ -169,9 +181,11 @@ function ScheduleRow({
           <dt>{t('overlay.approvalRequired.hook.sendTo')}</dt>
           <dd>
             {t(
-              hook.target_action_id === null
-                ? 'overlay.approvalRequired.hook.newSession'
-                : 'overlay.approvalRequired.hook.thisSession'
+              hook.todo_id !== null
+                ? 'schedules.detail.todoConversation'
+                : hook.target_action_id === null
+                  ? 'overlay.approvalRequired.hook.newSession'
+                  : 'overlay.approvalRequired.hook.thisSession'
             )}
           </dd>
           <dt>{t('overlay.approvalRequired.hook.message')}</dt>
@@ -193,12 +207,7 @@ function ScheduleRow({
             <button
               type="button"
               className="history-filter-button"
-              onClick={() =>
-                navigate({
-                  pathname: '/history',
-                  search: historySelectionSearch(`action:${hook.created_from_action_id}`),
-                })
-              }
+              onClick={() => navigate({ pathname: '/history', search: conversationSearch })}
             >
               {t('schedules.openConversation')}
             </button>

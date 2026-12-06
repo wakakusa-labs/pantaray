@@ -31,7 +31,7 @@ export function ConversationDeleteDialog({
   useEffect(() => {
     if (actionId === null) return;
     let live = true;
-    void countConversationSchedules(actionId).then((count) => {
+    void countConversationSchedules({ actionId, todoId: null }).then((count) => {
       if (live) setSchedules(count);
     });
     return () => {

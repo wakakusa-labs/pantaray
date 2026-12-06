@@ -1086,6 +1086,27 @@ def test_a_todos_task_opens_its_suggestions_conversation_then_continues_it(
     assert entry.conversation.action_id == opened
 
 
+def test_the_list_names_a_todos_task_by_its_todo_and_the_conversation_it_opens(
+    world: _World,
+) -> None:
+    # Catches a TODO's task listed as starting a new conversation each time, or
+    # named by no TODO, so the screens could not say whose it is or open it.
+    hook_id = todo_task_id("todo-goal", 0)
+    todo_id = _suggestion_todo(world, build_task(hook_id, HOURLY, PROMPT))
+    before = TaskHookResponse.model_validate(world.view(hook_id))
+    assert (
+        before.created_from_action_id,
+        before.created_from_title,
+        before.todo_id,
+        before.target_action_id,
+    ) == (None, "Ship the release with a clean build", todo_id, None)
+
+    world.tick(NINE)
+
+    ((opened, _),) = world.turns()
+    assert world.view(hook_id).target_action_id == opened
+
+
 def test_checking_a_todo_off_stops_its_tasks_and_deleting_it_deletes_them(
     world: _World,
 ) -> None:

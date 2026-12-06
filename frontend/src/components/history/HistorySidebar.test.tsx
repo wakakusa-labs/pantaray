@@ -936,8 +936,13 @@ function installDeleteBridge(result: { ok: true } | { ok: false; errorCode: stri
   const deleteItem = vi.fn(async () => result);
   const list = async () => ({
     hooks: [
-      { hook_id: 'task.a1', created_from_action_id: 'A1', target_action_id: 'A1' },
-      { hook_id: 'task.other', created_from_action_id: 'A9', target_action_id: null },
+      { hook_id: 'task.a1', created_from_action_id: 'A1', target_action_id: 'A1', todo_id: null },
+      {
+        hook_id: 'task.other',
+        created_from_action_id: 'A9',
+        target_action_id: null,
+        todo_id: null,
+      },
     ],
     recording_ready: true,
     watched_message_services: [],

@@ -6,11 +6,11 @@ export const TODO_MESSAGES = defineMessages({
     'todo.deleteNamed': 'Delete: {text}',
     'todo.deleteConfirm.title': 'Delete “{text}”?',
     'todo.deleteConfirm.schedules.one':
-      'The schedule asked for in its conversation goes too. Restoring the TODO won’t bring it back.',
+      'This TODO’s schedule goes too. Restoring the TODO won’t bring it back.',
     'todo.deleteConfirm.schedules.other':
-      'The {count} schedules asked for in its conversation go too. Restoring the TODO won’t bring them back.',
+      'This TODO’s {count} schedules go too. Restoring the TODO won’t bring them back.',
     'todo.deleteConfirm.maybeSchedules':
-      'Any schedules asked for in its conversation go too. Restoring the TODO won’t bring them back.',
+      'Any schedules of this TODO go too. Restoring the TODO won’t bring them back.',
     'todo.state.working': 'Working',
     'todo.state.waiting': 'Your reply',
     'todo.state.partial': 'Partly done',
@@ -147,11 +147,11 @@ export const TODO_MESSAGES = defineMessages({
     'todo.deleteNamed': '削除: {text}',
     'todo.deleteConfirm.title': '「{text}」を削除しますか？',
     'todo.deleteConfirm.schedules.one':
-      'この TODO の会話で頼んだ予定 1 件も消えます。TODO を戻しても、予定は戻りません。',
+      'この TODO の予定 1 件も消えます。TODO を戻しても、予定は戻りません。',
     'todo.deleteConfirm.schedules.other':
-      'この TODO の会話で頼んだ予定 {count} 件も消えます。TODO を戻しても、予定は戻りません。',
+      'この TODO の予定 {count} 件も消えます。TODO を戻しても、予定は戻りません。',
     'todo.deleteConfirm.maybeSchedules':
-      'この TODO の会話で頼んだ予定があれば、それも消えます。TODO を戻しても、予定は戻りません。',
+      'この TODO の予定があれば、それも消えます。TODO を戻しても、予定は戻りません。',
     'todo.state.working': '作業中',
     'todo.state.waiting': '返事待ち',
     'todo.state.partial': '途中まで',

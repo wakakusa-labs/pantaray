@@ -210,6 +210,16 @@ def project_tool_network_hosts(tool_id: str, output: JSONValue) -> tuple[str, ..
     return tuple(hosts)
 
 
+def project_tool_hook_id(tool_id: str, output: JSONValue) -> str | None:
+    """The schedule one create_hook step saved, as its result names it; a step that
+    saved none, a denied one included, names none."""
+
+    if tool_id != "create_hook" or not isinstance(output, dict):
+        return None
+    hook_id = output.get("hook_id")
+    return hook_id if isinstance(hook_id, str) else None
+
+
 def _first_line(value: str, limit: int) -> str | None:
     """Keep the first line, and say with an ellipsis that the rest was cut."""
 
@@ -225,6 +235,7 @@ def _first_line(value: str, limit: int) -> str | None:
 __all__ = [
     "OUTPUT_PREVIEW_MAX_CHARACTERS",
     "SUBJECT_MAX_CHARACTERS",
+    "project_tool_hook_id",
     "project_tool_network_hosts",
     "project_tool_output_preview",
     "project_tool_subject",

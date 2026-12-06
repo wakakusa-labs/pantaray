@@ -224,10 +224,12 @@ export function routeActionLiveEvent(event: OrchestrationServerEvent): ActionLiv
               subject: event.data.subject ?? null,
               output_preview: null,
               output_available: false,
-              // Attachments, line counts and reached hosts arrive with the durable page.
+              // Attachments, line counts, reached hosts and a saved schedule arrive with the
+              // durable page.
               images: [],
               file_edit: null,
               network_hosts: [],
+              hook_id: null,
             },
           },
         },

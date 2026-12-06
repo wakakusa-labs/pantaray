@@ -919,3 +919,29 @@ def test_a_diff_stored_before_unterminated_lines_were_marked_has_no_counts() -> 
     entry = project_action_tool_entry(_patch_row(_UPDATE_CHANGE, output))
 
     assert (entry.outcome, entry.file_edit) == ("completed", None)
+
+
+@pytest.mark.parametrize(
+    ("tool_id", "expected"),
+    [("create_hook", "task.conversation-1"), ("delete_hook", None)],
+)
+def test_names_the_schedule_a_create_hook_step_saved(
+    tool_id: str, expected: str | None
+) -> None:
+    # Catches a saved schedule the conversation cannot show where it was set, or a
+    # deleted one shown as if this step had saved it.
+    entry = project_action_tool_entry(
+        ActionHistoryToolRow(
+            "step-1",
+            1,
+            tool_id,
+            "success",
+            _tool_output(
+                output={"status": "created", "hook_id": "task.conversation-1"}
+            ),
+            None,
+            "run-1",
+        )
+    )
+
+    assert entry.hook_id == expected

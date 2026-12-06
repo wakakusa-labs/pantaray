@@ -7,6 +7,7 @@ import {
   type ConversationInterlude,
 } from '@/components/action-conversation/ActionConversationView';
 import { UserBrowserWaitLine } from '@/components/action-conversation/UserBrowserWaitLine';
+import { lastScheduleSteps } from '@/components/action-conversation/scheduleSteps';
 import { WatchBrowserContext } from '@/components/action-conversation/watchBrowserContext';
 import { ApprovalPanel } from '@/components/agent-overlay/ApprovalPanel';
 import { MarkdownBlock } from '@/components/agent-overlay/MarkdownRenderer';
@@ -23,7 +24,11 @@ import { useI18n } from '@/context/useI18n';
 import type { TodoPlaceName } from '@/todos/groupTodosByProject';
 import { useCopyWorkLink } from '@/history/useCopyWorkLink';
 import { useLiveStageText } from '@/components/history/liveStageText';
-import { ConversationSchedules } from '@/components/schedules/ConversationSchedules';
+import {
+  ConversationSchedulesButton,
+  ScheduleCards,
+} from '@/components/schedules/ConversationSchedules';
+import { conversationSchedules } from '@/components/schedules/scheduleSelection';
 import { useHistoryLiveStages } from '@/hooks/useHistoryLiveStages';
 
 import { TaskTitle } from './TaskTitle';
@@ -64,8 +69,9 @@ type ActionTaskPaneProps = {
 };
 
 /**
- * One Action in the main window's detail pane: its conversation (steps, diffs, answers), the
- * approvals it waits on, its schedules, and the composer that continues, stops or resumes it.
+ * One Action in the main window's detail pane: its conversation (steps, diffs, answers, and the
+ * schedules set in it), the approvals it waits on, and the composer that continues, stops or
+ * resumes it. Its header opens all of its schedules.
  */
 export function ActionTaskPane({
   actionId,
@@ -157,6 +163,18 @@ export function ActionTaskPane({
   // An Action started from a suggestion opens with it, as the Overlay does.
   const approvedSuggestion = view?.action?.approved_suggestion ?? null;
   const suggestionLabel = t('history.status.suggestion');
+  // The schedules a suggestion set up with its TODO, which this conversation continues, open it
+  // under the suggestion; one a later step changed shows there instead.
+  const scheduleSteps = lastScheduleSteps(view?.items ?? []);
+  const todoCards = (
+    <ScheduleCards
+      select={(hook) =>
+        hook.todo_id !== null &&
+        hook.target_action_id === actionId &&
+        !scheduleSteps.has(hook.hook_id)
+      }
+    />
+  );
 
   return (
     <section
@@ -174,6 +192,7 @@ export function ActionTaskPane({
           </p>
         ) : null}
         <div className="action-task__header-actions">
+          <ConversationSchedulesButton select={conversationSchedules(actionId)} />
           <button
             type="button"
             className="action-task__icon-button"
@@ -233,12 +252,16 @@ export function ActionTaskPane({
         <div className="action-task__column" ref={contentRef}>
           <div className="action-task__conversation" ref={answerRef} tabIndex={-1}>
             {conversationStart}
+            {/* A conversation a schedule or a reply opened has no suggestion shown above it. */}
+            {approvedSuggestion ? null : todoCards}
             {approvedSuggestion ? (
               <section className="action-task__suggestion" aria-label={suggestionLabel}>
                 <span className="action-task__suggestion-label" aria-hidden="true">
                   {suggestionLabel}
                 </span>
                 <MarkdownBlock text={approvedSuggestion.content} isStreamFinished />
+                {/* Under its text, before its rating, which closes the suggestion. */}
+                {todoCards}
                 <SuggestionRating
                   suggestionId={approvedSuggestion.suggestion_id}
                   onBoxOpenChange={showRatingBox}
@@ -333,7 +356,6 @@ export function ActionTaskPane({
             ))}
           </div>
         ) : null}
-        <ConversationSchedules actionId={actionId} />
         {/* The suggestion's reason box is the only input while it is open. */}
         {ratingBoxOpen ? null : (
           <OverlayComposer

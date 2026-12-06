@@ -123,6 +123,7 @@ describe('ToolRow', () => {
             images: [],
             file_edit: null,
             network_hosts: [],
+            hook_id: null,
           },
         },
       ],

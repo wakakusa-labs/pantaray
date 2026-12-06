@@ -28,6 +28,7 @@ import type {
   TodoImportView,
   TodoImportWriteRequest,
 } from '../../electron/src/todos/todoImportContracts';
+import type { ActionConversationPage } from '../../electron/src/actions/actionContracts';
 import type { ActionLiveUpdate } from '../../electron/src/actions/actionLiveCore';
 import type { AcceptActionRequest } from '../../electron/src/orchestration/eventContracts';
 import { waitForAnimationsToSettle } from './animations';
@@ -1843,6 +1844,8 @@ test('a file attached in an organization drafts inside it, and やめる closes 
   page,
 }, info) => {
   await openHome(page, '?scope=organization:xer');
+  // The list takes a drop once its import is ready; a drop before then would find no listener.
+  await expect(page.getByRole('button', { name: 'TODO をインポート' })).toBeEnabled();
   // A file dropped on the list while the import is closed opens it, with the file attached.
   const dropped = await page.evaluateHandle(() => {
     const data = new DataTransfer();
@@ -2016,8 +2019,8 @@ test('a conversation whose TODO the list does not hold opens by itself', async (
 });
 
 // Catches a TODO whose conversation is still its suggestion hiding the schedule set up with it, so
-// that it cannot be switched off where the user reads the suggestion.
-test('a TODO’s suggestion shows its schedule above the reply, switched off and on there', async ({
+// that it cannot be switched off where the user reads the suggestion, or seen with the others.
+test('a TODO’s suggestion shows its schedule under its text and in the header, switched there', async ({
   page,
 }, info) => {
   await page.addInitScript(() => {
@@ -2048,16 +2051,268 @@ test('a TODO’s suggestion shows its schedule above the reply, switched off and
   });
   await openHome(page, '?todo=t-questions');
   const pane = page.getByRole('region', { name: '来週の面接の質問リストを作る' });
-  const strip = pane.getByRole('list', { name: 'この会話の予定' });
-  await expect(strip).toContainText('毎週月曜 9:00、この会話を続けます。');
-  const toggle = strip.getByRole('switch');
+  const cards = pane.getByRole('list', { name: 'この会話の予定' });
+  await expect(cards).toHaveText(/^毎週月曜 9:00/);
+  // Under the suggestion's text, which says what it sends, and before its rating, which closes
+  // the suggestion; nothing sits on the reply field.
+  const text = pane.getByText('来週の面接に向けて', { exact: false });
+  const rating = pane.getByRole('button', { name: '良い' });
+  expect((await cards.boundingBox())!.y).toBeGreaterThan((await text.boundingBox())!.y);
+  expect((await rating.boundingBox())!.y).toBeGreaterThan((await cards.boundingBox())!.y);
+  await expect(cards.getByText('面接の質問リストを見直して', { exact: false })).toBeHidden();
+  const toggle = cards.getByRole('switch');
   await expect(toggle).toBeChecked();
-  await expect(pane.getByRole('textbox', { name: 'メッセージ' })).toBeVisible();
-  await capture(page, info, 'suggestion-schedule-on');
+  await capture(page, info, 'suggestion-card-on');
 
   await toggle.click();
   await expect(toggle).not.toBeChecked();
-  await capture(page, info, 'suggestion-schedule-off');
-  await toggle.click();
+  await capture(page, info, 'suggestion-card-off');
+
+  // The header opens every schedule of the conversation, with what each sends.
+  await pane.getByRole('button', { name: 'この会話の予定 1' }).click();
+  const all = page.getByRole('dialog', { name: 'この会話の予定' });
+  await expect(all).toContainText('毎週月曜 9:00、この会話を続けます。');
+  await expect(all.getByRole('switch')).not.toBeChecked();
+  await capture(page, info, 'suggestion-header-schedules');
+  await all.getByRole('switch').click();
   await expect(toggle).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(all).toBeHidden();
+});
+
+type ActionConversationEntry = ActionConversationPage['runs'][number]['entries'][number];
+
+/**
+ * The schedules of リリースノートの下書きを書く's conversation: one asked for in it, and one its
+ * suggestion set up with its TODO, which continues it.
+ */
+async function installNotesSchedules(page: Page) {
+  await page.addInitScript(() => {
+    (window as unknown as { schedules: object[] }).schedules = [
+      {
+        hook_id: 'task.notes',
+        at: null,
+        every: 'week',
+        offset: '105h',
+        on: null,
+        match: [],
+        until: null,
+        message: '今週の変更点を見て、リリースノートの下書きを更新してください。',
+        enabled: true,
+        next_fire_at: '2026-11-06T09:00:00Z',
+        created_from_action_id: 'action-notes',
+        created_from_title: 'リリースノートの下書きを書く',
+        todo_id: null,
+        target_action_id: 'action-notes',
+        title: null,
+        organization_id: null,
+        project_id: null,
+        last_result: null,
+        failure_count: 0,
+        stopped_reason: null,
+      },
+    ];
+  });
+  await page.addInitScript(() => {
+    const target = window as unknown as { schedules: Record<string, unknown>[] };
+    // The one the suggestion set up with its TODO, which continues this conversation.
+    target.schedules.push({
+      ...target.schedules[0],
+      hook_id: 'task.notes-todo',
+      every: 'day',
+      offset: '8h',
+      message: '前日の変更点を確かめて、下書きに足してください。',
+      created_from_action_id: null,
+      todo_id: 't-notes',
+    });
+  });
+}
+
+/** Shows action-notes with these entries after its first message, and its suggestion or none. */
+async function showNotesConversation(
+  page: Page,
+  entries: ActionConversationEntry[],
+  suggestion: 'approved' | 'none' = 'approved'
+) {
+  const update = actionFromSuggestion('action-notes');
+  if (update.kind !== 'action_updated') throw new Error('expected an Action update');
+  const { page: conversation } = update.snapshot;
+  if (suggestion === 'none') {
+    conversation.action = {
+      ...conversation.action,
+      suggestion_id: null,
+      approved_suggestion: null,
+    };
+    conversation.runs[0].entries = conversation.runs[0].entries.map((entry) =>
+      entry.step_kind === 'user'
+        ? {
+            ...entry,
+            approved_suggestion: null,
+            content: '前日の変更点を確かめて、下書きに足してください。',
+          }
+        : entry
+    );
+  }
+  // A page lists its entries newest first.
+  conversation.runs[0].entries.unshift(...[...entries].reverse());
+  await page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('test:conversation', { detail })),
+    update
+  );
+}
+
+const savedSchedule = (step: number, hookId: string): ActionConversationEntry => ({
+  step_kind: 'tool',
+  step_id: `step-${step}`,
+  step_number: step,
+  label: 'create_hook',
+  status: 'success',
+  outcome: 'completed',
+  subject: null,
+  output_preview: null,
+  output_available: true,
+  images: [],
+  file_edit: null,
+  network_hosts: [],
+  hook_id: hookId,
+});
+
+/** The user's second message, at timeline step `step`. */
+const userReply = (step: number, content: string): ActionConversationEntry => ({
+  step_kind: 'user',
+  chat_note: null,
+  approved_suggestion: null,
+  step_id: `step-${step}`,
+  step_number: step,
+  content,
+  message_id: `message-${step}`,
+  accepted_sequence: 2,
+  images: [],
+  project_refs: [],
+  status: 'adopted',
+});
+
+// Catches a schedule the user said yes to in a conversation hidden in the folded work that set it,
+// or missing from the header's list of the conversation's schedules.
+test('a schedule set in a conversation shows after the work that set it, and in the header', async ({
+  page,
+}, info) => {
+  await installNotesSchedules(page);
+  await openHome(page, '?todo=t-notes');
+  const pane = page.getByRole('region', { name: 'リリースノートの下書きを書く' });
+  await expect(pane).toBeVisible();
+  await showNotesConversation(page, [savedSchedule(2, 'task.notes')]);
+  const [underSuggestion, underWork] = [0, 1].map((index) =>
+    pane.getByRole('list', { name: 'この会話の予定' }).nth(index)
+  );
+  await expect(underSuggestion).toHaveText(/^毎日 8:00/);
+  const rating = pane.getByRole('button', { name: '良い' });
+  expect((await rating.boundingBox())!.y).toBeGreaterThan((await underSuggestion.boundingBox())!.y);
+  await expect(underWork).toHaveText(/^毎週金曜 9:00/);
+  await expect(pane.getByRole('button', { name: /^Pantarayの作業/ })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  );
+  await capture(page, info, 'action-card');
+
+  await pane.getByRole('button', { name: 'この会話の予定 2' }).click();
+  const all = page.getByRole('dialog', { name: 'この会話の予定' });
+  await expect(all).toContainText('毎週金曜 9:00、この会話を続けます。');
+  await expect(all).toContainText('毎日 8:00、この会話を続けます。');
+  await capture(page, info, 'action-header-schedules');
+});
+
+// Catches a schedule shown twice once a later step changed it, under the suggestion and after
+// each work that set it, the older cards with what it no longer is.
+test('a schedule changed later in the conversation shows once, after the last work that set it', async ({
+  page,
+}, info) => {
+  await installNotesSchedules(page);
+  await openHome(page, '?todo=t-notes');
+  const pane = page.getByRole('region', { name: 'リリースノートの下書きを書く' });
+  await expect(pane).toBeVisible();
+  await showNotesConversation(page, [
+    savedSchedule(2, 'task.notes'),
+    userReply(3, '朝の予定は 9 時にして、金曜のも残して'),
+    savedSchedule(4, 'task.notes'),
+    savedSchedule(5, 'task.notes-todo'),
+  ]);
+  const cards = pane.getByRole('list', { name: 'この会話の予定' });
+  await expect(cards).toHaveCount(1);
+  await expect(cards.getByRole('listitem')).toHaveCount(2);
+  const reply = pane.getByText('朝の予定は 9 時にして', { exact: false });
+  expect((await cards.boundingBox())!.y).toBeGreaterThan((await reply.boundingBox())!.y);
+  await capture(page, info, 'action-changed');
+});
+
+// Catches the schedules of a TODO whose conversation a schedule or a reply opened, with no
+// suggestion shown above it, missing from the conversation while the header counts them.
+test('a conversation a schedule opened shows its TODO’s schedules at its start', async ({
+  page,
+}, info) => {
+  await installNotesSchedules(page);
+  await openHome(page, '?todo=t-notes');
+  const pane = page.getByRole('region', { name: 'リリースノートの下書きを書く' });
+  await expect(pane).toBeVisible();
+  await showNotesConversation(page, [], 'none');
+  const cards = pane.getByRole('list', { name: 'この会話の予定' });
+  await expect(cards).toHaveText(/^毎日 8:00/);
+  await expect(pane.getByRole('region', { name: '提案' })).toHaveCount(0);
+  await capture(page, info, 'action-opened-by-schedule');
+});
+
+// Catches two schedules at the same time whose switches read the same.
+test('switches of a suggestion’s schedules at the same time are told apart', async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    const base = {
+      at: null,
+      every: 'week',
+      offset: '9h',
+      on: null,
+      match: [],
+      until: null,
+      enabled: true,
+      next_fire_at: '2026-11-09T00:00:00Z',
+      created_from_action_id: null,
+      created_from_title: '来週の面接の質問リストを作る',
+      todo_id: 't-questions',
+      target_action_id: null,
+      title: null,
+      organization_id: null,
+      project_id: null,
+      last_result: null,
+      failure_count: 0,
+      stopped_reason: null,
+    };
+    (window as unknown as { schedules: object[] }).schedules = [
+      { ...base, hook_id: 'task.questions', message: '面接の質問リストを見直してください。' },
+      { ...base, hook_id: 'task.rooms', message: '面接の部屋の予約を確かめてください。' },
+    ];
+  });
+  await openHome(page, '?todo=t-questions');
+  const cards = page
+    .getByRole('region', { name: '来週の面接の質問リストを作る' })
+    .getByRole('list', { name: 'この会話の予定' });
+  const switches = cards.getByRole('switch');
+  await expect(switches).toHaveCount(2);
+  await expect(switches.nth(0)).toHaveAccessibleDescription(
+    '毎週月曜 9:00 面接の質問リストを見直してください。'
+  );
+  await expect(switches.nth(1)).toHaveAccessibleDescription(
+    '毎週月曜 9:00 面接の部屋の予約を確かめてください。'
+  );
+  await capture(page, info, 'suggestion-same-time');
+});
+
+// Catches a schedule icon on a conversation that has no schedules.
+test('a conversation with no schedules has no schedule icon in its header', async ({
+  page,
+}, info) => {
+  await openHome(page, '?todo=t-questions');
+  const pane = page.getByRole('region', { name: '来週の面接の質問リストを作る' });
+  await expect(pane.getByText('来週の面接に向けて', { exact: false })).toBeVisible();
+  await expect(pane.getByRole('button', { name: /^この会話の予定/ })).toHaveCount(0);
+  await capture(page, info, 'suggestion-no-schedules');
 });

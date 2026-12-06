@@ -12,6 +12,8 @@ const CHANGE_REFRESH_DELAY_MS = 150;
  * sends one for hooks, or if the read shows up in profiles.
  */
 export const SCHEDULES_POLL_MS = 5_000;
+/** Told when a switch here changed a schedule, so every list on screen shows it at once. */
+const SWITCHED_EVENT = 'pantaray:schedule-switched';
 
 export type Schedules = {
   /** Null until the first read answers. */
@@ -69,6 +71,11 @@ export function useSchedules(): Schedules {
       if (visible()) void reload();
     };
     document.addEventListener('visibilitychange', onVisibility);
+    // Its own switch reads the list itself, below.
+    const onSwitched = (event: Event) => {
+      if ((event as CustomEvent<unknown>).detail !== reloadRef) void reload();
+    };
+    window.addEventListener(SWITCHED_EVENT, onSwitched);
     const unsubscribes = [
       window.electron?.history?.onChanged?.(onChange),
       window.electron?.screenshot?.onStatusChanged?.(onChange),
@@ -80,6 +87,7 @@ export function useSchedules(): Schedules {
       for (const unsubscribe of unsubscribes) unsubscribe?.();
       clearInterval(poll);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener(SWITCHED_EVENT, onSwitched);
       if (timer !== null) clearTimeout(timer);
       // An answer still on its way belongs to a screen that is gone.
       generationRef.current += 1;
@@ -94,6 +102,7 @@ export function useSchedules(): Schedules {
     } catch {
       return false;
     }
+    window.dispatchEvent(new CustomEvent(SWITCHED_EVENT, { detail: reloadRef }));
     await reloadRef.current();
     return true;
   }, []);

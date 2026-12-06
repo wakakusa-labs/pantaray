@@ -11,7 +11,6 @@ import {
 import { OpenWorkContext } from '@/components/action-conversation/sentMessageRefs';
 import { OverlayComposer } from '@/components/agent-overlay/OverlayComposer';
 import { useRatingBoxOpen } from '@/components/agent-overlay/useRatingBoxOpen';
-import { ConversationSchedules } from '@/components/schedules/ConversationSchedules';
 import { useSchedules } from '@/components/schedules/useSchedules';
 import { SuggestionTaskPane } from '@/components/task/SuggestionTaskPane';
 import { TaskTitle } from '@/components/task/TaskTitle';
@@ -188,7 +187,7 @@ function Conversation({
         onAddProject={onAddProject}
         onPreviewOpenChange={onPreviewOpenChange}
         pageControls={pageControls}
-        schedules={<ConversationSchedules todoId={todo.todo_id} />}
+        todoId={todo.todo_id}
         conversationEnd={
           <>
             {added.map(({ key, node }) => (

@@ -148,6 +148,7 @@ describe('ActionTaskPane', () => {
         images: [],
         file_edit: null,
         network_hosts: [],
+        hook_id: null,
       },
     ];
     emit(update(running, 1));

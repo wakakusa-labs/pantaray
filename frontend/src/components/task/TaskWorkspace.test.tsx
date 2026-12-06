@@ -76,6 +76,7 @@ const toolStep = (step_id: string, step_number: number, label: string) => ({
   images: [],
   file_edit: null,
   network_hosts: [],
+  hook_id: null,
 });
 
 async function renderFinishedTask() {

@@ -9,6 +9,7 @@ import type {
   OverlaySnapshotPayload,
 } from '../../../electron/src/orchestration/contracts';
 import type { SuggestionRateRequest } from '../../../electron/src/suggestions/suggestionRating';
+import { hook } from '@/components/schedules/scheduleFixtures';
 import { SuggestionTaskPane } from './SuggestionTaskPane';
 import { createTaskDraftBridge } from '@/tests/taskDraftBridge';
 import { expectTooltipIsName } from '@/tests/iconTooltip';
@@ -151,6 +152,42 @@ describe('SuggestionTaskPane', () => {
     );
     expect(order).toEqual(['field', 'Add files', 'Send']);
     expect(sendButton()).toBeDisabled();
+  });
+
+  // Catches the schedule a suggestion set up with its TODO missing from under it, so it cannot be
+  // switched off where it is read, another TODO's shown there, or no way to see them all.
+  it('shows its TODO’s schedules under the suggestion, and all of them from the header', async () => {
+    const own = hook({ hook_id: 'task.own', todo_id: 'todo-1', target_action_id: null });
+    const bridge = window.electron as unknown as Record<string, unknown>;
+    bridge.hooks = {
+      list: async () => ({
+        hooks: [own, { ...own, hook_id: 'task.other', todo_id: 'todo-2' }],
+        recording_ready: true,
+        watched_message_services: [],
+      }),
+    };
+    render(
+      <UiLanguageProvider initialLanguage="en">
+        <SuggestionTaskPane
+          suggestionId="sug-1"
+          title="Invoice draft"
+          todoId="todo-1"
+          requestedFile={null}
+          onStarted={onStarted}
+          onAddProject={() => undefined}
+        />
+      </UiLanguageProvider>
+    );
+
+    const cards = await screen.findByRole('list', { name: "This conversation's schedules" });
+    expect(within(cards).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(cards).getByRole('switch')).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: "This conversation's schedules 1" }));
+    expect(
+      within(screen.getByRole('dialog', { name: "This conversation's schedules" })).getAllByRole(
+        'listitem'
+      )
+    ).toHaveLength(1);
   });
 
   it('accepts an offer once with the reply, by Enter or Send, and stays disabled while starting', async () => {

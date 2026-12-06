@@ -10,9 +10,10 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Final, Literal
 
 from pantaray_agents.hooks.definitions import HookDefinition
+from pantaray_agents.local_runtime.todos.action_link import served_todo_id
 from pantaray_agents.utils.timestamps import parse_iso_z
 
 from .tasks import Task, stored_task
@@ -80,20 +81,48 @@ class ActiveHooks:
     tasks: Mapping[str, TaskRow]
 
 
+# The tasks a conversation owns: those it asked for, and those of the TODO it
+# serves, whose fires continue it. Its parameters come from `conversation_owner`.
+OWNED_BY_CONVERSATION: Final = (
+    "(origin_action_id = :action_id OR origin_todo_id = :served_todo_id)"
+)
+
+
+def conversation_owner(
+    connection: sqlite3.Connection, *, user_id: str, action_id: str
+) -> dict[str, str | None]:
+    """The parameters of `OWNED_BY_CONVERSATION` for the conversation
+    ``action_id``, read in the caller's transaction."""
+
+    return {
+        "user_id": user_id,
+        "action_id": action_id,
+        "served_todo_id": served_todo_id(
+            connection, user_id=user_id, action_id=action_id
+        ),
+    }
+
+
 def read_tasks(
     connection: sqlite3.Connection, *, user_id: str, origin: str | None = None
 ) -> tuple[TaskRow, ...]:
-    """The owner's tasks in id order; only those ``origin`` asked for when set."""
+    """The owner's tasks in id order; only those the conversation ``origin``
+    owns when set."""
 
+    params: dict[str, str | None] = {"user_id": user_id}
+    where = ""
+    if origin is not None:
+        params = conversation_owner(connection, user_id=user_id, action_id=origin)
+        where = f"AND {OWNED_BY_CONVERSATION}"
     rows = connection.execute(
-        """SELECT hook_id, trigger_json, until, message, version, origin_action_id,
+        f"""SELECT hook_id, trigger_json, until, message, version, origin_action_id,
                   target_action_id, enabled, next_fire_at, last_message_id,
                   last_result, failure_count, stopped_reason, title,
                   organization_id, project_id, listening_since, origin_todo_id
            FROM user_hooks
-           WHERE user_id = ? AND (? IS NULL OR origin_action_id = ?)
-           ORDER BY hook_id""",
-        (user_id, origin, origin),
+           WHERE user_id = :user_id {where}
+           ORDER BY hook_id""",  # noqa: S608
+        params,
     ).fetchall()
     return tuple(
         TaskRow(

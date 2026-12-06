@@ -4,7 +4,8 @@ A hook sends its message at a time, on a repeat, when a recorded window
 starts to match, when an app keeps using the microphone, or when a matching
 message arrives in a connected mail or chat service, to this conversation or
 to a new one on each fire. Each create or replace asks the
-user; the tools reach only the hooks this conversation created.
+user; the tools reach only this conversation's hooks: those it created and
+those of the TODO it serves.
 """
 
 from __future__ import annotations
@@ -200,7 +201,8 @@ CREATE_HOOK_TOOL = ToolDefinition.from_spec(
                 "and so are a message's fields, marked as data, not the user's "
                 "words. "
                 "Nothing fires at or after until. Give replaces to replace one of "
-                "this conversation's hooks. When this conversation already has a "
+                "this conversation's hooks; one of its TODO's stays the TODO's, "
+                "with send_to this_session. When this conversation already has a "
                 "hook with the same definition, on or off, nothing new is saved: "
                 "status exists names that hook and its state."
             ),
@@ -318,12 +320,12 @@ LIST_HOOKS_TOOL = ToolDefinition.from_spec(
     ToolSpec(
         tool_id=LIST_HOOKS_TOOL_ID,
         name="List Hooks",
-        description="List the hooks this conversation created.",
+        description="List this conversation's hooks.",
         guide=ToolGuideSpec(
             what=(
-                "Lists each hook this conversation created with its hook_id, its "
-                "definition as create_hook took it, its next run, and how its latest "
-                "turn went."
+                "Lists each hook this conversation created, and each of the TODO "
+                "it serves, with its hook_id, its definition as create_hook took "
+                "it, its next run, and how its latest turn went."
             ),
             when=(
                 "Before you replace or delete a hook, or when the user asks what is "
@@ -364,7 +366,7 @@ DELETE_HOOK_TOOL = ToolDefinition.from_spec(
     ToolSpec(
         tool_id=DELETE_HOOK_TOOL_ID,
         name="Delete Hook",
-        description="Delete one hook this conversation created.",
+        description="Delete one of this conversation's hooks.",
         guide=ToolGuideSpec(
             what="Deletes the hook, so it sends no more messages.",
             when=(

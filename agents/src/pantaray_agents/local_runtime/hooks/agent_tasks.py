@@ -3,9 +3,11 @@
 The Action's hook tools are the one writer of ``user_hooks``. A task they save
 continues the conversation that saved it, or starts a new TODO's conversation
 on each fire, and is saved only once it was approved in that conversation: one
-approval saves exactly what was approved. A conversation holds one task per
-definition. Deleting the conversation deletes its tasks through the table's
-references.
+approval saves exactly what was approved. The tools also reach the tasks of
+the TODO the conversation serves (`OWNED_BY_CONVERSATION`): each fire of such a
+task continues this conversation, and replacing it keeps it the TODO's. A
+conversation holds one task per definition. Deleting the conversation deletes
+the tasks it asked for through the table's references.
 """
 
 from __future__ import annotations
@@ -25,7 +27,13 @@ from pantaray_agents.local_runtime.storage.transactions import immediate_transac
 from pantaray_agents.local_runtime.storage.users import ensure_user_row
 from pantaray_agents.utils.timestamps import iso_z
 
-from .controls import NewConversation, TaskRow, read_tasks
+from .controls import (
+    OWNED_BY_CONVERSATION,
+    NewConversation,
+    TaskRow,
+    conversation_owner,
+    read_tasks,
+)
 from .states import first_fire_after
 from .tasks import TASK_HOOK_PREFIX, Task, trigger_json
 
@@ -46,10 +54,24 @@ class SameTask:
 # paused: switched off, or stopped by failures in a row.
 TaskState = Literal["on", "paused"]
 
+
+@dataclass(frozen=True, slots=True)
+class OwnedTask:
+    state: TaskState
+    # The task belongs to the TODO the conversation serves, not to the
+    # conversation: it has no target, title or place of its own.
+    of_todo: bool
+
+
 _NAMESPACE: Final = uuid.uuid5(uuid.NAMESPACE_URL, "pantaray:agent_task:v1")
-# Where a fire goes is part of the definition, as when and what it sends.
+# Where a fire goes is part of the definition, as when and what it sends. A
+# TODO's task goes to the conversation that serves its TODO, which is the one
+# saving, as `OWNED_BY_CONVERSATION` selects only that TODO's tasks.
+_TARGET: Final = (
+    "CASE WHEN origin_todo_id IS NULL THEN target_action_id ELSE :action_id END"
+)
 _CHANGED: Final = (
-    "(trigger_json, until, message, target_action_id, title, organization_id,"
+    f"(trigger_json, until, message, {_TARGET}, title, organization_id,"
     " project_id) IS NOT (:trigger_json, :until, :message, :target_action_id,"
     " :title, :organization_id, :project_id)"
 )
@@ -70,19 +92,26 @@ def _connect(db_path: Path, busy_timeout_ms: int) -> closing[sqlite3.Connection]
 
 def conversation_task_state(
     *, db_path: Path, busy_timeout_ms: int, user_id: str, action_id: str, hook_id: str
-) -> TaskState | None:
-    """Whether ``hook_id`` is a task this conversation saved and still has, and
-    whether it is on, or paused: switched off, or stopped by failures."""
+) -> OwnedTask | None:
+    """``hook_id`` as a task this conversation owns: whether it is on, or
+    paused (switched off, or stopped by failures), and whether it is its
+    TODO's; None when the conversation has no such task."""
 
     with _connect(db_path, busy_timeout_ms) as connection:
         row = connection.execute(
-            """SELECT enabled = 1 AND stopped_reason IS NULL FROM user_hooks
-               WHERE user_id = ? AND hook_id = ? AND origin_action_id = ?""",
-            (user_id, hook_id, action_id),
+            f"""SELECT enabled = 1 AND stopped_reason IS NULL,
+                       origin_todo_id IS NOT NULL
+                FROM user_hooks
+                WHERE user_id = :user_id AND hook_id = :hook_id
+                  AND {OWNED_BY_CONVERSATION}""",  # noqa: S608
+            {
+                **conversation_owner(connection, user_id=user_id, action_id=action_id),
+                "hook_id": hook_id,
+            },
         ).fetchone()
     if row is None:
         return None
-    return "on" if row[0] else "paused"
+    return OwnedTask(state="on" if row[0] else "paused", of_todo=bool(row[1]))
 
 
 def save_task(
@@ -99,7 +128,8 @@ def save_task(
 ) -> TaskRefusal | SameTask | None:
     """Save the approved task, asked for by the conversation ``action_id``,
     which each fire continues, or which starts ``new_conversation`` on each
-    fire; an update replaces one of its own tasks.
+    fire; an update replaces one of the tasks it owns, and a TODO's task stays
+    the TODO's: it takes no ``new_conversation``.
 
     With ``resume`` (the user's own yes) a paused task is switched back on, its
     failures cleared; without it, an update keeps the task as it is at the
@@ -135,11 +165,14 @@ def save_task(
     }
     with _connect(db_path, busy_timeout_ms) as connection:
         with immediate_transaction(connection):
+            values |= conversation_owner(
+                connection, user_id=user_id, action_id=action_id
+            )
             # Another of the conversation's tasks with this definition: an
             # update counts every task but the one it replaces.
             same = connection.execute(
                 f"""SELECT hook_id FROM user_hooks
-                    WHERE user_id = :user_id AND origin_action_id = :action_id
+                    WHERE user_id = :user_id AND {OWNED_BY_CONVERSATION}
                       AND hook_id != :hook_id AND NOT {_CHANGED}""",  # noqa: S608
                 values,
             ).fetchone()
@@ -165,7 +198,9 @@ def save_task(
                      next_fire_at = CASE WHEN {_CHANGED}
                        THEN :next_fire_at ELSE next_fire_at END,
                      trigger_json = :trigger_json, until = :until,
-                     message = :message, target_action_id = :target_action_id,
+                     message = :message,
+                     target_action_id = CASE WHEN origin_todo_id IS NULL
+                       THEN :target_action_id END,
                      title = :title, organization_id = :organization_id,
                      project_id = :project_id,
                      enabled = CASE WHEN :resume THEN 1 ELSE enabled END,
@@ -173,7 +208,7 @@ def save_task(
                      stopped_reason = CASE WHEN :resume THEN NULL
                        ELSE stopped_reason END
                    WHERE user_id = :user_id AND hook_id = :hook_id
-                     AND origin_action_id = :action_id""",  # noqa: S608
+                     AND {OWNED_BY_CONVERSATION}""",  # noqa: S608
                 values,
             )
     return None if updated.rowcount == 1 else "not_found"
@@ -182,7 +217,7 @@ def save_task(
 def list_conversation_tasks(
     *, db_path: Path, busy_timeout_ms: int, user_id: str, action_id: str
 ) -> tuple[TaskRow, ...]:
-    """The tasks the conversation ``action_id`` asked for, in id order."""
+    """The tasks the conversation ``action_id`` owns, in id order."""
 
     with _connect(db_path, busy_timeout_ms) as connection:
         return read_tasks(connection, user_id=user_id, origin=action_id)
@@ -195,14 +230,19 @@ def delete_task(
 
     with _connect(db_path, busy_timeout_ms) as connection, connection:
         deleted = connection.execute(
-            """DELETE FROM user_hooks
-               WHERE user_id = ? AND hook_id = ? AND origin_action_id = ?""",
-            (user_id, hook_id, action_id),
+            f"""DELETE FROM user_hooks
+                WHERE user_id = :user_id AND hook_id = :hook_id
+                  AND {OWNED_BY_CONVERSATION}""",  # noqa: S608
+            {
+                **conversation_owner(connection, user_id=user_id, action_id=action_id),
+                "hook_id": hook_id,
+            },
         )
     return None if deleted.rowcount == 1 else "not_found"
 
 
 __all__ = [
+    "OwnedTask",
     "SameTask",
     "TaskChange",
     "TaskRefusal",

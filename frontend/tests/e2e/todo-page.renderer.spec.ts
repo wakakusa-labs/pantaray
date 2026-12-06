@@ -832,9 +832,22 @@ async function openHome(page: Page, search = '', suggestion: OverlaySnapshot = S
             rate: async ({ rating }: { rating: unknown }) => ({ rating, deletableTodoId: null }),
           },
           agentOverlay: {},
-          // No schedules: a TODO is deleted at once.
+          // No schedules unless a test sets them (a TODO is then deleted at once); a switch
+          // changes the one it names.
           hooks: {
-            list: async () => ({ hooks: [], recording_ready: true, watched_message_services: [] }),
+            list: async () => ({
+              hooks: (window as unknown as { schedules?: object[] }).schedules ?? [],
+              recording_ready: true,
+              watched_message_services: [],
+            }),
+            setEnabled: async ({ hook_id, enabled }: { hook_id: string; enabled: boolean }) => {
+              const target = window as unknown as {
+                schedules: { hook_id: string; enabled: boolean }[];
+              };
+              target.schedules = target.schedules.map((hook) =>
+                hook.hook_id === hook_id ? { ...hook, enabled } : hook
+              );
+            },
           },
           actions: {
             // The Action panes' reads stay pending: these tests look at what opens them.
@@ -2000,4 +2013,51 @@ test('a conversation whose TODO the list does not hold opens by itself', async (
   );
   await expect(page.getByText('10 月分の変更点を下書きにまとめました。')).toBeVisible();
   await expect(page.getByRole('region', { name: 'すべての TODO' })).toBeHidden();
+});
+
+// Catches a TODO whose conversation is still its suggestion hiding the schedule set up with it, so
+// that it cannot be switched off where the user reads the suggestion.
+test('a TODO’s suggestion shows its schedule above the reply, switched off and on there', async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    (window as unknown as { schedules: object[] }).schedules = [
+      {
+        hook_id: 'task.questions',
+        at: null,
+        every: 'week',
+        offset: '9h',
+        on: null,
+        match: [],
+        until: null,
+        message: '面接の質問リストを見直して、足りない観点を書き出してください。',
+        enabled: true,
+        next_fire_at: '2026-11-09T00:00:00Z',
+        created_from_action_id: null,
+        created_from_title: '来週の面接の質問リストを作る',
+        todo_id: 't-questions',
+        target_action_id: null,
+        title: null,
+        organization_id: null,
+        project_id: null,
+        last_result: null,
+        failure_count: 0,
+        stopped_reason: null,
+      },
+    ];
+  });
+  await openHome(page, '?todo=t-questions');
+  const pane = page.getByRole('region', { name: '来週の面接の質問リストを作る' });
+  const strip = pane.getByRole('list', { name: 'この会話の予定' });
+  await expect(strip).toContainText('毎週月曜 9:00、この会話を続けます。');
+  const toggle = strip.getByRole('switch');
+  await expect(toggle).toBeChecked();
+  await expect(pane.getByRole('textbox', { name: 'メッセージ' })).toBeVisible();
+  await capture(page, info, 'suggestion-schedule-on');
+
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await capture(page, info, 'suggestion-schedule-off');
+  await toggle.click();
+  await expect(toggle).toBeChecked();
 });

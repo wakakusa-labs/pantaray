@@ -20,14 +20,18 @@ import './schedules.css';
 /**
  * The schedules that belong to a conversation, above its composer: those that continue it, and
  * those asked for here that start a new conversation each time, since they have no other home.
- * Each says when it runs, and can be switched off and on, including after repeated failures turned it off.
+ * A TODO whose conversation is still its suggestion has its own schedules there, which continue
+ * that conversation once it starts. Each says when it runs, and can be switched off and on,
+ * including after repeated failures turned it off.
  */
-export function ConversationSchedules({ actionId }: { actionId: string }) {
+export function ConversationSchedules(owner: { actionId: string } | { todoId: string }) {
   const { t } = useI18n();
   const { list, setEnabled } = useSchedules();
   const hooks =
-    list?.hooks.filter(
-      (hook) => (hook.target_action_id ?? hook.created_from_action_id) === actionId
+    list?.hooks.filter((hook) =>
+      'todoId' in owner
+        ? hook.todo_id === owner.todoId
+        : (hook.target_action_id ?? hook.created_from_action_id) === owner.actionId
     ) ?? [];
   if (hooks.length === 0) return null;
   return (
@@ -66,7 +70,8 @@ function ScheduleLine({
   };
 
   const when = describeTrigger(hookTrigger(hook), t, language);
-  const newSession = hook.target_action_id === null;
+  // A TODO's schedule continues the TODO's conversation, also before it has started.
+  const newSession = hook.todo_id === null && hook.target_action_id === null;
   const stopped = hook.stopped_reason;
   let text: string;
   let note: string | null = null;

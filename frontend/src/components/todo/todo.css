@@ -234,14 +234,12 @@
   color: var(--fog-text-2);
 }
 
-/* The user's turn: in the text's own colour, bold. */
-.todo-row__state--turn,
+/* Pantaray's question to the user: in the text's own colour, bold. */
 .todo-row__state--ask {
   color: var(--fog-text);
   font-weight: var(--weight-semibold);
 }
 
-.todo-row__state--turn::before,
 .todo-row__state--working::before {
   content: '';
   width: 5px;

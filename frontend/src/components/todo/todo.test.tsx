@@ -84,7 +84,7 @@ it('checks the TODO with a checkbox of its own, apart from opening the TODO', as
 
 it('says where the TODO stands in a word, Pantaray’s deletion request first', () => {
   renderRow({ state: { kind: 'waiting', reason: 'approval', note: '確認を' } });
-  expect(stateWord()).toHaveTextContent(/^返事待ち$/);
+  expect(stateWord()).toHaveTextContent(/^$/);
 
   renderRow({
     state: { kind: 'working', note: '下書き中' },

@@ -51,10 +51,11 @@ logger = logging.getLogger(__name__)
 
 # Per account, so one busy inbox cannot crowd the others or the Zanei budget.
 PROBE_RESULT_MAX_CHARS: Final = 3_000
-# While a hook waits on a message, the pages read per account and probe, so a
-# busy period's earlier messages are read too. Design limit: past this many a
-# period's earliest messages go unread, which the turns they would fire are
-# told; raise it when that note shows up in turns.
+# While a hook waits on a service's items, the pages read per account and
+# probe, so a busy period's earlier items are read too. Design limit: past
+# this many (250 calendar changes in a week, 50 mails) a period's remaining
+# items go unread, which the turns they would fire are told and the log
+# records; raise it when that shows up.
 MESSAGE_PAGES_MAX: Final = 5
 # Further pages stop this long before the budget, so what they read is still
 # recorded, and the run keeps the first page.
@@ -210,7 +211,7 @@ async def _collect_sections(
             # Read as items only where a hook waits on them or the run needs
             # them, so a result of an unexpected shape stops nothing else.
             page = (
-                _read_page(probe, outcome, toolkit=entry.toolkit)
+                _read_page(probe, outcome, toolkit=entry.toolkit, now=read_at)
                 if watched or not probe.query_bounds_window
                 else None
             )
@@ -258,6 +259,7 @@ async def _collect_sections(
                 service=entry.display_name,
                 account=account.account,
                 messages=messages,
+                read_from=start,
                 read_through=read_at if whole else None,
             )
 
@@ -354,7 +356,7 @@ async def _probe(
 
 
 def _read_page(
-    probe: ChangeProbe, outcome: ToolSucceeded, *, toolkit: str
+    probe: ChangeProbe, outcome: ToolSucceeded, *, toolkit: str, now: datetime
 ) -> MessagePage | None:
     """The result as a page of messages; None for a probe that reads none, or
     a result that is not of its format."""
@@ -362,7 +364,7 @@ def _read_page(
     if probe.messages is None:
         return None
     try:
-        return read_messages(probe.messages, outcome)
+        return read_messages(probe.messages, outcome, now=now)
     except ValueError:
         _warn(toolkit=toolkit, reason="unreadable_result")
         return None
@@ -396,7 +398,13 @@ async def _read_period(
     pages = [first]
     next_page = first.next_page
     while next_page is not None and all(item.at >= since for item in pages[-1].items):
-        if len(pages) == MESSAGE_PAGES_MAX or not _may_probe(
+        if len(pages) == MESSAGE_PAGES_MAX:
+            logger.warning(
+                "Change probe stopped at its page limit",
+                extra={"toolkit": toolkit, "pages": MESSAGE_PAGES_MAX},
+            )
+            return _since(pages, since), False
+        if not _may_probe(
             gateway,
             toolkit=toolkit,
             slug=slug,
@@ -422,7 +430,7 @@ async def _read_period(
         if outcome is None:
             return _since(pages, since), False
         try:
-            page = read_messages(format, outcome)
+            page = read_messages(format, outcome, now=datetime.now(UTC))
         except ValueError:
             _warn(toolkit=toolkit, reason="unreadable_result")
             return _since(pages, since), False
@@ -443,6 +451,7 @@ def _record_messages(
     service: str,
     account: str,
     messages: tuple[ProbedItem, ...],
+    read_from: datetime,
     read_through: datetime | None,
 ) -> None:
     try:
@@ -453,6 +462,7 @@ def _record_messages(
             service=service,
             account=account,
             messages=messages,
+            read_from=read_from,
             read_through=read_through,
             now=datetime.now(UTC),
         )

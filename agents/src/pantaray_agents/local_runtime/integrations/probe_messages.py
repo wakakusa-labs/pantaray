@@ -11,10 +11,10 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import Final, Literal
+from datetime import UTC, datetime
+from typing import Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.utils.timestamps import iso_z
@@ -42,24 +42,29 @@ class ProbedMessage:
     direct: bool
 
 
-type CalendarChange = Literal["created", "updated", "cancelled"]
-
-
 @dataclass(frozen=True, slots=True)
 class ProbedCalendarChange:
-    """One event of the calendar as the probe read it after a change."""
+    """One event of the calendar as the probe read it after a change. A
+    cancelled event may carry nothing but its id: the rest is then None."""
 
-    # The event's id (a repeat's instance id) and its form: the title, start,
-    # end, place and status. A change to anything else, such as an attendee's
-    # reply, leaves the key as it was.
+    # The change: the event's id and when it changed, so a change back to an
+    # earlier form is a change of its own.
     key: str
-    # When the event last changed.
+    # The event's id; a repeat's instance has its own.
+    event_id: str
+    # When it changed; for a cancelled event the service did not stamp, when
+    # it was read.
     at: datetime
+    created: datetime | None
+    cancelled: bool
+    # What a change must touch to count: the title, start, end, place and
+    # status, as one text. A change to anything else, such as an attendee's
+    # reply, leaves it as it was.
+    form: str
     title: str | None
     # "Name <address>", or whichever of them the service gave.
     organizer: str | None
-    change: CalendarChange
-    organized_by_user: bool
+    organized_by_user: bool | None
     start: str | None
     end: str | None
     location: str | None
@@ -117,7 +122,8 @@ class _CalendarTime(_External):
 
 class _CalendarEvent(_External):
     id: str
-    updated: AwareDatetime
+    # Google guarantees a cancelled event only its id and status.
+    updated: AwareDatetime | None = None
     created: AwareDatetime | None = None
     status: str | None = None
     summary: str | None = None
@@ -125,6 +131,12 @@ class _CalendarEvent(_External):
     start: _CalendarTime | None = None
     end: _CalendarTime | None = None
     organizer: _CalendarPerson | None = None
+
+    @model_validator(mode="after")
+    def _stamped_unless_cancelled(self) -> Self:
+        if self.updated is None and self.status != "cancelled":
+            raise ValueError("an event that is not cancelled says when it changed")
+        return self
 
 
 class _CalendarEvents(_External):
@@ -163,8 +175,10 @@ class _SlackSearch(_External):
     messages: _SlackMatches
 
 
-def read_messages(format: MessageFormat, outcome: ToolSucceeded) -> MessagePage:
-    """The page the result is.
+def read_messages(
+    format: MessageFormat, outcome: ToolSucceeded, *, now: datetime
+) -> MessagePage:
+    """The page the result is, read at ``now``.
 
     Raises:
         ValueError: the result is not of that format (pydantic's
@@ -177,7 +191,7 @@ def read_messages(format: MessageFormat, outcome: ToolSucceeded) -> MessagePage:
         case "slack_search":
             return _slack(outcome)
         case "google_calendar_events":
-            return _calendar(outcome)
+            return _calendar(outcome, now=now)
 
 
 def _gmail(outcome: ToolSucceeded) -> MessagePage:
@@ -230,42 +244,33 @@ def _slack(outcome: ToolSucceeded) -> MessagePage:
     )
 
 
-# A change this close to the event's creation is its creation; the service
-# stamps the two apart by the time it takes to save it.
-_CREATED_WITHIN: Final = timedelta(minutes=1)
-
-
-def _calendar(outcome: ToolSucceeded) -> MessagePage:
+def _calendar(outcome: ToolSucceeded, *, now: datetime) -> MessagePage:
     result = _CalendarEvents.model_validate(outcome.data)
     token = result.next_page_token
     return MessagePage(
-        items=tuple(_calendar_change(event) for event in result.items),
+        items=tuple(_calendar_change(event, now=now) for event in result.items),
         next_page={"pageToken": token} if token else None,
     )
 
 
-def _calendar_change(event: _CalendarEvent) -> ProbedCalendarChange:
+def _calendar_change(event: _CalendarEvent, *, now: datetime) -> ProbedCalendarChange:
     start = _calendar_time(event.start)
     end = _calendar_time(event.end)
     form = json.dumps(
         [event.summary, start, end, event.location, event.status], ensure_ascii=False
     )
-    change: CalendarChange = (
-        "cancelled"
-        if event.status == "cancelled"
-        else "created"
-        if event.created is not None
-        and event.updated - event.created <= _CREATED_WITHIN
-        else "updated"
-    )
     organizer = event.organizer
+    stamp = "unstamped" if event.updated is None else iso_z(event.updated)
     return ProbedCalendarChange(
-        key=f"{event.id}:{hashlib.sha256(form.encode()).hexdigest()[:16]}",
-        at=event.updated,
+        key=f"{event.id}:{stamp}",
+        event_id=event.id,
+        at=now if event.updated is None else event.updated,
+        created=event.created,
+        cancelled=event.status == "cancelled",
+        form=hashlib.sha256(form.encode()).hexdigest()[:16],
         title=event.summary,
         organizer=None if organizer is None else _person(organizer),
-        change=change,
-        organized_by_user=organizer is not None and organizer.is_user,
+        organized_by_user=None if organizer is None else organizer.is_user,
         start=start,
         end=end,
         location=event.location,
@@ -313,7 +318,10 @@ def result_since(
             ]
         case "google_calendar_events":
             events = _CalendarEvents.model_validate(outcome.data).items
-            return _raw_since(outcome.data, "items", [e.updated for e in events], since)
+            # A cancelled event the service did not stamp changed in the
+            # period the query asked for.
+            times = [since if e.updated is None else e.updated for e in events]
+            return _raw_since(outcome.data, "items", times, since)
 
 
 def _raw_since(

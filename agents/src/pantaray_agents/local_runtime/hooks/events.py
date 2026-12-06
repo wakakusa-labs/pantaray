@@ -176,12 +176,12 @@ class MessageArrived(_DomainEvent):
 @dataclass(frozen=True, slots=True)
 class CalendarChanged(_DomainEvent):
     """An event of the connected calendar was added, changed or cancelled,
-    by anyone, the user included, and matched an on calendar hook it had not
-    fired yet in this form.
+    by anyone, the user included, and matched an on calendar hook.
 
     Written by the message watch into the one hook's inbox. A change only to
-    what the event's form leaves out, such as an attendee's reply, is no new
-    form and fires nothing.
+    what the event's form leaves out, such as an attendee's reply, fires
+    nothing. A field neither the change nor the event's last seen form gave
+    is None, and matches nothing.
     """
 
     NAME: ClassVar[str] = "calendar"
@@ -190,7 +190,7 @@ class CalendarChanged(_DomainEvent):
     # created, updated or cancelled.
     change: str
     # me when the user organizes the event, else someone_else.
-    organized_by: str
+    organized_by: str | None
     # What the event is about, quoted to the turn; not fields a match can name.
     start: str | None
     end: str | None

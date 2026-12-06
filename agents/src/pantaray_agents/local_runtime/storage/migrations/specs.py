@@ -86,6 +86,7 @@ def load_default_migrations() -> tuple[MigrationSpec, ...]:
         "0169_message_watch_reads.sql",
         "0170_message_watch_services.sql",
         "0171_user_hooks_todo_origin.sql",
+        "0172_calendar_event_states.sql",
     )
     return tuple(
         MigrationSpec(

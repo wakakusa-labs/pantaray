@@ -94,7 +94,9 @@ class _CalendarGateway(_FakeGateway):
         items: list[JSONValue] = [
             event
             for event in self.events
-            if parse_iso_z(str(event["updated"])) >= updated_min
+            # A cancelled event the service leaves bare has no stamp to compare.
+            if "updated" not in event
+            or parse_iso_z(str(event["updated"])) >= updated_min
         ]
         if self.shape_changed:
             return ToolSucceeded(data={"events": items})
@@ -237,3 +239,50 @@ def test_a_result_of_another_shape_is_a_failure_not_an_empty_calendar(
             "SELECT COUNT(*) FROM message_watch_reads"
         ).fetchone()
     assert reads == 0
+
+
+def _changes(events: list[str]) -> list[str]:
+    return [event.split('"change": "', 1)[1].split('"', 1)[0] for event in events]
+
+
+def test_what_changed_is_judged_against_the_form_last_seen(world: _World) -> None:
+    # Catches a new event first seen after an edit read as a change, so "a new
+    # event" never fires; a title fixed right after creating read as created
+    # again; and a change back to an earlier form taken for a repeat.
+    world.save(FAIR, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    created = saved + timedelta(minutes=1)
+    gateway.events = [
+        _event("e6", created + timedelta(minutes=3), "Trade fair prep", created=created)
+    ]
+    _probe(world, saved - timedelta(minutes=15))
+    for minutes, title in ((4, "Trade fair prep: Acme"), (8, "Trade fair prep")):
+        gateway.events = [
+            _event("e6", created + timedelta(minutes=minutes), title, created=created)
+        ]
+        _probe(world, saved)
+
+    assert _changes(_inbox(world)) == ["created", "updated", "updated"]
+
+
+def test_a_bare_cancelled_event_is_read_with_its_last_seen_form(world: _World) -> None:
+    # Catches a cancelled event that carries only its id and status making
+    # the whole page unreadable, so the events beside it never fire, and a
+    # cancellation that cannot be matched by the title it last had.
+    world.save(FAIR, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    gateway.events = [_event("e7", saved + timedelta(minutes=1), "Trade fair booth")]
+    _probe(world, saved - timedelta(minutes=15))
+
+    gateway.events = [
+        {"id": "e7", "status": "cancelled"},
+        {"id": "never-seen", "status": "cancelled"},
+        _event("e8", saved + timedelta(minutes=6), "Trade fair dinner"),
+    ]
+    _probe(world, saved)
+
+    events = _inbox(world)
+    assert _changes(events) == ["created", "cancelled", "created"]
+    assert "Trade fair booth" in events[1] and "Trade fair dinner" in events[2]

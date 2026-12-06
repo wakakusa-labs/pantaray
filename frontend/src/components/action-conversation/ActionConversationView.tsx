@@ -11,6 +11,7 @@ import type { ActionToolOutputLoader } from '../../../electron/src/actions/actio
 
 import { MarkdownBlock } from '@/components/agent-overlay/MarkdownRenderer';
 import { useLiveStageText } from '@/components/history/liveStageText';
+import { ScheduleCards } from '@/components/schedules/ConversationSchedules';
 import { useI18n } from '@/context/useI18n';
 
 import type { ImageGridCopy } from './AttachedImages';
@@ -359,6 +360,10 @@ function WorkSection({
   const [expansion, setExpansion] = useState({ key: expansionKey, expanded: false });
   const expanded = expansion.key === expansionKey && expansion.expanded;
   const count = section.lines.filter((line) => line.kind === 'tool').length;
+  // The schedules this work saved once the user said yes, shown under it whether it is open or not.
+  const hookIds = section.lines.flatMap((line) =>
+    line.kind === 'tool' && line.entry.hook_id ? [line.entry.hook_id] : []
+  );
   // The section holding the run's latest Tool is in progress, and while not waiting on an
   // approval it is live: it shimmers, the on-screen sign of progress.
   const currentTool = section.lines.find(
@@ -436,6 +441,9 @@ function WorkSection({
             )
           )
         : null}
+      {hookIds.length > 0 ? (
+        <ScheduleCards select={(hook) => hookIds.includes(hook.hook_id)} />
+      ) : null}
     </div>
   );
 }

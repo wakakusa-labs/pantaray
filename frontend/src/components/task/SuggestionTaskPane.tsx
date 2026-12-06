@@ -11,6 +11,11 @@ import {
   ComposerSubmissionStatus,
   OverlayComposer,
 } from '@/components/agent-overlay/OverlayComposer';
+import {
+  ConversationSchedulesButton,
+  ScheduleCards,
+} from '@/components/schedules/ConversationSchedules';
+import { todoSchedules } from '@/components/schedules/scheduleSelection';
 import { useI18n } from '@/context/useI18n';
 import type { TodoPlaceName } from '@/todos/groupTodosByProject';
 
@@ -66,8 +71,8 @@ type SuggestionTaskPaneProps = {
   pageControls?: ReactNode;
   /** What follows the suggestion, such as Pantaray's comment on its TODO. */
   conversationEnd?: ReactNode;
-  /** The schedules of the suggestion's TODO, above the composer. */
-  schedules?: ReactNode;
+  /** The suggestion's TODO, whose schedules it shows; absent when it has none. */
+  todoId?: string;
 };
 
 /**
@@ -85,7 +90,7 @@ export function SuggestionTaskPane({
   onPreviewOpenChange,
   pageControls,
   conversationEnd,
-  schedules,
+  todoId,
 }: SuggestionTaskPaneProps) {
   const { language, t } = useI18n();
   const copy = COPY[language];
@@ -160,6 +165,7 @@ export function SuggestionTaskPane({
       <header className="suggestion-task__header">
         <TaskTitle id={titleId} title={title} place={place} />
         <div className="action-task__header-actions">
+          {todoId ? <ConversationSchedulesButton select={todoSchedules(todoId)} /> : null}
           <button
             type="button"
             className="action-task__icon-button"
@@ -238,6 +244,7 @@ export function SuggestionTaskPane({
               {snapshot.interactionContract !== null ? (
                 <SuggestionRating suggestionId={suggestionId} onBoxOpenChange={showRatingBox} />
               ) : null}
+              {todoId ? <ScheduleCards select={todoSchedules(todoId)} /> : null}
             </div>
           ) : null}
           <FileChips
@@ -266,7 +273,6 @@ export function SuggestionTaskPane({
         </div>
       </div>
       <div className="suggestion-task__dock">
-        {schedules}
         {/* The suggestion's reason box is the only input while it is open. */}
         {!ratingBoxOpen &&
         (phase === 'actionable' || dismissed || (repliesToOffer && phase === 'starting')) ? (

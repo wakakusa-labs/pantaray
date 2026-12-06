@@ -1,9 +1,11 @@
 import { CalendarClock } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 import { useI18n } from '@/context/useI18n';
+import { useDismissablePopover } from '@/pages/settings/useDismissablePopover';
 
 import type { HookView } from '../../../electron/src/settings/hooksFetch';
+import type { ScheduleSelection } from './scheduleSelection';
 import { ScheduleSwitch } from './ScheduleSwitch';
 import {
   describeTrigger,
@@ -18,28 +20,22 @@ import { useSchedules } from './useSchedules';
 import './schedules.css';
 
 /**
- * The schedules that belong to a conversation, above its composer: those that continue it, and
- * those asked for here that start a new conversation each time, since they have no other home.
- * A TODO whose conversation is still its suggestion has its own schedules there, which continue
- * that conversation once it starts. Each says when it runs, and can be switched off and on,
- * including after repeated failures turned it off.
+ * Schedules shown in the conversation where they were set: under a suggestion, or after the
+ * work that saved them once the user said yes. Each says when it runs and is switched off and on
+ * there; what it sends is already in the conversation above it.
  */
-export function ConversationSchedules(owner: { actionId: string } | { todoId: string }) {
+export function ScheduleCards({ select }: { select: ScheduleSelection }) {
   const { t } = useI18n();
   const { list, setEnabled } = useSchedules();
-  const hooks =
-    list?.hooks.filter((hook) =>
-      'todoId' in owner
-        ? hook.todo_id === owner.todoId
-        : (hook.target_action_id ?? hook.created_from_action_id) === owner.actionId
-    ) ?? [];
+  const hooks = list?.hooks.filter(select) ?? [];
   if (hooks.length === 0) return null;
   return (
-    <ul className="conversation-schedules" aria-label={t('schedules.strip.label')}>
+    <ul className="schedule-cards" aria-label={t('schedules.strip.label')}>
       {hooks.map((hook) => (
         <ScheduleLine
           key={hook.hook_id}
           hook={hook}
+          detail="card"
           watching={list ?? NOT_WATCHING}
           setEnabled={setEnabled}
         />
@@ -48,12 +44,94 @@ export function ConversationSchedules(owner: { actionId: string } | { todoId: st
   );
 }
 
+/**
+ * The conversation header's way to every schedule of the conversation at once: an icon with
+ * their count, opening them in a popover. A conversation with none shows no icon.
+ */
+export function ConversationSchedulesButton({ select }: { select: ScheduleSelection }) {
+  const { t } = useI18n();
+  const { list, setEnabled } = useSchedules();
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverId = useId();
+  const hooks = list?.hooks.filter(select) ?? [];
+  if (hooks.length === 0) return null;
+  const label = t('schedules.strip.label');
+  return (
+    <span className="conversation-schedules-button">
+      <button
+        ref={triggerRef}
+        type="button"
+        className="action-task__icon-button conversation-schedules-button__trigger"
+        aria-label={`${label} ${hooks.length}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? popoverId : undefined}
+        data-tooltip={label}
+        onClick={() => setOpen(!open)}
+      >
+        <CalendarClock size={17} strokeWidth={1.8} aria-hidden />
+        <span aria-hidden>{hooks.length}</span>
+      </button>
+      {open ? (
+        <SchedulesPopover
+          id={popoverId}
+          label={label}
+          triggerRef={triggerRef}
+          onDismiss={() => setOpen(false)}
+        >
+          {hooks.map((hook) => (
+            <ScheduleLine
+              key={hook.hook_id}
+              hook={hook}
+              detail="full"
+              watching={list ?? NOT_WATCHING}
+              setEnabled={setEnabled}
+            />
+          ))}
+        </SchedulesPopover>
+      ) : null}
+    </span>
+  );
+}
+
+function SchedulesPopover({
+  id,
+  label,
+  triggerRef,
+  onDismiss,
+  children,
+}: {
+  id: string;
+  label: string;
+  triggerRef: RefObject<HTMLButtonElement>;
+  onDismiss: () => void;
+  children: ReactNode;
+}) {
+  const { popoverRef } = useDismissablePopover({ isOpen: true, triggerRef, onDismiss });
+  return (
+    <div
+      ref={popoverRef}
+      id={id}
+      className="conversation-schedules-popover"
+      role="dialog"
+      aria-label={label}
+      tabIndex={-1}
+    >
+      <ul className="conversation-schedules">{children}</ul>
+    </div>
+  );
+}
+
 function ScheduleLine({
   hook,
+  detail,
   watching,
   setEnabled,
 }: {
   hook: HookView;
+  /** A card says when it runs; the full line also says where it sends and what. */
+  detail: 'card' | 'full';
   watching: ScheduleWatching;
   setEnabled: (hookId: string, enabled: boolean) => Promise<boolean>;
 }) {
@@ -80,8 +158,8 @@ function ScheduleLine({
       stopped === 'turn_failed' ? 'schedules.strip.stoppedTurn' : 'schedules.strip.stoppedStart',
       { when }
     );
-    if (stopped === 'turn_failed')
-      note = t(newSession ? 'schedules.strip.failedThere' : 'schedules.strip.failedHere');
+    // A turn that failed here shows in this conversation; one that started its own, there.
+    if (stopped === 'turn_failed' && newSession) note = t('schedules.strip.failedThere');
   } else {
     const sentence = t('schedules.strip.line', {
       when,
@@ -92,12 +170,14 @@ function ScheduleLine({
       ),
     });
     text =
-      isRunning(hook) && hook.next_fire_at
-        ? t('schedules.strip.withNext', {
-            sentence,
-            time: formatInstant(hook.next_fire_at, language),
-          })
-        : sentence;
+      detail === 'card'
+        ? when
+        : isRunning(hook) && hook.next_fire_at
+          ? t('schedules.strip.withNext', {
+              sentence,
+              time: formatInstant(hook.next_fire_at, language),
+            })
+          : sentence;
     const notWatching = notWatchingKey(hook, watching);
     if (notWatching) note = t(notWatching);
   }
@@ -124,10 +204,12 @@ function ScheduleLine({
           {text}
         </p>
         {note ? <p className="conversation-schedule__note">{note}</p> : null}
-        <details className="conversation-schedule__message">
-          <summary>{t('overlay.approvalRequired.hook.message')}</summary>
-          <p>{hook.message}</p>
-        </details>
+        {detail === 'full' ? (
+          <details className="conversation-schedule__message">
+            <summary>{t('overlay.approvalRequired.hook.message')}</summary>
+            <p>{hook.message}</p>
+          </details>
+        ) : null}
         {failed ? (
           <p className="conversation-schedule__note settings-section-error" role="alert">
             {t('schedules.changeFailed')}

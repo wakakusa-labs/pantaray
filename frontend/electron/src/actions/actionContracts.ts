@@ -336,6 +336,8 @@ const ToolEntrySchema = z
     // The hosts the step let data reach, host or host:port, once each in the order reached.
     // A step recorded before its tool reported them names none.
     network_hosts: z.array(NonBlankTextSchema).default([]),
+    // The schedule a create_hook step saved. A step recorded before steps named it names none.
+    hook_id: NonBlankTextSchema.nullable().default(null),
   })
   .strict()
   .superRefine((entry, context) => {

@@ -102,6 +102,7 @@ def _tool_payload(**overrides: object) -> dict[str, object]:
         "images": (),
         "file_edit": None,
         "network_hosts": (),
+        "hook_id": None,
     }
     payload.update(overrides)
     return payload

@@ -23,7 +23,11 @@ import { useI18n } from '@/context/useI18n';
 import type { TodoPlaceName } from '@/todos/groupTodosByProject';
 import { useCopyWorkLink } from '@/history/useCopyWorkLink';
 import { useLiveStageText } from '@/components/history/liveStageText';
-import { ConversationSchedules } from '@/components/schedules/ConversationSchedules';
+import {
+  ConversationSchedulesButton,
+  ScheduleCards,
+} from '@/components/schedules/ConversationSchedules';
+import { conversationSchedules } from '@/components/schedules/scheduleSelection';
 import { useHistoryLiveStages } from '@/hooks/useHistoryLiveStages';
 
 import { TaskTitle } from './TaskTitle';
@@ -64,8 +68,9 @@ type ActionTaskPaneProps = {
 };
 
 /**
- * One Action in the main window's detail pane: its conversation (steps, diffs, answers), the
- * approvals it waits on, its schedules, and the composer that continues, stops or resumes it.
+ * One Action in the main window's detail pane: its conversation (steps, diffs, answers, and the
+ * schedules set in it), the approvals it waits on, and the composer that continues, stops or
+ * resumes it. Its header opens all of its schedules.
  */
 export function ActionTaskPane({
   actionId,
@@ -174,6 +179,7 @@ export function ActionTaskPane({
           </p>
         ) : null}
         <div className="action-task__header-actions">
+          <ConversationSchedulesButton select={conversationSchedules(actionId)} />
           <button
             type="button"
             className="action-task__icon-button"
@@ -242,6 +248,10 @@ export function ActionTaskPane({
                 <SuggestionRating
                   suggestionId={approvedSuggestion.suggestion_id}
                   onBoxOpenChange={showRatingBox}
+                />
+                {/* The schedules the suggestion set up with its TODO stay under it. */}
+                <ScheduleCards
+                  select={(hook) => hook.todo_id !== null && hook.target_action_id === actionId}
                 />
               </section>
             ) : null}
@@ -333,7 +343,6 @@ export function ActionTaskPane({
             ))}
           </div>
         ) : null}
-        <ConversationSchedules actionId={actionId} />
         {/* The suggestion's reason box is the only input while it is open. */}
         {ratingBoxOpen ? null : (
           <OverlayComposer

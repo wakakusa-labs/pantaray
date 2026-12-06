@@ -308,6 +308,8 @@ class ToolEntry(_ActionConversationModel):
     file_edit: ToolEntryFileEdit | None
     # The hosts this step let data reach, host or host:port, once each in the order reached.
     network_hosts: tuple[NonBlankText, ...]
+    # The schedule a create_hook step saved, so the conversation can show it where it was set.
+    hook_id: NonBlankText | None
 
     @model_validator(mode="after")
     def validate_output_availability(self) -> Self:

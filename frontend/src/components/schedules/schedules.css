@@ -1,14 +1,12 @@
 /*
- * A conversation's schedules, above its composer where its approvals and waits sit: one line each,
- * the icon, what it says, and its switch or 「オンに戻す」 at the end. Rules between, no boxes.
+ * A conversation's schedules, one line each: the icon, what it says, and its switch or
+ * 「オンに戻す」 at the end. Rules between, no boxes.
  */
 
-/* The dock does not shrink, so the list scrolls on its own and the composer stays in view. Its
-   sides are the dock's, which centres what it holds. */
+/* The header's list scrolls on its own when it is long. */
 .conversation-schedules {
-  max-height: 30vh;
-  margin-top: 0;
-  margin-bottom: var(--space-sm);
+  max-height: 60vh;
+  margin: 0;
   padding: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -75,4 +73,47 @@
   color: var(--fog-text-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Under a suggestion, or after the work that saved them: one line each, ruled off from the text. */
+.schedule-cards {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  border-bottom: 1px solid var(--fog-line);
+}
+
+/* The header's icon and the schedules it opens below it, at the header's right edge. */
+.conversation-schedules-button {
+  position: relative;
+}
+
+.conversation-schedules-button__trigger {
+  width: auto;
+  gap: 4px;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+
+.conversation-schedules-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  width: 420px;
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  padding: 4px 14px;
+  border: 1px solid var(--control-border);
+  border-radius: 10px;
+  background: var(--fog-popover);
+  box-shadow: var(--shadow-popover);
+}
+
+.conversation-schedules-popover:focus {
+  outline: none;
+}
+
+.conversation-schedules-popover .conversation-schedule:first-child {
+  border-top: none;
 }

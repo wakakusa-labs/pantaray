@@ -6,7 +6,8 @@ import { t as translate } from '@/i18n/translate';
 import type { MessageKey } from '@/i18n/types';
 
 import type { HookEnabledUpdate, HookList } from '../../../electron/src/settings/hooksFetch';
-import { ConversationSchedules } from './ConversationSchedules';
+import { ConversationSchedulesButton, ScheduleCards } from './ConversationSchedules';
+import { conversationSchedules } from './scheduleSelection';
 import { hook } from './scheduleFixtures';
 import { SCHEDULES_POLL_MS } from './useSchedules';
 
@@ -22,12 +23,17 @@ function installBridge(lists: HookList[]) {
   return hooks;
 }
 
-function renderStrip(actionId: string) {
+/** Opens the header's schedules of the conversation; resolves to their list. */
+async function openSchedules(actionId: string) {
   render(
     <UiLanguageProvider initialLanguage="ja">
-      <ConversationSchedules actionId={actionId} />
+      <ConversationSchedulesButton select={conversationSchedules(actionId)} />
     </UiLanguageProvider>
   );
+  fireEvent.click(
+    await screen.findByRole('button', { name: new RegExp(`^${ja('schedules.strip.label')}`) })
+  );
+  return screen.getByRole('dialog', { name: ja('schedules.strip.label') });
 }
 
 const meeting = hook({
@@ -40,14 +46,14 @@ const meeting = hook({
   match: [{ field: 'bundle_id', op: 'equals', values: ['us.zoom.xos'] }],
 });
 
-describe('ConversationSchedules', () => {
+describe('ConversationSchedulesButton', () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
     delete window.electron;
   });
 
-  // Catches a strip that shows another conversation's schedules, or drops one asked for here
+  // Catches a header that shows another conversation's schedules, or drops one asked for here
   // that starts a new conversation each time and so has no other conversation to show in.
   it('shows the schedules that continue this conversation and those asked for here', async () => {
     installBridge([
@@ -66,9 +72,7 @@ describe('ConversationSchedules', () => {
         watched_message_services: [],
       },
     ]);
-    renderStrip('action-1');
-
-    const strip = await screen.findByRole('list', { name: ja('schedules.strip.label') });
+    const strip = await openSchedules('action-1');
     const lines = within(strip).getAllByRole('listitem');
     expect(lines).toHaveLength(2);
     expect(lines[0]).toHaveTextContent('毎日 7:30、この会話を続けます。');
@@ -93,9 +97,7 @@ describe('ConversationSchedules', () => {
         watched_message_services: [],
       },
     ]);
-    renderStrip('action-1');
-
-    const strip = await screen.findByRole('list', { name: ja('schedules.strip.label') });
+    const strip = await openSchedules('action-1');
     const lines = within(strip).getAllByRole('listitem');
     expect(lines[1]).toHaveTextContent(
       'どれかのアプリがマイクを使い始めたとき、この会話を続けます。'
@@ -126,9 +128,7 @@ describe('ConversationSchedules', () => {
         watched_message_services: ['Gmail'],
       },
     ]);
-    renderStrip('action-1');
-
-    const strip = await screen.findByRole('list', { name: ja('schedules.strip.label') });
+    const strip = await openSchedules('action-1');
     const lines = within(strip).getAllByRole('listitem');
     expect(lines[0]).toHaveTextContent(
       'gmailで、送り主に『hall@example.com』を含むメールが届いたとき'
@@ -137,7 +137,7 @@ describe('ConversationSchedules', () => {
     expect(lines[1]).toHaveTextContent(ja('schedules.notWatchingService'));
   });
 
-  // Catches 「オンに戻す」 that switches another schedule, or a strip still showing it turned off.
+  // Catches 「オンに戻す」 that switches another schedule, or a list still showing it turned off.
   it('turns a schedule that failures turned off back on', async () => {
     const stopped = hook({ stopped_reason: 'turn_failed', offset: '450m' });
     const bridge = installBridge([
@@ -148,7 +148,7 @@ describe('ConversationSchedules', () => {
         watched_message_services: [],
       },
     ]);
-    renderStrip('action-1');
+    await openSchedules('action-1');
 
     expect(
       await screen.findByText(ja('schedules.strip.stoppedTurn', { when: '毎日 7:30' }))
@@ -162,7 +162,7 @@ describe('ConversationSchedules', () => {
     );
   });
 
-  // Catches a strip that shows a schedule on after it stopped: the stop lands a few seconds
+  // Catches a list that shows a schedule on after it stopped: the stop lands a few seconds
   // after its turn ends, with nothing else for the window to hear.
   it('shows a schedule that stopped after its turn without being told', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -175,12 +175,86 @@ describe('ConversationSchedules', () => {
         watched_message_services: [],
       },
     ]);
-    renderStrip('action-1');
+    await openSchedules('action-1');
     expect(await screen.findByRole('switch', { name: ja('schedules.switch') })).toBeChecked();
 
     act(() => vi.advanceTimersByTime(SCHEDULES_POLL_MS));
 
     expect(await screen.findByRole('button', { name: ja('schedules.resume') })).toBeVisible();
     expect(screen.queryByRole('switch')).toBeNull();
+  });
+
+  // Catches an icon on a conversation with no schedules, which opens nothing.
+  it('shows no icon on a conversation with no schedules', async () => {
+    const bridge = installBridge([
+      { hooks: [hook()], recording_ready: true, watched_message_services: [] },
+    ]);
+    render(
+      <UiLanguageProvider initialLanguage="ja">
+        <ConversationSchedulesButton select={conversationSchedules('action-2')} />
+      </UiLanguageProvider>
+    );
+    await waitFor(() => expect(bridge.list).toHaveBeenCalled());
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+});
+
+describe('ScheduleCards', () => {
+  afterEach(() => {
+    cleanup();
+    delete window.electron;
+  });
+
+  // Catches a card that repeats what the conversation already says the schedule sends, or whose
+  // switch changes another schedule.
+  it('says when each schedule runs and switches it off there', async () => {
+    const bridge = installBridge([
+      { hooks: [hook({ offset: '450m' })], recording_ready: true, watched_message_services: [] },
+      {
+        hooks: [hook({ offset: '450m', enabled: false })],
+        recording_ready: true,
+        watched_message_services: [],
+      },
+    ]);
+    render(
+      <UiLanguageProvider initialLanguage="ja">
+        <ScheduleCards select={(candidate) => candidate.hook_id === 'task.one'} />
+      </UiLanguageProvider>
+    );
+
+    const cards = await screen.findByRole('list', { name: ja('schedules.strip.label') });
+    expect(within(cards).getByRole('listitem')).toHaveTextContent(/^毎日 7:30/);
+    expect(cards).not.toHaveTextContent(hook().message);
+    fireEvent.click(within(cards).getByRole('switch'));
+    expect(bridge.setEnabled).toHaveBeenCalledWith({ hook_id: 'task.one', enabled: false });
+    await waitFor(() => expect(within(cards).getByRole('switch')).not.toBeChecked());
+  });
+
+  // Catches a card still showing a schedule on after it was switched off from the header, until
+  // the next read seconds later.
+  it('shows a switch made from the header at once', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const daily = hook({ offset: '450m' });
+    const bridge = installBridge([
+      { hooks: [daily], recording_ready: true, watched_message_services: [] },
+      { hooks: [daily], recording_ready: true, watched_message_services: [] },
+      {
+        hooks: [{ ...daily, enabled: false }],
+        recording_ready: true,
+        watched_message_services: [],
+      },
+    ]);
+    render(
+      <UiLanguageProvider initialLanguage="ja">
+        <ScheduleCards select={conversationSchedules('action-1')} />
+        <ConversationSchedulesButton select={conversationSchedules('action-1')} />
+      </UiLanguageProvider>
+    );
+    const cards = await screen.findByRole('list', { name: ja('schedules.strip.label') });
+    fireEvent.click(await screen.findByRole('button', { name: /^この会話の予定/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('switch'));
+
+    expect(bridge.setEnabled).toHaveBeenCalledWith({ hook_id: 'task.one', enabled: false });
+    await waitFor(() => expect(within(cards).getByRole('switch')).not.toBeChecked());
   });
 });

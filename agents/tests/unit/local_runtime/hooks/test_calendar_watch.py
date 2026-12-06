@@ -408,3 +408,59 @@ def test_a_write_cut_off_mid_call_is_noted(world: _World) -> None:
             "SELECT COUNT(*) FROM watch_own_writes"
         ).fetchone()
     assert writes == 1
+
+
+CANCELLED = _schedule(FieldMatch(field="change", op="equals", values=("cancelled",)))
+
+
+@pytest.mark.parametrize("pantaray_wrote", [True, False])
+def test_a_bare_cancellation_is_pantarays_when_it_wrote_in_the_period(
+    world: _World, pantaray_wrote: bool
+) -> None:
+    # Catches a cancellation the service left unstamped judged by when it was
+    # read, so Pantaray's own deletion, read a check later, fires its hook.
+    world.save(CANCELLED, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    if pantaray_wrote:
+        record_own_write(
+            db_path=world.db,
+            busy_timeout_ms=1_000,
+            user_id=USER,
+            account="cal",
+            started_at=saved - timedelta(minutes=10),
+            finished_at=saved - timedelta(minutes=10),
+        )
+    gateway.events = [{"id": "gone", "status": "cancelled"}]
+
+    _probe(world, saved - timedelta(minutes=15))
+
+    assert len(_inbox(world)) == (0 if pantaray_wrote else 1)
+
+
+def test_an_event_unchanged_for_weeks_is_still_known(world: _World) -> None:
+    # Catches an event's last seen form forgotten with the deliveries, so a
+    # reply to a meeting weeks ahead fires as new, and its cancellation no
+    # longer matches the title it had.
+    world.save(FAIR, PROMPT, now=datetime.now(UTC))
+    saved = datetime.now(UTC)
+    gateway = _calendar(world)
+    gateway.events = [_event("far", saved + timedelta(minutes=1), "Trade fair review")]
+    _probe(world, saved - timedelta(minutes=15))
+    with closing(sqlite3.connect(world.db)) as connection, connection:
+        connection.execute(
+            "UPDATE calendar_event_states SET observed_at = ?",
+            (iso_z(saved - timedelta(days=9)),),
+        )
+
+    replied = _event("far", saved + timedelta(minutes=5), "Trade fair review")
+    replied["created"] = iso_z(saved + timedelta(minutes=1))
+    replied["attendees"] = [
+        {"email": "buyer@example.com", "responseStatus": "declined"}
+    ]
+    gateway.events = [replied]
+    _probe(world, saved)
+    gateway.events = [{"id": "far", "status": "cancelled"}]
+    _probe(world, saved + timedelta(minutes=5))
+
+    assert _changes(_inbox(world)) == ["created", "cancelled"]

@@ -56,6 +56,12 @@ WATCHED_EVENT: Final[Mapping[MessageFormat, str]] = {
 # Past the furthest a probe reads back (a calendar's week, and a day more), so
 # an item is forgotten only once no probe can read it again.
 DELIVERY_FORGET_AFTER: Final = timedelta(days=8)
+# An event's last seen form is kept this long after the event ends: a late
+# reply or cancellation to it still compares against it.
+STATE_KEPT_AFTER_END: Final = timedelta(days=7)
+# For an event whose end the calendar did not say, such as a cancelled one
+# first seen bare: about as far ahead as appointments are usually made.
+STATE_KEPT_UNKNOWN_END: Final = timedelta(days=366)
 # How far a service's own time of a change may lie from Pantaray's clock and
 # still count as made within a write call of Pantaray's. Design limit: someone
 # else's change to the same account this close to one of Pantaray's writes
@@ -108,8 +114,8 @@ def record_messages(
             )
             connection.execute(
                 """DELETE FROM calendar_event_states
-                   WHERE user_id = ? AND observed_at < ?""",
-                (user_id, format_utc_iso(now - DELIVERY_FORGET_AFTER)),
+                   WHERE user_id = ? AND keep_until < ?""",
+                (user_id, format_utc_iso(now)),
             )
             connection.execute(
                 """DELETE FROM watch_own_writes
@@ -129,7 +135,14 @@ def record_messages(
                     )
                 else:
                     # A change Pantaray made fires nothing; anyone else's does.
-                    own = any(start <= message.at <= end for start, end in writes)
+                    # One the service did not stamp is Pantaray's when Pantaray
+                    # wrote to the account at all in the period read.
+                    own = any(
+                        start <= message.at <= end
+                        if message.stamped
+                        else end >= read_from and start <= now
+                        for start, end in writes
+                    )
                     event = (
                         None
                         if own
@@ -454,16 +467,19 @@ def _observe(
     ensure_user_row(connection, user_id=user_id)
     connection.execute(
         """INSERT INTO calendar_event_states(user_id, account, event_id, form,
-             cancelled, title, organizer, organized_by_user, observed_at)
+             cancelled, title, organizer, organized_by_user, observed_at,
+             keep_until)
            VALUES (:user_id, :account, :event_id, :form, :cancelled, :title,
-             :organizer, :organized_by_user, :now)
+             :organizer, :organized_by_user, :now,
+             COALESCE(:keep_until, :keep_unknown))
            ON CONFLICT(user_id, account, event_id) DO UPDATE SET
              form = excluded.form, cancelled = excluded.cancelled,
              title = COALESCE(excluded.title, title),
              organizer = COALESCE(excluded.organizer, organizer),
              organized_by_user = COALESCE(excluded.organized_by_user,
                organized_by_user),
-             observed_at = excluded.observed_at""",
+             observed_at = excluded.observed_at,
+             keep_until = COALESCE(:keep_until, keep_until)""",
         {
             "user_id": user_id,
             "account": account,
@@ -476,5 +492,9 @@ def _observe(
             if change.organized_by_user is None
             else int(change.organized_by_user),
             "now": format_utc_iso(now),
+            "keep_until": None
+            if change.ends_at is None
+            else format_utc_iso(max(change.ends_at, now) + STATE_KEPT_AFTER_END),
+            "keep_unknown": format_utc_iso(now + STATE_KEPT_UNKNOWN_END),
         },
     )

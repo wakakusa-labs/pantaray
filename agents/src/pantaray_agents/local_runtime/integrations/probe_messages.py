@@ -55,6 +55,8 @@ class ProbedCalendarChange:
     # When it changed; for a cancelled event the service did not stamp, when
     # it was read.
     at: datetime
+    # Whether ``at`` is the service's own stamp.
+    stamped: bool
     created: datetime | None
     cancelled: bool
     # What a change must touch to count: the title, start, end, place and
@@ -67,6 +69,9 @@ class ProbedCalendarChange:
     organized_by_user: bool | None
     start: str | None
     end: str | None
+    # When the event ends, where the service said; an all-day event's end
+    # date is taken at its start in UTC.
+    ends_at: datetime | None
     location: str | None
 
 
@@ -265,6 +270,7 @@ def _calendar_change(event: _CalendarEvent, *, now: datetime) -> ProbedCalendarC
         key=f"{event.id}:{stamp}",
         event_id=event.id,
         at=now if event.updated is None else event.updated,
+        stamped=event.updated is not None,
         created=event.created,
         cancelled=event.status == "cancelled",
         form=hashlib.sha256(form.encode()).hexdigest()[:16],
@@ -273,12 +279,26 @@ def _calendar_change(event: _CalendarEvent, *, now: datetime) -> ProbedCalendarC
         organized_by_user=None if organizer is None else organizer.is_user,
         start=start,
         end=end,
+        ends_at=_instant(end),
         location=event.location,
     )
 
 
 def _calendar_time(time: _CalendarTime | None) -> str | None:
     return None if time is None else time.date_time or time.date
+
+
+def _instant(text: str | None) -> datetime | None:
+    """A dateTime or date as the calendar gives it, as an instant; None for
+    one it did not give or that does not read as either."""
+
+    if text is None:
+        return None
+    try:
+        value = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 def _person(person: _CalendarPerson) -> str | None:

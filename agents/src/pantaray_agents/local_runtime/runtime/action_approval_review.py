@@ -81,7 +81,10 @@ _REQUEST_ROWS_SQL = """
 SELECT step.step_type, step.step_name, step.user_message_id,
        step.user_message_json, step.user_request_text, step.llm_response_text,
        step.source_suggestion_id, step.created_at,
-       COALESCE(suggestion.user_reaction = 'rejected', 0) AS suggestion_declined
+       COALESCE(suggestion.user_reaction = 'rejected', 0) AS suggestion_declined,
+       (SELECT approved.answer FROM agent_suggestions AS approved
+        WHERE approved.user_id = step.user_id AND approved.user_reaction = 'accepted'
+          AND approved.action_command_id = step.user_message_id) AS approved_offer
 FROM agent_action_steps AS step
 LEFT JOIN agent_suggestions AS suggestion
   ON suggestion.user_id = step.user_id
@@ -142,6 +145,9 @@ class ActionRequestRow:
     created_at: str
     # Whether the user had declined the suggestion this Action answers.
     suggestion_declined: bool
+    # The offer this USER row approved in a conversation it did not start
+    # (`continue_suggestion_conversation`); its words are the user's reply.
+    approved_offer: str | None = None
 
 
 # An entry of the review's conversation and when it happened (UTC ISO 8601).
@@ -220,6 +226,11 @@ def action_request_words(
         not_by_user = _take_user_row(
             row, not_by_user, user_messages, add_chat, chat_words, relayed_words
         )
+        if row.approved_offer is not None:
+            # As an approval that starts the Action: the offer is not theirs.
+            not_by_user = RequestTextNotByUser(
+                source="suggestion_accepted", text=row.approved_offer, declined=False
+            )
         if look_back_at is not None and any(
             datetime.fromisoformat(at) > look_back_at
             for at, _ in user_messages[spoken:]
@@ -505,7 +516,9 @@ def action_request_rows(
     """The rows the Action's request is told in, in order."""
 
     return tuple(
-        ActionRequestRow(*row[:-1], suggestion_declined=bool(row[-1]))
+        ActionRequestRow(
+            *row[:-2], suggestion_declined=bool(row[-2]), approved_offer=row[-1]
+        )
         for row in connection.execute(_REQUEST_ROWS_SQL, (user_id, action_id))
     )
 

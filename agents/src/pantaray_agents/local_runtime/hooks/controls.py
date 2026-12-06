@@ -41,14 +41,24 @@ class NewConversation:
 
 
 @dataclass(frozen=True, slots=True)
+class TodoTarget:
+    """Continue the conversation of the TODO the task belongs to, opening it on
+    the first fire when the TODO has none yet."""
+
+    todo_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class TaskRow:
     task: Task
     # Grows when the definition changes; a fire binds to the one it read.
     version: int
-    # The conversation that asked for the task.
-    origin_action_id: str
-    # The conversation each fire continues, or how each fire starts one.
-    target: str | NewConversation
+    # The conversation that asked for the task; None for a TODO's task, which
+    # a Suggestion set up with its TODO before any conversation existed.
+    origin_action_id: str | None
+    # The conversation each fire continues, how each fire starts one, or the
+    # TODO whose conversation it continues.
+    target: str | NewConversation | TodoTarget
     enabled: bool
     next_fire_at: datetime | None
     run: RunState
@@ -79,7 +89,7 @@ def read_tasks(
         """SELECT hook_id, trigger_json, until, message, version, origin_action_id,
                   target_action_id, enabled, next_fire_at, last_message_id,
                   last_result, failure_count, stopped_reason, title,
-                  organization_id, project_id, listening_since
+                  organization_id, project_id, listening_since, origin_todo_id
            FROM user_hooks
            WHERE user_id = ? AND (? IS NULL OR origin_action_id = ?)
            ORDER BY hook_id""",
@@ -89,13 +99,14 @@ def read_tasks(
         TaskRow(
             task=stored_task(str(row[0]), str(row[1]), row[2], str(row[3])),
             version=int(row[4]),
-            origin_action_id=str(row[5]),
-            # The table holds a title exactly when it holds no target.
-            target=NewConversation(
-                title=str(row[13]), organization_id=row[14], project_id=row[15]
-            )
-            if row[6] is None
-            else str(row[6]),
+            origin_action_id=row[5],
+            target=_target(
+                target_action_id=row[6],
+                title=row[13],
+                organization_id=row[14],
+                project_id=row[15],
+                origin_todo_id=row[17],
+            ),
             enabled=bool(row[7]),
             next_fire_at=None if row[8] is None else parse_iso_z(row[8]),
             run=RunState(
@@ -108,6 +119,25 @@ def read_tasks(
         )
         for row in rows
     )
+
+
+def _target(
+    *,
+    target_action_id: str | None,
+    title: str | None,
+    organization_id: str | None,
+    project_id: str | None,
+    origin_todo_id: str | None,
+) -> str | NewConversation | TodoTarget:
+    # A TODO's task has neither a target nor a title; a conversation's has a
+    # title exactly when it has no target (migration 0171).
+    if origin_todo_id is not None:
+        return TodoTarget(todo_id=origin_todo_id)
+    if target_action_id is None:
+        return NewConversation(
+            title=str(title), organization_id=organization_id, project_id=project_id
+        )
+    return target_action_id
 
 
 def hook_turn_is_current(

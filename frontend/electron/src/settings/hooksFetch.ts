@@ -30,7 +30,8 @@ const HookSchema = z.strictObject({
   message: z.string(),
   enabled: z.boolean(),
   next_fire_at: InstantSchema.nullable(),
-  created_from_action_id: z.string().min(1),
+  // Null for a TODO's schedule.
+  created_from_action_id: z.string().min(1).nullable(),
   created_from_title: z.string().nullable(),
   target_action_id: z.string().min(1).nullable(),
   title: z.string().nullable(),

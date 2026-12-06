@@ -45,7 +45,8 @@ class TaskHookResponse(_View):
     message: str
     enabled: bool
     next_fire_at: datetime | None
-    created_from_action_id: str
+    # None for a TODO's task.
+    created_from_action_id: str | None
     # That conversation's TODO text; None when no TODO holds it.
     created_from_title: str | None
     # The conversation each fire continues; None starts a new one each time,

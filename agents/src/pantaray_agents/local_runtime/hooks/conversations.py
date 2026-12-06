@@ -49,9 +49,17 @@ from pantaray_agents.local_runtime.storage.migrations.connection import (
 )
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
 from pantaray_agents.local_runtime.todos import core
-from pantaray_agents.local_runtime.todos.conversation import todo_message_id
+from pantaray_agents.local_runtime.todos.conversation import (
+    resolve_todo_conversations,
+    todo_message_id,
+)
 from pantaray_agents.local_runtime.todos.db import read_todo_row
-from pantaray_agents.local_runtime.todos.model import HookOrigin, Todo
+from pantaray_agents.local_runtime.todos.model import (
+    ActionConversation,
+    HookOrigin,
+    SuggestionConversation,
+    Todo,
+)
 from pantaray_agents.local_runtime.todos.pickup import todo_handoff
 from pantaray_agents.local_runtime.todos.writes import insert_todo
 from pantaray_agents.local_runtime.tooling.repository.workspace_settings import (
@@ -62,7 +70,14 @@ from pantaray_agents.schema.agent.action_message import (
     TodoHandoffInput,
 )
 
-from .controls import NewConversation, RunState, StoppedReason, TaskRow, TurnResult
+from .controls import (
+    NewConversation,
+    RunState,
+    StoppedReason,
+    TaskRow,
+    TodoTarget,
+    TurnResult,
+)
 from .inbox import consume_in_connection
 
 logger = logging.getLogger(__name__)
@@ -92,10 +107,18 @@ def _connect(db_path: Path, busy_timeout_ms: int) -> closing[sqlite3.Connection]
 
 
 @dataclass(frozen=True, slots=True)
-class _Send:
-    """Send the turn to this conversation, or open this TODO's."""
+class _OpenSuggestion:
+    """Open the conversation of a TODO's Suggestion, with no reply from the user."""
 
-    target: str | Todo
+    suggestion_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class _Send:
+    """Send the turn to this conversation, open this TODO's, or open the
+    conversation of this Suggestion."""
+
+    target: str | Todo | _OpenSuggestion
 
 
 def fire_task(
@@ -116,10 +139,12 @@ def fire_task(
         else f"{hook_id}\nevent:{handed.delivery_id}"
     )
     consumed = (*fire.superseded, *(event.delivery_id for event in fire.events))
-    target: str | Todo
-    if isinstance(task.target, str):
+    target: str | Todo | TodoTarget
+    if isinstance(task.target, str | TodoTarget):
         target, message_id = task.target, str(uuid.uuid5(_NAMESPACE, key))
     else:
+        # Only a conversation's task starts a new conversation on each fire.
+        assert task.origin_action_id is not None
         target = _new_todo(
             task.target,
             todo_id=str(uuid.uuid5(_TODO_NAMESPACE, key)),
@@ -149,11 +174,7 @@ def fire_task(
                     user_id=user_id,
                     origin="hook",
                     hook_turn=ActionHookTurn(hook_id=hook_id, version=task.version),
-                    target=ExistingActionTarget(
-                        action_id=claim.target, expected_process_id=None
-                    )
-                    if isinstance(claim.target, str)
-                    else NewActionTarget(),
+                    target=_action_target(claim.target),
                     message=ActionUserMessageInput(
                         message_id=message_id,
                         # Oldest first by when each happened: the inbox holds
@@ -167,7 +188,7 @@ def fire_task(
                             )
                         ),
                         todo_handoff=None
-                        if isinstance(claim.target, str)
+                        if not isinstance(claim.target, Todo)
                         else _handoff(
                             claim.target,
                             db_path=db_path,
@@ -209,7 +230,7 @@ def _claim_turn(
     user_id: str,
     hook_id: str,
     version: int,
-    target: str | Todo,
+    target: str | Todo | TodoTarget,
     message_id: str,
 ) -> Literal["wait", "sent", "dropped"] | _Send:
     """Make ``message_id`` the task's latest turn, once the one before it has
@@ -242,24 +263,58 @@ def _claim_turn(
         return "wait"
     if _turn_of_message(connection, user_id=user_id, message_id=message_id) is not None:
         return "sent"
-    if isinstance(target, str):
-        if _is_busy(connection, user_id=user_id, action_id=target):
+    send: str | Todo | _OpenSuggestion = (
+        _todo_conversation(connection, user_id=user_id, todo_id=target.todo_id)
+        if isinstance(target, TodoTarget)
+        else target
+    )
+    if isinstance(send, str):
+        if _is_busy(connection, user_id=user_id, action_id=send):
             return "wait"
-    else:
-        stored = read_todo_row(connection, user_id=user_id, todo_id=target.todo_id)
+    elif isinstance(send, Todo):
+        stored = read_todo_row(connection, user_id=user_id, todo_id=send.todo_id)
         if stored is None:
             # No start date: the TODO pickup never opens it, only this turn does.
-            insert_todo(connection, user_id=user_id, todo=target, client_todo_id=None)
+            insert_todo(connection, user_id=user_id, todo=send, client_todo_id=None)
         elif stored.deletion is not None or stored.deletion_request is not None:
             # Deleted after a send that failed: the user dropped this occurrence.
             return "dropped"
-        target = stored or target
+        send = stored or send
     connection.execute(
         """UPDATE user_hooks SET last_message_id = ?, last_result = NULL
            WHERE user_id = ? AND hook_id = ?""",
         (message_id, user_id, hook_id),
     )
-    return _Send(target=target)
+    return _Send(target=send)
+
+
+def _todo_conversation(
+    connection: sqlite3.Connection, *, user_id: str, todo_id: str
+) -> str | _OpenSuggestion:
+    """Where a TODO's task sends its turn: the TODO's conversation, or its
+    Suggestion's to open. Its TODO is not deleted (deleting one deletes its
+    tasks), and a Suggestion goes only with a deleted TODO's conversation."""
+
+    todo = read_todo_row(connection, user_id=user_id, todo_id=todo_id)
+    assert todo is not None
+    conversation = resolve_todo_conversations(
+        connection, user_id=user_id, todos=[todo]
+    )[todo_id]
+    if isinstance(conversation, ActionConversation):
+        return conversation.action_id
+    assert isinstance(conversation, SuggestionConversation)
+    return _OpenSuggestion(suggestion_id=conversation.suggestion_id)
+
+
+def _action_target(
+    target: str | Todo | _OpenSuggestion,
+) -> ExistingActionTarget | NewActionTarget:
+    if isinstance(target, str):
+        return ExistingActionTarget(action_id=target, expected_process_id=None)
+    if isinstance(target, _OpenSuggestion):
+        # Opened as the user's reply would open it; the turn is the task's.
+        return NewActionTarget(reply_to_suggestion_id=target.suggestion_id)
+    return NewActionTarget()
 
 
 def _new_todo(new: NewConversation, *, todo_id: str, origin_action_id: str) -> Todo:

@@ -16,6 +16,7 @@ from pantaray_agents.local_runtime.todos.action_link import read_todo_for_action
 from pantaray_agents.local_runtime.todos.db import read_todo_row
 
 from .controls import (
+    NewConversation,
     StoppedReason,
     TaskRow,
     TurnResult,
@@ -37,8 +38,9 @@ class TaskView:
     message: str
     enabled: bool
     next_fire_at: datetime | None
-    # The conversation that asked for the task, and its TODO's text.
-    created_from_action_id: str
+    # The conversation that asked for the task, and its TODO's text; None for
+    # a TODO's task, which a Suggestion set up.
+    created_from_action_id: str | None
     created_from_title: str | None
     # The conversation each fire continues; None starts a new one each time,
     # as the conversation of a new TODO with the title, in the place named.
@@ -67,11 +69,12 @@ def list_hooks(
         connection.row_factory = sqlite3.Row
         configure_connection(connection, busy_timeout_ms)
         rows = read_tasks(connection, user_id=user_id, origin=origin)
-        titles = {
+        titles: dict[str | None, str | None] = {
             action_id: _conversation_title(connection, user_id, action_id)
             for action_id in {row.origin_action_id for row in rows}
+            if action_id is not None
         }
-    return tuple(_view(row, titles[row.origin_action_id], now) for row in rows)
+    return tuple(_view(row, titles.get(row.origin_action_id), now) for row in rows)
 
 
 def _conversation_title(
@@ -93,9 +96,8 @@ def _conversation_title(
 
 
 def _view(row: TaskRow, origin_title: str | None, now: datetime) -> TaskView:
-    target, new = (
-        (row.target, None) if isinstance(row.target, str) else (None, row.target)
-    )
+    target = row.target if isinstance(row.target, str) else None
+    new = row.target if isinstance(row.target, NewConversation) else None
     return TaskView(
         hook_id=row.task.hook_id,
         at=row.task.schedule.at,

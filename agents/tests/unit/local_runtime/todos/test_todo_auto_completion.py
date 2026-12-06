@@ -242,4 +242,5 @@ def _reply(db: Path, action_id: str, suggestion_id: str) -> None:
                 process_id=f"run-{action_id}",
                 target=NewActionTarget(reply_to_suggestion_id=suggestion_id),
                 created_at=T,
+                scheduled=False,
             )

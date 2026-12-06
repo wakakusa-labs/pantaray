@@ -22,6 +22,7 @@ from .action_message_models import (
 from .action_message_process_fence import (
     resolve_action_process_lineage_in_connection,
 )
+from .action_suggestion_reply import approval_as_reply
 from .job_payload_models import parse_action_job_payload_json
 
 ACTION_MESSAGE_STATUSES = frozenset(
@@ -153,7 +154,43 @@ def _validate_idempotent_replay(
     command: SubmitActionMessageCommand,
     user_message_json: str,
 ) -> None:
-    target = command.target
+    continued = _continued_suggestion(existing, command.target)
+    if not continued:
+        _validate_replayed_target(existing, command.target)
+    stored = parse_action_user_message(existing.user_message_json)
+    sent = parse_action_user_message(user_message_json)
+    if continued:
+        sent = approval_as_reply(sent)
+    # The Suggestion files, the added Suggestions and the TODO's project are
+    # what this boundary set, not what was sent.
+    boundary_set = {
+        "suggestion_files": (),
+        "added_suggestions": (),
+        "todo_project_change": None,
+    }
+    if stored.model_copy(update=boundary_set) != sent:
+        raise MessageIdentityConflictError(
+            "message_id already belongs to different USER message content"
+        )
+
+
+def _continued_suggestion(
+    existing: _ExistingSubmission, target: NewActionTarget | ExistingActionTarget
+) -> bool:
+    """An approval stored as a reply in the Suggestion's conversation
+    (`continue_suggestion_conversation`)."""
+
+    if not isinstance(target, NewActionTarget) or existing.action_created:
+        return False
+    return target.suggestion_id is not None and target.suggestion_id in (
+        existing.suggestion_id,
+        existing.reply_to_suggestion_id,
+    )
+
+
+def _validate_replayed_target(
+    existing: _ExistingSubmission, target: NewActionTarget | ExistingActionTarget
+) -> None:
     if isinstance(target, NewActionTarget) and not existing.action_created:
         raise MessageIdentityConflictError(
             "message_id already belongs to an existing Action turn"
@@ -186,17 +223,4 @@ def _validate_idempotent_replay(
     if existing.suggestion_id != expected_suggestion_id:
         raise MessageIdentityConflictError(
             "message_id already belongs to a different suggestion relation"
-        )
-    stored = parse_action_user_message(existing.user_message_json)
-    sent = parse_action_user_message(user_message_json)
-    # The Suggestion files, the added Suggestions and the TODO's project are
-    # what this boundary set, not what was sent.
-    boundary_set = {
-        "suggestion_files": (),
-        "added_suggestions": (),
-        "todo_project_change": None,
-    }
-    if stored.model_copy(update=boundary_set) != sent:
-        raise MessageIdentityConflictError(
-            "message_id already belongs to different USER message content"
         )

@@ -65,7 +65,10 @@ from .action_suggestion_adapter import (
     validate_suggestion_action_start,
 )
 from .action_suggestion_files import ActionSuggestionFiles
-from .action_suggestion_reply import insert_opening_assistant_message
+from .action_suggestion_reply import (
+    continue_suggestion_conversation,
+    insert_opening_assistant_message,
+)
 from .identity import verify_current_owner
 from .job_enqueue import enqueue_local_job
 from .job_payload_builder import build_action_job_payload
@@ -115,6 +118,9 @@ def submit_action_message(
             refuse_withdrawn_message_in_connection(
                 connection=connection, command=command
             )
+            command = continue_suggestion_conversation(
+                connection=connection, command=command, created_at=created_at
+            )
 
             action_id, suggestion_id, action_status, process_disposition = (
                 _resolve_action_target(
@@ -161,6 +167,7 @@ def submit_action_message(
                         process_id=process_id,
                         target=command.target,
                         created_at=created_at,
+                        scheduled=command.origin == "hook",
                     )
 
             if waiting is not None:

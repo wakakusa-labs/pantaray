@@ -146,7 +146,61 @@ def project_suggestion_action_start(
     )
     if cursor.rowcount != 1:
         raise ActionMessageConflictError("Suggestion acceptance state changed")
+    _commit_acceptance(
+        connection=connection,
+        event_id=event_id,
+        user_id=user_id,
+        suggestion_id=suggestion_id,
+        approved_at=approval.approved_at,
+        created_at=created_at,
+    )
 
+
+def record_suggestion_acceptance(
+    *,
+    connection: sqlite3.Connection,
+    event_id: str,
+    user_id: str,
+    suggestion_id: str,
+    message: ActionUserMessageInput,
+    created_at: str,
+) -> None:
+    """Record a validated approval of a Suggestion whose conversation is not
+    the Action it starts: the Suggestion alone changes, naming the message
+    that approved it (as an approval that starts an Action does); no Action
+    takes its provenance (`continue_suggestion_conversation`)."""
+
+    approval = message.suggestion_approval
+    if approval is None or approval.suggestion_id != suggestion_id:
+        raise ActionMessageConflictError("Suggestion approval relation changed")
+    cursor = connection.execute(
+        """UPDATE agent_suggestions
+           SET user_reaction = 'accepted', accepted_at = ?, rejected_at = NULL,
+               action_command_id = ?, updated_at = ?
+           WHERE user_id = ? AND suggestion_id = ? AND user_reaction IS NULL""",
+        (approval.approved_at, message.message_id, created_at, user_id, suggestion_id),
+    )
+    if cursor.rowcount != 1:
+        raise ActionMessageConflictError("Suggestion acceptance state changed")
+    _commit_acceptance(
+        connection=connection,
+        event_id=event_id,
+        user_id=user_id,
+        suggestion_id=suggestion_id,
+        approved_at=approval.approved_at,
+        created_at=created_at,
+    )
+
+
+def _commit_acceptance(
+    *,
+    connection: sqlite3.Connection,
+    event_id: str,
+    user_id: str,
+    suggestion_id: str,
+    approved_at: str,
+    created_at: str,
+) -> None:
     append_public_process_event(
         connection=connection,
         event_id=event_id,
@@ -155,10 +209,7 @@ def project_suggestion_action_start(
         action_id=None,
         event_name=EVENT_SUGGESTION_REACTION_COMMITTED,
         payload={
-            "data": {
-                "reaction": "accepted",
-                "committed_at": approval.approved_at,
-            },
+            "data": {"reaction": "accepted", "committed_at": approved_at},
             "meta": {"suggestion_id": suggestion_id},
         },
         created_at=created_at,

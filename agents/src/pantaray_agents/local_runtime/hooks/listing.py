@@ -13,12 +13,17 @@ from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
 from pantaray_agents.local_runtime.todos.action_link import read_todo_for_action
+from pantaray_agents.local_runtime.todos.conversation import (
+    resolve_todo_conversations,
+)
 from pantaray_agents.local_runtime.todos.db import read_todo_row
+from pantaray_agents.local_runtime.todos.model import ActionConversation, Todo
 
 from .controls import (
     NewConversation,
     StoppedReason,
     TaskRow,
+    TodoTarget,
     TurnResult,
     read_tasks,
     set_enabled_in_connection,
@@ -38,12 +43,15 @@ class TaskView:
     message: str
     enabled: bool
     next_fire_at: datetime | None
-    # The conversation that asked for the task, and its TODO's text; None for
-    # a TODO's task, which a Suggestion set up.
+    # The conversation that asked for the task, and its TODO's text; for a
+    # TODO's task, which a Suggestion set up, None and that TODO's text.
     created_from_action_id: str | None
     created_from_title: str | None
+    # The TODO the task belongs to, whose conversation each fire continues.
+    todo_id: str | None
     # The conversation each fire continues; None starts a new one each time,
-    # as the conversation of a new TODO with the title, in the place named.
+    # as the conversation of a new TODO with the title, in the place named,
+    # or, for a TODO's task, opens the TODO's conversation on the first fire.
     target_action_id: str | None
     title: str | None
     organization_id: str | None
@@ -74,7 +82,43 @@ def list_hooks(
             for action_id in {row.origin_action_id for row in rows}
             if action_id is not None
         }
-    return tuple(_view(row, titles.get(row.origin_action_id), now) for row in rows)
+        todos = _todos(
+            connection,
+            user_id,
+            {row.target.todo_id for row in rows if isinstance(row.target, TodoTarget)},
+        )
+    return tuple(
+        _view(row, *todos[row.target.todo_id], now)
+        if isinstance(row.target, TodoTarget)
+        else _view(row, titles.get(row.origin_action_id), None, now)
+        for row in rows
+    )
+
+
+def _todos(
+    connection: sqlite3.Connection, user_id: str, todo_ids: set[str]
+) -> dict[str, tuple[str, str | None]]:
+    """Each TODO's text, and the conversation its tasks continue once it has
+    one. Deleting a TODO deletes its tasks (migration 0171), so a listed task's
+    TODO is there."""
+
+    todos: list[Todo] = []
+    for todo_id in todo_ids:
+        todo = read_todo_row(connection, user_id=user_id, todo_id=todo_id)
+        assert todo is not None
+        todos.append(todo)
+    conversations = resolve_todo_conversations(connection, user_id=user_id, todos=todos)
+    return {
+        todo.todo_id: (
+            todo.text,
+            conversation.action_id
+            if isinstance(
+                conversation := conversations[todo.todo_id], ActionConversation
+            )
+            else None,
+        )
+        for todo in todos
+    }
 
 
 def _conversation_title(
@@ -95,8 +139,10 @@ def _conversation_title(
     return None if todo is None else todo.text
 
 
-def _view(row: TaskRow, origin_title: str | None, now: datetime) -> TaskView:
-    target = row.target if isinstance(row.target, str) else None
+def _view(
+    row: TaskRow, origin_title: str | None, todo_action_id: str | None, now: datetime
+) -> TaskView:
+    target = row.target if isinstance(row.target, str) else todo_action_id
     new = row.target if isinstance(row.target, NewConversation) else None
     return TaskView(
         hook_id=row.task.hook_id,
@@ -111,6 +157,7 @@ def _view(row: TaskRow, origin_title: str | None, now: datetime) -> TaskView:
         next_fire_at=None if hook_has_ended(row.hook, now) else row.next_fire_at,
         created_from_action_id=row.origin_action_id,
         created_from_title=origin_title,
+        todo_id=row.target.todo_id if isinstance(row.target, TodoTarget) else None,
         target_action_id=target,
         title=new.title if new else None,
         organization_id=new.organization_id if new else None,

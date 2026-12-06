@@ -10,10 +10,10 @@ import { useI18n } from '@/context/useI18n';
 import type { TodoView } from '../../../electron/src/todos/todoContracts';
 
 /**
- * Deleting a TODO deletes the schedules of its conversation, and restoring the TODO does not
- * bring them back, so a TODO with schedules is deleted only once the user agrees; one with none
- * is deleted at once, as before. A count that cannot be read asks too, since what goes is not
- * known. A TODO pressed later takes the question over: an earlier count that answers after it
+ * Deleting a TODO deletes its schedules and those of its conversation, and restoring the TODO
+ * does not bring them back, so a TODO with schedules is deleted only once the user agrees; one
+ * with none is deleted at once, as before. A count that cannot be read asks too, since what goes
+ * is not known. A TODO pressed later takes the question over: an earlier count that answers after it
  * opens nothing, so the question always names, and deletes, the TODO pressed last. Cancelling
  * returns the focus to the delete button; deleting hands it to `onDeleted`, since the row goes.
  */
@@ -46,10 +46,12 @@ export function useTodoDeleteConfirmation({
     const request = ++latestRequestRef.current;
     // The delete button that was pressed, to return to if the user keeps the TODO.
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    // Only an Action's conversation can hold schedules.
+    // Only an Action's conversation can hold schedules besides the TODO's own.
     const { conversation } = todo;
-    const schedules =
-      conversation.kind === 'action' ? await countConversationSchedules(conversation.action_id) : 0;
+    const schedules = await countConversationSchedules({
+      actionId: conversation.kind === 'action' ? conversation.action_id : null,
+      todoId: todo.todo_id,
+    });
     if (schedules === 0) {
       void deleteTodo(todo.todo_id);
       return;

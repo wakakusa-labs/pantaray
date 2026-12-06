@@ -30,9 +30,11 @@ const HookSchema = z.strictObject({
   message: z.string(),
   enabled: z.boolean(),
   next_fire_at: InstantSchema.nullable(),
-  // Null for a TODO's schedule.
+  // Null for a TODO's schedule, whose title is that TODO's text.
   created_from_action_id: z.string().min(1).nullable(),
   created_from_title: z.string().nullable(),
+  // The TODO whose conversation the schedule continues; its conversation is the target once open.
+  todo_id: z.string().min(1).nullable(),
   target_action_id: z.string().min(1).nullable(),
   title: z.string().nullable(),
   organization_id: z.string().nullable(),

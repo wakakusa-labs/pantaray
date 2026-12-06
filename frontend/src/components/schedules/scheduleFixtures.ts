@@ -15,6 +15,7 @@ export function hook(overrides: Partial<HookView> = {}): HookView {
     next_fire_at: null,
     created_from_action_id: 'action-1',
     created_from_title: '店舗の発注チェック',
+    todo_id: null,
     target_action_id: 'action-1',
     title: null,
     organization_id: null,

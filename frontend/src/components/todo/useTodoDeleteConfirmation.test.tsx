@@ -107,7 +107,7 @@ it('asks before deleting a TODO whose conversation has schedules, and counts the
   await userEvent.click(trigger);
   const dialog = await screen.findByRole('dialog', { name: '「発注チェック」を削除しますか？' });
   expect(dialog).toHaveAccessibleDescription(
-    'この TODO の会話で頼んだ予定 2 件も消えます。TODO を戻しても、予定は戻りません。'
+    'この TODO の予定 2 件も消えます。TODO を戻しても、予定は戻りません。'
   );
   expect(screen.getByRole('button', { name: 'キャンセル' })).toHaveFocus();
 
@@ -121,6 +121,39 @@ it('asks before deleting a TODO whose conversation has schedules, and counts the
   expect(deleteTodo).toHaveBeenCalledExactlyOnceWith('todo-1');
   expect(onDeleted).toHaveBeenCalledOnce();
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+// Catches a delete that drops the schedule a Suggestion set up with its TODO without asking, while
+// the TODO has no conversation for the schedules to be counted by; another TODO's does not count.
+it('asks before deleting a TODO whose own schedule has not opened its conversation yet', async () => {
+  const list: HookList = {
+    hooks: [
+      hook({
+        hook_id: 'task.todo',
+        created_from_action_id: null,
+        target_action_id: null,
+        todo_id: 'todo-1',
+      }),
+      hook({
+        hook_id: 'task.other-todo',
+        created_from_action_id: null,
+        target_action_id: null,
+        todo_id: 'todo-9',
+      }),
+    ],
+    recording_ready: true,
+    watched_message_services: [],
+  };
+  const { deleteTodo, trigger } = renderHarness(
+    todo({ kind: 'suggestion', suggestion_id: 's-1' }),
+    list
+  );
+  await userEvent.click(trigger);
+  const dialog = await screen.findByRole('dialog', { name: '「発注チェック」を削除しますか？' });
+  expect(dialog).toHaveAccessibleDescription(
+    'この TODO の予定 1 件も消えます。TODO を戻しても、予定は戻りません。'
+  );
+  expect(deleteTodo).not.toHaveBeenCalled();
 });
 
 // Catches a question added to every delete, where nothing else goes with the TODO.
@@ -144,7 +177,7 @@ it('asks when the schedules cannot be read', async () => {
   const { deleteTodo, trigger } = renderHarness(IN_ACTION, new Error('backend down'));
   await userEvent.click(trigger);
   expect(await screen.findByRole('dialog')).toHaveAccessibleDescription(
-    'この TODO の会話で頼んだ予定があれば、それも消えます。TODO を戻しても、予定は戻りません。'
+    'この TODO の予定があれば、それも消えます。TODO を戻しても、予定は戻りません。'
   );
   expect(deleteTodo).not.toHaveBeenCalled();
 });
@@ -175,7 +208,7 @@ it('keeps the question on the TODO pressed last when the counts answer in revers
   const dialog = screen.getByRole('dialog');
   expect(dialog).toHaveAccessibleName('「週次の振り返り」を削除しますか？');
   expect(dialog).toHaveAccessibleDescription(
-    'この TODO の会話で頼んだ予定 1 件も消えます。TODO を戻しても、予定は戻りません。'
+    'この TODO の予定 1 件も消えます。TODO を戻しても、予定は戻りません。'
   );
 
   await userEvent.click(screen.getByRole('button', { name: '削除' }));

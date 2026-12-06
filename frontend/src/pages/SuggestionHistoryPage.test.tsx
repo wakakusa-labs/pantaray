@@ -1015,7 +1015,11 @@ it('the sidebar’s title renames the organization in view, and all organization
 
   renderPage(['/history?scope=organization:O1']);
   const edit = await screen.findByRole('button', { name: 'Xer を編集' });
-  expect(screen.getByRole('button', { name: 'プロジェクトを追加' })).toBeVisible();
+  expect(
+    within(screen.getByRole('complementary', SIDEBAR)).getByRole('button', {
+      name: 'プロジェクトを追加',
+    })
+  ).toBeVisible();
   await userEvent.click(edit);
   const dialog = screen.getByRole('dialog', { name: 'Xer を編集' });
   const name = within(dialog).getByRole('textbox', { name: '組織の名前' });

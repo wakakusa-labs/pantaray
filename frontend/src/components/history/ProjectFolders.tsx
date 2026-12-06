@@ -26,17 +26,21 @@ export function ProjectFolders({
   onRemoveFolder,
   onAddFolder,
   autoFocusAdd = false,
+  emptyText,
   t,
 }: {
   projectId: string;
-  folders: WorkspaceFolder[];
+  folders: Pick<WorkspaceFolder, 'folder_id' | 'display_name' | 'real_path'>[];
   /** A folder being added or removed elsewhere cannot be removed until that settles. */
   isFolderPending: (folderId: string) => boolean;
-  onOpenFolder: (folderId: string) => void;
+  /** Without it the folders are not opened from here: they are not registered yet. */
+  onOpenFolder?: (folderId: string) => void;
   onRemoveFolder: (folderId: string) => Promise<boolean>;
   onAddFolder: () => void;
   /** A project just created opens with ＋ focused. */
   autoFocusAdd?: boolean;
+  /** Said in the list's place while it is empty. */
+  emptyText?: string;
   t: ReturnType<typeof useI18n>['t'];
 }) {
   // The folder whose whole path is shown, wrapped, instead of cut to the line.
@@ -73,15 +77,17 @@ export function ProjectFolders({
                 <span className="history-project__path-start">{pathStart}</span>
                 <span className="history-project__path-end">{pathEnd}</span>
               </button>
-              <button
-                type="button"
-                className="history-project__folder-action"
-                aria-label={t('history.projects.openInFinder')}
-                data-tooltip={t('history.projects.openInFinder')}
-                onClick={() => onOpenFolder(folder.folder_id)}
-              >
-                <FolderOpen size={13} aria-hidden="true" />
-              </button>
+              {onOpenFolder ? (
+                <button
+                  type="button"
+                  className="history-project__folder-action"
+                  aria-label={t('history.projects.openInFinder')}
+                  data-tooltip={t('history.projects.openInFinder')}
+                  onClick={() => onOpenFolder(folder.folder_id)}
+                >
+                  <FolderOpen size={13} aria-hidden="true" />
+                </button>
+              ) : null}
               <button
                 type="button"
                 id={folderRemoveId(projectId, folder.folder_id)}
@@ -98,6 +104,9 @@ export function ProjectFolders({
           );
         })}
       </ul>
+      {emptyText && folders.length === 0 ? (
+        <p className="project-folders__empty">{emptyText}</p>
+      ) : null}
       <button
         type="button"
         id={addFolderId(projectId)}

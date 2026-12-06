@@ -31,8 +31,8 @@ const progressRefusalMessage = (code: TodoRefusalCode): MessageKey =>
 export function useTodoProgressMutations({
   reloadProgress,
 }: {
-  /** `useTodoProgress`'s `reload`. */
-  reloadProgress: () => Promise<void>;
+  /** `useTodoProgress`'s `reload`; a form that shows no progress has none to read again. */
+  reloadProgress?: () => Promise<void>;
 }) {
   const { t } = useI18n();
   const [pendingRecordIds, setPendingRecordIds] = useState<ReadonlySet<string>>(new Set());
@@ -58,7 +58,7 @@ export function useTodoProgressMutations({
       setFailure({ target, key: 'todo.error.generic' });
       return false;
     }
-    await reloadProgress();
+    await reloadProgress?.();
     return true;
   };
 

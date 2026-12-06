@@ -378,3 +378,9 @@
 .project-folders-dialog .project-folders__add {
   margin-top: 8px;
 }
+
+.project-folders .project-folders__empty {
+  margin: 0 0 2px;
+  color: var(--fog-text-3);
+  font-size: var(--text-meta-size);
+}

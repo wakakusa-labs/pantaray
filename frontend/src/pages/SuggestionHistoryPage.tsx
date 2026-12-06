@@ -470,8 +470,6 @@ const SuggestionHistoryPage = () => {
           onSelect={selectTodos}
           onOpenWork={select}
           onAddProject={addProject}
-          onCreateProject={workspace.createProject}
-          projectFailure={workspace.errorMessage}
           onWorkspaceChanged={workspace.reload}
           onPreviewOpenChange={setPreviewBesideTodo}
           requestedFile={requestedFile}

@@ -32,9 +32,9 @@ from .migrated_db import prepare_test_database
 __all__ = ["tick"]
 
 FIRST_AT = "2026-09-07T00:00:00Z"
-NOW = datetime(2026, 9, 7, 0, 10, tzinfo=UTC)
-# One 15-minute Insight window after the first event.
-WINDOW_ELAPSED = datetime(2026, 9, 7, 0, 15, tzinfo=UTC)
+NOW = datetime(2026, 9, 7, 0, 45, tzinfo=UTC)
+# One hour after the first event, when it has waited long enough.
+WAITED = datetime(2026, 9, 7, 1, 0, tzinfo=UTC)
 
 
 def _prepare_db(tmp_path: Path) -> Path:
@@ -81,17 +81,17 @@ def _pending(db_path: Path) -> int:
         return int(connection.execute("SELECT COUNT(*) FROM hook_inbox").fetchone()[0])
 
 
-def test_an_insight_starts_one_run_at_once_with_what_rode_along(
-    tmp_path: Path, tick: Tick
-) -> None:
-    # Catches an Insight waiting like a ride-along, an Action turn left behind
-    # by the run it rode with, and handed events left pending to be handed again.
+def test_an_hour_of_events_goes_to_one_run(tmp_path: Path, tick: Tick) -> None:
+    # Catches an Insight starting a run of its own before the hour is up, an
+    # event left behind by the run, and handed events left pending to be handed
+    # again.
     db_path = _prepare_db(tmp_path)
     _turn(db_path)
     insights = _insights(db_path, 3)
 
-    tick(db_path, datetime.fromisoformat(FIRST_AT))
     tick(db_path, NOW)
+    assert memory_payloads(db_path) == []
+    tick(db_path, WAITED)
 
     (payload,) = memory_payloads(db_path)
     assert payload["short_insight_ids"] == insights
@@ -110,9 +110,7 @@ def test_an_insight_starts_one_run_at_once_with_what_rode_along(
     assert _pending(db_path) == 0
 
 
-def test_an_action_turn_alone_waits_one_insight_window(
-    tmp_path: Path, tick: Tick
-) -> None:
+def test_an_action_turn_alone_still_starts_a_run(tmp_path: Path, tick: Tick) -> None:
     # Catches a finished turn starting a run of its own at once, and one that
     # never starts when no Insight comes (recording off).
     db_path = _prepare_db(tmp_path)
@@ -120,7 +118,7 @@ def test_an_action_turn_alone_waits_one_insight_window(
 
     tick(db_path, NOW)
     assert memory_payloads(db_path) == []
-    tick(db_path, WINDOW_ELAPSED)
+    tick(db_path, WAITED)
     assert [len(p["action_terminals"]) for p in memory_payloads(db_path)] == [1]
 
 
@@ -131,15 +129,15 @@ def test_events_during_a_run_go_to_the_next_single_run(
     # meanwhile lost or split over several runs.
     db_path = _prepare_db(tmp_path)
     first = _insights(db_path, 1)
-    tick(db_path, NOW)
+    tick(db_path, WAITED)
     _turn(db_path)
-    later = _insights(db_path, 2, at="2026-09-07T00:11:00Z")
-    tick(db_path, NOW + timedelta(minutes=2))
+    later = _insights(db_path, 2, at="2026-09-07T01:11:00Z")
+    tick(db_path, WAITED + timedelta(minutes=12))
     assert len(memory_payloads(db_path)) == 1
 
     finish_memory_jobs(db_path)
-    tick(db_path, NOW + timedelta(minutes=3))
-    tick(db_path, NOW + timedelta(minutes=4))
+    tick(db_path, WAITED + timedelta(minutes=72))
+    tick(db_path, WAITED + timedelta(minutes=73))
 
     payloads = memory_payloads(db_path)
     assert [p["short_insight_ids"] for p in payloads] == [first, later]
@@ -154,9 +152,9 @@ def test_a_backlog_beyond_one_run_waits_for_the_next(
     db_path = _prepare_db(tmp_path)
     insights = _insights(db_path, MEMORY_UPDATE_SOURCE_MAX_ITEMS + 2)
 
-    tick(db_path, NOW)
+    tick(db_path, WAITED)
     finish_memory_jobs(db_path)
-    tick(db_path, NOW + timedelta(minutes=1))
+    tick(db_path, WAITED + timedelta(minutes=1))
 
     assert [p["short_insight_ids"] for p in memory_payloads(db_path)] == [
         insights[:MEMORY_UPDATE_SOURCE_MAX_ITEMS],
@@ -180,8 +178,8 @@ def test_a_failed_enqueue_consumes_nothing(
             "pantaray_agents.local_runtime.runtime.memory_update_queue.enqueue_local_job",
             fail,
         )
-        tick(db_path, NOW)
+        tick(db_path, WAITED)
     assert (memory_payloads(db_path), _pending(db_path)) == ([], 1)
 
-    tick(db_path, NOW + timedelta(minutes=1))
+    tick(db_path, WAITED + timedelta(minutes=1))
     assert [p["short_insight_ids"] for p in memory_payloads(db_path)] == [insights]

@@ -93,12 +93,13 @@ MEMORY_UPDATE_MAX_TOOL_CALLS = 96
 # file and the big picture's summary beside it. As a run of its own it first
 # reads the memory it edits: replays with five due items took 44-52 turns and
 # 44-52 tool calls before it read the sources outside memory, which add about
-# six reads per item (mail, meeting notes, files, the web). Stopping at the
-# limit discards the look-back's edits; widen again when real runs stop at it.
+# six reads per item (mail, meeting notes, files, the web). The limits set for
+# five items are doubled for ten. Stopping at the limit discards the
+# look-back's edits; widen again when real runs stop at it.
 OUTCOMES_PROMPT_NAME = "memory_update_outcomes"
 OUTCOMES_PROMPT_VERSION = "1.5"
-OUTCOMES_MAX_LLM_TURNS = 120
-OUTCOMES_MAX_TOOL_CALLS = 144
+OUTCOMES_MAX_LLM_TURNS = 240
+OUTCOMES_MAX_TOOL_CALLS = 288
 # The research tools' file read, which the look-back reads its saved results by.
 _RESEARCH_READ_TOOL_NAME = "read"
 # The look-back's `completed` arguments: where it left each due item, and the

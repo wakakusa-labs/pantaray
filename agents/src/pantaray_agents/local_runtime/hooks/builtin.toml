@@ -9,10 +9,10 @@ trigger = { every = "15m", align = true, tz = "utc" }
 requires = ["owner_settled", "recording_ready"]
 run = { job = "generate_insight" }
 
-# Insights start a Memory update at once; finished Action turns, chat
-# messages, dismissals and ratings ride along with the next one, or start one
-# when the oldest has waited one Insight window (which matters when recording
-# is off and no Insight comes). A dismissal undone or answered before the run
+# A Memory update runs once the oldest unhandled event has waited an hour, and
+# takes every short Insight, finished Action turn, chat message, dismissal and
+# rating that piled up: updating after each Insight cost most of the daily
+# tokens without recording more. A dismissal undone or answered before the run
 # is not handed: an answer reaches memory as an Action. Nor is a rating taken
 # back before the run.
 [[hooks]]
@@ -25,13 +25,13 @@ trigger = { on = [
     "suggestion.rated",
 ] }
 if = { "suggestion.dismissed" = "still_dismissed_without_reply", "suggestion.rated" = "still_rated" }
-deliver = { immediate = ["insight.recorded"], max_wait = "15m", collapse = "all" }
+deliver = { max_wait = "60m", collapse = "all" }
 requires = ["owner_settled"]
 run = { job = "memory_update" }
 
 # A Memory update that took a short Insight asks for a Suggestion. One runs at
 # a time; requests that pile up meanwhile leave only the newest. Each
-# generation start, retries included, draws the gap to the earliest next one,
+# generation start, retries included, sets the earliest next one,
 # and a request waits for that moment (`suggestion_start_due`); the Suggestion
 # job holds its own retries to the same moment (`reserve_suggestion_start`).
 [[hooks]]

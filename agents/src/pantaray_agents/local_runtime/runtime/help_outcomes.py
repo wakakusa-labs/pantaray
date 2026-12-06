@@ -42,11 +42,13 @@ OUTCOME_CHECKPOINT_DAYS = (1, 7, 30)
 # should become known by brings it back on that day as well.
 OUTCOME_RECHECK_DAYS = 30
 # Design limit: one run looks back on at most this many, earliest due first, so
-# the look-back stays a small part of the update. An item beyond the cap, or in
-# a look-back that failed (logged), is not revisited at that checkpoint; raise
-# the cap when runs regularly have more due than this, and carry failed items
-# over when MEMORY_OUTCOMES_LOOK_BACK_FAILED recurs.
-MAX_OUTCOMES_PER_RUN = 5
+# the look-back stays a bounded part of the update. A Memory update runs about
+# hourly, and in replays at most nine items came due in just under three hours.
+# An item beyond the cap, or in a look-back that failed (logged), is not looked
+# back on at that checkpoint; one due by its passed expected time comes back in
+# the next run. Raise the cap when runs regularly have more due than this, and
+# carry failed items over when MEMORY_OUTCOMES_LOOK_BACK_FAILED recurs.
+MAX_OUTCOMES_PER_RUN = 10
 
 type DueKind = Literal["suggestion", "action"]
 

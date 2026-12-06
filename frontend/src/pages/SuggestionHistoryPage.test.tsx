@@ -613,6 +613,29 @@ it('the TODO list’s add button creates a project in the organization in view, 
   expect(add).toHaveFocus();
 });
 
+it('opens the dialog that creates a project with the sidebar hidden, from each way of asking', async () => {
+  stored.set('pantaray.history.sidebarHidden', '1');
+  const expectDialogOpen = () => {
+    expect(screen.queryByRole('complementary', SIDEBAR)).toBeNull();
+    const dialog = screen.getByRole('dialog', { name: CREATE_PROJECT });
+    expect(within(dialog).getByRole('textbox', { name: PROJECT_NAME })).toHaveFocus();
+  };
+
+  renderPage(['/history?scope=organization:O1']);
+  await userEvent.click(await screen.findByRole('button', { name: 'プロジェクトを追加' }));
+  expectDialogOpen();
+  cleanup();
+
+  renderPage(['/history?item=action:A1']);
+  await userEvent.click(await screen.findByRole('button', { name: 'add project' }));
+  expectDialogOpen();
+  cleanup();
+
+  renderPage(['/history?project=new']);
+  await screen.findByRole('dialog', { name: CREATE_PROJECT });
+  expectDialogOpen();
+});
+
 it('writes the selection as `?item=kind:id`, encoding only the id', () => {
   expect(historySelectionSearch('chat')).toBe('?item=chat');
   expect(historySelectionSearch('action:a b&c:d')).toBe('?item=action:a%20b%26c%3Ad');

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
@@ -420,6 +421,71 @@ def _install_think(agent: ActionAgent, *, prompt_tokens: int, cached: int = 0) -
     agent._generate_llm_action_turn = AsyncMock(side_effect=_call)  # type: ignore[attr-defined]
 
 
+# Each earlier tool output's length in the reset tests: large beside a note, so
+# omitting outputs is what brings the input down.
+_BODY_CHARS = 16_000
+
+
+def _fill_bodies(state: Any, chars: int) -> None:
+    for entry in state["history_by_scope"]["S"]:
+        if entry["step_type"] == StepType.TOOL_EXECUTION:
+            entry["output"] = f"body {entry['step_number']} " + "x" * chars
+
+
+async def _sent_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    *,
+    action_id: str,
+    prior_turns: int,
+    body_chars: int,
+) -> int:
+    """The input one THINK of the fixture sends, every output ``body_chars``
+    long, by the budget's own estimate. Measured rather than written down: the
+    real tool definitions and instructions are part of it, and grow with any
+    tool's text."""
+
+    directory = tmp_path / f"measure-{body_chars}"
+    directory.mkdir()
+    agent, runtime, state = await _build_fixture(
+        monkeypatch, directory, action_id=action_id, prior_turns=prior_turns
+    )
+    _fill_bodies(state, body_chars)
+    # Too large a window for any rebuild, so every output is sent.
+    monkeypatch.setattr(context_budget, "_window_tokens", lambda: 10**9)
+    _install_think(agent, prompt_tokens=1_000)
+    state = await execution_think_step(
+        agent, state, runtime, sink=create_state_token_sink(state)
+    )  # type: ignore[arg-type]
+    rendered = state["context"]["context_input_baseline"]["rendered_bytes"]
+    return ContextBudget(window_tokens=1, baseline=None, reset_pending=False).estimate(
+        rendered_bytes=rendered
+    )
+
+
+async def _measured_input(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, *, action_id: str, prior_turns: int
+) -> tuple[float, int]:
+    """The fixture's input with only the newest output shown, as a rebuild
+    leaves it, and with every output shown, in tokens."""
+
+    fixed = await _sent_tokens(
+        monkeypatch,
+        tmp_path,
+        action_id=action_id,
+        prior_turns=prior_turns,
+        body_chars=0,
+    )
+    full = await _sent_tokens(
+        monkeypatch,
+        tmp_path,
+        action_id=action_id,
+        prior_turns=prior_turns,
+        body_chars=_BODY_CHARS,
+    )
+    return fixed + (full - fixed) / prior_turns, full
+
+
 def _think_entries(state: Any) -> list[dict[str, Any]]:
     return [
         entry
@@ -435,17 +501,18 @@ async def test_reaching_85_percent_rebuilds_at_the_next_think_boundary(
 ) -> None:
     """85% 到達では予約だけし、次の THINK 境界で組み直す（失敗シナリオ 6）。"""
 
+    rebuilt, full = await _measured_input(
+        monkeypatch, tmp_path, action_id="act-reset-85", prior_turns=4
+    )
+    # The window the scenario needs, from the input as it is now: every output
+    # sent below the 95% that rebuilds at once, and the fixed input with the
+    # newest output inside the 50% a rebuild aims at, a quarter to spare.
+    window_tokens = math.ceil(max(full / 0.95, rebuilt / 0.5) * 1.25)
     agent, runtime, state = await _build_fixture(
         monkeypatch, tmp_path, action_id="act-reset-85"
     )
-    # The real tool definitions are part of the fixed input, so the
-    # window leaves room for them plus one body inside the 50% target. It is a
-    # fixture size: raise it when the tool text grows past it.
-    window_tokens = 50_000
     monkeypatch.setattr(context_budget, "_window_tokens", lambda: window_tokens)
-    for entry in state["history_by_scope"]["S"]:
-        if entry["step_type"] == StepType.TOOL_EXECUTION:
-            entry["output"] = f"body {entry['step_number']} " + "x" * 16_000
+    _fill_bodies(state, _BODY_CHARS)
     _install_think(agent, prompt_tokens=window_tokens * 86 // 100)
 
     state = await execution_think_step(
@@ -488,15 +555,21 @@ async def test_passing_95_percent_rebuilds_immediately_without_being_armed(
 ) -> None:
     """95% 超は予約を待たずその THINK の前に組み直す（失敗シナリオ 6）。"""
 
+    rebuilt, full = await _measured_input(
+        monkeypatch, tmp_path, action_id="act-reset-95", prior_turns=6
+    )
+    # The window the scenario needs, from the input as it is now: every output
+    # sent past the 95% that rebuilds at once, and the rebuilt input below the
+    # 85% past which a rebuild that cannot shrink further is refused; midway.
+    assert rebuilt / 0.85 < full / 0.95, "the outputs no longer outweigh the rest"
+    window_tokens = math.ceil((rebuilt / 0.85 + full / 0.95) / 2)
     agent, runtime, state = await _build_fixture(
         monkeypatch, tmp_path, action_id="act-reset-95", prior_turns=6
     )
-    monkeypatch.setattr(context_budget, "_window_tokens", lambda: 30_000)
+    monkeypatch.setattr(context_budget, "_window_tokens", lambda: window_tokens)
     state["context"]["context_reset_pending"] = False
     # The first request has no usage baseline. Its full input exceeds 95%.
-    for entry in state["history_by_scope"]["S"]:
-        if entry["step_type"] == StepType.TOOL_EXECUTION:
-            entry["output"] = f"body {entry['step_number']} " + "x" * 16_000
+    _fill_bodies(state, _BODY_CHARS)
     _install_think(agent, prompt_tokens=1_000)
 
     state = await execution_think_step(

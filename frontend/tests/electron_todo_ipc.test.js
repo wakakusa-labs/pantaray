@@ -435,8 +435,7 @@ test('a refusal keeps its error code; other failures and off-contract responses 
 const GOAL = {
   project_id: 'project 1',
   text: 'Ship 40 estimates',
-  target: 40,
-  unit: '件',
+  target: { quantity: 40, unit: '件' },
   deadline: '2026-12-31',
   set_at: '2026-11-01T00:00:00.000000Z',
 };
@@ -444,8 +443,7 @@ const GOAL = {
 const GOAL_REQUEST = {
   project_id: 'project 1',
   text: 'Ship 40 estimates',
-  target: 40,
-  unit: '件',
+  target: { quantity: 40, unit: '件' },
   deadline: '2026-12-31',
 };
 
@@ -480,7 +478,8 @@ const WINDOW = { window_start: '2026-10-08', record_ids: ['rec-1'] };
 // One goal per progress kind and one measured goal per pace kind the backend sends.
 const GOAL_VARIANTS = [
   { kind: 'no_goal', project_id: 'project 2' },
-  { kind: 'no_records', goal: GOAL, other_unit_record_ids: ['rec-2'] },
+  { kind: 'no_target', goal: { ...GOAL, project_id: 'project 3', target: null } },
+  { kind: 'no_records', goal: { ...GOAL, text: null }, other_unit_record_ids: ['rec-2'] },
   ...[
     { kind: 'too_few_records', ...WINDOW },
     { kind: 'reached' },
@@ -598,8 +597,14 @@ test('a refused goal or record write keeps its code; off-contract progress throw
     // A projection names its day.
     jsonResponse(200, {
       ...PROGRESS_PAGE,
-      goals: [{ ...GOAL_VARIANTS[4], pace: { kind: 'projected', ...WINDOW, per_day: 1 } }],
+      goals: [{ ...GOAL_VARIANTS[5], pace: { kind: 'projected', ...WINDOW, per_day: 1 } }],
     }),
+    // Only a goal with a target is counted, and one in words alone is not.
+    jsonResponse(200, {
+      ...PROGRESS_PAGE,
+      goals: [{ ...GOAL_VARIANTS[3], goal: { ...GOAL, target: null } }],
+    }),
+    jsonResponse(200, { ...PROGRESS_PAGE, goals: [{ kind: 'no_target', goal: GOAL }] }),
     jsonResponse(200, {
       ...PROGRESS_PAGE,
       records: [{ ...AI_RECORD, evidence: { kind: 'action_steps', action_id: 'a-1' } }],
@@ -632,7 +637,7 @@ test('a refused goal or record write keeps its code; off-contract progress throw
         todos.deleteProgressRecord({ record_id: 'r' }),
         (error) => error.status === 500
       );
-      for (let index = 0; index < 4; index += 1) {
+      for (let index = 0; index < 6; index += 1) {
         await assert.rejects(todos.progress(progressQuery), /TODO progress response is invalid/);
       }
       await assert.rejects(todos.setGoal(GOAL_REQUEST), /TODO goal response is invalid/);
@@ -722,6 +727,9 @@ test('TODO IPC validates the renderer payload before anything reaches the backen
   // 200 code points pass though they are 400 UTF-16 units.
   await ipc.invoke('todos:setGoal', { ...GOAL_REQUEST, text: '😀'.repeat(200) });
   ipc.calls.pop();
+  // The deadline is optional.
+  await ipc.invoke('todos:setGoal', { ...GOAL_REQUEST, deadline: null });
+  ipc.calls.pop();
   // The text goes as written: whether it is one line is the backend's to decide.
   assert.deepEqual(
     ipc.calls.map(([, request]) => request),
@@ -781,11 +789,16 @@ test('TODO IPC validates the renderer payload before anything reaches the backen
       { ...GOAL_REQUEST, text: '' },
       // 200 code points, each two UTF-16 units: the limit counts code points.
       { ...GOAL_REQUEST, text: '😀'.repeat(201) },
-      { ...GOAL_REQUEST, target: 0 },
-      { ...GOAL_REQUEST, target: -1 },
-      { ...GOAL_REQUEST, target: Infinity },
-      { ...GOAL_REQUEST, target: '10' },
-      { ...GOAL_REQUEST, unit: 'x'.repeat(21) },
+      // Words, a target, or both; a target is an amount with its unit.
+      { ...GOAL_REQUEST, text: null, target: null },
+      { ...GOAL_REQUEST, text: undefined },
+      { ...GOAL_REQUEST, target: { quantity: 40 } },
+      { ...GOAL_REQUEST, target: { unit: '件' } },
+      { ...GOAL_REQUEST, target: { quantity: 0, unit: '件' } },
+      { ...GOAL_REQUEST, target: { quantity: Infinity, unit: '件' } },
+      { ...GOAL_REQUEST, target: { quantity: '10', unit: '件' } },
+      { ...GOAL_REQUEST, target: { quantity: 40, unit: 'x'.repeat(21) } },
+      { ...GOAL_REQUEST, target: 40, unit: '件' },
       { ...GOAL_REQUEST, deadline: '2026/12/31' },
       { ...GOAL_REQUEST, set_at: '2026-11-01T00:00:00Z' },
     ],

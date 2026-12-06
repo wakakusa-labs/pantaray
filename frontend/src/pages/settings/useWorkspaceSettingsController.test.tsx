@@ -300,8 +300,8 @@ describe('useWorkspaceSettingsController', () => {
       expect(await result.current.removeProject('p-1')).toBe(true);
     });
     await act(async () => {
-      const project = await result.current.createProject('aurora');
-      expect(await result.current.addFolderToProject(project!.project_id)).toBe(true);
+      const created = await result.current.createProject('aurora', null, []);
+      expect(await result.current.addFolderToProject(created!.project.project_id)).toBe(true);
     });
 
     expect(result.current.errorMessage).toBeNull();
@@ -428,15 +428,21 @@ describe('useWorkspaceSettingsController', () => {
     await waitFor(() => expect(result.current.settings).not.toBeNull());
 
     // Taken here: refused before anything is sent.
-    await act(async () => expect(await result.current.createProject(' aurora ')).toBeNull());
+    await act(async () =>
+      expect(await result.current.createProject(' aurora ', null, [])).toBeNull()
+    );
     expect(createProject).not.toHaveBeenCalled();
     expect(result.current.errorMessage).toBe('history.projects.nameTaken');
     // Taken on the backend since the last read: its refusal says the same.
-    await act(async () => expect(await result.current.createProject('billing')).toBeNull());
+    await act(async () =>
+      expect(await result.current.createProject('billing', null, [])).toBeNull()
+    );
     expect(result.current.errorMessage).toBe('history.projects.nameTaken');
 
     await act(async () => {
-      expect((await result.current.createProject('billing'))?.project_id).toBe('p-2');
+      expect((await result.current.createProject('billing', null, []))?.project.project_id).toBe(
+        'p-2'
+      );
     });
     expect(createProject).toHaveBeenLastCalledWith({ displayName: 'billing', organizationIds: [] });
     expect(result.current.settings?.projects.map((item) => item.display_name)).toEqual([
@@ -460,7 +466,7 @@ describe('useWorkspaceSettingsController', () => {
     await waitFor(() => expect(result.current.settings).not.toBeNull());
 
     await act(async () => {
-      await result.current.createProject('aurora', 'org-a');
+      await result.current.createProject('aurora', 'org-a', []);
     });
 
     expect(createProject).toHaveBeenCalledWith({
@@ -468,6 +474,62 @@ describe('useWorkspaceSettingsController', () => {
       organizationIds: ['org-a'],
     });
     expect(result.current.settings?.projects[0]?.organization_ids).toEqual(['org-a']);
+  });
+
+  it('registers the folders of a new project, joins one already registered, and returns those it could not add', async () => {
+    const shared = {
+      folder_id: 'f-1',
+      display_name: 'shared',
+      real_path: '/Users/me/shared',
+      canonical_real_path: '/Users/me/shared',
+      organization_ids: [],
+      project_ids: ['p-1'],
+    };
+    const createFolder = vi.fn(async (input: { realPath: string; projectIds: string[] }) => {
+      if (input.realPath === '/Users/me/broken') throw new Error('refused');
+      return {
+        ...shared,
+        folder_id: 'f-2',
+        real_path: input.realPath,
+        project_ids: input.projectIds,
+      };
+    });
+    const updateFolderLinks = vi.fn(async (_folderId: string, links: { projectIds: string[] }) => ({
+      ...shared,
+      project_ids: links.projectIds,
+    }));
+    installWorkspaceApi({
+      get: async () => ({ ...emptySettings, folders: [shared] }),
+      createProject: async (input: { displayName: string }) => ({
+        project_id: 'p-2',
+        display_name: input.displayName,
+        sort_order: 0,
+        organization_ids: [],
+      }),
+      createFolder,
+      updateFolderLinks,
+    });
+    const { result } = renderHook(() => useWorkspaceSettingsController(translate), { wrapper });
+    await waitFor(() => expect(result.current.settings).not.toBeNull());
+
+    await act(async () => {
+      const created = await result.current.createProject('aurora', null, [
+        '/Users/me/shared',
+        '/Users/me/broken',
+        '/Users/me/fine',
+      ]);
+      expect(created?.unaddedFolderPaths).toEqual(['/Users/me/broken']);
+    });
+
+    expect(updateFolderLinks).toHaveBeenCalledWith('f-1', {
+      organizationIds: [],
+      projectIds: ['p-1', 'p-2'],
+    });
+    expect(result.current.settings?.projects.map((item) => item.project_id)).toEqual(['p-2']);
+    expect(result.current.settings?.folders.map((item) => item.real_path)).toEqual([
+      '/Users/me/shared',
+      '/Users/me/fine',
+    ]);
   });
 
   it('replaces an organization name and icon, and refuses a name another one has', async () => {

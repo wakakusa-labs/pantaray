@@ -130,8 +130,8 @@ UPDATE_TODO_TOOL = ToolDefinition.from_spec(
                 "use needs_user once it is ready, with a note on what they should "
                 "look at: only they can tell whether it meets what they wanted, "
                 "and a checked TODO reads to them as finished. Use partial when "
-                "some of the work is left, and needs_user also when you stop for "
-                "the user's reply or decision."
+                "work is left that cannot be done yet, and needs_user when you "
+                "stop for the user's approval or a decision only they can make."
             ),
             pitfalls=(
                 "The note is one short line in the user's language, saying what "

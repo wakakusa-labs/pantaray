@@ -13,16 +13,14 @@ import { dueDay, type TodoDates } from './todoDates';
 
 import './todo.css';
 
-/**
- * How a state word is drawn: the user's turn in weight (a question without the dot), Pantaray's
- * work in grey, done faint.
- */
-type StateTone = 'turn' | 'ask' | 'working' | 'quiet' | 'done';
+/** How a state word is drawn: Pantaray's question in weight, its work in grey, done faint. */
+type StateTone = 'ask' | 'working' | 'quiet' | 'done';
 
 /**
  * Where the TODO stands, in a word; the conversation beside the list tells the rest. `startsOn`
  * names the day a TODO scheduled for later starts. Null: there is nothing to say, as for a TODO
- * handed over to the user.
+ * handed over to the user, one waiting for the user's reply or one whose run failed: the
+ * conversation shows those.
  */
 function stateWord(todo: TodoView): { key: MessageKey; tone: StateTone; startsOn?: string } | null {
   // Pantaray's request to delete waits for the user, whatever the work's own state.
@@ -31,19 +29,16 @@ function stateWord(todo: TodoView): { key: MessageKey; tone: StateTone; startsOn
   switch (state.kind) {
     case 'done':
       return { key: 'todo.state.done', tone: 'done' };
-    case 'waiting':
-      return { key: 'todo.state.waiting', tone: 'turn' };
     case 'working':
       return { key: 'todo.state.working', tone: 'working' };
     case 'partial':
       return { key: 'todo.state.partial', tone: 'quiet' };
+    case 'waiting':
     case 'handed_over':
       return null;
     case 'stopped':
-      return {
-        key: state.outcome === 'failed' ? 'todo.state.failed' : 'todo.state.canceled',
-        tone: 'quiet',
-      };
+      // A failed run has no word of its own: the conversation beside the list says what happened.
+      return state.outcome === 'failed' ? null : { key: 'todo.state.canceled', tone: 'quiet' };
     case 'not_started':
       if (state.reason === 'starting') return { key: 'todo.state.starting', tone: 'quiet' };
       return todo.starts_on === null

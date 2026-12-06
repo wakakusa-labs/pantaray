@@ -216,9 +216,9 @@ describe('ScheduleCards', () => {
     delete window.electron;
   });
 
-  // Catches a card that repeats what the conversation already says the schedule sends, or whose
-  // switch changes another schedule.
-  it('says when each schedule runs and switches it off there', async () => {
+  // Catches a card where what the schedule sends cannot be read without a click, or whose switch
+  // changes another schedule.
+  it('says when each schedule runs and what it sends, and switches it off there', async () => {
     const bridge = installBridge([
       { hooks: [hook({ offset: '450m' })], recording_ready: true, watched_message_services: [] },
       {
@@ -235,7 +235,7 @@ describe('ScheduleCards', () => {
 
     const cards = await screen.findByRole('list', { name: ja('schedules.strip.label') });
     expect(within(cards).getByRole('listitem')).toHaveTextContent(/^毎日 7:30/);
-    expect(within(cards).getByText(hook().message)).not.toBeVisible();
+    expect(within(cards).getByText(hook().message, { selector: 'p' })).toBeVisible();
     fireEvent.click(within(cards).getByRole('switch'));
     expect(bridge.setEnabled).toHaveBeenCalledWith({ hook_id: 'task.one', enabled: false });
     await waitFor(() => expect(within(cards).getByRole('switch')).not.toBeChecked());

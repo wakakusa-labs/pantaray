@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { AiConnectionNotice } from '@/components/AiConnectionNotice';
@@ -18,16 +18,12 @@ import {
   type TodoPlaceChoice,
 } from '@/components/todo/todoPlaceChoices';
 import { TodoProjectGroup } from '@/components/todo/TodoProjectGroup';
-import { TodoProjectLine } from '@/components/todo/TodoProjectLine';
 import { TodoRow } from '@/components/todo/TodoRow';
 import { useTodoDeleteConfirmation } from '@/components/todo/useTodoDeleteConfirmation';
 import { useI18n } from '@/context/useI18n';
 import type { TaskPreview } from '@/components/task/taskFiles';
 import type { HistorySelection } from '@/history/historySelection';
-import type {
-  WorkspaceProject,
-  WorkspaceSettings,
-} from '@/pages/settings/components/workspaceSettingsModel';
+import type { WorkspaceSettings } from '@/pages/settings/components/workspaceSettingsModel';
 import {
   groupTodosByProject,
   placedTodos,
@@ -96,8 +92,6 @@ export function TodoScreen({
   onSelect,
   onOpenWork,
   onAddProject,
-  onCreateProject,
-  projectFailure,
   onWorkspaceChanged,
   onPreviewOpenChange,
   requestedFile,
@@ -117,14 +111,8 @@ export function TodoScreen({
   onSelect: (next: TodoSelection) => void;
   /** A work named in a conversation opens in the page's main area. */
   onOpenWork: (work: HistorySelection) => void;
+  /** Opens the dialog that creates a project in the scope in view. */
   onAddProject: () => void;
-  /** The sidebar's ＋ as the list's project line uses it: null when the name was refused. */
-  onCreateProject: (
-    name: string,
-    organizationId: string | null
-  ) => Promise<WorkspaceProject | null>;
-  /** Why the workspace's last change was refused, told under the project line it came from. */
-  projectFailure: string | null;
   /** An import created organizations or projects: the workspace is read again. */
   onWorkspaceChanged: () => void;
   /** Whether a file or page is open beside the selected TODO's conversation. */
@@ -179,7 +167,7 @@ export function TodoScreen({
   const oneProject = selection.project.project !== 'any';
   const everyPlace = selection.scope.scope === 'all' && !oneProject;
   // One organization's list (or the one of the projects in none) is a note of each of its places,
-  // empty ones too, ending in the line a project is named on.
+  // empty ones too, ending in the button that adds a project.
   const organizationNote = selection.scope.scope !== 'all' && !oneProject;
   // The list's name for assistive tech. No title is drawn: the sidebar shows what is selected,
   // and the groups name their projects.
@@ -227,28 +215,6 @@ export function TodoScreen({
   const projects = settings ? todoProjectSlots(settings, selection.scope, selection.project) : [];
   // Every place in view, empty ones too, so no line goes while it is being written on.
   const groups = page ? groupTodosByProject(page, projects, selection.sort) : [];
-
-  // A project made on the project line hands the focus to its group's new line once it shows: the
-  // request renders the list again, and the workspace's change renders it once the group is there.
-  const focusLinePending = useRef<string | null>(null);
-  const [, requestLineFocus] = useState(0);
-  useEffect(() => {
-    const field = focusLinePending.current && document.getElementById(focusLinePending.current);
-    if (!field) return;
-    focusLinePending.current = null;
-    field.focus();
-  });
-  const createProject = async (name: string) => {
-    const scope = selection.scope;
-    const project = await onCreateProject(
-      name,
-      scope.scope === 'organization' ? (scope.organization_id ?? null) : null
-    );
-    if (project === null) return false;
-    focusLinePending.current = newLineId({ projectId: project.project_id, organizationId: null });
-    requestLineFocus((request) => request + 1);
-    return true;
-  };
 
   /** The place's name: its project, or no project in its organization while those are named. */
   const placeName = (slot: TodoProjectSlot) =>
@@ -395,13 +361,13 @@ export function TodoScreen({
               </TodoProjectGroup>
             ))
           )}
-          {/* Each organization's line is its own, so a name left on one is not made in another. */}
           {organizationNote ? (
-            <TodoProjectLine
-              key={selection.scope.organization_id ?? ''}
-              failure={projectFailure}
-              onCreate={createProject}
-            />
+            <div className="todo-project-add">
+              <button type="button" className="todo-project-add__button" onClick={onAddProject}>
+                <Plus size={14} aria-hidden="true" />
+                {t('todo.project.add')}
+              </button>
+            </div>
           ) : null}
         </fieldset>
       </>

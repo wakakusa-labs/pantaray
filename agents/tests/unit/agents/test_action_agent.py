@@ -27,6 +27,13 @@ from pantaray_agents.agents.action_agent.runtime.graph import (
     RuntimeServices,
 )
 from pantaray_agents.agents.action_agent.runtime.handlers.nodes import action_step
+from pantaray_agents.agents.action_agent.runtime.handlers.nodes.common import (
+    append_history_entry,
+    get_or_increment_local_step_number,
+)
+from pantaray_agents.agents.action_agent.runtime.handlers.nodes.llm.builders import (
+    _build_llm_history_entry,
+)
 from pantaray_agents.agents.action_agent.runtime.handlers.nodes.user_request import (
     project_persisted_user_request_step,
 )
@@ -37,11 +44,18 @@ from pantaray_agents.agents.action_agent.runtime.state import (
     build_tool_call,
     create_initial_state,
 )
+from pantaray_agents.agents.action_agent.runtime.steps import (
+    get_llm_steps_taken,
+    get_tool_steps_taken,
+)
 from pantaray_agents.application.action.approval_resume_restoration import (
     clear_current_approval_blocker,
 )
 from pantaray_agents.application.action.failure_recovery import (
     ActionRuntimeApplicationFailure,
+)
+from pantaray_agents.application.action.new_user_turn import (
+    reset_state_for_new_user_turn,
 )
 from pantaray_agents.application.action.persistence import (
     ActionAgentPersistence,
@@ -60,6 +74,7 @@ from pantaray_agents.repositories.action_runtime_resume_contract import (
 from pantaray_agents.schema.agent.action import (
     ActionAgentRequest,
     ActionExecutionResult,
+    StepType,
 )
 from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
 from pantaray_agents.schema.agent.base import StatusType
@@ -1428,6 +1443,263 @@ def test_resolve_initial_state_opens_prior_checkpoint_for_persisted_next_user_tu
     assert resolved["suggestion_id"] == "sug-resume"
     assert "manifest_id" not in resolved
     assert "execution_session_id" not in resolved
+
+
+def test_resolve_initial_state_opens_new_user_turn_after_think_whose_call_never_ran(
+    action_use_case: ActionUseCaseService,
+) -> None:
+    """A run that died after durably writing its THINK but before the call's row.
+
+    The THINK and its first call share one step number, so the checkpoint's
+    ``step`` equals the last durable step while the next USER takes the one after.
+    """
+
+    checkpoint_state = create_initial_state(
+        user_id="user-resume",
+        suggestion_id="sug-resume",
+        action_id="act-resume",
+        started_at="2026-03-20T10:00:00Z",
+        max_steps=3,
+        max_tool_steps=4,
+        token_budget=11,
+    )
+    checkpoint_state = project_persisted_user_request_step(
+        checkpoint_state,
+        step_id="user-step-1",
+        step_number=1,
+        local_step_number=1,
+        short_step_id="S-1-USER",
+        request_text="First request",
+        occurred_at="2026-03-20T10:00:00Z",
+        history_phase="init",
+    )
+    checkpoint_state["phase"] = "executing"
+    get_or_increment_local_step_number(checkpoint_state, "S")  # the THINK's own
+    append_history_entry(
+        checkpoint_state,
+        scope_handle="S",
+        entry=_build_llm_history_entry(
+            step_id="think-step-2",
+            step_number=2,
+            phase="executing",
+            summary="Look it up",
+            tool_id="memory_search",
+            started_at="2026-03-20T10:00:01Z",
+            completed_at="2026-03-20T10:00:02Z",
+            short_step_id="S-2-THINK",
+        ),
+    )
+    checkpoint_state["next_action"] = build_next_action(
+        tool=build_tool_call(tool_id="memory_search", args={"query": "resume"}),
+        decided_at="2026-03-20T10:00:02Z",
+    )
+    assert checkpoint_state["step"] == 2
+
+    resolved = action_use_case._resume_service.resolve_initial_state(  # noqa: SLF001
+        request=build_action_request(
+            action_id="act-resume",
+            suggestion_id="sug-resume",
+            user_id="user-resume",
+            content="Third request",
+            message_id="message-3",
+            user_step_id="user-step-4",
+            user_step_number=4,
+            user_step_local_step_number=4,
+            user_step_created_at="2026-03-21T09:00:00Z",
+        ),
+        started_at="2026-03-21T09:00:00Z",
+        state_config={
+            "max_steps": 25,
+            "max_tool_steps": 26,
+            "token_budget": 99,
+            "prompt_name": "action/executing",
+            "prompt_version": "1.0",
+            "cancel_check_max_consecutive_failures": 3,
+            "cancel_check_failure_grace_seconds": 60,
+        },
+        token_budget=99,
+        checkpoint_row=RepositoryResult(
+            data={
+                "runtime_state_checkpoint_version": RUNTIME_STATE_CHECKPOINT_VERSION,
+                "runtime_state_checkpoint": build_runtime_state_checkpoint(
+                    checkpoint_state
+                ),
+            }
+        ),
+        intervening_user_steps=(
+            ActionResumeUserStep(
+                step_id="user-step-3",
+                step_number=3,
+                local_step_number=3,
+                short_step_id="S-3-USER",
+                message=ActionUserMessageInput(
+                    message_id="message-2", content="Second request"
+                ),
+                created_at="2026-03-20T11:00:00Z",
+            ),
+        ),
+    )
+
+    assert resolved["status"] == "processing"
+    assert resolved["phase"] == "init"
+    assert resolved["next_action"] is None
+    assert resolved["step"] == 4
+    assert [entry["step_id"] for entry in resolved["history_by_scope"]["S"]] == [
+        "user-step-1",
+        "think-step-2",
+        "user-step-3",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("stored_step", "expected_step_after_reset"),
+    [
+        # The first call ran: its row is durable and ``step`` moved past it.
+        (3, 3),
+        # The first call paused for approval: its row is durable, ``step`` did not move.
+        (2, 3),
+    ],
+)
+def test_new_user_turn_follows_the_durable_rows_of_a_three_call_batch(
+    stored_step: int, expected_step_after_reset: int
+) -> None:
+    """Slots of the whole batch were reserved, but only the first call has a row."""
+
+    state = create_initial_state(
+        user_id="user-resume",
+        suggestion_id=None,
+        action_id="act-resume",
+        started_at="2026-03-20T10:00:00Z",
+        max_steps=3,
+        max_tool_steps=4,
+        token_budget=11,
+    )
+    state = project_persisted_user_request_step(
+        state,
+        step_id="user-step-1",
+        step_number=1,
+        local_step_number=1,
+        short_step_id="S-1-USER",
+        request_text="First request",
+        occurred_at="2026-03-20T10:00:00Z",
+        history_phase="init",
+    )
+    state["phase"] = "executing"
+    # THINK takes local 2; the batch reserves 3 and 4 for its other calls.
+    for _ in range(3):
+        get_or_increment_local_step_number(state, "S")
+    for step_type, short_step_id in (
+        (StepType.LLM_OUTPUT, "S-2-THINK"),
+        (StepType.TOOL_EXECUTION, "S-2-TOOL"),
+    ):
+        append_history_entry(
+            state,
+            scope_handle="S",
+            entry={
+                "step_id": f"{step_type}-2",
+                "step_number": 2,
+                "phase": "executing",
+                "step_type": step_type,
+                "summary": "",
+                "tool_id": "memory_search",
+                "started_at": "2026-03-20T10:00:01Z",
+                "completed_at": "2026-03-20T10:00:02Z",
+                "short_step_id": short_step_id,
+            },
+        )
+    state["step"] = stored_step
+    state["next_action"] = build_next_action(
+        tool=build_tool_call(tool_id="memory_search", args={"query": "second"}),
+        decided_at="2026-03-20T10:00:02Z",
+    )
+
+    reset = reset_state_for_new_user_turn(state, started_at="2026-03-21T09:00:00Z")
+
+    assert reset["next_action"] is None
+    assert reset["step"] == expected_step_after_reset
+    # The next durable USER row is step 3, S-3-USER (the highest durable local is 2).
+    projected = project_persisted_user_request_step(
+        reset,
+        step_id="user-step-3",
+        step_number=3,
+        local_step_number=3,
+        short_step_id="S-3-USER",
+        request_text="Second request",
+        occurred_at="2026-03-21T09:00:00Z",
+        history_phase="init",
+    )
+    assert projected["step"] == 4
+
+
+def test_resolve_initial_state_gives_new_user_turn_a_fresh_step_budget(
+    action_use_case: ActionUseCaseService,
+) -> None:
+    """The step budget bounds one run; a spent budget must not end every later USER."""
+
+    checkpoint_state = create_initial_state(
+        user_id="user-resume",
+        suggestion_id="sug-resume",
+        action_id="act-resume",
+        started_at="2026-03-20T10:00:00Z",
+        max_steps=3,
+        max_tool_steps=4,
+        token_budget=11,
+    )
+    checkpoint_state = project_persisted_user_request_step(
+        checkpoint_state,
+        step_id="user-step-1",
+        step_number=1,
+        local_step_number=1,
+        short_step_id="S-1-USER",
+        request_text="First request",
+        occurred_at="2026-03-20T10:00:00Z",
+        history_phase="init",
+    )
+    checkpoint_state["phase"] = "finalizing"
+    checkpoint_state["status"] = "success"
+    checkpoint_state["final_output"] = "First answer"
+    checkpoint_state["llm_steps_taken"] = 3
+    checkpoint_state["tool_steps_taken"] = 4
+    checkpoint_state["steps_taken"] = 7
+
+    resolved = action_use_case._resume_service.resolve_initial_state(  # noqa: SLF001
+        request=build_action_request(
+            action_id="act-resume",
+            suggestion_id="sug-resume",
+            user_id="user-resume",
+            content="Second request",
+            message_id="message-2",
+            user_step_id="user-step-2",
+            user_step_number=2,
+            user_step_local_step_number=2,
+            user_step_created_at="2026-03-21T09:00:00Z",
+        ),
+        started_at="2026-03-21T09:00:00Z",
+        state_config={
+            "max_steps": 3,
+            "max_tool_steps": 4,
+            "token_budget": 11,
+            "prompt_name": "action/executing",
+            "prompt_version": "1.0",
+            "cancel_check_max_consecutive_failures": 3,
+            "cancel_check_failure_grace_seconds": 60,
+        },
+        token_budget=11,
+        checkpoint_row=RepositoryResult(
+            data={
+                "runtime_state_checkpoint_version": RUNTIME_STATE_CHECKPOINT_VERSION,
+                "runtime_state_checkpoint": build_runtime_state_checkpoint(
+                    checkpoint_state
+                ),
+            }
+        ),
+        intervening_user_steps=(),
+    )
+
+    assert resolved["status"] == "processing"
+    assert get_llm_steps_taken(resolved) == 0
+    assert get_tool_steps_taken(resolved) == 0
+    assert resolved["steps_taken"] == 0
 
 
 def test_resolve_initial_state_rejects_new_user_turn_from_active_checkpoint(

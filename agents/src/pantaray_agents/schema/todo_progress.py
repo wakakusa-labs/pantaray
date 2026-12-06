@@ -42,13 +42,24 @@ class _View(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, from_attributes=True)
 
 
-class TodoGoalRequest(_Request):
-    """`deadline` may not precede the local date the goal was first set."""
-
-    text: Annotated[str, Field(min_length=1, max_length=GOAL_TEXT_MAX_LENGTH)]
-    target: _Quantity
+class GoalTargetRequest(_Request):
+    quantity: _Quantity
     unit: _Unit
-    deadline: dt.date
+
+
+class TodoGoalRequest(_Request):
+    """A goal in words, as a target, or both; `deadline` is optional and may
+    not precede the local date the goal was first set."""
+
+    text: Annotated[str, Field(min_length=1, max_length=GOAL_TEXT_MAX_LENGTH)] | None
+    target: GoalTargetRequest | None
+    deadline: dt.date | None
+
+    @model_validator(mode="after")
+    def _words_or_target(self) -> Self:
+        if self.text is None and self.target is None:
+            raise ValueError("a goal needs text, a target, or both")
+        return self
 
 
 class ProgressRecordCreateRequest(_Request):
@@ -83,13 +94,32 @@ class TodoProgressQuery(TodoScopeQuery):
         return NoProject() if self.project == "no_project" else AnyProject()
 
 
-class GoalView(_View):
-    project_id: str
-    text: str
-    target: float
+class GoalTargetView(_View):
+    quantity: float
     unit: str
-    deadline: LocalDate
+
+
+class _GoalView(_View):
+    project_id: str
+    deadline: LocalDate | None
     set_at: str  # records count from here
+
+
+class TargetedGoalView(_GoalView):
+    """A goal with a target, in words too or not; its unit's records count."""
+
+    text: str | None
+    target: GoalTargetView
+
+
+class WordsGoalView(_GoalView):
+    """A goal in words alone."""
+
+    text: str
+    target: None
+
+
+type GoalView = TargetedGoalView | WordsGoalView
 
 
 class UserEvidenceView(_View):
@@ -160,19 +190,24 @@ class NoGoalView(_View):
     kind: Literal["no_goal"]
 
 
+class NoTargetView(_View):
+    goal: WordsGoalView
+    kind: Literal["no_target"]
+
+
 class NoRecordsView(_View):
-    goal: GoalView
+    goal: TargetedGoalView
     other_unit_record_ids: tuple[str, ...]
     kind: Literal["no_records"]
 
 
 class MeasuredView(_View):
-    goal: GoalView
+    goal: TargetedGoalView
     total: float
     share: float
     record_ids: tuple[str, ...]
     other_unit_record_ids: tuple[str, ...]
-    expected_share: float
+    expected_share: float | None  # None without a deadline
     deadline_passed: bool
     pace: Annotated[
         TooFewRecordsView | ReachedView | ProjectedView | BeyondHorizonView,
@@ -191,7 +226,8 @@ class TodoProgressPage(_View):
     rows: tuple[ProgressPeriodView, ...]
     goals: tuple[
         Annotated[
-            NoGoalView | NoRecordsView | MeasuredView, Field(discriminator="kind")
+            NoGoalView | NoTargetView | NoRecordsView | MeasuredView,
+            Field(discriminator="kind"),
         ],
         ...,
     ]

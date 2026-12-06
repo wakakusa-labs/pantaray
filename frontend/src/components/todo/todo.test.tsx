@@ -13,7 +13,6 @@ import { TodoConversationPane } from './TodoConversationPane';
 import { TodoImportBar } from './TodoImportBar';
 import { TodoNewLine } from './TodoNewLine';
 import { TodoProjectGroup } from './TodoProjectGroup';
-import { TodoProjectLine } from './TodoProjectLine';
 import { TodoRow } from './TodoRow';
 import { dueDay } from './todoDates';
 
@@ -84,13 +83,19 @@ it('checks the TODO with a checkbox of its own, apart from opening the TODO', as
 
 it('says where the TODO stands in a word, Pantaray’s deletion request first', () => {
   renderRow({ state: { kind: 'waiting', reason: 'approval', note: '確認を' } });
-  expect(stateWord()).toHaveTextContent(/^返事待ち$/);
+  expect(stateWord()).toHaveTextContent(/^$/);
+
+  // A failed run says nothing in the row; a canceled one says it is stopped.
+  renderRow({ state: { kind: 'stopped', outcome: 'failed' } });
+  expect(stateWord()).toHaveTextContent(/^$/);
+  renderRow({ state: { kind: 'stopped', outcome: 'canceled' } });
+  expect(stateWord()).toHaveTextContent(/^停止中$/);
 
   renderRow({
     state: { kind: 'working', note: '下書き中' },
     deletion_request: { request_id: 'r1', reason: '重複です' },
   });
-  expect(stateWord()).toHaveTextContent(/^消してよい？$/);
+  expect(stateWord()).toHaveTextContent(/^削除推奨$/);
   // Pantaray's request waits for an answer, not for a start date.
   expect(screen.queryByRole('button', { name: /^開始日/ })).toBeNull();
 });
@@ -428,49 +433,6 @@ it('joins pasted lines into one, and Escape clears the line and leaves it', asyn
   await userEvent.keyboard('{Escape}');
   expect(line).toHaveValue('');
   expect(line).not.toHaveFocus();
-});
-
-function renderProjectLine(onCreate: (name: string) => Promise<boolean>, failure: string | null) {
-  render(ja(<TodoProjectLine failure={failure} onCreate={onCreate} />));
-  return screen.getByRole('textbox', { name: 'プロジェクトを追加' });
-}
-
-it('names a project on Enter and empties the line, but not on an IME’s Enter or Escape', async () => {
-  const onCreate = vi.fn(async () => true);
-  const line = renderProjectLine(onCreate, null);
-  await userEvent.click(line);
-  await userEvent.keyboard('   {Enter}');
-  await userEvent.type(line, '{Backspace}{Backspace}{Backspace}販路開拓 ');
-  fireEvent.keyDown(line, { key: 'Enter', isComposing: true });
-  fireEvent.keyDown(line, { key: 'Enter', keyCode: 229 });
-  fireEvent.keyDown(line, { key: 'Escape', isComposing: true });
-  fireEvent.keyDown(line, { key: 'Escape', keyCode: 229 });
-  await userEvent.keyboard('{Shift>}{Enter}{/Shift}');
-  expect(onCreate).not.toHaveBeenCalled();
-  expect(line).toHaveValue('販路開拓 ');
-  expect(line).toHaveFocus();
-  await userEvent.keyboard('{Enter}');
-  expect(onCreate).toHaveBeenCalledExactlyOnceWith('販路開拓');
-  expect(line).toHaveValue('');
-
-  await userEvent.type(line, '採用');
-  await userEvent.keyboard('{Escape}');
-  expect(line).toHaveValue('');
-  expect(line).not.toHaveFocus();
-  expect(onCreate).toHaveBeenCalledOnce();
-});
-
-it('keeps a refused name on the line and tells why under it', async () => {
-  const line = renderProjectLine(
-    vi.fn(async () => false),
-    '見積もり という名前のプロジェクトがすでにあります。'
-  );
-  expect(screen.queryByRole('alert')).toBeNull();
-  await userEvent.type(line, '見積もり{Enter}');
-  expect(line).toHaveValue('見積もり');
-  expect(screen.getByRole('alert')).toHaveTextContent(
-    '見積もり という名前のプロジェクトがすでにあります。'
-  );
 });
 
 const importField = () => screen.getByRole('textbox', { name: 'ファイルやテキストから取り込む' });

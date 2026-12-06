@@ -173,8 +173,7 @@ function ChatRow({
 export function HistorySidebar({
   history,
   projects,
-  creatingProject,
-  onCreatingProjectChange,
+  onAddProject,
   todoNav,
   selected,
   onSelect,
@@ -182,10 +181,9 @@ export function HistorySidebar({
 }: {
   /** The page reads the list too, for the selected task's title. */
   history: ReturnType<typeof useSuggestionHistory>;
-  /** The page's composers add projects too. */
   projects: WorkspaceProjects;
-  creatingProject: boolean;
-  onCreatingProjectChange: (creating: boolean) => void;
+  /** The page's dialog creates a project; the composers ask for it too. */
+  onAddProject: () => void;
   todoNav: TodoSidebarNav;
   /** Null while the main area shows a TODO list. */
   selected: HistorySelection | null;
@@ -456,8 +454,7 @@ export function HistorySidebar({
       {TODO_UX_ENABLED ? <TodoSidebarEntries nav={todoNav} /> : null}
       <HistoryProjects
         projects={projects}
-        creating={creatingProject}
-        onCreatingChange={onCreatingProjectChange}
+        onAddProject={onAddProject}
         todos={
           TODO_UX_ENABLED
             ? {

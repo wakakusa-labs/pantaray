@@ -32,14 +32,22 @@ PROJECTION_HORIZON_DAYS: Final = 100 * 365
 
 
 @dataclass(frozen=True, slots=True)
+class GoalTarget:
+    """How much, in which unit: the records in this unit count toward it."""
+
+    quantity: float
+    unit: str
+
+
+@dataclass(frozen=True, slots=True)
 class Goal:
-    """The user's goal for a project; the AI never writes one."""
+    """The user's goal for a project, in words, as a target, or both; the AI
+    never writes one."""
 
     project_id: str
-    text: str
-    target: float
-    unit: str
-    deadline: LocalDate
+    text: str | None
+    target: GoalTarget | None
+    deadline: LocalDate | None
     set_at: str  # when it was first set; records count from here
 
 
@@ -135,6 +143,14 @@ class NoGoal:
 
 
 @dataclass(frozen=True, slots=True)
+class NoTarget:
+    """A goal in words alone: there is nothing to count toward it."""
+
+    goal: Goal
+    kind: Literal["no_target"] = "no_target"
+
+
+@dataclass(frozen=True, slots=True)
 class NoRecords:
     goal: Goal
     # Records since the goal was set whose unit is not the goal's.
@@ -149,14 +165,15 @@ class Measured:
     share: float  # total / target; above 1 once exceeded
     record_ids: tuple[str, ...]
     other_unit_record_ids: tuple[str, ...]  # left out of the sum
-    # Where a straight line from the set date to the deadline is today.
-    expected_share: float
-    deadline_passed: bool
+    # Where a straight line from the set date to the deadline is today; None
+    # without a deadline.
+    expected_share: float | None
+    deadline_passed: bool  # false without a deadline
     pace: Pace
     kind: Literal["measured"] = "measured"
 
 
-type GoalProgress = NoGoal | NoRecords | Measured
+type GoalProgress = NoGoal | NoTarget | NoRecords | Measured
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,7 +217,7 @@ def progress_view(
     )
     named = {record_id for row in rows for record_id in row.record_ids}
     for item in progress:
-        if not isinstance(item, NoGoal):
+        if isinstance(item, NoRecords | Measured):
             named.update(item.other_unit_record_ids)
         if isinstance(item, Measured):
             named.update(item.record_ids)
@@ -290,7 +307,10 @@ def _goal_progress(
     records: Sequence[ProgressRecord],
     today: LocalDate,
     zone: ZoneInfo,
-) -> NoRecords | Measured:
+) -> NoTarget | NoRecords | Measured:
+    target = goal.target
+    if target is None:
+        return NoTarget(goal=goal)
     set_at = parse_iso8601_utc(goal.set_at)
     since_set = [
         record
@@ -298,9 +318,9 @@ def _goal_progress(
         if record.project_id == goal.project_id
         and parse_iso8601_utc(record.recorded_at) >= set_at
     ]
-    counted = [record for record in since_set if record.unit == goal.unit]
+    counted = [record for record in since_set if record.unit == target.unit]
     other_unit = tuple(
-        record.record_id for record in since_set if record.unit != goal.unit
+        record.record_id for record in since_set if record.unit != target.unit
     )
     if not counted:
         return NoRecords(goal=goal, other_unit_record_ids=other_unit)
@@ -309,12 +329,21 @@ def _goal_progress(
     return Measured(
         goal=goal,
         total=total,
-        share=total / goal.target,
+        share=total / target.quantity,
         record_ids=tuple(record.record_id for record in counted),
         other_unit_record_ids=other_unit,
-        expected_share=_elapsed_share(set_on, goal.deadline, today),
-        deadline_passed=today > goal.deadline,
-        pace=_pace(goal, counted, total=total, set_on=set_on, today=today, zone=zone),
+        expected_share=None
+        if goal.deadline is None
+        else _elapsed_share(set_on, goal.deadline, today),
+        deadline_passed=goal.deadline is not None and today > goal.deadline,
+        pace=_pace(
+            target.quantity,
+            counted,
+            total=total,
+            set_on=set_on,
+            today=today,
+            zone=zone,
+        ),
     )
 
 
@@ -327,7 +356,7 @@ def _elapsed_share(set_on: LocalDate, deadline: LocalDate, today: LocalDate) -> 
 
 
 def _pace(
-    goal: Goal,
+    target: float,
     counted: Sequence[ProgressRecord],
     *,
     total: float,
@@ -335,7 +364,7 @@ def _pace(
     today: LocalDate,
     zone: ZoneInfo,
 ) -> Pace:
-    if total >= goal.target:
+    if total >= target:
         return Reached()
     window_start = max(set_on, shift_days(today, -(PACE_WINDOW_DAYS - 1)))
     in_window = [
@@ -348,7 +377,7 @@ def _pace(
         return TooFewRecords(window_start=window_start, record_ids=record_ids)
     window_days = (date.fromisoformat(today) - date.fromisoformat(window_start)).days
     per_day = math.fsum(record.quantity for record in in_window) / (window_days + 1)
-    days_left = (goal.target - total) / per_day
+    days_left = (target - total) / per_day
     if days_left > PROJECTION_HORIZON_DAYS:
         return BeyondHorizon(
             window_start=window_start, record_ids=record_ids, per_day=per_day

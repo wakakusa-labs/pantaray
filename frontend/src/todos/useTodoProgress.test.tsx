@@ -96,7 +96,11 @@ it('reads the progress asked for, and again when the TODOs change or a WS sessio
 it('sends the goal for its project and tells a deadline before the set day', async () => {
   const reloadProgress = vi.fn(async () => undefined);
   const { result } = renderHook(() => useTodoProgressMutations({ reloadProgress }), { wrapper });
-  const goal = { text: '売上', target: 300_000_000, unit: '円', deadline: '2026-09-01' };
+  const goal = {
+    text: '売上',
+    target: { quantity: 300_000_000, unit: '円' },
+    deadline: '2026-09-01',
+  };
 
   setGoal.mockResolvedValueOnce({ kind: 'refused', code: 'TODO_GOAL_DEADLINE_BEFORE_SET' });
   await act(async () => {

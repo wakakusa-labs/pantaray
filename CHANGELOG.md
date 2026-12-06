@@ -3,6 +3,26 @@
 Each release's section becomes its notes on GitHub Releases. Write for people who use Pantaray,
 in English and Japanese: one short sentence per change, saying what changed for them, not how.
 
+## 0.7.1
+
+- Create a project and add its folders and goal in one dialog.
+- Set a project goal in words, as a number with a unit, or both, with an optional deadline.
+- Read what a schedule will send on its card or open it from the conversation header.
+- The TODO list labels Pantaray's deletion suggestions and shows reply requests and run errors in the conversation.
+- Pantaray prepares more of the work before showing a suggestion and asks for approval for the step that needs it.
+- Continue sending messages in long conversations and resume work after an interrupted run.
+- See the reply to a message you sent while Pantaray was still working, without having to stop the run.
+
+---
+
+- プロジェクトの作成と、フォルダ・目標の設定を、ひとつのダイアログで行えます。
+- プロジェクトの目標は文章、単位付きの数値、またはその両方で設定でき、期限は任意です。
+- 予定の「送る内容」をカードで読んだり、会話のヘッダーから開いたりできます。
+- TODO 一覧に「削除推奨」を表示し、返信待ちや実行エラーは会話で確認できます。
+- Pantaray が提案を出す前に進められる作業を済ませ、承認が必要な操作は確認します。
+- 長く続いた会話でもメッセージを送り続けられ、処理が途中で止まった場合も作業を再開できます。
+- Pantaray の処理中に送ったメッセージへの返信が、停止操作をしなくても表示されます。
+
 ## 0.7.0
 
 The stable release of 0.7.0. Coming from 0.6.3, this is what changes for you.

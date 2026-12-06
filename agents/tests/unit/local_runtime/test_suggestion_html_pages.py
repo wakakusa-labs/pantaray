@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from pypdf import PdfReader
 
 from pantaray_agents.local_runtime.runtime import browser_relay as relay_module
 from pantaray_agents.local_runtime.runtime.browser_artifact import (
@@ -186,7 +187,9 @@ def make_db(
 
 
 async def _registry(db_path: Path) -> tuple[ReactToolRegistry, Path, str]:
-    make = await _tools(db_path).build_make_tools(user_id="user-1", run_id="sug-1")
+    make = await _tools(db_path).build_make_tools(
+        user_id="user-1", run_id="sug-1", suggestion_id="sug-1"
+    )
     (make.folder / "deck.html").write_text("<h1>Deck</h1>")
     return (
         ReactToolRegistry(make.definitions),
@@ -393,3 +396,73 @@ async def test_a_pdf_is_never_saved_outside_the_folder(
     assert [result.status for result in (*refused, linked)] == ["error"] * 3
     _assert_one_session(sent, "navigate", "print")
     assert list(outside.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_a_runs_goals_printing_at_once_each_save_their_own_page(
+    make_db: Path,
+) -> None:
+    # A run's goals make their files in parallel and share its one browser
+    # session: each page must be the one printed into its own folder, and one
+    # call's close must not end the other's session under it.
+    tools = _tools(make_db)
+    pages = {}
+    for suggestion_id, page_count in (("sug-1", 1), ("goal-2", 3)):
+        make = await tools.build_make_tools(
+            user_id="user-1", run_id="sug-1", suggestion_id=suggestion_id
+        )
+        (make.folder / "deck.html").write_text(f"<h1>{suggestion_id}</h1>")
+        pages[str((make.folder / "deck.html").resolve())] = (make, page_count)
+
+    class PagePrinter(Electron):
+        """Prints the page each session last navigated to, one page per mark."""
+
+        def _success(self, request, blocked, mismatch):  # type: ignore[no-untyped-def]
+            navigated = [
+                sent["operation"]["target"]["path"]  # type: ignore[index]
+                for event, sent in self.sent()
+                if event == OPERATION
+                and sent["session_id"] == request["session_id"]
+                and sent["operation"]["action"] == "navigate"  # type: ignore[index]
+            ]
+            if request["operation"] != {"action": "print"}:
+                return _ok(blocked=blocked, artifact=None)
+            pdf_path = (
+                self.artifact_root
+                / BROWSER_TEMP_DIRECTORY
+                / f"{request['operation_request_id']}.pdf"
+            )
+            pdf_path.parent.mkdir(parents=True, exist_ok=True)
+            write_pdf(pdf_path, marks=[(0, 0, 0)] * pages[navigated[-1]][1])
+            pdf = pdf_path.read_bytes()
+            claim = {
+                "kind": "pdf",
+                "byte_size": len(pdf),
+                "sha256": hashlib.sha256(pdf).hexdigest(),
+            }
+            return _ok(blocked=blocked, artifact=claim)
+
+    with desktop_session() as desktop:
+        electron = PagePrinter(desktop, Path(os.environ["LOCAL_ARTIFACT_ROOT"]))
+        serving = asyncio.ensure_future(electron.serve())
+        try:
+            results = await asyncio.gather(
+                *(
+                    ReactToolRegistry(make.definitions).execute(
+                        _call(
+                            "save_html_as_pdf", {"path": page, "pdf_path": "deck.pdf"}
+                        ),
+                        1,
+                    )
+                    for page, (make, _) in pages.items()
+                )
+            )
+        finally:
+            serving.cancel()
+        sent = electron.sent()
+
+    assert [result.status for result in results] == ["success", "success"]
+    for make, page_count in pages.values():
+        assert len(PdfReader(make.folder / "deck.pdf").pages) == page_count
+    # Each call navigated, printed and closed before the other began.
+    assert [event for event, _ in sent] == [OPERATION, OPERATION, CLOSE] * 2

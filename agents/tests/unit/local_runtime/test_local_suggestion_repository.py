@@ -1198,3 +1198,86 @@ async def test_on_a_shown_suggestion_without_its_todo_is_not_saved(
 
     assert saved.error == "a shown Suggestion needs its TODO"
     assert _todo_rows(db_path) == []
+
+
+@pytest.mark.asyncio
+async def test_a_runs_goals_are_saved_and_delivered_all_or_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pantaray_agents.orchestration.ws.suggestion_relay import (
+        read_relayable_suggestion_processes,
+    )
+    from pantaray_agents.repositories.runtime_ports import OtherGoalSuggestion
+
+    db_path = _bootstrap_db(tmp_path)
+    monkeypatch.setattr(suggestion_repository_module, "read_todo_clock", lambda: NOW)
+    monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
+    monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", str(BUSY_TIMEOUT_MS))
+    repo = _repo(db_path)
+    await repo.create_processing_suggestion_row(
+        user_id=USER_ID, suggestion_id=SUGGESTION_ID, created_at=NOW.now
+    )
+    own = _message_only_response(answer="First goal")
+    others = [
+        OtherGoalSuggestion(
+            suggestion=_message_only_response(answer=answer).model_copy(
+                update={"suggestion_id": suggestion_id}
+            ),
+            response_text=answer,
+            process_id=f"process-{suggestion_id}",
+            lens="take_over",
+        )
+        for suggestion_id, answer in (("sug-2", "Second goal"), ("sug-3", "Third"))
+    ]
+
+    async def save() -> None:
+        saved = await repo.save_suggestion(
+            own, prompt_name="suggestion", prompt_version="1.0", others=others
+        )
+        assert saved.error is None
+
+    def delivered() -> list[tuple[str, str]]:
+        return read_relayable_suggestion_processes(
+            db_path=db_path,
+            busy_timeout_ms=BUSY_TIMEOUT_MS,
+            user_id=USER_ID,
+            since="2000-01-01T00:00:00.000Z",
+        )
+
+    # The last goal's delivery fails, as a crash or lock partway would: nothing
+    # of the run is kept, so the retry still finds its own row open.
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "INSERT INTO processes(process_id, user_id, kind, status, started_at, "
+            "updated_at, heartbeat_at, next_event_seq) VALUES "
+            "('process-sug-3', ?, 'insight', 'success', ?, ?, ?, 1)",
+            (USER_ID, NOW.now, NOW.now, NOW.now),
+        )
+    with pytest.raises(sqlite3.IntegrityError):
+        await save()
+    assert _todo_rows(db_path) == []
+    assert delivered() == []
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("DELETE FROM processes WHERE process_id = 'process-sug-3'")
+
+    await save()
+    # A save replayed after the run finished writes none of it again.
+    await save()
+
+    assert sorted(str(row["suggestion_id"]) for row in _todo_rows(db_path)) == [
+        SUGGESTION_ID,
+        "sug-2",
+        "sug-3",
+    ]
+    assert sorted(delivered()) == [
+        ("process-sug-2", "sug-2"),
+        ("process-sug-3", "sug-3"),
+    ]
+    # Later runs see which angle found each.
+    recent = await repo.get_recent_suggestions(USER_ID)
+    assert recent.data is not None
+    assert sorted(
+        (row["answer"], row["lens"])
+        for row in recent.data
+        if row["answer"] != "First goal"
+    ) == [("Second goal", "take_over"), ("Third", "take_over")]

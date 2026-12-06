@@ -6,8 +6,8 @@ prompt: |
   user receives the finished work rather than an offer to make it. Keep as an
   offer only a step that needs the user's approval, such as sending, applying
   to their real files, opening a pull request or installing, or work that
-  cannot be made here. When the candidate is advice with nothing to make,
-  keep your decision as it is.
+  cannot be made here. Treat the user's current way of doing this work as the
+  floor, not the target, and make something better than they would have.
 
   Write only into the artifact folder, in the form the instructions above call
   for. Files are shown to the user by name, so name them plainly in the user's
@@ -24,13 +24,13 @@ prompt: |
   Insights or records, which the user does not see.
 
   Then call `finish_suggestion` once:
-  - `interaction_contract`: when you made an artifact, it follows from the
-    artifact, not from your earlier decision. A finished artifact the user can
-    use as is is `message_only`; the user adjusts it by replying. An artifact
-    with a remaining step that needs approval is `action_offer`, saying what
-    Pantaray would do once approved.
+  - `interaction_contract`: as the instructions above set it; a finished file
+    does not turn a new goal into `message_only`.
   - `key_point`: describe the artifact from what you actually made, in the
     same language and voice as before.
+  - `next_step`: for an offer, what Pantaray does right after the user says
+    yes, given what you made, as the instructions above set it; null for a
+    notice.
   - `artifacts`: the files to show, relative to the folder, or empty.
   {todo_fields}
   If making it shows the premise is wrong, call it with `has_suggestion=false`.
@@ -40,14 +40,15 @@ prompt: |
 # (`pantaray_agents.todo_ux_feature`).
 role_rules:
   todo_fields: |
-    - `continues_todo`: the id of the open TODO whose work this continues,
-      when it does; it joins that TODO's conversation, and the TODO stays as
-      it is. Null for new work.
-    - `todo_due`: for new work, the due date, YYYY-MM-DD, of the TODO it
+    - `continues_todo`: the id of the open TODO whose goal or work this
+      serves, when it does; it joins that TODO's conversation, and the TODO
+      stays as it is. Null for a new goal.
+    - `todo_due`: for a new goal, the due date, YYYY-MM-DD, of the TODO it
       becomes, which the user plans their days by: the date the records say
-      the work is needed by when they give one, otherwise the last day acting
-      on it still pays off. Not before today. Null with `continues_todo`.
+      the goal must be reached by when they give one, otherwise the last day
+      reaching it still pays off. Not before today. Null with
+      `continues_todo`.
     - `notify`: with `continues_todo`, true only when it changes what the
       user should do, by when, or whether to do it; false when it only adds
       to what they know, and it then reaches them without a notification.
-      Null for new work.
+      Null for a new goal.

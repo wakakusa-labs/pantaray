@@ -89,6 +89,7 @@ def _terminal_payload() -> dict[str, JSONValue]:
     return {
         "has_suggestion": True,
         "interaction_contract": "action_offer",
+        "next_step": "Pantaray drafts it.",
         "key_point": "共通契約に反例があり、呼び出し側の対処では直らない。",
         "suggestion_summary": "### Target\nPantaray\n\n### Work Surface\nUnknown\n\n### Why This Suggestion\nEvidence\n\n### Expected Action\nFix and verify\n\n### Source Context\nObserved\n\n### Ambiguity\nNone",
         "target_context": {

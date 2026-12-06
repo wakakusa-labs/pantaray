@@ -14,11 +14,15 @@ from pantaray_agents.agents.core.llm_file_inputs import (
     tool_image_file_input,
 )
 from pantaray_agents.agents.core.mixins import llm_generation_mixin as mixin_mod
+from pantaray_agents.agents.insight_agent.todo_completion import (
+    PROPOSAL_START_MAX_CHARS,
+)
 from pantaray_agents.agents.suggestion_agent import SuggestionAgent
 from pantaray_agents.agents.suggestion_agent.output import parse_suggestion_output
 from pantaray_agents.conversation.loop import ConversationRequest
 from pantaray_agents.mock.mock_llm_client import MockLLMClient
 from pantaray_agents.schema.agent.suggestion import (
+    SUGGESTION_GOAL_MAX_CHARS,
     SuggestionStructuredOutput,
 )
 from pantaray_agents.tools.contract import ToolImage
@@ -43,8 +47,9 @@ def _suggestion_output(point: str) -> dict[str, object]:
     return {
         "has_suggestion": True,
         "interaction_contract": "action_offer",
+        "next_step": "Pantaray drafts it.",
         "key_point": point,
-        "suggestion_summary": "Action handoff summary",
+        "suggestion_summary": "### Target\nThe handoff is accepted.\n### Work Surface\nAction handoff summary",
         "target_context": {
             "organization_name": "Wakakusa",
             "project_name": "Pantaray",
@@ -194,9 +199,12 @@ def test_parse_suggestion_output_with_plain_suggestion(
         "key_point": (
             "I want my schedule to be structured so that I can focus in the morning."
         ),
+        "next_step": "Pantaray drafts it.",
     }
     assert result["has_suggestion"] is True
-    assert result["suggestion_summary"] == "Action handoff summary"
+    assert result["suggestion_summary"] == (
+        "### Target\nThe handoff is accepted.\n### Work Surface\nAction handoff summary"
+    )
 
 
 def test_parse_suggestion_output_rejects_missing_suggestion_summary(
@@ -219,6 +227,51 @@ def test_parse_suggestion_output_rejects_blank_suggestion_summary(
     payload["suggestion_summary"] = "   "
 
     with pytest.raises(ValueError, match="suggestion_summary must be non-empty"):
+        parse_suggestion_output(
+            raw_text=json.dumps(payload, ensure_ascii=False),
+            parsed_output=SuggestionStructuredOutput.model_validate(payload),
+        )
+
+
+@pytest.mark.parametrize(
+    "summary",
+    ["Action handoff summary", "### Target\n\n### Work Surface\nThe sheet"],
+)
+def test_parse_suggestion_output_rejects_a_summary_without_its_goal(
+    suggestion_agent: SuggestionAgent, summary: str
+) -> None:
+    # The TODO line and the completion judge both read the goal from here.
+    payload = _suggestion_output("Try task 1?")
+    payload["suggestion_summary"] = summary
+
+    with pytest.raises(ValueError, match="must open with `### Target`"):
+        parse_suggestion_output(
+            raw_text=json.dumps(payload, ensure_ascii=False),
+            parsed_output=SuggestionStructuredOutput.model_validate(payload),
+        )
+
+
+def test_a_goal_is_kept_whole_where_the_completion_judge_reads(
+    suggestion_agent: SuggestionAgent,
+) -> None:
+    # A goal whose deciding condition comes last, such as the customer's
+    # order, must not reach the judge cut before that condition.
+    condition = ", reached only when the customer places the order"
+    head = "### Target\n"
+    fits = "x" * (SUGGESTION_GOAL_MAX_CHARS - len(condition)) + condition
+    payload = _suggestion_output("Try task 1?")
+    payload["suggestion_summary"] = f"{head}{fits}\n### Work Surface\nThe sheet"
+
+    parsed = parse_suggestion_output(
+        raw_text=json.dumps(payload, ensure_ascii=False),
+        parsed_output=SuggestionStructuredOutput.model_validate(payload),
+    )
+
+    summary = parsed["suggestion_summary"]
+    assert summary is not None
+    assert condition in summary[:PROPOSAL_START_MAX_CHARS]
+    payload["suggestion_summary"] = f"{head}y{fits}\n### Work Surface\nThe sheet"
+    with pytest.raises(ValueError, match=f"at most {SUGGESTION_GOAL_MAX_CHARS}"):
         parse_suggestion_output(
             raw_text=json.dumps(payload, ensure_ascii=False),
             parsed_output=SuggestionStructuredOutput.model_validate(payload),

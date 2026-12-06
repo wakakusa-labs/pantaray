@@ -18,6 +18,7 @@ from pantaray_agents.agents.suggestion_agent import SuggestionAgent
 from pantaray_agents.agents.suggestion_agent.context_types import (
     SuggestionStableMemoryContext,
 )
+from pantaray_agents.agents.suggestion_agent.lenses import LENSES_PER_SUGGESTION
 from pantaray_agents.local_runtime.agent_state import LocalSuggestionRepository
 from pantaray_agents.local_runtime.runtime import deliverable_sessions
 from pantaray_agents.local_runtime.runtime.suggestion_from_insight import (
@@ -150,9 +151,10 @@ def _prepare_job(
             SuggestionStructuredOutput.model_validate(
                 {
                     "has_suggestion": True,
-                    "interaction_contract": "message_only",
+                    "interaction_contract": "action_offer",
+                    "next_step": "Pantaray drafts it.",
                     "key_point": answer,
-                    "suggestion_summary": "Parser review.",
+                    "suggestion_summary": "### Target\nThe parser is reviewed.",
                     "target_context": {
                         "organization_name": None,
                         "project_name": None,
@@ -160,7 +162,7 @@ def _prepare_job(
                 }
             ).model_dump()
         )
-        # The other two lens runs find nothing; the selector picks the candidate.
+        # The other lens runs find nothing; the selector picks the candidate.
         nothing = SuggestionStructuredOutput.model_validate(
             {
                 "has_suggestion": False,
@@ -171,11 +173,10 @@ def _prepare_job(
             }
         ).model_dump()
         llm.queued_responses = [
-            nothing,
-            nothing,
-            {"tool_id": "select_suggestion", "args": {"choice": 1, "reason": "it"}},
-            keep_decision("message_only", answer),
-            writer_reply("message_only", answer),
+            *[nothing] * (LENSES_PER_SUGGESTION - 1),
+            {"tool_id": "select_suggestion", "args": {"choices": [1], "reason": "it"}},
+            keep_decision("action_offer", answer),
+            writer_reply(answer),
         ]
         await repository.create_processing_suggestion_row(
             user_id=USER_ID, suggestion_id=suggestion_id

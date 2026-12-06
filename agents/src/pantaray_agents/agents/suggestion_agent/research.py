@@ -32,6 +32,7 @@ class SuggestionResearchTools(Protocol):
         *,
         user_id: str,
         run_id: str,
+        suggestion_id: str,
     ) -> SuggestionMakeTools: ...
 
 
@@ -55,8 +56,9 @@ class FixedSuggestionResearchTools:
         *,
         user_id: str,
         run_id: str,
+        suggestion_id: str,
     ) -> SuggestionMakeTools:
-        del user_id, run_id
+        del user_id, run_id, suggestion_id
         if self.make_tools is None:
             raise RuntimeError("These Suggestion tools have no make stage")
         self.make_tools.folder.mkdir(parents=True, exist_ok=True)

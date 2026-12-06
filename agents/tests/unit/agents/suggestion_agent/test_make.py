@@ -57,6 +57,7 @@ MADE = "I drafted the reply to the venue."
 SUBMIT = {
     "has_suggestion": True,
     "interaction_contract": "action_offer",
+    "next_step": "Pantaray drafts it.",
     "key_point": POINT,
     "suggestion_summary": "### Target\nThe venue reply",
     "target_context": {"organization_name": None, "project_name": None},
@@ -69,13 +70,20 @@ WRITE = {
 }
 
 
-def _finish(point: str | None = MADE, artifacts: tuple[str, ...] = ("reply.md",)):
+def _finish(
+    point: str | None = MADE,
+    artifacts: tuple[str, ...] = ("reply.md",),
+    contract: str = "action_offer",
+):
     return (
         FINISH_SUGGESTION_TOOL_NAME,
         {
             "has_suggestion": point is not None,
-            "interaction_contract": None if point is None else "message_only",
+            "interaction_contract": None if point is None else contract,
             "key_point": point or "",
+            "next_step": "Pantaray sends the reply."
+            if point is not None and contract == "action_offer"
+            else None,
             "artifacts": list(artifacts),
             "todo_due": None if point is None else TODO_DUE.isoformat(),
             "continues_todo": None,
@@ -100,7 +108,7 @@ class _Model:
     async def send(self, request: ConversationRequest, _sink: object):
         tools = {t.name for t in request.tools}
         if "select_suggestion" in tools:
-            name, arguments = "select_suggestion", {"choice": 1, "reason": "r"}
+            name, arguments = "select_suggestion", {"choices": [1], "reason": "r"}
         else:
             lens = CHOSEN if f"### {CHOSEN}" in str(request.conversation[0]) else OTHER
             key = (lens, FINISH_SUGGESTION_TOOL_NAME in tools)
@@ -181,8 +189,9 @@ async def test_the_selected_run_continues_its_research_to_make_a_file(
     assert [o["status"] for o in answered.values()].count("selected") == 1
     assert decision.extraction["artifacts"] == ["reply.md"]
     assert decision.extraction["decided"] == {
-        "interaction_contract": "message_only",
+        "interaction_contract": "action_offer",
         "key_point": MADE,
+        "next_step": "Pantaray sends the reply.",
     }
     assert (tmp_path / "made" / "reply.md").read_text() == "Hi\n"
     # Only the chosen run's make stage could write.
@@ -233,11 +242,37 @@ async def test_a_due_date_missing_or_before_today_is_sent_back(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change", [{"interaction_contract": "message_only"}, {"next_step": " "}]
+)
+async def test_a_new_goal_without_pantarays_next_step_is_sent_back(
+    tmp_path: Path, change: dict[str, object]
+) -> None:
+    # Advice the user carries out alone, or an offer with nothing for Pantaray
+    # to do on a yes, does not go on the list as a goal.
+    name, arguments = _finish(POINT, ())
+    model = _Model(
+        research=[], make=[(name, {**arguments, **change}), _finish(POINT, ())]
+    )
+
+    decision = await _decide(model, tmp_path / "made", [])
+
+    assert len(model.requests[(CHOSEN, True)]) == 2
+    decided = decision.extraction["decided"]
+    assert decided is not None
+    assert (decided["interaction_contract"], decided["next_step"]) == (
+        "action_offer",
+        "Pantaray sends the reply.",
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_suggestion_continuing_an_open_todo_is_added_to_it(
     tmp_path: Path,
 ) -> None:
     # An id that is not an open TODO's is sent back rather than saved and lost.
-    name, arguments = _finish(POINT, ())
+    # A new fact for a goal already listed needs no next step of its own.
+    name, arguments = _finish(POINT, (), contract="message_only")
     continuing = {**arguments, "todo_due": None, "notify": False}
     model = _Model(
         research=[],
@@ -254,14 +289,15 @@ async def test_a_suggestion_continuing_an_open_todo_is_added_to_it(
     assert decision.extraction["todo_append"] == SuggestionTodoAppend(
         todo_id=OPEN_TODO_ID, notify=False
     )
+    # A new fact for a listed goal is kept as it is, with no next step asked.
+    assert decision.extraction["interaction_contract"] == "message_only"
 
 
 @pytest.mark.asyncio
 async def test_the_files_made_reach_the_agent_response(
     suggestion_agent, mock_llm_client, tmp_path: Path
 ) -> None:
-    # The make stage turns the offer into a notice, which the writer then writes.
-    serve_lens_runs(mock_llm_client, SUBMIT, writer_call("Hi", "message_only"))
+    serve_lens_runs(mock_llm_client, SUBMIT, writer_call("Hi"))
     name, arguments = _finish()
     mock_llm_client.queued_responses[-2] = {"tool_id": name, "args": arguments}
     # The fixture's artifact folder, as the make stage left it.
@@ -277,7 +313,7 @@ async def test_the_files_made_reach_the_agent_response(
         )
     )
 
-    assert response.interaction_contract == "message_only"
+    assert response.interaction_contract == "action_offer"
     assert response.artifacts == ["reply.md"]
 
 

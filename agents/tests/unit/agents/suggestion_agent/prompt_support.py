@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 from pantaray_agents.agents.suggestion_agent.lenses import (
     LENS_WEIGHTS,
+    LENSES_PER_SUGGESTION,
     SUGGESTION_LENS_PROMPT_NAME,
     SUGGESTION_SELECTOR_PROMPT_NAME,
 )
@@ -58,31 +59,28 @@ TODO_DUE = date.today() + timedelta(days=30)
 OPEN_TODO_ID = "open-todo"
 SELECT_FIRST = {
     "tool_id": "select_suggestion",
-    "args": {"choice": 1, "reason": "test"},
+    "args": {"choices": [1], "reason": "test"},
 }
 
 
-def writer_call(
-    message: str, contract: str = "action_offer", **todo: object
-) -> dict[str, object]:
-    """The writer's tool call; an offer's TODO continues and a notice's is open,
-    unless `todo` says otherwise."""
+def writer_call(message: str, **todo: object) -> dict[str, object]:
+    """The writer's tool call with its TODO line, unless `todo` says otherwise."""
 
-    state = (
-        {"todo_state": "continue", "todo_note": "Waiting for approval."}
-        if contract == "action_offer"
-        else {"todo_state": "open", "todo_note": None}
-    )
     return {
         "tool_id": "write_suggestion",
-        "args": {"message": message, "todo": "Send the reply", **state, **todo},
+        "args": {
+            "message": message,
+            "todo": "Send the reply",
+            "todo_note": "Waiting for the go-ahead.",
+            **todo,
+        },
     }
 
 
 def serve_lens_runs(
     client: MockLLMClient, first: object, written: object | None = None
 ) -> None:
-    """The first lens run submits `first`, the other two find nothing, and the
+    """The first lens run submits `first`, the others find nothing, and the
     selector picks the first candidate when there is one, which then finishes
     its make stage with the same decision and no files, and the writer returns
     `written` (by default a short message and its TODO)."""
@@ -96,6 +94,7 @@ def serve_lens_runs(
                 "has_suggestion": True,
                 "interaction_contract": first["interaction_contract"],
                 "key_point": first["key_point"],
+                "next_step": first.get("next_step"),
                 "artifacts": [],
                 "todo_due": TODO_DUE.isoformat(),
                 "continues_todo": None,
@@ -106,13 +105,12 @@ def serve_lens_runs(
         else None
     )
     client.queued_responses = [
-        NO_SUGGESTION,
-        NO_SUGGESTION,
+        *[NO_SUGGESTION] * (LENSES_PER_SUGGESTION - 1),
         *(
             [
                 SELECT_FIRST,
                 kept,
-                written or writer_call("Try it?", first["interaction_contract"]),
+                written or writer_call("Try it?"),
             ]
             if suggested
             else []

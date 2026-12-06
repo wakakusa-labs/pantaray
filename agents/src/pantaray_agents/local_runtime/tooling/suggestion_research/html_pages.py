@@ -2,7 +2,7 @@
 
 Each call prints in a browser session of its own, opened on the desktop app's
 browser engine for the Suggestion's run and closed when the call ends, however
-it ends. The page is any HTML file ``read`` may open, and it loads local files
+it ends. The run's goals take turns with that session. The page is any HTML file ``read`` may open, and it loads local files
 only where ``read`` may. What a run with nobody to ask may do is narrower than an
 Action's: the page never reaches the network, as make-stage commands never do,
 and the PDF is written only into the artifact folder, below a descriptor opened
@@ -128,6 +128,9 @@ class SuggestionHtmlPages:
     folder: PinnedFolder
     user_id: str
     run_id: str
+    # Held from navigating to closing: the session is the run's, and another
+    # goal's call would print this page or close the session under it.
+    browser_turn: asyncio.Lock
 
     def definitions(self) -> tuple[ReactToolDefinition, ...]:
         return (
@@ -239,16 +242,19 @@ class SuggestionHtmlPages:
                 raise _print_failed(target, outcome)
             return outcome
 
-        try:
-            loaded = await operate(
-                BrowserNavigateOperation(
-                    action="navigate",
-                    target=BrowserFileTarget(kind="file", path=str(target.real_path)),
+        async with self.browser_turn:
+            try:
+                loaded = await operate(
+                    BrowserNavigateOperation(
+                        action="navigate",
+                        target=BrowserFileTarget(
+                            kind="file", path=str(target.real_path)
+                        ),
+                    )
                 )
-            )
-            printed = await operate(BrowserPrintOperation(action="print"))
-        finally:
-            await close_browser_session(owner_process_id=owner, browser="pantaray")
+                printed = await operate(BrowserPrintOperation(action="print"))
+            finally:
+                await close_browser_session(owner_process_id=owner, browser="pantaray")
         # The relay has verified the PDF a print answer claims.
         assert printed.artifact is not None
         return target, _Printed(

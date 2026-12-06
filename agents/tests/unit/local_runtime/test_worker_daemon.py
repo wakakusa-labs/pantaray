@@ -66,10 +66,11 @@ from .worker_daemon_test_support import (
 # Bounds each wait for the daemon to act. A wait returns once it acts, so the
 # bound only says when a broken daemon fails; seconds-long pauses of a busy CI
 # machine must not.
-#
-# A job held to prove that other work runs beside it waits without a bound: one
-# that gave up would free its place, and serialized work would pass.
 WAIT_TIMEOUT_S = 20
+# A job held to prove that other work runs beside it outlasts every wait for
+# that work: one that gave up first would free its place, and serialized work
+# would pass. The bound still ends a stop that waits for the held job.
+HOLD_TIMEOUT_S = 3 * WAIT_TIMEOUT_S
 
 
 @pytest.fixture(autouse=True)
@@ -377,7 +378,7 @@ def test_worker_drain_does_not_run_periodic_tasks_after_stop(
 
     def run_action(_payload: object) -> None:
         action_started.set()
-        release_action.wait()
+        assert release_action.wait(timeout=HOLD_TIMEOUT_S) is True
 
     monkeypatch.setattr(
         periodic_schedule,
@@ -461,7 +462,7 @@ def test_worker_daemon_runs_insight_while_memory_update_job_is_active(
         assert context is not None
         assert context.db_path == db_path
         memory_started.set()
-        release_memory.wait()
+        assert release_memory.wait(timeout=HOLD_TIMEOUT_S) is True
 
     def _run_insight(_payload: object) -> None:
         context = get_local_runtime_db_execution_context()
@@ -543,7 +544,7 @@ def test_worker_daemon_runs_general_job_while_action_job_is_active(
 
     def _run_action(_payload: object) -> None:
         action_started.set()
-        release_action.wait()
+        assert release_action.wait(timeout=HOLD_TIMEOUT_S) is True
 
     def _run_insight(_payload: object) -> None:
         assert action_started.is_set()
@@ -627,7 +628,7 @@ def test_worker_daemon_runs_actions_concurrently_and_one_turn_per_action(
                 all_started.set()
         try:
             # No runner returns before release, so all_started proves overlap.
-            release_actions.wait()
+            release_actions.wait(timeout=HOLD_TIMEOUT_S)
         finally:
             with lock:
                 running_by_action[action_id] -= 1

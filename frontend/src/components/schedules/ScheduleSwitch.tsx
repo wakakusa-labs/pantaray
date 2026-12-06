@@ -21,7 +21,7 @@ export function ScheduleSwitch({
       aria-checked={on}
       aria-label={t('schedules.switch')}
       aria-describedby={describedBy}
-      className={`settings-toggle settings-toggle--fixed${on ? ' settings-toggle--on' : ''}`}
+      className={`settings-toggle settings-toggle--compact${on ? ' settings-toggle--on' : ''}`}
       disabled={disabled}
       onClick={() => onChange(!on)}
     >

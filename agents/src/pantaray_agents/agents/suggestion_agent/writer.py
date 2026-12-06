@@ -62,6 +62,7 @@ class _WrittenOutput(BaseModel):
     message: str
     todo: str | None = None
     todo_note: str | None = None
+    followup_lines: list[str] | None = None
 
 
 def build_writer_request(
@@ -102,14 +103,15 @@ def build_writer_request(
     return WriterRequest(
         system=system,
         prompt=prompt,
-        tool=writer_tool(with_todo=with_todo),
+        tool=writer_tool(with_todo=with_todo, followups=len(followups)),
         todo_due=todo_due,
         followups=followups,
     )
 
 
-def writer_tool(*, with_todo: bool) -> LlmToolDefinition:
-    """The writer's one tool; with the TODO list on, it also writes the TODO."""
+def writer_tool(*, with_todo: bool, followups: int = 0) -> LlmToolDefinition:
+    """The writer's one tool; with the TODO list on, it also writes the TODO,
+    and one line for each of its ``followups``."""
 
     properties: dict[str, object] = {
         "message": {"type": "string", "description": "The message to the user."},
@@ -126,6 +128,17 @@ def writer_tool(*, with_todo: bool) -> LlmToolDefinition:
             ),
         },
     }
+    if followups:
+        properties["followup_lines"] = {
+            "type": "array",
+            "minItems": followups,
+            "maxItems": followups,
+            "items": {"type": "string", "minLength": 1},
+            "description": (
+                "One sentence for each follow-up, in the order given, saying "
+                "what Pantaray will do and when; shown after the message."
+            ),
+        }
     return _tool(properties, "Submit the message and its TODO.")
 
 
@@ -171,7 +184,16 @@ def parse_written_suggestion(
     """
 
     output = _WrittenOutput.model_validate(arguments)
-    answer = check_written_answer(output.message)
+    lines = [line.strip() for line in output.followup_lines or ()]
+    # Each follow-up runs without the user's reply, so the message the user
+    # reads says so: the host shows the lines, whatever the message says.
+    if len(lines) != len(followups) or not all(lines):
+        raise ValueError(f"followup_lines needs {len(followups)} sentences")
+    answer = check_written_answer(
+        "\n\n".join((output.message.strip(), "\n".join(lines)))
+        if lines
+        else output.message
+    )
     if todo_due is None:
         return WrittenSuggestion(answer, None)
     note = (output.todo_note or "").strip()

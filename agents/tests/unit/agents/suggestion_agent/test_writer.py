@@ -16,9 +16,13 @@ from pantaray_agents.agents.suggestion_agent import SuggestionAgent
 from pantaray_agents.agents.suggestion_agent.writer import parse_written_suggestion
 from pantaray_agents.mock.mock_agent_repository import MockSuggestionAgentRepository
 from pantaray_agents.mock.mock_llm_client import MockLLMClient
+from pantaray_agents.schema.agent.action_message import (
+    ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
+)
 from pantaray_agents.schema.agent.base import StatusType
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionAgentRequest,
+    SuggestionFollowup,
     SuggestionTodo,
 )
 
@@ -206,3 +210,44 @@ async def test_a_writer_failure_publishes_nothing(
     writer_step = _steps(mock_repository)[-1]
     assert writer_step["status"] == "error"
     assert "writer model unavailable" in str(writer_step["error_message"])
+
+
+FOLLOWUP = SuggestionFollowup(
+    trigger_json='{"at": "2999-01-07T00:00:00Z"}',
+    until=None,
+    message="Draft the agenda.",
+    first_run="2999-01-07T09:00+09:00 (Asia/Tokyo)",
+)
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        (
+            ["7日の朝に議題の下書きを作ります。"],
+            "m\n\n7日の朝に議題の下書きを作ります。",
+        ),
+        (None, ValueError),
+        ([" "], ValueError),
+        (["a", "b"], ValueError),
+        (["x" * ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS], ValueError),
+    ],
+)
+def test_each_follow_up_is_told_after_the_message(
+    lines: list[str] | None, expected: object
+) -> None:
+    # Catches a follow-up that runs without the user's reply although the
+    # message they read never told of it, or one told twice or not at all.
+    arguments = {
+        "message": "m",
+        "todo": "t",
+        "todo_note": "n",
+        "followup_lines": lines,
+    }
+    if expected is ValueError:
+        with pytest.raises(ValueError):
+            parse_written_suggestion(arguments, todo_due=DUE, followups=(FOLLOWUP,))
+        return
+    written = parse_written_suggestion(arguments, todo_due=DUE, followups=(FOLLOWUP,))
+    assert written.answer == expected
+    assert written.todo is not None and written.todo.followups == (FOLLOWUP,)

@@ -392,12 +392,13 @@ async def test_follow_ups_the_review_allows_go_with_the_new_goal(
     tmp_path: Path,
 ) -> None:
     # Catches a follow-up set up without the review, one the review stopped
-    # kept anyway, the review told the user asked for it, or a follow-up that
-    # cannot run accepted.
+    # kept anyway, the review told the user asked for it, a follow-up that
+    # cannot run accepted, or the same follow-up set up twice.
     model = _Model(
         research=[],
         make=[
             _followup("2000-01-01T09:00:00+09:00", "Draft the agenda."),
+            _followup("2999-01-07T09:00:00+09:00", "Draft the agenda."),
             _followup("2999-01-07T09:00:00+09:00", "Draft the agenda."),
             _followup("2999-01-08T09:00:00+09:00", "Send the agenda to everyone."),
             _finish(artifacts=()),
@@ -419,13 +420,14 @@ async def test_follow_ups_the_review_allows_go_with_the_new_goal(
         item.output
         for item in model.requests[(CHOSEN, True)][-1].conversation
         if isinstance(item, LlmTurnToolResultItem)
-    ][-3:]
+    ][-4:]
     assert answers[0]["error_code"] == "INVALID_FOLLOWUP"
     assert [answer.get("status") for answer in answers[1:]] == [
         "scheduled",
+        "already_scheduled",
         "not_scheduled",
     ]
-    assert answers[2]["reason"] == "It would send mail."
+    assert answers[3]["reason"] == "It would send mail."
     # The user has said nothing: the Suggestion stands in for their words.
     assert [request.conversation for request in reviewed] == [(), ()]
     not_by_user = reviewed[0].request_text_not_by_user

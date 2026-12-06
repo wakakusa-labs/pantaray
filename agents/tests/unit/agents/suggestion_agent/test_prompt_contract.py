@@ -248,6 +248,9 @@ def test_real_writer_prompt_renders_only_the_decided_content(label: str) -> None
         "decided-first-run",
     ):
         assert value in request.prompt
+    # One line for each follow-up, which the user reads after the message.
+    lines = request.tool.parameters["properties"]["followup_lines"]
+    assert (lines["minItems"], lines["maxItems"]) == (1, 1)
 
 
 @pytest.mark.parametrize("enabled", [True, False])

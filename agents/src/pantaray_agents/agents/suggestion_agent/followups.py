@@ -110,7 +110,9 @@ class SuggestionFollowups:
                 success_schema={
                     "type": "object",
                     "properties": {
-                        "status": {"enum": ["scheduled", "not_scheduled"]},
+                        "status": {
+                            "enum": ["scheduled", "already_scheduled", "not_scheduled"]
+                        },
                         "first_run": {"type": ["string", "null"]},
                         "reason": {"type": ["string", "null"]},
                     },
@@ -141,6 +143,23 @@ class SuggestionFollowups:
                 error_code="INVALID_FOLLOWUP",
                 message=str(exc),
             )
+        until = task.schedule.until
+        definition = (
+            trigger_json(task.schedule),
+            None if until is None else iso_z(until),
+            task.message,
+        )
+        # As a conversation keeps one task of a definition: no second one.
+        if any(
+            (followup.trigger_json, followup.until, followup.message) == definition
+            for followup in self.scheduled
+        ):
+            return _result(
+                call,
+                status="already_scheduled",
+                first_run=None,
+                reason="The same follow-up is already set up.",
+            )
         verdict = await self._review(self._review_request(task))
         if verdict is None or verdict.decision != "allow":
             return _result(
@@ -157,12 +176,11 @@ class SuggestionFollowups:
         first_run = (
             None if first is None else describe_local_time(first, local_zone_name())
         )
-        until = task.schedule.until
         self.scheduled.append(
             SuggestionFollowup(
-                trigger_json=trigger_json(task.schedule),
-                until=None if until is None else iso_z(until),
-                message=task.message,
+                trigger_json=definition[0],
+                until=definition[1],
+                message=definition[2],
                 first_run=first_run,
             )
         )

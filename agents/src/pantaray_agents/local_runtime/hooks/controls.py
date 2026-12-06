@@ -110,6 +110,29 @@ def read_tasks(
     )
 
 
+def hook_turn_is_current(
+    connection: sqlite3.Connection,
+    *,
+    user_id: str,
+    hook_id: str,
+    version: int,
+    message_id: str,
+) -> bool:
+    """Whether the task, of ``version``, may still send the turn it claimed
+    with ``message_id``: it is on, not stopped, and that turn is its latest.
+    Read in the transaction that stores the turn."""
+
+    return (
+        connection.execute(
+            """SELECT 1 FROM user_hooks
+               WHERE user_id = ? AND hook_id = ? AND version = ? AND enabled = 1
+                 AND stopped_reason IS NULL AND last_message_id = ?""",
+            (user_id, hook_id, version, message_id),
+        ).fetchone()
+        is not None
+    )
+
+
 def active_hooks(
     connection: sqlite3.Connection,
     *,

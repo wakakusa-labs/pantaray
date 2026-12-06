@@ -95,7 +95,10 @@
   font-size: 12.5px;
 }
 
+/* It opens inside a pane header, a window drag region that its children inherit, also where they
+   reach below it: without no-drag a click on 送る内容 or on the text moves the window instead. */
 .conversation-schedules-popover {
+  -webkit-app-region: no-drag;
   position: absolute;
   top: calc(100% + 6px);
   right: 0;

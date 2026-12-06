@@ -2053,13 +2053,19 @@ test('a TODO’s suggestion shows its schedule under its text and in the header,
   const pane = page.getByRole('region', { name: '来週の面接の質問リストを作る' });
   const cards = pane.getByRole('list', { name: 'この会話の予定' });
   await expect(cards).toHaveText(/^毎週月曜 9:00/);
-  // Under the suggestion's text, which says what it sends, and before its rating, which closes
-  // the suggestion; nothing sits on the reply field.
+  // Under the suggestion's text and before its rating, which closes the suggestion; nothing sits
+  // on the reply field.
   const text = pane.getByText('来週の面接に向けて', { exact: false });
   const rating = pane.getByRole('button', { name: '良い' });
   expect((await cards.boundingBox())!.y).toBeGreaterThan((await text.boundingBox())!.y);
   expect((await rating.boundingBox())!.y).toBeGreaterThan((await cards.boundingBox())!.y);
-  await expect(cards.getByText('面接の質問リストを見直して', { exact: false })).toBeHidden();
+  // What it sends stays folded until 送る内容 opens it.
+  const message = cards.locator('details p');
+  await expect(message).toBeHidden();
+  await cards.getByText('送る内容').click();
+  await expect(message).toHaveText(
+    '面接の質問リストを見直して、足りない観点を書き出してください。'
+  );
   const toggle = cards.getByRole('switch');
   await expect(toggle).toBeChecked();
   await capture(page, info, 'suggestion-card-on');
@@ -2073,6 +2079,11 @@ test('a TODO’s suggestion shows its schedule under its text and in the header,
   const all = page.getByRole('dialog', { name: 'この会話の予定' });
   await expect(all).toContainText('毎週月曜 9:00、この会話を続けます。');
   await expect(all.getByRole('switch')).not.toBeChecked();
+  // The popover hangs from the header, a window drag region: without no-drag the app's window
+  // takes a click on 送る内容 as a drag, which a page click here cannot show.
+  await expect(all).toHaveCSS('-webkit-app-region', 'no-drag');
+  await all.getByText('送る内容').click();
+  await expect(all.locator('details p')).toBeVisible();
   await capture(page, info, 'suggestion-header-schedules');
   await all.getByRole('switch').click();
   await expect(toggle).toBeChecked();

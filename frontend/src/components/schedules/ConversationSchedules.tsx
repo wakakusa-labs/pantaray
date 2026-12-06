@@ -21,8 +21,8 @@ import './schedules.css';
 
 /**
  * Schedules shown in the conversation where they were set: under a suggestion, or after the
- * work that saved them once the user said yes. Each says when it runs and is switched off and on
- * there; what it sends is already in the conversation above it.
+ * work that saved them once the user said yes. Each says when it runs and what it sends, and is
+ * switched off and on there.
  */
 export function ScheduleCards({ select }: { select: ScheduleSelection }) {
   const { t } = useI18n();
@@ -139,7 +139,7 @@ function ScheduleLine({
   setEnabled,
 }: {
   hook: HookView;
-  /** A card says when it runs; the full line also says where it sends and what. */
+  /** A card says when it runs; the full line also says where it goes and when it runs next. */
   detail: 'card' | 'full';
   watching: ScheduleWatching;
   setEnabled: (hookId: string, enabled: boolean) => Promise<boolean>;
@@ -216,13 +216,11 @@ function ScheduleLine({
           {text}
         </p>
         {note ? <p className="conversation-schedule__note">{note}</p> : null}
-        {detail === 'full' ? (
-          <details className="conversation-schedule__message">
-            <summary>{t('overlay.approvalRequired.hook.message')}</summary>
-            <p>{hook.message}</p>
-          </details>
-        ) : null}
-        {/* A card leaves what it sends to the conversation; its controls still name it. */}
+        <details className="conversation-schedule__message">
+          <summary>{t('overlay.approvalRequired.hook.message')}</summary>
+          <p>{hook.message}</p>
+        </details>
+        {/* Its controls name it by the head of what it sends, not the whole of it. */}
         <span id={messageId} hidden>
           {messageHead(hook.message)}
         </span>

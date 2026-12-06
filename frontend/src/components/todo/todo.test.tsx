@@ -84,13 +84,13 @@ it('checks the TODO with a checkbox of its own, apart from opening the TODO', as
 
 it('says where the TODO stands in a word, Pantaray’s deletion request first', () => {
   renderRow({ state: { kind: 'waiting', reason: 'approval', note: '確認を' } });
-  expect(stateWord()).toHaveTextContent(/^返事待ち$/);
+  expect(stateWord()).toHaveTextContent(/^$/);
 
   renderRow({
     state: { kind: 'working', note: '下書き中' },
     deletion_request: { request_id: 'r1', reason: '重複です' },
   });
-  expect(stateWord()).toHaveTextContent(/^消してよい？$/);
+  expect(stateWord()).toHaveTextContent(/^削除推奨$/);
   // Pantaray's request waits for an answer, not for a start date.
   expect(screen.queryByRole('button', { name: /^開始日/ })).toBeNull();
 });

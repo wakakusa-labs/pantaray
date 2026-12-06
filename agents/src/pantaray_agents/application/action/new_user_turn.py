@@ -18,14 +18,8 @@ def reset_state_for_new_user_turn(
     """Return a reset continuation state without projecting the durable USER."""
 
     reset = copy.deepcopy(state)
-    # A pending call takes the number its THINK (or approval-pause row) already
-    # holds, so dropping the call leaves ``step`` on a durable row; the next
-    # durable step follows it. Calls already run advanced ``step`` past theirs.
-    if reset.get("next_action") is not None and any(
-        entry["step_number"] == reset["step"]
-        for entry in common.get_history_for_scope(reset, common.SUPERVISOR_SCOPE_HANDLE)
-    ):
-        reset["step"] += 1
+    if reset.get("next_action") is not None:
+        _release_pending_call_slots(reset)
     reset["phase"] = "init"
     reset["status"] = "processing"
     reset["started_at"] = started_at
@@ -57,6 +51,28 @@ def reset_state_for_new_user_turn(
         mutable_state.pop(field_name, None)
     reset["goal_conversations"] = {}
     return reset
+
+
+def _release_pending_call_slots(state: ActionAgentState) -> None:
+    """Take back what the dropped calls reserved: their step and local numbers.
+
+    A pending call holds the step number its THINK (or approval-pause row) already
+    occupies, and the batch reserved local numbers for all its calls up front.
+    Only the retained rows are durable, so the next USER follows them.
+    """
+
+    history = common.get_history_for_scope(state, common.SUPERVISOR_SCOPE_HANDLE)
+    if any(entry["step_number"] == state["step"] for entry in history):
+        state["step"] += 1
+    durable_locals = [
+        common.parse_short_step_id(ref).local_step_number
+        for entry in history
+        if (ref := entry.get("short_step_id"))
+    ]
+    if durable_locals:
+        state["context"]["local_step_counters"][common.SUPERVISOR_SCOPE_HANDLE] = max(
+            durable_locals
+        )
 
 
 __all__ = ["reset_state_for_new_user_turn"]

@@ -1547,8 +1547,19 @@ def test_resolve_initial_state_opens_new_user_turn_after_think_whose_call_never_
     ]
 
 
-def test_new_user_turn_keeps_step_after_a_batch_call_that_already_ran() -> None:
-    """The first call's row is durable and ``step`` already moved past it."""
+@pytest.mark.parametrize(
+    ("stored_step", "expected_step_after_reset"),
+    [
+        # The first call ran: its row is durable and ``step`` moved past it.
+        (3, 3),
+        # The first call paused for approval: its row is durable, ``step`` did not move.
+        (2, 3),
+    ],
+)
+def test_new_user_turn_follows_the_durable_rows_of_a_three_call_batch(
+    stored_step: int, expected_step_after_reset: int
+) -> None:
+    """Slots of the whole batch were reserved, but only the first call has a row."""
 
     state = create_initial_state(
         user_id="user-resume",
@@ -1559,9 +1570,24 @@ def test_new_user_turn_keeps_step_after_a_batch_call_that_already_ran() -> None:
         max_tool_steps=4,
         token_budget=11,
     )
+    state = project_persisted_user_request_step(
+        state,
+        step_id="user-step-1",
+        step_number=1,
+        local_step_number=1,
+        short_step_id="S-1-USER",
+        request_text="First request",
+        occurred_at="2026-03-20T10:00:00Z",
+        history_phase="init",
+    )
     state["phase"] = "executing"
-    state["step"] = 3
-    for step_type in (StepType.LLM_OUTPUT, StepType.TOOL_EXECUTION):
+    # THINK takes local 2; the batch reserves 3 and 4 for its other calls.
+    for _ in range(3):
+        get_or_increment_local_step_number(state, "S")
+    for step_type, short_step_id in (
+        (StepType.LLM_OUTPUT, "S-2-THINK"),
+        (StepType.TOOL_EXECUTION, "S-2-TOOL"),
+    ):
         append_history_entry(
             state,
             scope_handle="S",
@@ -1574,8 +1600,10 @@ def test_new_user_turn_keeps_step_after_a_batch_call_that_already_ran() -> None:
                 "tool_id": "memory_search",
                 "started_at": "2026-03-20T10:00:01Z",
                 "completed_at": "2026-03-20T10:00:02Z",
+                "short_step_id": short_step_id,
             },
         )
+    state["step"] = stored_step
     state["next_action"] = build_next_action(
         tool=build_tool_call(tool_id="memory_search", args={"query": "second"}),
         decided_at="2026-03-20T10:00:02Z",
@@ -1584,7 +1612,19 @@ def test_new_user_turn_keeps_step_after_a_batch_call_that_already_ran() -> None:
     reset = reset_state_for_new_user_turn(state, started_at="2026-03-21T09:00:00Z")
 
     assert reset["next_action"] is None
-    assert reset["step"] == 3
+    assert reset["step"] == expected_step_after_reset
+    # The next durable USER row is step 3, S-3-USER (the highest durable local is 2).
+    projected = project_persisted_user_request_step(
+        reset,
+        step_id="user-step-3",
+        step_number=3,
+        local_step_number=3,
+        short_step_id="S-3-USER",
+        request_text="Second request",
+        occurred_at="2026-03-21T09:00:00Z",
+        history_phase="init",
+    )
+    assert projected["step"] == 4
 
 
 def test_resolve_initial_state_rejects_new_user_turn_from_active_checkpoint(

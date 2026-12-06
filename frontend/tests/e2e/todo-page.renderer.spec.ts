@@ -2306,13 +2306,22 @@ test('switches of a suggestion’s schedules at the same time are told apart', a
   await capture(page, info, 'suggestion-same-time');
 });
 
-// Catches a schedule icon on a conversation that has no schedules.
-test('a conversation with no schedules has no schedule icon in its header', async ({
+// Catches a conversation with no schedules hiding the icon, so the user never learns they can ask
+// for one, or opening a popover that does not say how to.
+test('a conversation with no schedules shows the icon, which says how to ask for one', async ({
   page,
 }, info) => {
-  await openHome(page, '?todo=t-questions');
-  const pane = page.getByRole('region', { name: '来週の面接の質問リストを作る' });
-  await expect(pane.getByText('来週の面接に向けて', { exact: false })).toBeVisible();
-  await expect(pane.getByRole('button', { name: /^この会話の予定/ })).toHaveCount(0);
-  await capture(page, info, 'suggestion-no-schedules');
+  await openHome(page, '?todo=t-notes');
+  const pane = page.getByRole('region', { name: 'リリースノートの下書きを書く' });
+  await expect(pane).toBeVisible();
+  await showNotesConversation(page, []);
+  const icon = pane.getByRole('button', { name: 'この会話の予定', exact: true });
+  await expect(icon).toBeVisible();
+  await capture(page, info, 'action-no-schedules');
+
+  await icon.click();
+  await expect(page.getByRole('dialog', { name: 'この会話の予定' })).toHaveText(
+    'この会話の予定はまだありません。「毎週月曜に〜して」のように Pantaray に頼むと作れます。'
+  );
+  await capture(page, info, 'action-no-schedules-open');
 });

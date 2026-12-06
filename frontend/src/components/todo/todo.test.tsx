@@ -86,6 +86,12 @@ it('says where the TODO stands in a word, Pantaray’s deletion request first', 
   renderRow({ state: { kind: 'waiting', reason: 'approval', note: '確認を' } });
   expect(stateWord()).toHaveTextContent(/^$/);
 
+  // A failed run says nothing in the row; a canceled one says it is stopped.
+  renderRow({ state: { kind: 'stopped', outcome: 'failed' } });
+  expect(stateWord()).toHaveTextContent(/^$/);
+  renderRow({ state: { kind: 'stopped', outcome: 'canceled' } });
+  expect(stateWord()).toHaveTextContent(/^停止中$/);
+
   renderRow({
     state: { kind: 'working', note: '下書き中' },
     deletion_request: { request_id: 'r1', reason: '重複です' },

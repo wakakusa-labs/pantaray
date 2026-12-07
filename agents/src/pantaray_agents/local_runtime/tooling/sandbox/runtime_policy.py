@@ -69,26 +69,14 @@ class RuntimeBudgetResolution:
     sandbox_launch: SandboxLaunchBudget
 
 
-@dataclass(frozen=True, slots=True)
-class TempStorageBounds:
-    minimum_bytes: int
-    cap_bytes: int
-
-
 PROFILE_TIMEOUT_MS: dict[SandboxProfile, int] = {
     "agent_generated_python": 30_000,
     "workspace_process_exec": 600_000,
 }
 
-PROFILE_TEMP_STORAGE_BOUNDS: dict[SandboxProfile, TempStorageBounds] = {
-    "agent_generated_python": TempStorageBounds(
-        minimum_bytes=67_108_864,
-        cap_bytes=134_217_728,
-    ),
-    "workspace_process_exec": TempStorageBounds(
-        minimum_bytes=268_435_456,
-        cap_bytes=1_073_741_824,
-    ),
+PROFILE_TEMP_STORAGE_CAP_BYTES: dict[SandboxProfile, int] = {
+    "agent_generated_python": 134_217_728,
+    "workspace_process_exec": 1_073_741_824,
 }
 
 
@@ -147,11 +135,11 @@ def resolve_runtime_budget(
         lower=OUTPUT_FLOOR_BYTES,
         upper=OUTPUT_CAP_BYTES,
     )
-    temp_bounds = PROFILE_TEMP_STORAGE_BOUNDS[sandbox_profile]
     temp_storage_budget = _clamp(
         int(free_disk_bytes * TEMP_DISK_RATIO),
-        lower=temp_bounds.minimum_bytes,
-        upper=temp_bounds.cap_bytes,
+        # The request requires a positive byte budget even below 20 free bytes.
+        lower=1,
+        upper=PROFILE_TEMP_STORAGE_CAP_BYTES[sandbox_profile],
     )
     child_count_limit = min(
         max(CHILD_COUNT_FLOOR, cpu_count * CHILD_COUNT_MULTIPLIER),

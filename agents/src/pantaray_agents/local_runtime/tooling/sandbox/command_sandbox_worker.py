@@ -4,6 +4,7 @@ import asyncio
 import codecs
 import os
 import signal
+import stat
 import sys
 import traceback
 from collections.abc import Awaitable
@@ -56,14 +57,17 @@ def _emit_message(message: BaseModel) -> None:
     sys.stdout.buffer.flush()
 
 
-def _temp_dir_usage_bytes(root: Path) -> int:
+def _temp_quota_exceeded(request: SandboxCommandSpec) -> bool:
     total = 0
-    for path in root.rglob("*"):
+    for path in Path(request.temp_dir).rglob("*"):
         # The command creates and removes its temp files while this walk runs.
         with suppress(FileNotFoundError):
-            if path.is_file():
-                total += path.stat().st_size
-    return total
+            metadata = path.stat()
+            if stat.S_ISREG(metadata.st_mode):
+                total += metadata.st_size
+                if total > request.temp_storage_limit_bytes:
+                    return True
+    return False
 
 
 async def _forward_stream(
@@ -73,7 +77,7 @@ async def _forward_stream(
     request_id: str,
     max_bytes: int,
     capture: StreamCapture,
-    budget_exceeded: asyncio.Event,
+    output_limit_reached: asyncio.Event,
 ) -> None:
     seq = 0
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -94,21 +98,14 @@ async def _forward_stream(
             return
         if capture.bytes_read > max_bytes:
             capture.limited = True
-            budget_exceeded.set()
+            output_limit_reached.set()
             return
 
 
-async def _monitor_temp_quota(
-    *,
-    temp_dir: Path,
-    temp_storage_limit_bytes: int,
-    budget_exceeded: asyncio.Event,
-) -> bool:
-    while True:
-        if _temp_dir_usage_bytes(temp_dir) > temp_storage_limit_bytes:
-            budget_exceeded.set()
-            return True
+async def _monitor_temp_quota(request: SandboxCommandSpec) -> bool:
+    while not _temp_quota_exceeded(request):
         await asyncio.sleep(TEMP_QUOTA_POLL_INTERVAL_SECONDS)
+    return True
 
 
 def _budget_exceeded_kind(
@@ -180,7 +177,7 @@ async def _run_helper(request: BrokerToSandboxCommandRequest) -> int:
     assert process.stderr is not None
     stdout = StreamCapture()
     stderr = StreamCapture()
-    budget_exceeded = asyncio.Event()
+    output_limit_reached = asyncio.Event()
     stdout_task = asyncio.create_task(
         _forward_stream(
             stream=process.stdout,
@@ -188,7 +185,7 @@ async def _run_helper(request: BrokerToSandboxCommandRequest) -> int:
             request_id=request.request_id,
             max_bytes=request.stdout_max_bytes,
             capture=stdout,
-            budget_exceeded=budget_exceeded,
+            output_limit_reached=output_limit_reached,
         )
     )
     stderr_task = asyncio.create_task(
@@ -198,30 +195,28 @@ async def _run_helper(request: BrokerToSandboxCommandRequest) -> int:
             request_id=request.request_id,
             max_bytes=request.stderr_max_bytes,
             capture=stderr,
-            budget_exceeded=budget_exceeded,
+            output_limit_reached=output_limit_reached,
         )
     )
-    temp_quota_task = asyncio.create_task(
-        _monitor_temp_quota(
-            temp_dir=Path(request.temp_dir),
-            temp_storage_limit_bytes=request.temp_storage_limit_bytes,
-            budget_exceeded=budget_exceeded,
-        )
-    )
+    temp_quota_task = asyncio.create_task(_monitor_temp_quota(request))
     process_wait = asyncio.create_task(process.wait())
-    budget_wait = asyncio.create_task(budget_exceeded.wait())
+    output_limit_wait = asyncio.create_task(output_limit_reached.wait())
     finished = asyncio.gather(process_wait, stdout_task, stderr_task)
     timed_out = False
     temp_quota_exceeded = False
     try:
         async with asyncio.timeout(request.timeout_ms / 1000):
             await asyncio.wait(
-                (finished, budget_wait, temp_quota_task),
+                (finished, output_limit_wait, temp_quota_task),
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if finished.done():
                 await finished
-            temp_quota_exceeded = temp_quota_task.done() and temp_quota_task.result()
+            if temp_quota_task.done():
+                temp_quota_exceeded = temp_quota_task.result()
+            elif finished.done() and not output_limit_reached.is_set():
+                # A command can finish between samples and leave excess files.
+                temp_quota_exceeded = _temp_quota_exceeded(request)
     except TimeoutError:
         timed_out = True
     finally:
@@ -231,31 +226,36 @@ async def _run_helper(request: BrokerToSandboxCommandRequest) -> int:
             stdout_task,
             stderr_task,
             temp_quota_task,
-            budget_wait,
+            output_limit_wait,
         )
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
     stdout_bytes, stderr_bytes = stdout.bytes_read, stderr.bytes_read
-    if timed_out or budget_exceeded.is_set():
+    budget_exceeded_kind = _budget_exceeded_kind(
+        stdout_limited=stdout.limited,
+        stderr_limited=stderr.limited,
+        temp_quota_exceeded=temp_quota_exceeded,
+    )
+    if timed_out or budget_exceeded_kind is not None:
         # The broker kills the tracked group after receiving this receipt. The
         # helper cannot kill its own group before the receipt reaches the broker.
+        returncode = -signal.SIGKILL
+        if not timed_out and budget_exceeded_kind == "temp_storage_limit":
+            # A final scan can find excess after the command has already exited.
+            actual_returncode = process.returncode
+            if actual_returncode is not None:
+                returncode = actual_returncode
         _emit_message(
             SandboxCommandCompletion(
                 request_id=request.request_id,
                 outcome="timed_out" if timed_out else "canceled",
-                exit_code=None,
-                signal=signal.SIGKILL,
+                exit_code=returncode if returncode >= 0 else None,
+                signal=-returncode if returncode < 0 else None,
                 stdout_bytes=stdout_bytes,
                 stderr_bytes=stderr_bytes,
-                budget_exceeded_kind=None
-                if timed_out
-                else _budget_exceeded_kind(
-                    stdout_limited=stdout.limited,
-                    stderr_limited=stderr.limited,
-                    temp_quota_exceeded=temp_quota_exceeded,
-                ),
+                budget_exceeded_kind=None if timed_out else budget_exceeded_kind,
             )
         )
         return 0
@@ -477,14 +477,7 @@ async def _run_long_running(
             )
         )
         return
-    temp_quota_task = asyncio.create_task(
-        _monitor_temp_quota(
-            temp_dir=Path(request.temp_dir),
-            temp_storage_limit_bytes=request.temp_storage_limit_bytes,
-            # Only the one-shot path waits on this event.
-            budget_exceeded=asyncio.Event(),
-        )
-    )
+    temp_quota_task = asyncio.create_task(_monitor_temp_quota(request))
     stop_task = asyncio.create_task(_read_stop_request(request.request_id))
     ended_by: Literal["command", "stop", "temp_storage_limit"] = "command"
     try:
@@ -495,7 +488,6 @@ async def _run_long_running(
         if parent.lost.done():
             # Raises: the parent closed its pipe while the command ran.
             parent.lost.result()
-        # A command that exited on its own ends by "command" whatever else woke.
         if not command.exited.done():
             if temp_quota_task.done():
                 temp_quota_task.result()
@@ -513,6 +505,14 @@ async def _run_long_running(
         await asyncio.wait(
             (command.output_closed,), timeout=request.output_drain_ms / 1000
         )
+        if ended_by == "command":
+            temp_quota_exceeded = (
+                temp_quota_task.result()
+                if temp_quota_task.done()
+                else _temp_quota_exceeded(request)
+            )
+            if temp_quota_exceeded:
+                ended_by = "temp_storage_limit"
     finally:
         for task in (temp_quota_task, stop_task):
             task.cancel()

@@ -3,6 +3,22 @@
 Each release's section becomes its notes on GitHub Releases. Write for people who use Pantaray,
 in English and Japanese: one short sentence per change, saying what changed for them, not how.
 
+## 0.7.2
+
+- Keep working in long conversations, with older steps available when Pantaray needs to look them up.
+- Resume affected conversations when the results of their parallel steps are still saved.
+- Add a request while Pantaray is working and get results for the requests that are still active.
+- See whether the conversation reached its input limit or could not resume.
+- Browse task files in a horizontally scrolling row and keep your place in the conversation when opening a file.
+
+---
+
+- 長い会話でも作業を続けられ、Pantaray は必要に応じて以前の手順や結果を参照できます。
+- 並列処理の結果が保存されている会話で、再開に失敗していた作業を続けられます。
+- 作業中に依頼を追加すると、引き続き有効な依頼それぞれの結果を確認できます。
+- 会話が入力上限に達した場合と、会話を再開できなかった場合で、異なる案内が表示されます。
+- タスクの成果物は横にスクロールして確認でき、ファイルを開いても会話の表示位置を保ちます。
+
 ## 0.7.1
 
 - Create a project and add its folders and goal in one dialog.

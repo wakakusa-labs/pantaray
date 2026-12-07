@@ -1,4 +1,4 @@
-"""history_fetch の短縮 ID 配列入力契約。"""
+"""history_fetch の短縮 ID と範囲の入力契約。"""
 
 from __future__ import annotations
 
@@ -21,10 +21,32 @@ def test_history_fetch_accepts_mixed_numbered_history_refs() -> None:
 
 
 @pytest.mark.parametrize(
+    "selection",
+    [{"scope": "S", "start": 1, "end": 1}, {"scope": "G2", "start": 9, "end": 108}],
+)
+def test_history_fetch_accepts_one_position_or_maximum_range(
+    selection: dict[str, object],
+) -> None:
+    _validate_tool_args(HISTORY_FETCH_TOOL, {"range": selection})
+
+
+@pytest.mark.parametrize(
     "args",
     [
         {},
         {"refs": []},
+        {"range": {"scope": "S", "start": 1}},
+        {"range": {"scope": "S", "start": 1, "end": 101}},
+        {"range": {"scope": "S", "start": 2, "end": 1}},
+        {"range": {"scope": "S", "start": 0, "end": 1}},
+        {"range": {"scope": "S", "start": 1.0, "end": 2}},
+        {"range": {"scope": "G0", "start": 1, "end": 2}},
+        {"range": {"scope": "G", "start": 1, "end": 2}},
+        {"range": {"scope": "S\n", "start": 1, "end": 2}},
+        {"range": {"scope": "S", "start": 1, "end": 2, "extra": True}},
+        {"range": {"scope": "S", "start": 1, "end": 2}, "refs": ["S-1-USER"]},
+        {"range": {"scope": "S", "start": 1, "end": 2}, "cursor": None},
+        {"cursor": "a" * 64 + ":1"},
         {"refs": "S-1-USER"},
         {"refs": ["S-1-USER", "S-1-USER"]},
         {"refs": ["SUGGESTION:sug-1"]},

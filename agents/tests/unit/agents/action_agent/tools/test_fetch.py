@@ -1,25 +1,41 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
+from unittest.mock import AsyncMock
 
 import pytest
-from tests.unit.agents.action_agent.fixtures import base_state
+from tests.unit.agents.action_agent.fixtures import (
+    base_state,
+    create_state_token_sink,
+    install_local_runtime_tool_context,
+)
+from tests.unit.local_runtime.action_seed import insert_agent_action
 
 from pantaray_agents.agents.action_agent import ActionAgent
+from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime import run_tool
+from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.outcome_line import (
+    build_outcome_line,
+)
 from pantaray_agents.agents.action_agent.runtime.handlers.tools import (
     ToolValidationError,
     _run_history_fetch,
 )
-from pantaray_agents.agents.action_agent.tools import HISTORY_FETCH_TOOL
+from pantaray_agents.agents.action_agent.tools import HISTORY_FETCH_TOOL, READ_TOOL
+from pantaray_agents.local_runtime.agent_state import LocalActionRepository
 from pantaray_agents.local_runtime.tooling.tool_result_storage import (
     ACTION_TOOL_RESULT_INLINE_CHARACTER_LIMIT,
     store_tool_result,
 )
-from pantaray_agents.schema.agent.base import JSONValue
+from pantaray_agents.schema.agent.action import StepType
+from pantaray_agents.schema.agent.action_history import HISTORY_FETCH_MAX_REFS
+from pantaray_agents.schema.agent.base import JSONValue, StepStatusType
 from pantaray_agents.schema.repositories.repository import DBRow, RepositoryResult
 from pantaray_agents.schema.tool_result import serialize_json_tool_output
+from pantaray_agents.utils.trace_context import TraceContextManager
 
 
 @pytest.mark.asyncio
@@ -108,6 +124,184 @@ async def test_history_fetch_fails_closed_when_any_ref_is_missing(
     assert exc_info.value.details["metadata"] == {
         "missing_refs": ["S-2-THINK", "S-3-TOOL"]
     }
+
+
+@pytest.mark.asyncio
+async def test_history_fetch_range_returns_only_existing_steps_in_history_order(
+    action_agent: ActionAgent,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = _row("S-1-USER", 1, "user_request", user_request_text="original request")
+    assistant = _row("S-2-ASSISTANT", 2, "assistant_message")
+    assistant["llm_response_text"] = "original commentary"
+    think = _row("S-10-THINK", 12, "llm_output", thinking="internal trace")
+    think["local_step_number"] = 10
+    think["llm_prompt_text"] = "duplicated prompt"
+    think["llm_response_text"] = "stored plan"
+    output_ref = {"storage": "action_file", "path": "/persisted/tool-output.txt"}
+    tool = _row("S-11-TOOL", 13, "tool_execution", tool_output={"output": output_ref})
+    tool["local_step_number"] = 11
+    tool["tool_args"] = {"path": "original.txt"}
+    tool["status"] = "error"
+    tool["error"] = {"error_code": "READ_FAILED"}
+
+    async def fetch(
+        *, user_id: str, action_id: str, short_step_ids: tuple[str, ...]
+    ) -> RepositoryResult[list[DBRow]]:
+        assert user_id == "user-123"
+        assert action_id == "act-123"
+        assert len(short_step_ids) <= HISTORY_FETCH_MAX_REFS
+        return RepositoryResult(
+            data=[
+                row
+                for row in (tool, think, user, assistant)
+                if row["short_step_id"] in short_step_ids
+            ]
+        )
+
+    monkeypatch.setattr(
+        action_agent.repository, "get_action_steps_by_short_step_ids", fetch
+    )
+    result = await _run_history_fetch(
+        action_agent,
+        step_id="history-range",
+        tool_def=HISTORY_FETCH_TOOL,
+        args={"range": {"scope": "S", "start": 1, "end": 11}},
+        state=base_state(action_agent),
+    )
+
+    assert result.output["refs"] == [
+        "S-1-USER",
+        "S-2-ASSISTANT",
+        "S-10-THINK",
+        "S-11-TOOL",
+    ]
+    assert result.output["offset"] == 0
+    assert result.output["next_cursor"] is None
+    steps = json.loads(result.output["content"])["steps"]
+    assert [step["short_step_id"] for step in steps] == result.output["refs"]
+    assert steps[0]["user_request_text"] == "original request"
+    assert steps[1]["llm_response_text"] == "original commentary"
+    assert steps[2]["llm_response_text"] == "stored plan"
+    assert steps[2]["llm_prompt_text"] is None
+    assert steps[2]["thinking"] is None
+    assert steps[3]["tool_args"] == {"path": "original.txt"}
+    assert steps[3]["tool_output"] == {"output": output_ref}
+    assert steps[3]["status"] == "error"
+    assert steps[3]["error"] == {"error_code": "READ_FAILED"}
+
+
+@pytest.mark.asyncio
+async def test_large_history_range_spills_and_can_be_read_in_the_same_action(
+    action_agent: ActionAgent,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    state = install_local_runtime_tool_context(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        state=base_state(action_agent),
+        allowed_tool_ids=tuple(
+            tool.tool_id for tool in (HISTORY_FETCH_TOOL, READ_TOOL)
+        ),
+    )
+    db_path = tmp_path / "runtime.db"
+    repo = LocalActionRepository(db_path=db_path, busy_timeout_ms=1_000)
+    monkeypatch.setattr(action_agent, "repository", repo)
+    process_id = "history-process"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """INSERT INTO processes(process_id,user_id,kind,status,action_id,
+               started_at,updated_at,heartbeat_at,next_event_seq)
+               VALUES (?,?,'action','running',?,?,?,?,1)""",
+            (
+                process_id,
+                state["user_id"],
+                state["action_id"],
+                *([state["started_at"]] * 3),
+            ),
+        )
+    other_action = "other-action"
+    insert_agent_action(
+        db_path=db_path,
+        user_id=state["user_id"],
+        suggestion_id="other-suggestion",
+        action_id=other_action,
+    )
+
+    for position, scope, action_id in (
+        *((number, "G4", state["action_id"]) for number in range(1, 22)),
+        (22, "G5", state["action_id"]),
+        (22, "G4", other_action),
+    ):
+        ref = f"{scope}-{position}-TOOL"
+        saved = await repo.save_action_step(
+            step_id=f"{action_id}-{ref}",
+            action_id=action_id,
+            user_id=state["user_id"],
+            step_number=position,
+            local_step_number=position,
+            step_name="tool::read",
+            step_type=StepType.TOOL_EXECUTION,
+            short_step_id=ref,
+            goal_handle=scope,
+            status=StepStatusType.SUCCESS,
+            tool_output={
+                "schema_version": 1,
+                "status": "success",
+                "output": f"original result {position} " * 80,
+                "output_storage_kind": "inline_json",
+                "output_owner_kind": "tool_invocation",
+            },
+        )
+        assert saved.error is None, (action_id, ref, saved.error)
+
+    runtime = SimpleNamespace(emit_action_step=AsyncMock())
+    sink = create_state_token_sink(state)
+    fetched = await run_tool(
+        action_agent,
+        HISTORY_FETCH_TOOL,
+        args={"range": {"scope": "G4", "start": 1, "end": 22}},
+        state=state,
+        sink=sink,
+        runtime=runtime,
+        step_number=23,
+        actor="supervisor",
+    )
+    assert fetched.status == "success"
+    assert fetched.finalized_output.storage_kind == "action_file"
+    output = fetched.finalized_output.output
+    assert isinstance(output, dict)
+    assert output["refs"] == [f"G4-{position}-TOOL" for position in range(1, 22)]
+    assert output["next_cursor"] is None
+    content = output["content"]
+    assert isinstance(content, dict)
+    assert content["media_type"] == "text/plain"
+    path = Path(cast(str, content["path"]))
+    assert path.parent.name == fetched.tool_invocation_id
+    assert str(path) in build_outcome_line(
+        "history_fetch", fetched.finalized_output, status="ok"
+    )
+    text = path.read_text(encoding="utf-8")
+    assert len(text) == output["total_characters"]
+    steps = json.loads(text)["steps"]
+    assert [step["short_step_id"] for step in steps] == output["refs"]
+    assert steps[-1]["tool_output"]["output"] == "original result 21 " * 80
+
+    with TraceContextManager(extra={"process_id": process_id}):
+        read = await run_tool(
+            action_agent,
+            READ_TOOL,
+            args={"path": str(path)},
+            state=state,
+            sink=sink,
+            runtime=runtime,
+            step_number=24,
+            actor="supervisor",
+        )
+    assert read.status == "success", read.finalized_output.output
+    assert isinstance(read.finalized_output.output, dict)
+    assert "original result 1 " in cast(str, read.finalized_output.output["content"])
 
 
 def _row(

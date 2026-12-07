@@ -39,6 +39,9 @@ from ..runtime.action_checkpoint_retention import (
     load_tool_approval_resume_anchor_in_connection,
     prune_action_checkpoints_in_connection,
 )
+from ..runtime.action_legacy_parallel_checkpoint import (
+    recover_legacy_parallel_checkpoint_in_connection,
+)
 from ..runtime.action_resumability import load_unanswered_user_steps_in_connection
 from .action_llm_turn_commit import (
     ActionLlmTurnCommitError,
@@ -436,6 +439,7 @@ class LocalActionRepositoryStepsMixin:
         if ownership_result.error:
             return self._propagate_repository_failure(ownership_result)
         with self._connect() as connection:
+            connection.execute("BEGIN")
             checkpoint = connection.execute(
                 f"""
                 SELECT
@@ -460,6 +464,16 @@ class LocalActionRepositoryStepsMixin:
                 if checkpoint is not None
                 else None
             )
+            if checkpoint is not None and checkpoint_row is not None:
+                recovered = recover_legacy_parallel_checkpoint_in_connection(
+                    connection,
+                    user_id=user_id,
+                    action_id=action_id,
+                    host=checkpoint,
+                    checkpoint=checkpoint_row["runtime_state_checkpoint"],
+                )
+                if recovered is not None:
+                    checkpoint_row["runtime_state_checkpoint"] = recovered
             checkpoint_step_number = (
                 checkpoint_row.get("step_number") if checkpoint_row is not None else 0
             )

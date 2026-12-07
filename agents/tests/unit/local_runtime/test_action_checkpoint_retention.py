@@ -20,11 +20,18 @@ from pantaray_agents.agents.action_agent.runtime.handlers.nodes.act.helpers impo
 from pantaray_agents.agents.action_agent.runtime.handlers.nodes.common import (
     append_history_entry,
 )
+from pantaray_agents.agents.action_agent.runtime.handlers.nodes.user_request import (
+    project_persisted_user_request_step,
+)
 from pantaray_agents.agents.action_agent.runtime.state import create_initial_state
+from pantaray_agents.application.action.resume_errors import ResumeStateError
 from pantaray_agents.application.action.resume_service import ActionResumeService
 from pantaray_agents.local_runtime.agent_state import LocalActionRepository
 from pantaray_agents.local_runtime.runtime.action_message_process_fence import (
     ActionLogicalRunLineage,
+)
+from pantaray_agents.local_runtime.runtime.action_queued_message_adoption import (
+    WaitingMessages,
 )
 from pantaray_agents.local_runtime.runtime.action_resumability import (
     action_has_restorable_checkpoint,
@@ -32,14 +39,19 @@ from pantaray_agents.local_runtime.runtime.action_resumability import (
 from pantaray_agents.local_runtime.runtime.action_startup_recovery_envelope import (
     _load_anchor,
 )
+from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
 from pantaray_agents.schema.action_tool_call import ActionToolCallOrigin
 from pantaray_agents.schema.agent.action import StepType
 from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
 from pantaray_agents.schema.agent.base import JSONValue, StepStatusType
+from pantaray_agents.schema.tool_result import FormalToolStepOutput
 from pantaray_agents.tasks.action_user_message import serialize_action_user_message
+from pantaray_llm.contracts.action_turn import LlmActionTurnResponse
+from pantaray_llm.contracts.tool_use import LlmToolCall
 
 from .local_action_repository_support import (
     ACTION_ID,
+    SUGGESTION_ID,
     USER_ID,
     bootstrap_action_repository_db,
     build_action_repository,
@@ -283,6 +295,282 @@ async def test_parallel_tools_keep_checkpoint_from_last_completion(
     assert [(row["step_id"], row["tool_output"]) for row in steps.data] == [
         ("list", {"output": "example.txt"}),
         ("read", {"output": "contents"}),
+    ]
+
+
+_LEGACY_SPILLED_OUTPUT: dict[str, JSONValue] = {
+    "storage": "action_file",
+    "path": "/action/tool-results/missing-invocation/output.json",
+    "media_type": "application/json",
+    "byte_size": 30000,
+    "character_count": 30000,
+    "line_count": 1000,
+}
+
+
+async def _persist_legacy_batch(
+    tmp_path: Path, *, missing_tool: str = "memory_search"
+) -> tuple[Path, LocalActionRepository, dict[str, JSONValue]]:
+    db_path, repo = await _repository(tmp_path)
+    started = "2026-10-01T00:00:01Z"
+    state = project_persisted_user_request_step(
+        create_initial_state(
+            user_id=USER_ID,
+            suggestion_id=SUGGESTION_ID,
+            action_id=ACTION_ID,
+            started_at=started,
+            max_steps=10,
+            max_tool_steps=10,
+            token_budget=None,
+        ),
+        step_id="user-1",
+        step_number=1,
+        local_step_number=1,
+        short_step_id="S-1-USER",
+        request_text="go",
+        occurred_at=started,
+        history_phase="init",
+    )
+    state["phase"] = "executing"
+    state["context"]["local_step_counters"]["S"] = 4
+    declared = LlmActionTurnResponse(
+        mode="action_turn",
+        messages=[],
+        calls=[
+            LlmToolCall(
+                call_id=f"call-{tool}",
+                name=tool,
+                arguments={"step_note": f"Find evidence with {tool}."},
+            )
+            for tool in ("list", missing_tool, "web_extract")
+        ],
+    )
+
+    think = await repo.save_action_step(
+        step_id="think",
+        action_id=ACTION_ID,
+        step_number=2,
+        step_name="supervisor_think",
+        step_type=StepType.LLM_OUTPUT,
+        llm_response_text=declared.model_dump_json(),
+        status=StepStatusType.SUCCESS,
+        started_at=started,
+        completed_at=started,
+        goal_handle="S",
+        user_id=USER_ID,
+        short_step_id="S-2-THINK",
+        local_step_number=2,
+    )
+    assert think.error is None
+    append_history_entry(
+        state,
+        scope_handle="S",
+        entry={
+            "step_id": "think",
+            "step_number": 2,
+            "phase": "executing",
+            "step_type": StepType.LLM_OUTPUT,
+            "summary": "Find evidence.",
+            "tool_id": None,
+            "short_step_id": "S-2-THINK",
+            "started_at": started,
+            "completed_at": started,
+        },
+    )
+    # The old writer kept the snapshot at slot 4 when slot 3 completed last.
+    stored_checkpoint = None
+    for tool, slot, output, completed in (
+        ("list", 2, {"entries": ["example.txt"]}, "2026-10-01T00:00:02Z"),
+        ("web_extract", 4, {"results": ["page"]}, "2026-10-01T00:00:03Z"),
+        (missing_tool, 3, _LEGACY_SPILLED_OUTPUT, "2026-10-01T00:00:04Z"),
+    ):
+        short_id = f"S-{slot}-TOOL"
+        origin = ActionToolCallOrigin(llm_step_id="think", call_id=f"call-{tool}")
+        append_history_entry(
+            state,
+            scope_handle="S",
+            entry=_build_tool_history_entry(
+                step_id=tool,
+                step_number=slot,
+                phase="executing",
+                summary=f"Find evidence with {tool}.",
+                tool_id=tool,
+                args={},
+                output=output,
+                started_at=started,
+                completed_at=completed,
+                short_step_id=short_id,
+                origin=origin,
+            ),
+        )
+        _apply_tool_result_state(
+            state, completed_at=completed, reset_validation_streak=True
+        )
+        if slot == 4:
+            stored_checkpoint = build_runtime_state_checkpoint(state)
+        stored = await repo.save_action_step(
+            step_id=tool,
+            action_id=ACTION_ID,
+            step_number=slot,
+            step_name=f"tool::{tool}",
+            step_type=StepType.TOOL_EXECUTION,
+            tool_args={"tool_id": tool, "args": {}},
+            tool_output=FormalToolStepOutput(
+                schema_version=1,
+                status="success",
+                output=output,
+                output_storage_kind="action_file" if slot == 3 else "inline_json",
+                output_owner_kind="tool_invocation",
+            ).model_dump(mode="json"),
+            runtime_state_checkpoint=stored_checkpoint if slot == 4 else None,
+            runtime_state_checkpoint_version=RUNTIME_STATE_CHECKPOINT_VERSION
+            if slot == 4
+            else None,
+            status=StepStatusType.SUCCESS,
+            started_at=started,
+            completed_at=completed,
+            parent_step_id="think",
+            goal_handle="S",
+            user_id=USER_ID,
+            short_step_id=short_id,
+            local_step_number=slot,
+            origin=origin,
+        )
+        assert stored.error is None
+    assert stored_checkpoint is not None
+    return db_path, repo, stored_checkpoint
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "missing_evidence", [None, "call_identity", "broker_attachments"]
+)
+async def test_legacy_parallel_checkpoint_recovers_only_proven_complete_batch(
+    tmp_path: Path,
+    missing_evidence: str | None,
+) -> None:
+    db_path, repo, stored = await _persist_legacy_batch(
+        tmp_path,
+        missing_tool="read"
+        if missing_evidence == "broker_attachments"
+        else "memory_search",
+    )
+    _insert_user_step(db_path, step_id="user-5", step_number=5)
+    if missing_evidence == "call_identity":
+        with sqlite3.connect(db_path) as connection, connection:
+            connection.execute(
+                "UPDATE agent_action_steps SET call_id = 'different-call' WHERE step_id = 'memory_search'"
+            )
+
+    resumed = await repo.get_runtime_resume_context_for_user_step(
+        user_id=USER_ID, action_id=ACTION_ID, current_user_step_number=5
+    )
+    assert resumed.data is not None
+    assert resumed.data.checkpoint_row is not None
+    checkpoint = resumed.data.checkpoint_row["runtime_state_checkpoint"]
+    assert isinstance(checkpoint, dict)
+    assert _checkpoint_rows(db_path) == {"web_extract": stored}
+    state = restore_runtime_state_checkpoint(
+        checkpoint,
+        expected_action_id=ACTION_ID,
+        expected_suggestion_id=SUGGESTION_ID,
+        expected_user_id=USER_ID,
+    )
+    if missing_evidence is not None:
+        assert checkpoint == stored
+        with pytest.raises(ResumeStateError, match="USER step number"):
+            ActionResumeService._open_new_user_turn(
+                checkpoint_state=state,
+                expected_step_number=5,
+                started_at="2026-10-01T00:00:05Z",
+            )
+        return
+
+    next_turn = ActionResumeService._open_new_user_turn(
+        checkpoint_state=state,
+        expected_step_number=5,
+        started_at="2026-10-01T00:00:05Z",
+    )
+    results = [
+        entry
+        for entry in next_turn["history_by_scope"]["S"]
+        if entry["step_type"] == StepType.TOOL_EXECUTION
+    ]
+    assert [entry["call_id"] for entry in results] == [
+        "call-list",
+        "call-memory_search",
+        "call-web_extract",
+    ]
+    assert results[1]["summary"] == "Find evidence with memory_search."
+    assert results[1]["short_step_id"] == "S-3-TOOL"
+    assert results[1]["output"] == _LEGACY_SPILLED_OUTPUT
+
+
+@pytest.mark.asyncio
+async def test_waiting_message_is_adopted_after_legacy_parallel_checkpoint(
+    tmp_path: Path,
+) -> None:
+    db_path, _, _ = await _persist_legacy_batch(tmp_path)
+    stopped_at = "2026-10-01T00:00:05Z"
+    resumed_at = "2026-10-01T00:00:06Z"
+    with sqlite3.connect(db_path) as connection:
+        connection.row_factory = sqlite3.Row
+        with immediate_transaction(connection):
+            connection.execute(
+                """INSERT INTO agent_action_steps(
+                    step_id, action_id, user_id, accepted_sequence, step_type, step_name,
+                    status, goal_handle, expected_process_id, user_message_id,
+                    user_message_json, user_request_text, created_at, adoption_canceled_at
+                ) VALUES (
+                    'waiting', ?, ?, 2, 'user_request', 'user_request',
+                    'success', 'S', 'process-user-1', 'message-waiting',
+                    ?, 'keep going', ?, ?
+                )""",
+                (
+                    ACTION_ID,
+                    USER_ID,
+                    serialize_action_user_message(
+                        ActionUserMessageInput(
+                            message_id="message-waiting", content="keep going"
+                        )
+                    ),
+                    stopped_at,
+                    stopped_at,
+                ),
+            )
+            connection.execute(
+                """INSERT INTO processes(process_id,user_id,kind,status,action_id,
+                    started_at,updated_at,heartbeat_at,next_event_seq)
+                VALUES ('next-run',?,'action','enqueued',?,?,?,?,1)""",
+                (USER_ID, ACTION_ID, resumed_at, resumed_at, resumed_at),
+            )
+            waiting = WaitingMessages.load(
+                connection=connection,
+                user_id=USER_ID,
+                action_id=ACTION_ID,
+                suggestion_id=SUGGESTION_ID,
+            )
+            assert waiting is not None
+            waiting.adopt(process_id="next-run", adopted_at=resumed_at)
+
+    checkpoints = _checkpoint_rows(db_path)
+    assert set(checkpoints) == {"waiting"}
+    checkpoint = checkpoints["waiting"]
+    assert isinstance(checkpoint, dict)
+    resumed = restore_runtime_state_checkpoint(
+        checkpoint,
+        expected_action_id=ACTION_ID,
+        expected_suggestion_id=SUGGESTION_ID,
+        expected_user_id=USER_ID,
+    )
+    assert [
+        (entry["step_id"], entry["short_step_id"])
+        for entry in resumed["history_by_scope"]["S"][-4:]
+    ] == [
+        ("list", "S-2-TOOL"),
+        ("memory_search", "S-3-TOOL"),
+        ("web_extract", "S-4-TOOL"),
+        ("waiting", "S-5-USER"),
     ]
 
 

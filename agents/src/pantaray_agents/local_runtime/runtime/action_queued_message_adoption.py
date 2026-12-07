@@ -25,7 +25,6 @@ from pantaray_agents.agents.action_agent.runtime.checkpoint import (
     RUNTIME_STATE_CHECKPOINT_VERSION,
     build_runtime_state_checkpoint,
     restore_runtime_state_checkpoint,
-    validate_runtime_checkpoint_payload,
 )
 from pantaray_agents.agents.action_agent.runtime.handlers.nodes.user_request import (
     project_persisted_user_request_step,
@@ -47,6 +46,9 @@ from pantaray_agents.tasks.action_user_message import render_action_user_request
 from .action_checkpoint_retention import (
     LATEST_ACTION_CHECKPOINT_ORDER_BY,
     prune_action_checkpoints_in_connection,
+)
+from .action_legacy_parallel_checkpoint import (
+    recover_legacy_parallel_checkpoint_in_connection,
 )
 from .action_message_models import _StepPosition
 from .action_resumability import (
@@ -147,7 +149,7 @@ class WaitingMessages:
         and the messages stopped runs took after it without answering."""
 
         row = self._connection.execute(
-            f"""SELECT step_number, runtime_state_checkpoint,
+            f"""SELECT step_id, step_number, runtime_state_checkpoint,
                       runtime_state_checkpoint_version
             FROM agent_action_steps
             WHERE user_id = ? AND action_id = ? AND runtime_state_checkpoint IS NOT NULL
@@ -155,15 +157,20 @@ class WaitingMessages:
             LIMIT 1""",
             (self._user_id, self._action_id),
         ).fetchone()
-        checkpoint_step_number, checkpoint_json, version = row
-        if version != RUNTIME_STATE_CHECKPOINT_VERSION:
+        if row["runtime_state_checkpoint_version"] != RUNTIME_STATE_CHECKPOINT_VERSION:
             raise MigrationError("Action checkpoint cannot take the waiting messages")
-        checkpoint = json.loads(checkpoint_json)
-        validate_runtime_checkpoint_payload(checkpoint)
+        checkpoint = json.loads(row["runtime_state_checkpoint"])
+        recovered = recover_legacy_parallel_checkpoint_in_connection(
+            self._connection,
+            user_id=self._user_id,
+            action_id=self._action_id,
+            host=row,
+            checkpoint=checkpoint,
+        )
         state = project_intervening_user_steps(
             reset_state_for_new_user_turn(
                 restore_runtime_state_checkpoint(
-                    checkpoint,
+                    recovered if recovered is not None else checkpoint,
                     expected_action_id=self._action_id,
                     expected_suggestion_id=self._suggestion_id,
                     expected_user_id=self._user_id,
@@ -174,7 +181,7 @@ class WaitingMessages:
                 self._connection,
                 user_id=self._user_id,
                 action_id=self._action_id,
-                after_step_number=checkpoint_step_number,
+                after_step_number=row["step_number"],
             ),
             user_id=self._user_id,
         )

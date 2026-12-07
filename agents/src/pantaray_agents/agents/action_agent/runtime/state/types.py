@@ -198,6 +198,8 @@ class ActionAgentContext(TypedDict, total=False):
     context_reset_pending: bool
     # この step_number 未満の結果本文を省略する。境界は後退しない。
     context_body_omitted_before_step: int
+    # この step_number 未満で保護対象外の実行履歴をモデル入力から省く。
+    context_history_omitted_before_step: int
     # キャッシュミス計測（pi cache-stats 方式）の 1 つ前の prompt_tokens。
     context_cache_prev_prompt_tokens: int
     # Goal Worker が同じ tool/policy error を連続で踏んだ回数（Goal単位）。

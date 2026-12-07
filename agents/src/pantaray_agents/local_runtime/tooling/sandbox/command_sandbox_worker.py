@@ -77,7 +77,7 @@ async def _forward_stream(
     request_id: str,
     max_bytes: int,
     capture: StreamCapture,
-    output_limit_reached: asyncio.Event,
+    budget_exceeded: asyncio.Event,
 ) -> None:
     seq = 0
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -98,7 +98,7 @@ async def _forward_stream(
             return
         if capture.bytes_read > max_bytes:
             capture.limited = True
-            output_limit_reached.set()
+            budget_exceeded.set()
             return
 
 
@@ -185,7 +185,7 @@ async def _run_helper(request: BrokerToSandboxCommandRequest) -> int:
             request_id=request.request_id,
             max_bytes=request.stdout_max_bytes,
             capture=stdout,
-            output_limit_reached=output_limit_reached,
+            budget_exceeded=output_limit_reached,
         )
     )
     stderr_task = asyncio.create_task(
@@ -195,7 +195,7 @@ async def _run_helper(request: BrokerToSandboxCommandRequest) -> int:
             request_id=request.request_id,
             max_bytes=request.stderr_max_bytes,
             capture=stderr,
-            output_limit_reached=output_limit_reached,
+            budget_exceeded=output_limit_reached,
         )
     )
     temp_quota_task = asyncio.create_task(_monitor_temp_quota(request))

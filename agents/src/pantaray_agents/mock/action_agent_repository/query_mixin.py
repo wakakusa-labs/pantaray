@@ -146,7 +146,7 @@ class MockActionAgentQueryMixin:
             and step.get("runtime_state_checkpoint") is not None
             and _checkpoint_resume_order_key(step)[0] >= anchor_step_number
         ]
-        selected = max(checkpoints, key=_checkpoint_resume_order_key)
+        selected = max(checkpoints, key=resume.runtime_checkpoint_order_key)
         metadata = {"approval_anchor_step_id": str(anchor.get("step_id") or "")}
         return RepositoryResult(data=selected, metadata=metadata)
 

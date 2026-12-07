@@ -25,6 +25,8 @@ from pantaray_agents.repositories.action_runtime_resume_contract import (
     parse_action_resume_user_step,
 )
 
+from .action_checkpoint_retention import LATEST_ACTION_CHECKPOINT_ORDER_BY
+
 
 def action_accepts_followup_turn(
     *,
@@ -54,12 +56,11 @@ def _newest_checkpoint_version(
     connection: sqlite3.Connection, *, user_id: str, action_id: str
 ) -> tuple[object] | None:
     return connection.execute(
-        """
+        f"""
         SELECT runtime_state_checkpoint_version
         FROM agent_action_steps
         WHERE user_id = ? AND action_id = ? AND runtime_state_checkpoint IS NOT NULL
-        ORDER BY step_number DESC, completed_at IS NULL ASC, completed_at DESC,
-                 created_at DESC, step_id DESC
+        {LATEST_ACTION_CHECKPOINT_ORDER_BY}
         LIMIT 1
         """,
         (user_id, action_id),

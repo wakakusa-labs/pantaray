@@ -18,10 +18,25 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+# Parallel tools reserve row numbers in declaration order but can settle in
+# another order. Their snapshots advance the runtime cursor as each result lands.
+# Keep row ordering when a cursor cannot be read so the consumer can validate
+# the selected snapshot at its existing boundary.
+LATEST_ACTION_CHECKPOINT_ORDER_BY = """
+ORDER BY CASE
+             WHEN NOT json_valid(runtime_state_checkpoint) THEN step_number
+             WHEN json_type(runtime_state_checkpoint, '$.step') = 'integer'
+                 THEN json_extract(runtime_state_checkpoint, '$.step')
+             ELSE step_number
+         END DESC,
+         step_number DESC, completed_at IS NULL ASC, completed_at DESC,
+         created_at DESC, step_id DESC
+"""
+
 # Design limit: a pause row whose approval never settles (Stop while it is
 # pending, or a crash after the approval was claimed) keeps its snapshot, one
 # per such approval. Revisit if those rows show up in database size reports.
-_PRUNE_SUPERSEDED_CHECKPOINTS_SQL = """
+_PRUNE_SUPERSEDED_CHECKPOINTS_SQL = f"""
 UPDATE agent_action_steps
 SET runtime_state_checkpoint = NULL, runtime_state_checkpoint_version = NULL
 WHERE user_id = :user_id AND action_id = :action_id
@@ -30,8 +45,7 @@ WHERE user_id = :user_id AND action_id = :action_id
       SELECT step_id FROM agent_action_steps
       WHERE user_id = :user_id AND action_id = :action_id
         AND runtime_state_checkpoint IS NOT NULL
-      ORDER BY step_number DESC, completed_at IS NULL ASC, completed_at DESC,
-               created_at DESC, step_id DESC
+      {LATEST_ACTION_CHECKPOINT_ORDER_BY}
       LIMIT 1
   )
   AND json_extract(runtime_state_checkpoint, '$.pending_approval_request') IS NULL
@@ -70,7 +84,7 @@ TOOL_APPROVAL_CONTINUATION_STATUSES = frozenset(
 # Only a resumed run consumes a decided approval: a denial or a set-aside call
 # is recorded on the paused step, and an approved tool claims the session
 # before it runs.
-_CONSUMED_APPROVAL_NEWEST_CHECKPOINT_SQL = """
+_CONSUMED_APPROVAL_NEWEST_CHECKPOINT_SQL = f"""
 SELECT step_id, step_number FROM agent_action_steps AS step
 WHERE step.user_id = :user_id AND step.action_id = :action_id
   AND step.runtime_state_checkpoint IS NOT NULL
@@ -81,8 +95,7 @@ WHERE step.user_id = :user_id AND step.action_id = :action_id
         AND (approval.status IN ('denied', 'interrupted')
              OR (approval.status = 'approved_once'
                  AND approval.claimed_at IS NOT NULL)))
-ORDER BY step.step_number DESC, step.completed_at IS NULL ASC,
-         step.completed_at DESC, step.created_at DESC, step.step_id DESC
+{LATEST_ACTION_CHECKPOINT_ORDER_BY}
 LIMIT 1
 """
 
@@ -137,6 +150,7 @@ def load_tool_approval_resume_anchor_in_connection(
 
 
 __all__ = [
+    "LATEST_ACTION_CHECKPOINT_ORDER_BY",
     "TOOL_APPROVAL_CONTINUATION_STATUSES",
     "ToolApprovalResumeAnchor",
     "load_tool_approval_resume_anchor_in_connection",

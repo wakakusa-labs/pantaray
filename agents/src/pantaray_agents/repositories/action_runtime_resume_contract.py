@@ -47,7 +47,7 @@ def select_action_runtime_resume_context(
     action_rows = [row for row in rows if row.get("action_id") == expected_action_id]
     checkpoint = max(
         (row for row in action_rows if row.get("runtime_state_checkpoint") is not None),
-        key=_checkpoint_order_key,
+        key=runtime_checkpoint_order_key,
         default=None,
     )
     checkpoint_step = _positive_int(checkpoint.get("step_number")) if checkpoint else 0
@@ -76,9 +76,17 @@ def select_action_runtime_resume_context(
     )
 
 
-def _checkpoint_order_key(row: DBRow) -> tuple[int, bool, str, str, str]:
+def runtime_checkpoint_order_key(row: DBRow) -> tuple[int, int, bool, str, str, str]:
+    """Order by saved progress, which can advance out of parallel tool row order."""
+
+    step_number = _positive_int(row.get("step_number"))
+    checkpoint = row.get("runtime_state_checkpoint")
+    cursor = checkpoint.get("step") if isinstance(checkpoint, dict) else None
     return (
-        _positive_int(row.get("step_number")),
+        cursor
+        if isinstance(cursor, int) and not isinstance(cursor, bool)
+        else step_number,
+        step_number,
         row.get("completed_at") is not None,
         str(row.get("completed_at") or ""),
         str(row.get("created_at") or ""),

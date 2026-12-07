@@ -44,7 +44,10 @@ from pantaray_agents.local_runtime.storage.migrations import MigrationError
 from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
 from pantaray_agents.tasks.action_user_message import render_action_user_request_text
 
-from .action_checkpoint_retention import prune_action_checkpoints_in_connection
+from .action_checkpoint_retention import (
+    LATEST_ACTION_CHECKPOINT_ORDER_BY,
+    prune_action_checkpoints_in_connection,
+)
 from .action_message_models import _StepPosition
 from .action_resumability import (
     action_has_restorable_checkpoint,
@@ -144,12 +147,11 @@ class WaitingMessages:
         and the messages stopped runs took after it without answering."""
 
         row = self._connection.execute(
-            """SELECT step_number, runtime_state_checkpoint,
+            f"""SELECT step_number, runtime_state_checkpoint,
                       runtime_state_checkpoint_version
             FROM agent_action_steps
             WHERE user_id = ? AND action_id = ? AND runtime_state_checkpoint IS NOT NULL
-            ORDER BY step_number DESC, completed_at IS NULL ASC, completed_at DESC,
-                     created_at DESC, step_id DESC
+            {LATEST_ACTION_CHECKPOINT_ORDER_BY}
             LIMIT 1""",
             (self._user_id, self._action_id),
         ).fetchone()

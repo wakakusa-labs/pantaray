@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 from uuid import uuid4
 
+from pantaray_agents.action_failure_messages import action_failure_message_public
 from pantaray_agents.action_status import (
     ACTION_FAILURE_MESSAGE_RUNNING_FAILED,
     ACTION_FAILURE_STAGE_RUNNING_FAILED,
-    action_failure_message_public,
 )
 from pantaray_agents.agents.action_agent.agent_runtime_facade import (
     ActionGraphRuntimeCreateInput,
@@ -190,7 +190,17 @@ class ActionRuntimeEntrypoint:
                 request=request,
                 failure=exc,
             )
-        return self._deps.response_service.state_to_execution_result(state)
+        result = self._deps.response_service.state_to_execution_result(state)
+        run_result = result.run_result
+        if run_result.status == "error" and run_result.action_failure_code is not None:
+            run_result.failure_message_public = (
+                action_failure_message_public(
+                    failure_code=run_result.action_failure_code,
+                    language=request.user_message.language,
+                )
+                or run_result.failure_message_public
+            )
+        return result
 
     async def run_graph(
         self,

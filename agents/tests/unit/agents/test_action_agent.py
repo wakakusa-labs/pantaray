@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Literal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -73,7 +74,6 @@ from pantaray_agents.repositories.action_runtime_resume_contract import (
 )
 from pantaray_agents.schema.agent.action import (
     ActionAgentRequest,
-    ActionExecutionResult,
     StepType,
 )
 from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
@@ -185,12 +185,17 @@ async def test_execute_action_runtime_sets_trace_context_for_action_runtime(
         observed["action_id"] = trace_context.action_id
         observed["suggestion_id"] = trace_context.suggestion_id
         observed["request_id"] = trace_context.request_id
-        return {"status": "success"}
+        return create_initial_state(
+            user_id=request.user_id,
+            suggestion_id=request.suggestion_id,
+            action_id=request.action_id,
+            started_at=request.user_step_created_at,
+            max_steps=10,
+            max_tool_steps=10,
+            token_budget=None,
+        )
 
     action_use_case._execution_service.run_graph = _fake_run_graph  # type: ignore[method-assign]  # noqa: SLF001
-    action_use_case._response_service.state_to_execution_result = MagicMock(  # noqa: SLF001
-        return_value=MagicMock(spec=ActionExecutionResult)
-    )
 
     await action_use_case.execute_action_runtime(
         request,
@@ -204,6 +209,78 @@ async def test_execute_action_runtime_sets_trace_context_for_action_runtime(
     assert isinstance(observed["request_id"], str)
     assert observed["request_id"]
     assert get_trace_context() is None
+
+
+@pytest.mark.parametrize(
+    ("error_type", "error_code", "language", "message_start", "stage"),
+    [
+        (
+            "context_capacity_exceeded",
+            "ACTION_CONTEXT_CAPACITY_EXCEEDED",
+            "ja",
+            "この会話はモデルの入力上限を超えました。",
+            "running_failed",
+        ),
+        (
+            "resume_error",
+            "ACTION_RESUME_CHECKPOINT_INVALID",
+            "en",
+            "The saved state of this conversation could not be restored.",
+            "resume_failed",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_execute_action_runtime_describes_distinct_conversation_failures(
+    action_use_case: ActionUseCaseService,
+    error_type: str,
+    error_code: str,
+    language: Literal["en", "ja"],
+    message_start: str,
+    stage: str,
+) -> None:
+    request = build_action_request(
+        user_id="user-1",
+        suggestion_id=None,
+        action_id="action-1",
+        language=language,
+    )
+
+    async def _failed_graph(**_kwargs):
+        state = create_initial_state(
+            user_id=request.user_id,
+            suggestion_id=request.suggestion_id,
+            action_id=request.action_id,
+            started_at=request.user_step_created_at,
+            max_steps=10,
+            max_tool_steps=10,
+            token_budget=None,
+        )
+        state["status"] = "error"
+        state["errors"] = [
+            {
+                "error_type": error_type,
+                "error_code": error_code,
+                "error_message": "private diagnostic details",
+                "severity": "error",
+            }
+        ]
+        return state
+
+    action_use_case._execution_service.run_graph = _failed_graph  # type: ignore[method-assign]  # noqa: SLF001
+    execution = await action_use_case.execute_action_runtime(
+        request,
+        emit_action_step=AsyncMock(),
+        emit_error=AsyncMock(),
+    )
+
+    result = execution.run_result
+    assert result.status == "error"
+    assert result.action_failure_code == error_code
+    assert result.failure_stage == stage
+    assert result.failure_message_public is not None
+    assert result.failure_message_public.startswith(message_start)
+    assert "private diagnostic details" not in result.failure_message_public
 
 
 @pytest.mark.asyncio

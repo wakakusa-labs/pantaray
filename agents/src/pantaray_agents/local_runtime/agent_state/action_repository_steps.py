@@ -35,8 +35,12 @@ from pantaray_agents.schema.repositories.repository import (
 )
 
 from ..runtime.action_checkpoint_retention import (
+    LATEST_ACTION_CHECKPOINT_ORDER_BY,
     load_tool_approval_resume_anchor_in_connection,
     prune_action_checkpoints_in_connection,
+)
+from ..runtime.action_legacy_parallel_checkpoint import (
+    recover_legacy_parallel_checkpoint_in_connection,
 )
 from ..runtime.action_resumability import load_unanswered_user_steps_in_connection
 from .action_llm_turn_commit import (
@@ -435,8 +439,9 @@ class LocalActionRepositoryStepsMixin:
         if ownership_result.error:
             return self._propagate_repository_failure(ownership_result)
         with self._connect() as connection:
+            connection.execute("BEGIN")
             checkpoint = connection.execute(
-                """
+                f"""
                 SELECT
                     step_id,
                     step_number,
@@ -449,12 +454,7 @@ class LocalActionRepositoryStepsMixin:
                 WHERE user_id = ?
                   AND action_id = ?
                   AND runtime_state_checkpoint IS NOT NULL
-                ORDER BY
-                    step_number DESC,
-                    completed_at IS NULL ASC,
-                    completed_at DESC,
-                    created_at DESC,
-                    step_id DESC
+                {LATEST_ACTION_CHECKPOINT_ORDER_BY}
                 LIMIT 1
                 """,
                 (user_id, action_id),
@@ -464,6 +464,16 @@ class LocalActionRepositoryStepsMixin:
                 if checkpoint is not None
                 else None
             )
+            if checkpoint is not None and checkpoint_row is not None:
+                recovered = recover_legacy_parallel_checkpoint_in_connection(
+                    connection,
+                    user_id=user_id,
+                    action_id=action_id,
+                    host=checkpoint,
+                    checkpoint=checkpoint_row["runtime_state_checkpoint"],
+                )
+                if recovered is not None:
+                    checkpoint_row["runtime_state_checkpoint"] = recovered
             checkpoint_step_number = (
                 checkpoint_row.get("step_number") if checkpoint_row is not None else 0
             )
@@ -509,7 +519,7 @@ class LocalActionRepositoryStepsMixin:
             if anchor is None:
                 return RepositoryResult(data=None)
             row = connection.execute(
-                """
+                f"""
                 SELECT
                     step_id,
                     step_number,
@@ -523,12 +533,7 @@ class LocalActionRepositoryStepsMixin:
                   AND action_id = ?
                   AND runtime_state_checkpoint IS NOT NULL
                   AND step_number >= ?
-                ORDER BY
-                    step_number DESC,
-                    completed_at IS NULL ASC,
-                    completed_at DESC,
-                    created_at DESC,
-                    step_id DESC
+                {LATEST_ACTION_CHECKPOINT_ORDER_BY}
                 LIMIT 1
                 """,
                 (user_id, action_id, anchor.step_number),

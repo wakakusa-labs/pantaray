@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Awaitable, Callable
+from itertools import batched
+from operator import itemgetter
 from typing import TYPE_CHECKING, cast
 
 from pantaray_agents.agents.action_agent.runtime.handlers.tool_args import (
@@ -16,6 +18,9 @@ from pantaray_agents.agents.action_agent.runtime.handlers.web_crawl_runtime impo
 )
 from pantaray_agents.agents.action_agent.runtime.state import ActionAgentState
 from pantaray_agents.agents.action_agent.tools import ToolDefinition
+from pantaray_agents.agents.action_agent.tools.history_fetch_tool import (
+    HistoryFetchRange,
+)
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
 from pantaray_agents.local_runtime.tooling.tool_result_storage import (
     ACTION_TOOL_RESULT_INLINE_CHARACTER_LIMIT,
@@ -23,7 +28,11 @@ from pantaray_agents.local_runtime.tooling.tool_result_storage import (
 from pantaray_agents.local_runtime.web_tools.client import (
     build_web_tools_wrapper_context,
 )
-from pantaray_agents.schema.agent.action_history import HistoryFetchStep
+from pantaray_agents.schema.agent.action import StepType
+from pantaray_agents.schema.agent.action_history import (
+    HISTORY_FETCH_MAX_REFS,
+    HistoryFetchStep,
+)
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.repositories.repository import DBRow
 from pantaray_agents.schema.tool_result import (
@@ -132,11 +141,80 @@ async def run_history_fetch_wrapper(
     args: ToolArgs,
     state: ActionAgentState,
 ) -> UnprojectedToolExecutionResult:
-    refs = tuple(require_string_list_arg(args, "refs"))
+    selection = cast("HistoryFetchRange | None", args.get("range"))
+    refs = (
+        _history_fetch_range_refs(selection)
+        if selection is not None
+        else tuple(require_string_list_arg(args, "refs"))
+    )
 
     action_id = state["action_id"]
     user_id = state["user_id"]
 
+    steps: list[HistoryFetchStep] = []
+    # Project one batch at a time, before loading more of the original prompts.
+    for batch in batched(refs, HISTORY_FETCH_MAX_REFS):
+        steps.extend(
+            await _load_history_fetch_steps(
+                agent,
+                user_id=user_id,
+                action_id=action_id,
+                refs=batch,
+                explicit_refs=selection is None,
+            )
+        )
+    if selection is not None:
+        steps.sort(key=itemgetter("step_number"))
+    content = serialize_json_tool_output({"steps": cast(JSONValue, steps)})
+
+    payload: HistoryFetchPayload
+    if selection is None:
+        payload = _history_fetch_page(
+            content=content,
+            refs=refs,
+            user_id=user_id,
+            action_id=action_id,
+            cursor=optional_string_arg(args, "cursor"),
+        )
+    else:
+        payload = {
+            "refs": [step["short_step_id"] for step in steps],
+            "content": content,
+            "offset": 0,
+            "total_characters": len(content),
+            "next_cursor": None,
+        }
+    return UnprojectedToolExecutionResult(
+        step_id=step_id,
+        tool_id=tool_def.tool_id,
+        status="success",
+        started_at=now_utc_iso(),
+        completed_at=now_utc_iso(),
+        output=cast(JSONValue, payload),
+    )
+
+
+def _history_fetch_range_refs(selection: HistoryFetchRange) -> tuple[str, ...]:
+    # Node utilities also use tool-runtime types.
+    from pantaray_agents.agents.action_agent.runtime.handlers.nodes.common import (
+        build_short_step_id,
+    )
+
+    return tuple(
+        build_short_step_id(selection["scope"], position, step_type)
+        for position in range(selection["start"], selection["end"] + 1)
+        for step_type in StepType
+    )
+
+
+async def _load_history_fetch_steps(
+    agent: ActionAgent,
+    *,
+    user_id: str,
+    action_id: str,
+    refs: tuple[str, ...],
+    explicit_refs: bool,
+) -> list[HistoryFetchStep]:
     result = await agent.repository.get_action_steps_by_short_step_ids(
         user_id=user_id,
         action_id=action_id,
@@ -148,7 +226,9 @@ async def run_history_fetch_wrapper(
     rows_by_ref = {
         str(row.get("short_step_id") or ""): row for row in result.data or []
     }
-    missing_refs = [ref for ref in refs if ref not in rows_by_ref]
+    missing_refs = (
+        [ref for ref in refs if ref not in rows_by_ref] if explicit_refs else []
+    )
     if missing_refs:
         missing_refs_text = ", ".join(missing_refs)
         raise ToolValidationError(
@@ -160,29 +240,13 @@ async def run_history_fetch_wrapper(
             },
         )
 
-    content = serialize_json_tool_output(
-        {
-            "steps": [
-                cast(JSONValue, _history_fetch_step(rows_by_ref[ref], ref=ref))
-                for ref in refs
-            ]
-        }
-    )
-    payload = _history_fetch_page(
-        content=content,
-        refs=refs,
-        user_id=user_id,
-        action_id=action_id,
-        cursor=optional_string_arg(args, "cursor"),
-    )
-    return UnprojectedToolExecutionResult(
-        step_id=step_id,
-        tool_id=tool_def.tool_id,
-        status="success",
-        started_at=now_utc_iso(),
-        completed_at=now_utc_iso(),
-        output=cast(JSONValue, payload),
-    )
+    return [
+        _history_fetch_step(
+            rows_by_ref[ref], ref=ref, include_model_trace=explicit_refs
+        )
+        for ref in refs
+        if ref in rows_by_ref
+    ]
 
 
 def _history_fetch_page(
@@ -231,7 +295,9 @@ def _history_fetch_page(
     return page(low)
 
 
-def _history_fetch_step(row: DBRow, *, ref: str) -> HistoryFetchStep:
+def _history_fetch_step(
+    row: DBRow, *, ref: str, include_model_trace: bool
+) -> HistoryFetchStep:
     step_number = row.get("step_number")
     local_step_number = row.get("local_step_number")
     if not isinstance(step_number, int) or isinstance(step_number, bool):
@@ -246,8 +312,12 @@ def _history_fetch_step(row: DBRow, *, ref: str) -> HistoryFetchStep:
         "step_type": _required_text(row, "step_type", ref=ref),
         "status": _required_text(row, "status", ref=ref),
         "user_request_text": _optional_text(row.get("user_request_text")),
-        "thinking": _optional_text(row.get("thinking")),
-        "llm_prompt_text": _optional_text(row.get("llm_prompt_text")),
+        "thinking": _optional_text(row.get("thinking"))
+        if include_model_trace
+        else None,
+        "llm_prompt_text": _optional_text(row.get("llm_prompt_text"))
+        if include_model_trace
+        else None,
         "llm_response_text": _optional_text(row.get("llm_response_text")),
         "tool_args": _optional_object(row.get("tool_args")),
         "tool_output": _optional_object(row.get("tool_output")),

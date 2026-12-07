@@ -34,11 +34,13 @@ if TYPE_CHECKING:
         PromptRenderingService,
     )
 
+from .history_window import HistoryWindow
+
 logger = logging.getLogger(__name__)
 
 CONTEXT_RESET_RESULT_LINE = (
     "Context reset: the prompt window was rebuilt at the model context limit "
-    "without a summary; omitted outputs stay retrievable with history_fetch."
+    "without a summary. Omitted history stays retrievable with history_fetch."
 )
 
 
@@ -50,8 +52,8 @@ def _window_tokens() -> int:
 class PreparedWindow:
     """What one THINK sends, and the measurement the capacity policy reads."""
 
-    # The request's own user message: the unchanging head when a conversation
-    # carries the history, the whole rendering when it does not.
+    # The request's own user message: the head with any history notice when
+    # sending a conversation, or the whole rendering when sending plain text.
     prompt: str
     # The full deterministic rendering, which the step record keeps whichever
     # shape was sent.
@@ -79,26 +81,33 @@ def prepare_window(
     state: ActionAgentState,
     *,
     rendering: PromptRenderingService,
-    # The caller owns what a turn looks like at a given omission boundary; the
-    # budget owns whether it fits and how far the boundary has to move.
-    assemble: Callable[[int], PreparedWindow],
+    assemble: Callable[[ActionAgentState, int, str], PreparedWindow],
 ) -> PreparedWindow:
     context = state["context"]
+    history_boundary = context.get("context_history_omitted_before_step", 0)
+    entries = rendering.history_entries(state)
+    history_window = HistoryWindow.from_entries(entries) if history_boundary else None
+    visible, notice = (
+        history_window.view(state, before=history_boundary)
+        if history_window is not None
+        else (state, "")
+    )
     stored = stored_body_omission(context)
-    # The budget leaves media out of its measure, so the images the window
-    # sends are brought within their own caps first, as the shared window does.
+    # Media has its own caps, outside the text budget.
     boundary = resolve_image_omission_boundary(
-        rendering.history_entries(state), omit_before_step_number=stored
+        entries if visible is state else rendering.history_entries(visible),
+        omit_before_step_number=stored,
     )
     if boundary > stored:
         context["context_body_omitted_before_step"] = boundary
+    budget = read_budget(context)
     try:
-        fitted = read_budget(context).fit(
-            assemble,
+        fitted = budget.fit(
+            lambda body_boundary: assemble(visible, body_boundary, notice),
             omit_before=boundary,
             resolve_boundary=lambda byte_budget: (
                 rendering.resolve_history_omission_boundary(
-                    state,
+                    visible,
                     byte_budget=byte_budget,
                     omit_before_step_number=boundary,
                 )
@@ -106,7 +115,33 @@ def prepare_window(
         )
     except ContextCapacityExceeded as exc:
         context["context_body_omitted_before_step"] = exc.omit_before
-        raise
+        if history_window is None:
+            history_window = HistoryWindow.from_entries(entries)
+        candidates = [
+            cut for cut in history_window.boundaries if cut > history_boundary
+        ]
+        if not candidates:
+            raise
+        # Advance through older groups in growing batches, so a long history
+        # needs logarithmically many complete renders.
+        count = 1
+        while True:
+            cut = candidates[count - 1]
+            visible, notice = history_window.view(state, before=cut)
+            window = assemble(visible, exc.omit_before, notice)
+            if not budget.reaches_arm(rendered_bytes=window.rendered_bytes):
+                context["context_history_omitted_before_step"] = cut
+                context["context_reset_pending"] = False
+                return replace(window, did_rebuild=True)
+            if count == len(candidates):
+                estimated = budget.estimate(rendered_bytes=window.rendered_bytes)
+                raise ContextCapacityExceeded(
+                    f"Protected action input is approximately {estimated} tokens after "
+                    "pruning and reaches the safe input limit for the "
+                    f"{budget.window_tokens}-token window.",
+                    omit_before=exc.omit_before,
+                ) from exc
+            count = min(len(candidates), count * 2)
     if fitted.rebuilt_at is None:
         return fitted.window
     context["context_body_omitted_before_step"] = fitted.rebuilt_at

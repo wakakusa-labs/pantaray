@@ -249,7 +249,10 @@ const SUGGESTION: OverlaySnapshot = {
 };
 
 /** A finished Action begun from a suggestion, with the reply that accepted it. */
-function actionFromSuggestion(actionId: string): ActionLiveUpdate {
+function actionFromSuggestion(
+  actionId: string,
+  finalOutput = '10 月分の変更点を下書きにまとめました。'
+): ActionLiveUpdate {
   const approved = {
     suggestion_id: 'suggestion-notes',
     content: '今週の変更点から、10 月分のリリースノートの下書きを作っておきましょうか。',
@@ -274,7 +277,7 @@ function actionFromSuggestion(actionId: string): ActionLiveUpdate {
             started_at: '2026-11-04T00:00:00.000000Z',
             completed_at: '2026-11-04T00:01:00.000000Z',
             completion_event_id: 'completion-1',
-            final_output: '10 月分の変更点を下書きにまとめました。',
+            final_output: finalOutput,
             error: null,
             entries: [
               {
@@ -1219,6 +1222,86 @@ test('a selected TODO opens its conversation in the list’s place, where a repl
   await expect(list).toBeFocused();
 });
 
+test('task files stay on one row and later files can be opened from the keyboard', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 920, height: 740 });
+  await openHome(page, '?todo=t-notes');
+  const pane = page.getByRole('region', { name: 'リリースノートの下書きを書く' });
+  await expect(pane).toBeVisible();
+
+  const files = Array.from({ length: 8 }, (_, index) => `release-notes-part-${index + 1}.md`);
+  const paragraphs = Array.from(
+    { length: 18 },
+    (_, index) =>
+      `調査メモ ${index + 1}。今回の変更点と背景を整理し、公開前に確認する項目をまとめました。`
+  );
+  const finalOutput = [
+    ...paragraphs,
+    ...files.map((name) => `[${name}](pantaray-file:///work/${name})`),
+  ].join('\n\n');
+  await page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('test:conversation', { detail })),
+    actionFromSuggestion('action-notes', finalOutput)
+  );
+
+  const strip = pane.getByRole('group', { name: 'この作業の成果物' });
+  const chips = strip.getByRole('button');
+  await expect(chips).toHaveCount(files.length);
+  expect(
+    await chips.evaluateAll(
+      (buttons) => new Set(buttons.map((button) => button.getBoundingClientRect().top)).size
+    )
+  ).toBe(1);
+  expect(await strip.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect(await hasNoSideScroll(page)).toBe(true);
+  await saveScreenshot(strip, info, 'task-files-first');
+
+  await chips.first().focus();
+  for (let index = 1; index < files.length; index += 1) {
+    await page.keyboard.press('Tab');
+  }
+  const last = strip.getByRole('button', { name: /release-notes-part-8\.md/ });
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  expect(await strip.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await page.keyboard.press('Enter');
+  await expect(pane.getByRole('region', { name: 'release-notes-part-8.md' })).toBeVisible();
+  await expect(last).toHaveAttribute('aria-pressed', 'true');
+  await expect(strip).toBeInViewport({ ratio: 1 });
+  expect(await hasNoSideScroll(page)).toBe(true);
+});
+
+test('opening a file from the middle of a long answer keeps the conversation at the link', async ({
+  page,
+}) => {
+  await openHome(page, '?todo=t-notes');
+  const pane = page.getByRole('region', { name: 'リリースノートの下書きを書く' });
+  await expect(pane).toBeVisible();
+  const paragraph =
+    '今回の変更点と背景を整理し、公開前に確認する項目をまとめました。文章の折り返しが増えても、会話で読んでいる箇所を見失わないように確認します。';
+  const history = Array.from({ length: 24 }, (_, index) => `調査メモ ${index + 1}。 ${paragraph}`);
+  const finalOutput = [
+    ...history,
+    '[確認資料を開く](pantaray-file:///work/release-notes.md)',
+    ...history,
+  ].join('\n\n');
+  await page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('test:conversation', { detail })),
+    actionFromSuggestion('action-notes', finalOutput)
+  );
+  const link = pane.getByRole('link', { name: '確認資料を開く' });
+  await expect(link).toBeAttached();
+  await link.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  await expect(link).toBeInViewport({ ratio: 1 });
+  const before = await link.boundingBox();
+  await link.click();
+  await expect(pane.getByRole('region', { name: 'release-notes.md' })).toBeVisible();
+  await expect(link).toBeInViewport({ ratio: 1 });
+  const after = await link.boundingBox();
+  expect(Math.abs(after!.y - before!.y)).toBeLessThanOrEqual(2);
+});
+
 test('the rail scopes the list to one organization, and a project shows its TODOs as one list', async ({
   page,
 }, info) => {
@@ -1702,13 +1785,21 @@ test('a TODO’s conversation takes the list’s place and closes to the list as
 test('a file open beside a TODO’s conversation folds the sidebar until it closes', async ({
   page,
 }, info) => {
-  await openHome(page, '', { ...SUGGESTION, artifacts: ['/Users/me/Documents/質問リスト.md'] });
+  await openHome(page, '', {
+    ...SUGGESTION,
+    suggestionText: Array.from(
+      { length: 24 },
+      (_, index) => `確認事項 ${index + 1}。 ${SUGGESTION.suggestionText.repeat(2)}`
+    ).join('\n\n'),
+    artifacts: ['/Users/me/Documents/質問リスト.md'],
+  });
   await page.getByRole('button', { name: /^来週の面接の質問リストを作る/ }).click();
   const pane = page.getByRole('region', { name: '来週の面接の質問リストを作る' });
   const chip = pane.getByRole('button', { name: 'MD 質問リスト.md' });
   await expect(sidebarOf(page)).toBeVisible();
   await chip.click();
   await expect(page.locator('.suggestion-task--split')).toBeVisible();
+  await expect(chip).toBeInViewport({ ratio: 1 });
   await expect(sidebarOf(page)).toHaveCount(0);
   expect(await hasNoSideScroll(page)).toBe(true);
   await capture(page, info, 'conversation-file');

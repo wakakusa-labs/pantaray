@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 
+from pantaray_agents.action_status import ACTION_FAILURE_CODE_CONTEXT_CAPACITY_EXCEEDED
 from pantaray_agents.agents.action_agent.runtime.error_redaction import (
     emit_redacted_agent_error,
 )
@@ -359,7 +360,7 @@ async def execution_think_step(  # noqa: C901
         except ContextCapacityExceeded as exc:
             error = runtime.services.response.build_agent_error(
                 error_type="context_capacity_exceeded",
-                error_code="ACTION_CONTEXT_CAPACITY_EXCEEDED",
+                error_code=ACTION_FAILURE_CODE_CONTEXT_CAPACITY_EXCEEDED,
                 error_message=str(exc),
             )
             await emit_redacted_agent_error(runtime.emit_error, error)

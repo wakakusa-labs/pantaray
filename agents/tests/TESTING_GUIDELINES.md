@@ -112,7 +112,7 @@ CI で回らないテストは壊れても気づけません。新しいスイ�
 
 確認していること:
 
-- `history_fetch` が UUID ではなく短縮 ID の `refs` 配列を受け付けること
+- `history_fetch` が短縮 ID の `refs` 配列、または同一スコープの両端を含むローカル履歴番号の範囲を受け付けること
 - `ToolValidationError` が LLM 自己修復に使える形で返ること
 
 ### 4.3 Suggestion / Insight / Memory
@@ -320,7 +320,7 @@ Action Agent 系の共有 helper は `tests/unit/agents/action_agent/fixtures.py
 
 ### 8.3 fetch 系ツールに `step_id` を渡してしまう
 
-現行仕様では `history_fetch` は短縮 ID の `refs` 配列を使います。UUID や単一 `step_id` を受け付ける互換パスは前提にしません。
+`history_fetch` は短縮 ID の `refs` 配列か、`range: {scope, start, end}` を指定します。範囲指定では同一スコープのローカル履歴番号を両端とも含みます。ページ送りの `cursor` は `refs` と併用します。
 
 ### 8.4 モックデータやプロセスグローバルがテスト間で残る
 

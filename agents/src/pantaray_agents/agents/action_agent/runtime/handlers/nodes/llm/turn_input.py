@@ -74,9 +74,9 @@ _FIELDS_ADDED_TO_RECORDED_HEADS: dict[str, str] = {"integrations_state": ""}
 class ExecutingTurn:
     """The parts of one Executing THINK that are fixed across repair attempts.
 
-    The head in particular must be identical on every turn of a run, not just
-    across one turn's attempts: it is the cache prefix, and on Anthropic it is
-    also what a replayed thinking signature is verified against.
+    The frozen head is the cache prefix, and on Anthropic it is also what a
+    replayed thinking signature is verified against. A rebuilt history window
+    adds its retrieval notice to the head it sends and fingerprints.
     """
 
     head: str
@@ -96,13 +96,16 @@ class ExecutingTurn:
         repair_notice: str,
         provider_turns: Mapping[str, ActionProviderTurnRecord],
     ) -> PreparedWindow:
-        def assemble(boundary: int) -> PreparedWindow:
+        def assemble(
+            visible: ActionAgentState, boundary: int, history_notice: str
+        ) -> PreparedWindow:
             return self._assemble(
-                state,
+                visible,
                 rendering=rendering,
                 repair_notice=repair_notice,
                 provider_turns=provider_turns,
                 boundary=boundary,
+                history_notice=history_notice,
             )
 
         return prepare_window(state, rendering=rendering, assemble=assemble)
@@ -115,7 +118,9 @@ class ExecutingTurn:
         repair_notice: str,
         provider_turns: Mapping[str, ActionProviderTurnRecord],
         boundary: int,
+        history_notice: str,
     ) -> PreparedWindow:
+        head = self.head + (f"\n\n{history_notice}\n\n" if history_notice else "")
         history = rendering.format_history(state, omit_before_step_number=boundary)
         entries = rendering.history_entries(state)
         update = self._world_state_update(entries, boundary=boundary)
@@ -123,7 +128,7 @@ class ExecutingTurn:
         # shows everything that differs from the head, whichever shape is sent.
         since_head = self._world_state_update((), boundary=boundary)
         recorded = (
-            self.head
+            head
             + history
             + ("" if since_head is None else f"\n\n{since_head.text}")
             + repair_notice
@@ -133,7 +138,7 @@ class ExecutingTurn:
                 entries,
                 omit_before_step_number=boundary,
                 request_fingerprint=fingerprint_request(
-                    head=self.head,
+                    head=head,
                     system_instruction=self.system_instruction,
                     tools=self.tools,
                 ),
@@ -174,7 +179,7 @@ class ExecutingTurn:
                 + tool_bytes,
             )
         return PreparedWindow(
-            prompt=self.head,
+            prompt=head,
             recorded_prompt=recorded,
             conversation=projection.conversation,
             fingerprint=projection.fingerprint,
@@ -188,7 +193,7 @@ class ExecutingTurn:
             # A replayed turn's opaque payload stays out for the same reason:
             # 1,300 bytes of encrypted state cost about 20 input tokens, so
             # bytes / 4 would overstate it some fifteen times.
-            rendered_bytes=input_bytes(self.head, self.system_instruction)
+            rendered_bytes=input_bytes(head, self.system_instruction)
             + tool_bytes
             + sum(
                 len(item.model_dump_json(exclude={"provider_turn"}).encode("utf-8"))

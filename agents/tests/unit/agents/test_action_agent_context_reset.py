@@ -46,7 +46,11 @@ from pantaray_agents.agents.action_agent.support.formatter_parts.history import 
 )
 from pantaray_agents.agents.action_agent.tools import HISTORY_FETCH_TOOL
 from pantaray_agents.agents.core.mixins.llm_usage import LlmUsage
+from pantaray_agents.application.action.new_user_turn import (
+    reset_state_for_new_user_turn,
+)
 from pantaray_agents.conversation.budget import ContextBudget
+from pantaray_agents.conversation.prefix import fingerprint_request
 from pantaray_agents.conversation.window import MAX_WINDOW_IMAGES
 from pantaray_agents.mock.mock_action_agent_repository import MockActionAgentRepository
 from pantaray_agents.mock.mock_llm_client import MockLLMClient
@@ -54,7 +58,10 @@ from pantaray_agents.mock.mock_repository import MockRepository
 from pantaray_agents.schema.agent.action import StepType
 from pantaray_agents.schema.repositories.repository import DBRow, RepositoryResult
 from pantaray_agents.utils.prompt_loader import PromptConfig
-from pantaray_llm.contracts.conversation import LlmTurnAssistantItem
+from pantaray_llm.contracts.conversation import (
+    LlmTurnAssistantItem,
+    LlmTurnToolResultItem,
+)
 from pantaray_llm.contracts.input_block import LlmInputImageBlock
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
 
@@ -213,7 +220,7 @@ def test_images_piling_up_in_the_history_fall_out_of_the_window_oldest_first() -
         resolve_history_omission_boundary=_FORMATTER.resolve_history_omission_boundary,
     )
 
-    def assemble(boundary: int) -> Any:
+    def assemble(_state: Any, boundary: int, _notice: str) -> Any:
         projection = project_action_conversation(
             entries,
             request_fingerprint="head",
@@ -781,6 +788,239 @@ def test_checkpoint_restores_the_same_pruned_prompt_and_raw_results() -> None:
     assert after.startswith(before)
     assert '"body 1"' not in after
     assert '"body 5"' in after
+
+
+@pytest.mark.parametrize("structured", [False, True])
+def test_rebuild_omits_old_execution_turns_and_restores_the_same_history_window(
+    monkeypatch: pytest.MonkeyPatch, structured: bool
+) -> None:
+    monkeypatch.setattr(context_budget, "_window_tokens", lambda: 30_000)
+    state = create_initial_state(
+        user_id="user-1",
+        suggestion_id=None,
+        action_id="action-1",
+        started_at="2026-09-08T10:00:00Z",
+        max_steps=20,
+        max_tool_steps=20,
+        token_budget=None,
+    )
+    first_user = _entry(
+        10,
+        "USER",
+        short_step_id="S-1-USER",
+        step_type=StepType.USER_REQUEST,
+        summary="",
+        tool_id=None,
+        user_request_text="original user instructions",
+    )
+    commentary = _entry(
+        20,
+        "ASSISTANT",
+        short_step_id="S-2-ASSISTANT",
+        step_type=StepType.ASSISTANT_MESSAGE,
+        summary="",
+        tool_id=None,
+        assistant_phase="commentary",
+        assistant_message_text="progress from omitted turn",
+    )
+    old_think = _think(21, short_step_id="S-3-THINK")
+    old_first = _tool(
+        22,
+        short_step_id="S-4-TOOL",
+        llm_step_id="THINK-21",
+        call_id="old-one",
+        args={"path": "old argument one " + "x" * 111_000},
+    )
+    old_sibling = _tool(
+        23,
+        short_step_id="S-5-TOOL",
+        llm_step_id="THINK-21",
+        call_id="old-sibling",
+        summary="omitted sibling note",
+    )
+    rules_think = _think(30, short_step_id="S-6-THINK")
+    rules_tool = _tool(
+        31,
+        short_step_id="S-7-TOOL",
+        llm_step_id="THINK-30",
+        call_id="rules",
+        agents_md="sticky repository instructions",
+    )
+    unindexed_think = _think(40, short_step_id="S-8-THINK")
+    unindexed_tool = _tool(
+        41,
+        llm_step_id="THINK-40",
+        call_id="unindexed",
+        summary="unindexed evidence",
+    )
+    del unindexed_tool["short_step_id"]
+    later_think = _think(50, short_step_id="S-10-THINK")
+    later_tool = _tool(
+        51,
+        short_step_id="S-11-TOOL",
+        llm_step_id="THINK-50",
+        call_id="old-two",
+        args={"path": "old argument two " + "y" * 111_000},
+    )
+    latest_user = _entry(
+        60,
+        "USER",
+        short_step_id="S-12-USER",
+        step_type=StepType.USER_REQUEST,
+        summary="",
+        tool_id=None,
+        user_request_text="latest user instructions",
+    )
+    latest_think = _think(61, short_step_id="S-13-THINK")
+    latest_tool = _tool(
+        62,
+        short_step_id="S-14-TOOL",
+        llm_step_id="THINK-61",
+        call_id="latest",
+        output={"content": "latest tool body"},
+    )
+    last_execution = _think(
+        63, short_step_id="S-15-THINK", result_line="last runtime note"
+    )
+    kept = [
+        first_user,
+        rules_think,
+        rules_tool,
+        unindexed_think,
+        unindexed_tool,
+        latest_user,
+        latest_think,
+        latest_tool,
+        last_execution,
+    ]
+    history = [
+        first_user,
+        commentary,
+        old_think,
+        old_first,
+        old_sibling,
+        rules_think,
+        rules_tool,
+        unindexed_think,
+        unindexed_tool,
+        later_think,
+        later_tool,
+        latest_user,
+        latest_think,
+        latest_tool,
+        last_execution,
+    ]
+    state["history_by_scope"]["S"] = cast(Any, history)
+    state["step"] = 64
+    state["context"]["local_step_counters"]["S"] = 15
+    initial_checkpoint = build_runtime_state_checkpoint(state)
+    turn = turn_input.ExecutingTurn(
+        head="head",
+        system_instruction="system",
+        tools=(),
+        scope_handles=("S",),
+        sends_conversation=structured,
+    )
+    rendering = _make_agent()._runtime_services.rendering
+
+    prepared = turn.prepare(
+        state, rendering=rendering, repair_notice="", provider_turns={}
+    )
+
+    assert prepared.did_rebuild
+    assert state["context"]["context_history_omitted_before_step"] == 52
+    assert not context_budget.read_budget(state["context"]).reaches_arm(
+        rendered_bytes=prepared.rendered_bytes
+    )
+    assert "S positions 2–11" in prepared.prompt
+    assert "history_fetch with range {scope, start, end}" in prepared.prompt
+    for expected in (
+        "original user instructions",
+        "latest user instructions",
+        "sticky repository instructions",
+        "unindexed evidence",
+        "latest tool body",
+        "last runtime note",
+    ):
+        assert expected in prepared.recorded_prompt
+    for omitted in (
+        "progress from omitted turn",
+        "old argument one",
+        "omitted sibling note",
+        "old argument two",
+    ):
+        assert omitted not in prepared.recorded_prompt
+    if structured:
+        assert prepared.conversation is not None
+        assert (
+            [
+                call.call_id
+                for item in prepared.conversation
+                if isinstance(item, LlmTurnAssistantItem)
+                for call in item.calls
+            ]
+            == [
+                item.call_id
+                for item in prepared.conversation
+                if isinstance(item, LlmTurnToolResultItem)
+            ]
+            == ["rules", "unindexed", "latest"]
+        )
+        expected_projection = project_action_conversation(
+            kept,
+            request_fingerprint=fingerprint_request(
+                head=prepared.prompt,
+                system_instruction=turn.system_instruction,
+                tools=(),
+            ),
+            omit_before_step_number=context_budget.stored_body_omission(
+                state["context"]
+            ),
+            turn_context=None,
+            repair_notice="",
+            provider_turns={},
+        )
+        assert expected_projection is not None
+        assert prepared.fingerprint == expected_projection.fingerprint
+    else:
+        assert prepared.conversation is None
+
+    checkpoint = build_runtime_state_checkpoint(state)
+    assert checkpoint["history_by_scope"] == initial_checkpoint["history_by_scope"]
+    restored = restore_runtime_state_checkpoint(
+        checkpoint,
+        expected_action_id="action-1",
+        expected_suggestion_id=None,
+        expected_user_id="user-1",
+    )
+    # The same saved boundary is applied even when a later turn has ample room.
+    monkeypatch.setattr(context_budget, "_window_tokens", lambda: 200_000)
+    next_window = turn.prepare(
+        restored, rendering=rendering, repair_notice="", provider_turns={}
+    )
+    assert next_window.recorded_prompt == prepared.recorded_prompt
+    assert next_window.fingerprint == prepared.fingerprint
+    assert restored["context"]["context_history_omitted_before_step"] == 52
+    assert not next_window.did_rebuild
+
+    followup = build_action_request(
+        action_id="action-1",
+        suggestion_id=None,
+        user_id="user-1",
+        content="newly adopted follow-up",
+        user_step_number=64,
+        user_step_local_step_number=16,
+    )
+    continued = project_request_user_step(
+        reset_state_for_new_user_turn(restored, started_at=state["started_at"]),
+        followup,
+    )
+    following_window = turn.prepare(
+        continued, rendering=rendering, repair_notice="", provider_turns={}
+    )
+    assert "newly adopted follow-up" in following_window.recorded_prompt
+    assert "old argument one" not in following_window.recorded_prompt
+    assert continued["context"]["context_history_omitted_before_step"] == 52
 
 
 @pytest.mark.parametrize("source", ["system", "memory", "tools", "repair"])

@@ -33,6 +33,7 @@ import { useHistoryLiveStages } from '@/hooks/useHistoryLiveStages';
 
 import { TaskTitle } from './TaskTitle';
 import { useActionTask } from './useActionTask';
+import { usePreviewScrollAnchor } from './usePreviewScrollAnchor';
 import './actionTaskPane.css';
 
 type ActionTaskPaneProps = {
@@ -160,6 +161,7 @@ export function ActionTaskPane({
 
   const [ratingBoxOpen, showRatingBox] = useRatingBoxOpen(() => textareaRef.current);
   const preview = renderPreview?.(view) ?? null;
+  const capturePreviewAnchor = usePreviewScrollAnchor(preview !== null);
   // An Action started from a suggestion opens with it, as the Overlay does.
   const approvedSuggestion = view?.action?.approved_suggestion ?? null;
   const suggestionLabel = t('history.status.suggestion');
@@ -248,7 +250,7 @@ export function ActionTaskPane({
         </div>
       </header>
       {preview}
-      <div className="action-task__scroll" ref={scrollRef}>
+      <div className="action-task__scroll" ref={scrollRef} onClickCapture={capturePreviewAnchor}>
         <div className="action-task__column" ref={contentRef}>
           <div className="action-task__conversation" ref={answerRef} tabIndex={-1}>
             {conversationStart}

@@ -23,6 +23,7 @@ import { FileChips } from './FileChips';
 import { FilePreviewPane } from './FilePreviewPane';
 import { taskFileAt, type TaskFile, type TaskPreview } from './taskFiles';
 import { TaskTitle } from './TaskTitle';
+import { usePreviewScrollAnchor } from './usePreviewScrollAnchor';
 import { useSuggestionTask, type SuggestionStartFailure } from './useSuggestionTask';
 import './actionTaskPane.css';
 import './suggestionTaskPane.css';
@@ -115,6 +116,7 @@ export function SuggestionTaskPane({
   }
   // Before paint, so the page's layout changes with the preview, not a frame after it.
   const previewOpen = previewFile !== null;
+  const capturePreviewAnchor = usePreviewScrollAnchor(previewOpen);
   useLayoutEffect(() => {
     if (!previewOpen || !onPreviewOpenChange) return;
     onPreviewOpenChange(true);
@@ -223,7 +225,7 @@ export function SuggestionTaskPane({
           onClose={() => setPreviewFile(null)}
         />
       ) : null}
-      <div className="suggestion-task__scroll">
+      <div className="suggestion-task__scroll" onClickCapture={capturePreviewAnchor}>
         <div className="suggestion-task__column" ref={columnRef}>
           {phase === 'loading' ? (
             <p className="suggestion-task__status" role="status">

@@ -292,12 +292,7 @@ async def test_each_persisted_call_checkpoints_only_unexecuted_calls(
 async def test_a_parallel_batch_checkpoints_no_remaining_calls(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
-    """並列バッチは残りを持ち越さない。
-
-    兄弟は宣言順どおりに完了しないのに行の ``step_number`` は宣言順で固定されており、
-    crash recovery は ``step_number`` が最大の行を選ぶ。後ろの呼び出しが先に完了した行に
-    残りが載っていると、完了済みの前の呼び出しを再実行してその History Ref を奪う。
-    """
+    """並列バッチは残りを持ち越さず、再開時には保存済みの全結果を復元する。"""
 
     agent, runtime, state, request = await _build_fixture(
         monkeypatch, tmp_path, action_id="act-batch-parallel-remainder"
@@ -342,6 +337,21 @@ async def test_a_parallel_batch_checkpoints_no_remaining_calls(
         for step in persisted
     )
     assert state["next_action"] is None
+
+    resume = await agent.repository.get_runtime_resume_context_for_user_step(
+        user_id=request.user_id,
+        action_id=request.action_id,
+        current_user_step_number=last_step_number + 1,
+    )
+    assert resume.data is not None
+    assert resume.data.checkpoint_row is not None
+    restored = _restore(resume.data.checkpoint_row["runtime_state_checkpoint"], request)
+    assert restored["step"] == last_step_number + 1
+    assert [step["call_id"] for step in _tool_history(restored)] == [
+        "call-0",
+        "call-1",
+        "call-2",
+    ]
 
 
 @pytest.mark.asyncio

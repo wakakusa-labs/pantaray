@@ -8,7 +8,20 @@ import pytest
 
 from pantaray_agents.agents.action_agent.runtime.checkpoint import (
     RUNTIME_STATE_CHECKPOINT_VERSION,
+    build_runtime_state_checkpoint,
+    restore_runtime_state_checkpoint,
 )
+from pantaray_agents.agents.action_agent.runtime.handlers.nodes.act.builders import (
+    _build_tool_history_entry,
+)
+from pantaray_agents.agents.action_agent.runtime.handlers.nodes.act.helpers import (
+    _apply_tool_result_state,
+)
+from pantaray_agents.agents.action_agent.runtime.handlers.nodes.common import (
+    append_history_entry,
+)
+from pantaray_agents.agents.action_agent.runtime.state import create_initial_state
+from pantaray_agents.application.action.resume_service import ActionResumeService
 from pantaray_agents.local_runtime.agent_state import LocalActionRepository
 from pantaray_agents.local_runtime.runtime.action_message_process_fence import (
     ActionLogicalRunLineage,
@@ -19,6 +32,7 @@ from pantaray_agents.local_runtime.runtime.action_resumability import (
 from pantaray_agents.local_runtime.runtime.action_startup_recovery_envelope import (
     _load_anchor,
 )
+from pantaray_agents.schema.action_tool_call import ActionToolCallOrigin
 from pantaray_agents.schema.agent.action import StepType
 from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
 from pantaray_agents.schema.agent.base import JSONValue, StepStatusType
@@ -169,6 +183,125 @@ async def test_follow_up_turn_resumes_from_the_previous_run_checkpoint(
 
     await _save_step(repo, step_id="step-5", step_number=5, checkpoint={"step": 6})
     assert _checkpoint_rows(db_path) == {"step-5": {"step": 6}}
+
+
+@pytest.mark.asyncio
+async def test_parallel_tools_keep_checkpoint_from_last_completion(
+    tmp_path: Path,
+) -> None:
+    db_path, repo = await _repository(tmp_path)
+    await _save_step(repo, step_id="think", step_number=2, checkpoint={"step": 3})
+    started_at = "2026-10-01T00:00:01Z"
+    state = create_initial_state(
+        user_id=USER_ID,
+        suggestion_id=None,
+        action_id=ACTION_ID,
+        started_at=started_at,
+        max_steps=10,
+        max_tool_steps=10,
+        token_budget=None,
+    )
+    state["phase"] = "executing"
+    state["step"] = 3
+
+    # The model declared list before read, but the read result lands first.
+    for tool, step_number, output, completed_at in (
+        ("read", 4, "contents", "2026-10-01T00:00:02Z"),
+        ("list", 3, "example.txt", "2026-10-01T00:00:03Z"),
+    ):
+        short_step_id = f"S-{step_number}-TOOL"
+        origin = ActionToolCallOrigin(llm_step_id="think", call_id=f"call-{tool}")
+        _apply_tool_result_state(
+            state, completed_at=completed_at, reset_validation_streak=True
+        )
+        append_history_entry(
+            state,
+            scope_handle="S",
+            entry=_build_tool_history_entry(
+                step_id=tool,
+                step_number=step_number,
+                phase="executing",
+                summary="",
+                tool_id=tool,
+                output=output,
+                started_at=started_at,
+                completed_at=completed_at,
+                short_step_id=short_step_id,
+                origin=origin,
+            ),
+        )
+        result = await repo.save_action_step(
+            step_id=tool,
+            action_id=ACTION_ID,
+            step_number=step_number,
+            step_name=f"tool::{tool}",
+            step_type=StepType.TOOL_EXECUTION,
+            tool_output={"output": output},
+            runtime_state_checkpoint=build_runtime_state_checkpoint(state),
+            runtime_state_checkpoint_version=RUNTIME_STATE_CHECKPOINT_VERSION,
+            status=StepStatusType.SUCCESS,
+            started_at=started_at,
+            completed_at=completed_at,
+            goal_handle="S",
+            user_id=USER_ID,
+            short_step_id=short_step_id,
+            local_step_number=step_number,
+            origin=origin,
+        )
+        assert result.error is None
+
+    assert set(_checkpoint_rows(db_path)) == {"list"}
+    _insert_user_step(db_path, step_id="user-5", step_number=5)
+    resume = await repo.get_runtime_resume_context_for_user_step(
+        user_id=USER_ID, action_id=ACTION_ID, current_user_step_number=5
+    )
+    assert resume.data is not None
+    assert resume.data.checkpoint_row is not None
+    checkpoint = resume.data.checkpoint_row["runtime_state_checkpoint"]
+    assert isinstance(checkpoint, dict)
+    assert resume.data.intervening_user_steps == ()
+    restored = restore_runtime_state_checkpoint(
+        checkpoint,
+        expected_action_id=ACTION_ID,
+        expected_suggestion_id=None,
+        expected_user_id=USER_ID,
+    )
+    next_turn = ActionResumeService._open_new_user_turn(
+        checkpoint_state=restored,
+        expected_step_number=5,
+        started_at="2026-10-01T00:00:04Z",
+    )
+    assert [
+        (entry["call_id"], entry["output"])
+        for entry in next_turn["history_by_scope"]["S"]
+    ] == [("call-list", "example.txt"), ("call-read", "contents")]
+
+    steps = await repo.get_action_steps_by_short_step_ids(
+        user_id=USER_ID, action_id=ACTION_ID, short_step_ids=("S-3-TOOL", "S-4-TOOL")
+    )
+    assert steps.data is not None
+    assert [(row["step_id"], row["tool_output"]) for row in steps.data] == [
+        ("list", {"output": "example.txt"}),
+        ("read", {"output": "contents"}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_invalid_checkpoint_json_reaches_resume_decoder(tmp_path: Path) -> None:
+    db_path, repo = await _repository(tmp_path)
+    await _save_step(repo, step_id="step-2", step_number=2, checkpoint={"step": 3})
+    with sqlite3.connect(db_path) as connection, connection:
+        # Simulate on-disk corruption after a valid snapshot was saved.
+        connection.execute("PRAGMA ignore_check_constraints = ON")
+        connection.execute(
+            "UPDATE agent_action_steps SET runtime_state_checkpoint = ? WHERE step_id = ?",
+            ("{", "step-2"),
+        )
+
+    with pytest.raises(json.JSONDecodeError):
+        await repo.get_runtime_resume_context_for_user_step(
+            user_id=USER_ID, action_id=ACTION_ID, current_user_step_number=3
+        )
 
 
 @pytest.mark.asyncio

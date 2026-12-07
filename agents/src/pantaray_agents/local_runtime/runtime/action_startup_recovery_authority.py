@@ -21,6 +21,7 @@ from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
     resolve_action_storage_paths,
 )
 
+from .action_checkpoint_retention import LATEST_ACTION_CHECKPOINT_ORDER_BY
 from .action_startup_recovery_envelope import ActionStartupRecoveryEnvelope
 from .utc_timestamps import parse_utc_iso
 
@@ -210,13 +211,13 @@ def _load_checkpoint(
     envelope: ActionStartupRecoveryEnvelope,
 ) -> tuple[ActionStartupRecoveryCheckpoint, ExecutionContextModel | None]:
     row = connection.execute(
-        """SELECT step_id, step_number, runtime_state_checkpoint,
+        f"""SELECT step_id, step_number, runtime_state_checkpoint,
                   runtime_state_checkpoint_version
            FROM agent_action_steps
            WHERE user_id = ? AND action_id = ? AND step_number >= ?
              AND runtime_state_checkpoint IS NOT NULL
-           ORDER BY step_number DESC, completed_at IS NULL ASC,
-                    completed_at DESC, created_at DESC, step_id DESC LIMIT 1""",
+           {LATEST_ACTION_CHECKPOINT_ORDER_BY}
+           LIMIT 1""",
         (envelope.user_id, envelope.action_id, envelope.anchor.step_number),
     ).fetchone()
     if row is None:

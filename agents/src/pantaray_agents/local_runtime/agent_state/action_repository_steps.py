@@ -35,6 +35,7 @@ from pantaray_agents.schema.repositories.repository import (
 )
 
 from ..runtime.action_checkpoint_retention import (
+    LATEST_ACTION_CHECKPOINT_ORDER_BY,
     load_tool_approval_resume_anchor_in_connection,
     prune_action_checkpoints_in_connection,
 )
@@ -436,7 +437,7 @@ class LocalActionRepositoryStepsMixin:
             return self._propagate_repository_failure(ownership_result)
         with self._connect() as connection:
             checkpoint = connection.execute(
-                """
+                f"""
                 SELECT
                     step_id,
                     step_number,
@@ -449,12 +450,7 @@ class LocalActionRepositoryStepsMixin:
                 WHERE user_id = ?
                   AND action_id = ?
                   AND runtime_state_checkpoint IS NOT NULL
-                ORDER BY
-                    step_number DESC,
-                    completed_at IS NULL ASC,
-                    completed_at DESC,
-                    created_at DESC,
-                    step_id DESC
+                {LATEST_ACTION_CHECKPOINT_ORDER_BY}
                 LIMIT 1
                 """,
                 (user_id, action_id),
@@ -509,7 +505,7 @@ class LocalActionRepositoryStepsMixin:
             if anchor is None:
                 return RepositoryResult(data=None)
             row = connection.execute(
-                """
+                f"""
                 SELECT
                     step_id,
                     step_number,
@@ -523,12 +519,7 @@ class LocalActionRepositoryStepsMixin:
                   AND action_id = ?
                   AND runtime_state_checkpoint IS NOT NULL
                   AND step_number >= ?
-                ORDER BY
-                    step_number DESC,
-                    completed_at IS NULL ASC,
-                    completed_at DESC,
-                    created_at DESC,
-                    step_id DESC
+                {LATEST_ACTION_CHECKPOINT_ORDER_BY}
                 LIMIT 1
                 """,
                 (user_id, action_id, anchor.step_number),

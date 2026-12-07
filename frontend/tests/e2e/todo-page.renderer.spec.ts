@@ -249,7 +249,10 @@ const SUGGESTION: OverlaySnapshot = {
 };
 
 /** A finished Action begun from a suggestion, with the reply that accepted it. */
-function actionFromSuggestion(actionId: string): ActionLiveUpdate {
+function actionFromSuggestion(
+  actionId: string,
+  finalOutput = '10 月分の変更点を下書きにまとめました。'
+): ActionLiveUpdate {
   const approved = {
     suggestion_id: 'suggestion-notes',
     content: '今週の変更点から、10 月分のリリースノートの下書きを作っておきましょうか。',
@@ -274,7 +277,7 @@ function actionFromSuggestion(actionId: string): ActionLiveUpdate {
             started_at: '2026-11-04T00:00:00.000000Z',
             completed_at: '2026-11-04T00:01:00.000000Z',
             completion_event_id: 'completion-1',
-            final_output: '10 月分の変更点を下書きにまとめました。',
+            final_output: finalOutput,
             error: null,
             entries: [
               {
@@ -1217,6 +1220,47 @@ test('a selected TODO opens its conversation in the list’s place, where a repl
   await page.getByRole('button', { name: '会話を閉じる' }).click();
   await expect(page).toHaveURL(/#\/history$/);
   await expect(list).toBeFocused();
+});
+
+test('task files stay on one row and later files can be opened from the keyboard', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 920, height: 740 });
+  await openHome(page, '?todo=t-notes');
+  const pane = page.getByRole('region', { name: 'リリースノートの下書きを書く' });
+  await expect(pane).toBeVisible();
+
+  const files = Array.from({ length: 8 }, (_, index) => `release-notes-part-${index + 1}.md`);
+  const finalOutput = files.map((name) => `[${name}](pantaray-file:///work/${name})`).join('\n\n');
+  await page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('test:conversation', { detail })),
+    actionFromSuggestion('action-notes', finalOutput)
+  );
+
+  const strip = pane.getByRole('group', { name: 'この作業の成果物' });
+  const chips = strip.getByRole('button');
+  await expect(chips).toHaveCount(files.length);
+  expect(
+    await chips.evaluateAll(
+      (buttons) => new Set(buttons.map((button) => button.getBoundingClientRect().top)).size
+    )
+  ).toBe(1);
+  expect(await strip.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect(await hasNoSideScroll(page)).toBe(true);
+  await saveScreenshot(strip, info, 'task-files-first');
+
+  await chips.first().focus();
+  for (let index = 1; index < files.length; index += 1) {
+    await page.keyboard.press('Tab');
+  }
+  const last = strip.getByRole('button', { name: /release-notes-part-8\.md/ });
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  expect(await strip.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await page.keyboard.press('Enter');
+  await expect(pane.getByRole('region', { name: 'release-notes-part-8.md' })).toBeVisible();
+  await expect(last).toHaveAttribute('aria-pressed', 'true');
+  expect(await hasNoSideScroll(page)).toBe(true);
 });
 
 test('the rail scopes the list to one organization, and a project shows its TODOs as one list', async ({

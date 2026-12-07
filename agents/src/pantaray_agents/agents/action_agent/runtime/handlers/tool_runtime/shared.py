@@ -302,7 +302,7 @@ class MemorySearchPayload(TypedDict):
 
 
 class HistoryFetchPayload(TypedDict):
-    """One inline page of the selected persisted Action steps, serialized as JSON."""
+    """A refs page or a whole range of persisted Action steps, serialized as JSON."""
 
     refs: list[str]
     content: str

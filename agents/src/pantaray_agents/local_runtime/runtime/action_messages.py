@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from contextlib import closing
 from typing import Literal, cast
 
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
@@ -57,7 +58,7 @@ from .action_message_replay import (
     _validate_idempotent_replay,
 )
 from .action_message_withdrawal import refuse_withdrawn_message_in_connection
-from .action_queue import build_local_action_enqueue_request
+from .action_queue import enqueue_action_message_job
 from .action_queued_message_adoption import WaitingMessages
 from .action_resumability import action_accepts_followup_turn
 from .action_suggestion_adapter import (
@@ -70,8 +71,6 @@ from .action_suggestion_reply import (
     insert_opening_assistant_message,
 )
 from .identity import verify_current_owner
-from .job_enqueue import enqueue_local_job
-from .job_payload_builder import build_action_job_payload
 from .look_back_target import takes_look_back_turn
 from .runtime_env import (
     read_local_runtime_artifact_root,
@@ -88,6 +87,8 @@ ACTION_SCRATCH_EXECUTION_TARGET_JSON = '{"kind":"scratch"}'
 
 def submit_action_message(
     command: SubmitActionMessageCommand,
+    *,
+    write_lock_timeout_ms: int | None = None,
 ) -> SubmitActionMessageResult:
     """Persist one USER turn and start or defer execution transactionally."""
 
@@ -96,7 +97,12 @@ def submit_action_message(
     created_at = now_utc_iso()
     user_message_json = serialize_action_user_message(command.message)
 
-    with sqlite3.connect(db_path) as connection:
+    if write_lock_timeout_ms is None:
+        connection = sqlite3.connect(db_path)
+    else:
+        busy_timeout_ms = write_lock_timeout_ms
+        connection = sqlite3.connect(db_path, timeout=busy_timeout_ms / 1_000)
+    with closing(connection):
         connection.row_factory = sqlite3.Row
         configure_connection(connection, busy_timeout_ms)
         with (
@@ -149,7 +155,7 @@ def submit_action_message(
             )
             if starts_run:
                 assert process_id is not None and job_id is not None
-                _enqueue_action_message_job(
+                enqueue_action_message_job(
                     connection=connection,
                     action_id=action_id,
                     process_id=process_id,
@@ -554,43 +560,6 @@ def _insert_user_step(
             created_at,
         ),
     )
-
-
-def _enqueue_action_message_job(
-    *,
-    connection: sqlite3.Connection,
-    action_id: str,
-    process_id: str,
-    job_id: str,
-    user_step_id: str,
-    user_id: str,
-    suggestion_id: str | None,
-    created_at: str,
-) -> None:
-    payload = build_action_job_payload(
-        {
-            "job_id": job_id,
-            "process_id": process_id,
-            "action_id": action_id,
-            "user_id": user_id,
-            "continuation_ref": {
-                "kind": "user_step",
-                "user_step_id": user_step_id,
-            },
-        }
-    )
-    enqueue_result = enqueue_local_job(
-        connection=connection,
-        request=build_local_action_enqueue_request(
-            payload,
-            scheduled_at=created_at,
-            suggestion_id=suggestion_id,
-        ),
-    )
-    if not enqueue_result["inserted_new"]:
-        raise ActionMessageConflictError(
-            "Action already has an active USER message execution"
-        )
 
 
 __all__ = [

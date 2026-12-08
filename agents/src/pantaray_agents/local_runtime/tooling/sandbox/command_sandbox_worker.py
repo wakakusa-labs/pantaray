@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import errno
 import os
 import signal
 import stat
@@ -60,13 +61,15 @@ def _emit_message(message: BaseModel) -> None:
 def _temp_quota_exceeded(request: SandboxCommandSpec) -> bool:
     total = 0
     for path in Path(request.temp_dir).rglob("*"):
-        # The command creates and removes its temp files while this walk runs.
-        with suppress(FileNotFoundError):
+        try:
             metadata = path.stat()
-            if stat.S_ISREG(metadata.st_mode):
-                total += metadata.st_size
-                if total > request.temp_storage_limit_bytes:
-                    return True
+        except OSError as error:
+            if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+                continue
+            raise
+        total += metadata.st_size if stat.S_ISREG(metadata.st_mode) else 0
+        if total > request.temp_storage_limit_bytes:
+            return True
     return False
 
 
@@ -239,8 +242,7 @@ async def _run_helper(request: BrokerToSandboxCommandRequest) -> int:
         temp_quota_exceeded=temp_quota_exceeded,
     )
     if timed_out or budget_exceeded_kind is not None:
-        # The broker kills the tracked group after receiving this receipt. The
-        # helper cannot kill its own group before the receipt reaches the broker.
+        # The broker kills the tracked group, including the helper, after this receipt.
         returncode = -signal.SIGKILL
         if not timed_out and budget_exceeded_kind == "temp_storage_limit":
             # A final scan can find excess after the command has already exited.

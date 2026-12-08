@@ -4,6 +4,7 @@ import asyncio
 import os
 import signal
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -157,3 +158,38 @@ def test_temp_usage_skips_a_file_removed_during_the_walk(
         update={"temp_storage_limit_bytes": 10}
     )
     assert not command_sandbox_worker._temp_quota_exceeded(request)
+
+
+def test_temp_usage_continues_when_a_parent_directory_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = tmp_path / "build"
+    parent.mkdir()
+    child = parent / "old-output"
+    child.touch()
+    kept = tmp_path / "kept"
+    kept.write_bytes(b"k" * 10)
+    real_rglob = Path.rglob
+
+    def enumerate_during_replacement(root: Path, pattern: str) -> Iterator[Path]:
+        paths = list(real_rglob(root, pattern))
+        paths.remove(child)
+        child.unlink()
+        parent.rmdir()
+        parent.touch()
+        yield child
+        yield from paths
+
+    monkeypatch.setattr(Path, "rglob", enumerate_during_replacement)
+
+    request = _sleeping_command(tmp_path).model_copy(
+        update={"temp_storage_limit_bytes": 9}
+    )
+    assert command_sandbox_worker._temp_quota_exceeded(request)
+
+
+def test_temp_usage_skips_a_circular_symlink(tmp_path: Path) -> None:
+    link = tmp_path / "link"
+    link.symlink_to(link.name)
+
+    assert not command_sandbox_worker._temp_quota_exceeded(_sleeping_command(tmp_path))

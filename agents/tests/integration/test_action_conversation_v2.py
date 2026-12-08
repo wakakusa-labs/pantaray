@@ -4,8 +4,12 @@ import json
 import logging
 import sqlite3
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
+from threading import Event
 
 import pytest
 from fastapi import FastAPI
@@ -41,6 +45,7 @@ from pantaray_agents.local_runtime.memory_catalog.models import MemoryDocument
 from pantaray_agents.local_runtime.memory_catalog.repository import (
     ensure_preparing_node,
 )
+from pantaray_agents.local_runtime.runtime import action_messages as submission
 from pantaray_agents.local_runtime.runtime.action_approval_review import (
     action_request_rows,
     action_request_words,
@@ -101,6 +106,7 @@ from pantaray_agents.local_runtime.tooling.agent_experience.action_history impor
     ActionTurnWindow,
     AgentExperienceActionHistoryTools,
 )
+from pantaray_agents.routers import action_messages as message_router
 from pantaray_agents.routers.local.registry import register_local_routers
 from pantaray_agents.schema.action_conversation import (
     ActionConversationPage,
@@ -186,6 +192,75 @@ def _message(
             "language": "ja",
         },
     }
+
+
+def test_message_waits_for_a_competing_writer_and_replays_without_duplication(
+    runtime_client: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, db_path = runtime_client
+    monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", "1")
+    began_write = Event()
+
+    def trace_begin(sql: str) -> None:
+        if sql == "BEGIN IMMEDIATE":
+            began_write.set()
+
+    def watch_connection(connection: sqlite3.Connection, busy_timeout_ms: int) -> None:
+        configure_connection(connection, busy_timeout_ms)
+        connection.set_trace_callback(trace_begin)
+
+    monkeypatch.setattr(submission, "configure_connection", watch_connection)
+    request = _message("contended", "Continue after storage becomes available")
+    with (
+        closing(sqlite3.connect(db_path)) as writer,
+        ThreadPoolExecutor(max_workers=1) as executor,
+    ):
+        writer.execute("BEGIN IMMEDIATE")
+        sending = executor.submit(client.post, MESSAGES_PATH, json=request)
+        try:
+            assert began_write.wait(timeout=5)
+            # Keep the writer locked beyond the configured background timeout.
+            with pytest.raises(TimeoutError):
+                sending.result(timeout=0.25)
+        finally:
+            writer.rollback()
+        response = sending.result(timeout=5)
+
+    assert response.status_code == 200, response.text
+    replay = client.post(MESSAGES_PATH, json=request)
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == response.json()
+    with closing(sqlite3.connect(db_path)) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM agent_action_steps WHERE user_message_id = ?",
+            ("contended",),
+        ).fetchone() == (1,)
+        assert connection.execute("SELECT COUNT(*) FROM jobs").fetchone() == (1,)
+
+
+def test_message_reports_the_database_still_busy_without_saving_the_turn(
+    runtime_client: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, db_path = runtime_client
+    monkeypatch.setattr(
+        message_router,
+        "submit_canonical_action_message",
+        partial(submit_action_message, write_lock_timeout_ms=1),
+    )
+    with closing(sqlite3.connect(db_path)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        response = client.post(MESSAGES_PATH, json=_message("busy", "Wait"))
+        writer.rollback()
+
+    assert response.status_code == 503, response.text
+    detail = response.json()["detail"]
+    assert detail["error_code"] == "ACTION_MESSAGE_STORAGE_BUSY"
+    assert detail["error_message"] == "Local storage is busy. Try again."
+    with closing(sqlite3.connect(db_path)) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM agent_action_steps WHERE user_message_id = ?",
+            ("busy",),
+        ).fetchone() == (0,)
 
 
 def _claim_and_prepare(

@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from collections.abc import Mapping
+from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from pydantic.json_schema import JsonSchemaValue
 
+from pantaray_agents.agents.core.errors import PublicAgentHTTPError
 from pantaray_agents.auth_http import get_current_user_id_from_token
 from pantaray_agents.local_runtime.runtime.action_file_attachments import (
     ActionFileAttachmentUnavailableError,
@@ -29,7 +32,7 @@ from pantaray_agents.local_runtime.runtime.action_messages import (
     SubmitActionMessageResult,
 )
 from pantaray_agents.local_runtime.runtime.action_messages import (
-    submit_action_message as submit_canonical_action_message,
+    submit_action_message as _submit_canonical_action_message,
 )
 from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
 from pantaray_agents.schema.agent.action_message_http import (
@@ -49,6 +52,8 @@ from pantaray_agents.schema.agent.action_message_http import (
     ActionMessageWithdrawConflictFailure,
     ActionResumeHttpRequest,
 )
+from pantaray_agents.schema.agent.base import ErrorType
+from pantaray_agents.schema.repository_errors import is_retryable_repository_exception
 from pantaray_agents.security.storage_paths import validate_image_storage_path
 from pantaray_agents.tasks.todo_completion_check import request_todo_check_on_reply
 
@@ -62,6 +67,12 @@ _VALIDATION_REASON_BY_TYPE: dict[str, ActionMessageValidationReason] = {
     "extra_forbidden": "extra_field",
 }
 _DISCRIMINATOR_LOCATORS = frozenset({"new", "existing"})
+
+# Electron gives these operations 30 seconds. Leave 5 seconds for the
+# transaction and response after SQLite acquires the write lock.
+submit_canonical_action_message = partial(
+    _submit_canonical_action_message, write_lock_timeout_ms=25_000
+)
 
 
 class _ImageStoragePathError(ValueError):
@@ -90,6 +101,23 @@ def _inline_local_schema_references(schema: JsonSchemaValue) -> JsonSchemaValue:
     result = inline(schema)
     assert isinstance(result, dict)
     return result
+
+
+async def _submit_action_message(
+    command: SubmitActionMessageCommand,
+) -> SubmitActionMessageResult:
+    try:
+        return await asyncio.to_thread(submit_canonical_action_message, command)
+    except sqlite3.OperationalError as exc:
+        if not is_retryable_repository_exception(exc):
+            raise
+        raise PublicAgentHTTPError(
+            "Action message submission is waiting on a busy database",
+            error_code="ACTION_MESSAGE_STORAGE_BUSY",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            error_type=ErrorType.REPOSITORY_ERROR,
+            public_message="Local storage is busy. Try again.",
+        ) from exc
 
 
 @router.post(
@@ -149,7 +177,7 @@ async def submit_action_message(
     except _ImageStoragePathError:
         return _message_field_failure("message.images")
     try:
-        result = await asyncio.to_thread(submit_canonical_action_message, command)
+        result = await _submit_action_message(command)
     except ActionFileAttachmentUnavailableError:
         return _message_field_failure("message.files")
     except ActionNotFoundError:
@@ -220,7 +248,7 @@ async def resume_action(
         origin="resume",
     )
     try:
-        result = await asyncio.to_thread(submit_canonical_action_message, command)
+        result = await _submit_action_message(command)
     except ActionNotFoundError:
         return _not_found_failure()
     except ActionMessageConflictError as exc:

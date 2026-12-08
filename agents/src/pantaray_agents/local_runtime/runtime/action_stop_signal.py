@@ -24,12 +24,10 @@ re-reading: the run is stopping.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
-from pantaray_agents.local_runtime.storage.migrations.connection import (
-    configure_connection,
-)
 
 _STOP_REQUESTED_SQL = """
 SELECT EXISTS(
@@ -56,8 +54,10 @@ def action_stop_requested(
 
     if busy_timeout_ms <= 0:
         raise MigrationError("LOCAL_DB_BUSY_TIMEOUT_MS must be a positive integer")
-    with sqlite3.connect(db_path) as connection:
-        configure_connection(connection, busy_timeout_ms)
+    database_uri = f"{db_path.absolute().as_uri()}?mode=ro"
+    with closing(
+        sqlite3.connect(database_uri, uri=True, timeout=busy_timeout_ms / 1_000)
+    ) as connection:
         return action_stop_requested_in_connection(
             connection, user_id=user_id, action_id=action_id, job_id=job_id
         )

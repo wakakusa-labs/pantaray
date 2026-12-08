@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
+
+import pytest
 
 from pantaray_agents.local_runtime.runtime.action_stop_signal import (
     action_stop_requested,
@@ -53,13 +56,22 @@ def test_a_running_action_without_a_stop_keeps_going(tmp_path: Path) -> None:
     assert _stop_requested(_runtime_db(tmp_path)) is False
 
 
+def test_polling_a_missing_runtime_database_does_not_create_it(tmp_path: Path) -> None:
+    db_path = tmp_path / "runtime.db"
+
+    with pytest.raises(sqlite3.OperationalError):
+        _stop_requested(db_path)
+
+    assert not db_path.exists()
+
+
 def test_the_job_stop_fence_is_observed_before_the_action_terminal(
     tmp_path: Path,
 ) -> None:
     """子が生きている Stop は fence だけを書く。実行中の呼び出しはそれを読む。"""
 
     db_path = _runtime_db(tmp_path)
-    with sqlite3.connect(db_path) as connection:
+    with closing(sqlite3.connect(db_path)) as connection:
         connection.execute(
             "UPDATE jobs SET cancel_requested_at = ? WHERE job_id = ?",
             ("2026-09-08T00:00:01Z", _JOB_ID),
@@ -70,8 +82,10 @@ def test_the_job_stop_fence_is_observed_before_the_action_terminal(
             ).fetchone()[0]
             != "canceled"
         )
+        assert _stop_requested(db_path) is False
+        connection.commit()
+        assert _stop_requested(db_path) is True
 
-    assert _stop_requested(db_path) is True
     # 別 job の fence は、この run を止めない。
     assert _stop_requested(db_path, job_id="job-other") is False
 

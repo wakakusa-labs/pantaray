@@ -3,13 +3,17 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from collections.abc import Iterator
-from contextlib import closing
+from collections.abc import Callable, Iterator
+from contextlib import closing, suppress
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from PIL import Image
 
 from pantaray_agents.action_status import (
     ACTION_FAILURE_STAGE_RUNNING_FAILED,
@@ -22,28 +26,18 @@ from pantaray_agents.agents.action_agent.runtime.handlers.nodes.user_request imp
     project_persisted_user_request_step,
 )
 from pantaray_agents.agents.action_agent.runtime.state import create_initial_state
-from pantaray_agents.hooks.definitions import (
-    HookDefinition,
-    RunJob,
-    load_hook_definitions,
-)
+from pantaray_agents.auth_http import authentication_failed_exception
+from pantaray_agents.hooks.definitions import HookDefinition, RunJob
 from pantaray_agents.hooks.engine import run_hook_tick
 from pantaray_agents.local_runtime.action_conversation.history_deletion import (
     delete_history_item,
 )
-from pantaray_agents.local_runtime.hooks.builtin import (
-    GATE_NAMES,
-    PREDICATE_NAMES,
-    _validate_run,
-    builtin_hooks,
-)
-from pantaray_agents.local_runtime.hooks.events import (
-    EVENT_NAMES,
-    ActionFeedbackRequested,
-)
+from pantaray_agents.local_runtime.hooks.builtin import builtin_hooks
+from pantaray_agents.local_runtime.hooks.events import ActionFeedbackRequested
 from pantaray_agents.local_runtime.hooks.inbox import SqliteHookInbox, record_event_for
 from pantaray_agents.local_runtime.hooks.jobs import enqueue_hook_job, run_is_active
 from pantaray_agents.local_runtime.hooks.states import SqliteHookStateStore
+from pantaray_agents.local_runtime.llm_proxy.content_files import prepare_content_file
 from pantaray_agents.local_runtime.memory_catalog.checkpoint import (
     serialize_memory_draft,
 )
@@ -55,6 +49,10 @@ from pantaray_agents.local_runtime.memory_catalog.repository import (
 from pantaray_agents.local_runtime.runtime.action_feedback_evidence import (
     ActionFeedbackEvidence,
     load_action_feedback_evidence_in_connection,
+)
+from pantaray_agents.local_runtime.runtime.action_feedback_outcome import (
+    VerifiedActionFeedbackReceipt,
+    load_latest_verified_action_feedback,
 )
 from pantaray_agents.local_runtime.runtime.action_job_runtime_repository import (
     ActionJobExecutionContext,
@@ -93,22 +91,46 @@ from pantaray_agents.local_runtime.runtime.local_worker import (
     build_default_local_worker_specs,
     run_next_local_job,
 )
+from pantaray_agents.local_runtime.runtime.process_events import (
+    append_process_event_in_connection,
+)
+from pantaray_agents.local_runtime.runtime.runtime_env import (
+    read_local_runtime_artifact_root,
+)
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
 from pantaray_agents.local_runtime.storage.migrations import load_default_migrations
 from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
 from pantaray_agents.local_runtime.storage.users import ensure_user_row
+from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
+    resolve_action_storage_paths,
+)
+from pantaray_agents.local_runtime.tooling.bootstrap import (
+    ensure_action_scratch_execution_context,
+)
+from pantaray_agents.routers.action_feedback_results import (
+    router as feedback_result_router,
+)
 from pantaray_agents.schema.agent.action import RuntimeStateCheckpointPayload
 from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
 from pantaray_agents.tasks.internal_jobs.action_feedback import (
     ACTION_FEEDBACK_PREPARED_EVENT,
 )
 from pantaray_agents.utils.llm_types import GenerateContentConfig
+from pantaray_llm.contracts.action_turn import (
+    LlmActionTurnRequest,
+    LlmActionTurnResponse,
+)
 from pantaray_llm.contracts.json_value import JSONValue
 from pantaray_llm.contracts.tool_use import LlmToolCall
+from pantaray_llm.profiles import ACTION_EXECUTING_PROFILE_ID, SUGGESTION_PROFILE_ID
 
 from .migrated_db import prepare_test_database
+from .test_action_feedback_artifacts import _link
+from .test_action_feedback_document_revision import _html, _pdf, _PrintingDesktop
+from .test_suggestion_html_pages import desktop_session
+from .worker_daemon_test_support import set_minimum_local_runtime_env
 
 _USER = "user-1"
 _OTHER_USER = "user-2"
@@ -176,7 +198,7 @@ async def _finish(
     db_path: Path,
     run: StartedActionMessageResult,
     *,
-    output: str | None,
+    output: str | Callable[[], str] | None,
     prior_context: ActionJobExecutionContext | None = None,
 ) -> tuple[str, ActionJobExecutionContext]:
     payload = claim_next_pending_action_job(
@@ -191,6 +213,8 @@ async def _finish(
     ).prepare_execution(payload=payload, started_at=now_utc_iso())
     assert preparation.skip_outcome is None
     context = preparation.context
+    if callable(output):
+        output = output()
     memory_draft_json = None
     if output is not None:
         with closing(sqlite3.connect(db_path)) as connection, connection:
@@ -402,26 +426,8 @@ _FEEDBACK_HOOK_ID = "builtin.action_feedback"
 
 
 @pytest.fixture
-def feedback_hook(monkeypatch: pytest.MonkeyPatch) -> HookDefinition:
-    (hook,) = load_hook_definitions(
-        """
-        [[hooks]]
-        id = "builtin.action_feedback"
-        trigger = { on = ["action.feedback_requested"] }
-        deliver = { immediate = ["action.feedback_requested"], collapse = "all" }
-        requires = ["owner_settled", "background_can_send"]
-        run = { job = "review_action_feedback" }
-        """,
-        gate_names=GATE_NAMES,
-        event_names=EVENT_NAMES,
-        predicate_names=PREDICATE_NAMES,
-        validate_run=_validate_run,
-    )
-    monkeypatch.setattr(
-        "pantaray_agents.local_runtime.hooks.inbox.builtin_hooks",
-        lambda: (*builtin_hooks(), hook),
-    )
-    return hook
+def feedback_hook() -> HookDefinition:
+    return next(hook for hook in builtin_hooks() if hook.id == _FEEDBACK_HOOK_ID)
 
 
 def _feedback_tick(
@@ -486,11 +492,17 @@ def feedback_models(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, JSONValue
     ) -> object:
         assert isinstance(contents, list) and contents
         assert config.tool_use is not None
+        tool_name = config.tool_use.tools[0].name
+        assert config.inference_profile == (
+            ACTION_EXECUTING_PROFILE_ID
+            if tool_name == "submit_revised_answer"
+            else SUGGESTION_PROFILE_ID
+        )
         return SimpleNamespace(
             tool_calls=(
                 LlmToolCall(
                     call_id="review",
-                    name=config.tool_use.tools[0].name,
+                    name=tool_name,
                     arguments=replies.pop(0),
                 ),
             ),
@@ -516,18 +528,80 @@ def feedback_models(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, JSONValue
     return replies
 
 
-def test_feedback_intake_runs_after_send_and_prepares_a_correction_once(
+_BASELINE = "The price depends."
+_CORRECTION = "Please replace the vague price with $120 monthly and $1,440 total."
+_REVISED = "The proposal costs $120 per month and $1,440 in total."
+_CRITERION = "State figures for a month and for the whole proposal."
+
+
+def _passing_text_review() -> dict[str, JSONValue]:
+    return {
+        "findings": [
+            {
+                "criterion_id": "feedback:1",
+                "status": "pass",
+                "reason": "The revised answer states the two supplied prices.",
+                "citations": [
+                    {
+                        "evidence_id": "source:correction",
+                        "modality": "text",
+                        "quote": "$120 monthly and $1,440 total",
+                    },
+                    {
+                        "evidence_id": "baseline:answer",
+                        "modality": "text",
+                        "quote": _BASELINE,
+                    },
+                    {
+                        "evidence_id": "candidate:answer",
+                        "modality": "text",
+                        "quote": _REVISED,
+                    },
+                ],
+            }
+        ]
+    }
+
+
+def _latest_revision(
+    db_path: Path, action_id: str
+) -> VerifiedActionFeedbackReceipt | None:
+    with closing(sqlite3.connect(db_path)) as connection:
+        return load_latest_verified_action_feedback(
+            connection, user_id=_USER, action_id=action_id
+        )
+
+
+@pytest.fixture
+def result_client() -> Iterator[TestClient]:
+    async def authenticate(token: str | None) -> str:
+        if token not in {_USER, _OTHER_USER}:
+            raise authentication_failed_exception()
+        return token
+
+    app = FastAPI()
+    app.include_router(feedback_result_router)
+    app.state.authenticate_request = authenticate
+    with TestClient(app) as client:
+        yield client
+
+
+def test_feedback_worker_revises_privately_and_delivers_only_a_verified_result(
     runtime: Path,
     feedback_models: list[dict[str, JSONValue]],
     feedback_hook: HookDefinition,
     monkeypatch: pytest.MonkeyPatch,
+    result_client: TestClient,
 ) -> None:
     initial = _submit("original", "Write a proposal.")
     assert isinstance(initial, StartedActionMessageResult)
     assert not _feedback_inbox(runtime).read(_FEEDBACK_HOOK_ID)
-    event_id, _ = asyncio.run(_finish(runtime, initial, output="The price depends."))
-    message = "Please replace the vague price with monthly and total figures."
-    feedback = _submit("correction", message, action_id=initial.action_id)
+    # The Action tool bootstrap creates this layout during ordinary execution.
+    resolve_action_storage_paths(
+        db_path=runtime, user_id=_USER, action_id=initial.action_id
+    ).workspace.mkdir(parents=True)
+    event_id, _ = asyncio.run(_finish(runtime, initial, output=_BASELINE))
+    feedback = _submit("correction", _CORRECTION, action_id=initial.action_id)
     assert isinstance(feedback, StartedActionMessageResult)
     (delivery,) = _feedback_inbox(runtime).read(_FEEDBACK_HOOK_ID)
     assert delivery.payload == {
@@ -537,13 +611,28 @@ def test_feedback_intake_runs_after_send_and_prepares_a_correction_once(
     _feedback_tick(runtime, feedback_hook, connected=False)
     assert not _intake_worker(runtime)
 
-    feedback_models.append(
-        {
-            "kind": "correction",
-            "feedback_excerpt": "replace the vague price",
-            "deficiency": "The draft names no price.",
-            "criteria": ["State figures for a month and for the whole proposal."],
-        }
+    feedback_models.extend(
+        (
+            {
+                "kind": "correction",
+                "feedback_excerpt": "replace the vague price",
+                "deficiency": "The draft names no price.",
+                "criteria": [_CRITERION],
+            },
+            {"text": "The proposal costs $120 per month."},
+            {
+                "findings": [
+                    {
+                        "criterion_id": "feedback:1",
+                        "status": "fail",
+                        "reason": "The total is still missing.",
+                        "citations": [],
+                    }
+                ]
+            },
+            {"text": _REVISED},
+            _passing_text_review(),
+        )
     )
     _feedback_tick(runtime, feedback_hook)
     # The intake must read the database it claimed even if a different default
@@ -563,10 +652,23 @@ def test_feedback_intake_runs_after_send_and_prepares_a_correction_once(
                 "prior_terminal_event_id": event_id,
                 "feedback_excerpt": "replace the vague price",
                 "deficiency": "The draft names no price.",
-                "criteria": ["State figures for a month and for the whole proposal."],
+                "criteria": [_CRITERION],
             },
         )
     ]
+
+    result_url = f"/v1/agents/users/{_USER}/actions/{initial.action_id}/feedback-result"
+    assert result_client.get(result_url).status_code == 401
+    response = result_client.get(
+        result_url, headers={"Authorization": f"Bearer {_USER}"}
+    )
+    assert response.status_code == 200
+    assert response.json()["answer"] == _REVISED
+    assert response.json()["feedback_step_id"] == feedback.user_step_id
+    denied = result_client.get(
+        result_url, headers={"Authorization": f"Bearer {_OTHER_USER}"}
+    )
+    assert denied.status_code == 403
 
     # Replay the same durable notification after terminal completion.
     with closing(sqlite3.connect(runtime)) as connection, connection:
@@ -580,6 +682,8 @@ def test_feedback_intake_runs_after_send_and_prepares_a_correction_once(
     _feedback_tick(runtime, feedback_hook)
     assert not _intake_worker(runtime)
     assert _prepared_feedback(runtime) == prepared
+    verified = _latest_revision(runtime, initial.action_id)
+    assert verified is not None
 
     asyncio.run(_finish(runtime, feedback, output="The revised proposal."))
     _submit(
@@ -597,6 +701,268 @@ def test_feedback_intake_runs_after_send_and_prepares_a_correction_once(
     assert _intake_worker(runtime)
     assert not feedback_models
     assert _prepared_feedback(runtime) == prepared
+    assert _latest_revision(runtime, initial.action_id) == verified
+
+
+def test_feedback_worker_resumes_a_persisted_brief_without_classifying(
+    runtime: Path,
+    feedback_models: list[dict[str, JSONValue]],
+    feedback_hook: HookDefinition,
+) -> None:
+    initial = _submit("original", "Write a proposal.")
+    assert isinstance(initial, StartedActionMessageResult)
+    resolve_action_storage_paths(
+        db_path=runtime, user_id=_USER, action_id=initial.action_id
+    ).workspace.mkdir(parents=True)
+    event_id, _ = asyncio.run(_finish(runtime, initial, output=_BASELINE))
+    feedback = _submit("correction", _CORRECTION, action_id=initial.action_id)
+    assert isinstance(feedback, StartedActionMessageResult)
+    _feedback_tick(runtime, feedback_hook)
+    with closing(sqlite3.connect(runtime)) as connection, connection:
+        (process_id,) = connection.execute(
+            "SELECT process_id FROM jobs WHERE job_type = ?",
+            (LOCAL_ACTION_FEEDBACK_JOB_TYPE,),
+        ).fetchone()
+        append_process_event_in_connection(
+            connection=connection,
+            process_id=process_id,
+            event_name=ACTION_FEEDBACK_PREPARED_EVENT,
+            payload={
+                "feedback_step_id": feedback.user_step_id,
+                "prior_terminal_event_id": event_id,
+                "feedback_excerpt": "replace the vague price",
+                "deficiency": "The draft names no price.",
+                "criteria": [_CRITERION],
+            },
+            created_at=now_utc_iso(),
+        )
+
+    feedback_models.extend(({"text": _REVISED}, _passing_text_review()))
+    assert _intake_worker(runtime)
+    assert not feedback_models
+    assert len(_prepared_feedback(runtime)) == 1
+    assert _latest_revision(runtime, initial.action_id) is not None
+
+
+@pytest.mark.asyncio
+async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
+    runtime: Path,
+    feedback_hook: HookDefinition,
+    feedback_models: list[dict[str, JSONValue]],
+    result_client: TestClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_minimum_local_runtime_env(
+        monkeypatch=monkeypatch, db_path=runtime, tmp_path=tmp_path
+    )
+    artifact_root = read_local_runtime_artifact_root()
+    artifact_root.mkdir()
+    initial = _submit("original", "Produce the report in PDF and standalone HTML.")
+    assert isinstance(initial, StartedActionMessageResult)
+
+    def produce_baseline() -> str:
+        context = ensure_action_scratch_execution_context(
+            db_path=runtime,
+            busy_timeout_ms=_BUSY_TIMEOUT_MS,
+            user_id=_USER,
+            action_id=initial.action_id,
+            started_at=now_utc_iso(),
+            allowed_tool_ids=(),
+        )
+        pdf = context.workspace_path / "report.pdf"
+        html = context.workspace_path / "source.html"
+        pdf.write_bytes(_pdf(False))
+        html.write_text(_html(False))
+        return f"[PDF]({_link(pdf)})\n[HTML]({_link(html)})"
+
+    await _finish(runtime, initial, output=produce_baseline)
+    correction = _submit(
+        "correction", "Use a green cover.", action_id=initial.action_id
+    )
+    assert isinstance(correction, StartedActionMessageResult)
+    _feedback_tick(runtime, feedback_hook)
+    judge_images = 0
+
+    async def generate_content(
+        *, contents: list[str | dict[str, object]], config: GenerateContentConfig
+    ) -> object:
+        nonlocal judge_images
+        request = config.tool_use
+        assert request is not None
+        prompt = "".join(part for part in contents if isinstance(part, str))
+        arguments: dict[str, JSONValue]
+        if isinstance(request, LlmActionTurnRequest):
+            assert config.inference_profile == ACTION_EXECUTING_PROFILE_ID
+            _, details = prompt.split("\n", 1)
+            candidate = Path(json.loads(details)["candidate_folder"])
+            if not (candidate / "source.html").exists():
+                name = "apply_patch"
+                arguments = {
+                    "changes": [
+                        {
+                            "op": "add",
+                            "path": "source.html",
+                            "new_lines": [_html(True)],
+                            "trailing_newline": False,
+                        }
+                    ]
+                }
+            elif not (candidate / "report.pdf").exists():
+                name = "save_html_as_pdf"
+                arguments = {
+                    "path": str(candidate / "source.html"),
+                    "pdf_path": "report.pdf",
+                }
+            else:
+                name = "stage_feedback_documents"
+                arguments = {"paths": ["report.pdf", "source.html"]}
+            return SimpleNamespace(
+                action_turn=LlmActionTurnResponse(
+                    mode="action_turn",
+                    messages=[],
+                    calls=[LlmToolCall(name=name, call_id=name, arguments=arguments)],
+                )
+            )
+        assert config.inference_profile == SUGGESTION_PROFILE_ID
+        name = request.tools[0].name
+        if name == "submit_action_feedback":
+            arguments = {
+                "kind": "correction",
+                "feedback_excerpt": "Use a green cover.",
+                "deficiency": "The cover was red.",
+                "criteria": ["Use a green cover."],
+            }
+        else:
+            assert name == "submit_quality_review"
+            assert request.conversation is None
+            assert _latest_revision(runtime, initial.action_id) is None
+            query = json.loads(
+                prompt.split("Acceptance criteria and evidence units\n", 1)[1]
+            )
+            units = {item["evidence_id"]: item for item in query["evidence"]}
+            images = {}
+            for part in contents:
+                if isinstance(part, str):
+                    continue
+                file_data = part["file_data"]
+                assert isinstance(file_data, dict)
+                prepared = prepare_content_file(file_data=file_data, user_id=_USER)
+                images[file_data["application_ref"]] = prepared.payload
+            findings: list[JSONValue] = []
+            for criterion in query["criteria"]:
+                citations: list[JSONValue] = []
+                for need in criterion["requires"]:
+                    for evidence_id in need["required_ids"]:
+                        unit = units[evidence_id]
+                        quote = None
+                        if need["modality"] == "visual":
+                            screenshot = Image.open(
+                                BytesIO(images[unit["image_ref"]])
+                            ).convert("RGB")
+                            red, green, _ = screenshot.getpixel(
+                                (screenshot.width // 12, screenshot.height * 11 // 12)
+                            )
+                            assert green > red
+                            judge_images += 1
+                        else:
+                            quote = unit["text"].strip().splitlines()[-1]
+                            if need["role"] == "baseline":
+                                assert "Red cover" in quote
+                            elif need["role"] == "candidate":
+                                assert "Green cover" in quote
+                        citations.append(
+                            {
+                                "evidence_id": evidence_id,
+                                "modality": need["modality"],
+                                "quote": quote,
+                            }
+                        )
+                findings.append(
+                    {
+                        "criterion_id": criterion["criterion_id"],
+                        "status": "pass",
+                        "reason": "The reviewed page uses a green cover.",
+                        "citations": citations,
+                    }
+                )
+            arguments = {"findings": findings}
+        return SimpleNamespace(
+            tool_calls=(LlmToolCall(name=name, call_id=name, arguments=arguments),)
+        )
+
+    monkeypatch.setattr(
+        "pantaray_agents.dependencies.get_llm_client",
+        lambda: SimpleNamespace(
+            aio=SimpleNamespace(
+                models=SimpleNamespace(generate_content=generate_content)
+            )
+        ),
+    )
+    with desktop_session() as desktop:
+        server = asyncio.create_task(_PrintingDesktop(desktop, artifact_root).serve())
+        try:
+            assert await asyncio.to_thread(_intake_worker, runtime)
+        finally:
+            server.cancel()
+            with suppress(asyncio.CancelledError):
+                await server
+
+    assert judge_images == 2
+    url = f"/v1/agents/users/{_USER}/actions/{initial.action_id}/feedback-result"
+    headers = {"Authorization": f"Bearer {_USER}"}
+    response = result_client.get(url, headers=headers)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["feedback_step_id"] == correction.user_step_id
+    assert [item["name"] for item in result["files"]] == ["report.pdf", "source.html"]
+    for item in result["files"]:
+        index = item["file_index"]
+        download = result_client.get(
+            f"{url}/{result['process_id']}/files/{index}", headers=headers
+        )
+        assert download.status_code == 200
+        if item["name"] == "report.pdf":
+            assert download.content == _pdf(True)
+        else:
+            assert download.text == _html(True)
+    original_workspace = resolve_action_storage_paths(
+        db_path=runtime, user_id=_USER, action_id=initial.action_id
+    ).workspace
+    assert (original_workspace / "report.pdf").read_bytes() == _pdf(False)
+    assert (original_workspace / "source.html").read_text() == _html(False)
+    with closing(sqlite3.connect(runtime)) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM todo_items").fetchone() == (0,)
+
+
+def test_feedback_worker_keeps_an_unsubstantiated_verdict_private(
+    runtime: Path,
+    feedback_models: list[dict[str, JSONValue]],
+    feedback_hook: HookDefinition,
+) -> None:
+    initial = _submit("original", "Write a proposal.")
+    assert isinstance(initial, StartedActionMessageResult)
+    asyncio.run(_finish(runtime, initial, output=_BASELINE))
+    _submit("correction", _CORRECTION, action_id=initial.action_id)
+    _feedback_tick(runtime, feedback_hook)
+    feedback_models.extend(
+        (
+            {
+                "kind": "correction",
+                "feedback_excerpt": "replace the vague price",
+                "deficiency": "The draft names no price.",
+                "criteria": [_CRITERION],
+            },
+            {"text": "The fee will be confirmed later."},
+            # The verdict quotes numbers that do not appear in this candidate.
+            _passing_text_review(),
+        )
+    )
+
+    with pytest.raises(LocalJobExecutionError, match="QualityReviewError"):
+        _intake_worker(runtime)
+    assert not feedback_models
+    assert _latest_revision(runtime, initial.action_id) is None
 
 
 def test_feedback_intake_discards_missing_baseline_without_running_model(
@@ -696,7 +1062,13 @@ def test_deleting_an_action_removes_its_unprocessed_feedback(
     assert not _feedback_inbox(runtime).read(_FEEDBACK_HOOK_ID)
 
 
-def test_unregistered_feedback_hook_creates_no_inbox_delivery(runtime: Path) -> None:
+def test_unregistered_feedback_hook_creates_no_inbox_delivery(
+    runtime: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "pantaray_agents.local_runtime.hooks.inbox.builtin_hooks",
+        lambda: tuple(hook for hook in builtin_hooks() if hook.id != _FEEDBACK_HOOK_ID),
+    )
     initial = _submit("original", "Write a proposal.")
     assert isinstance(initial, StartedActionMessageResult)
     asyncio.run(_finish(runtime, initial, output="The price depends."))

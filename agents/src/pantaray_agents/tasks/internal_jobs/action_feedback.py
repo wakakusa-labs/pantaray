@@ -1,4 +1,4 @@
-"""Prepare a private revision brief from an Action user's correction."""
+"""Repair and verify an Action result privately after a user correction."""
 
 from __future__ import annotations
 
@@ -7,18 +7,49 @@ import json
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import LlmToolUseMixin
+from pantaray_agents.agents.action_feedback.repair import (
+    CANDIDATE_ANSWER_ID,
+    ActionFeedbackRepairCase,
+    VerifiedRepair,
+    make_text_repair_candidate,
+    repair_action_feedback,
+)
+from pantaray_agents.agents.action_feedback.verification import (
+    EvidenceRequirement,
+    QualityReviewSender,
+    ReviewCriterion,
+    ReviewEvidence,
+)
+from pantaray_agents.agents.core.llm_file_inputs import tool_image_file_input
+from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import (
+    ActionTurnReply,
+    LlmToolUseMixin,
+)
 from pantaray_agents.agents.core.mixins.llm_usage import CountingSink
+from pantaray_agents.conversation.loop import ConversationRequest
+from pantaray_agents.local_runtime.action_conversation.history_row_summary import (
+    linked_document_paths,
+)
 from pantaray_agents.local_runtime.runtime.action_feedback_evidence import (
     ActionFeedbackEvidence,
     load_action_feedback_evidence_in_connection,
 )
+from pantaray_agents.local_runtime.runtime.action_feedback_outcome import (
+    load_verified_action_feedback,
+    record_verified_action_feedback_in_connection,
+)
 from pantaray_agents.local_runtime.runtime.action_feedback_queue import (
     ActionFeedbackJobPayload,
+)
+from pantaray_agents.local_runtime.runtime.action_feedback_result_storage import (
+    ActionFeedbackResultFile,
+    store_verified_action_feedback_result,
 )
 from pantaray_agents.local_runtime.runtime.db_execution_context import (
     resolve_local_runtime_db_config,
@@ -40,9 +71,20 @@ from pantaray_agents.local_runtime.storage.migrations.connection import (
     configure_connection,
 )
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
+from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
+    resolve_action_storage_paths,
+)
+from pantaray_agents.schema.agent.action_message_codec import (
+    render_action_user_visible_text,
+)
+from pantaray_agents.tasks.internal_jobs.action_feedback_document_revision import (
+    ActionFeedbackDocumentEvidenceError,
+    ActionFeedbackDocumentRevision,
+    revise_action_feedback_documents,
+)
 from pantaray_agents.utils.prompt_loader import load_config
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
-from pantaray_llm.profiles import SUGGESTION_PROFILE_ID
+from pantaray_llm.profiles import ACTION_EXECUTING_PROFILE_ID, SUGGESTION_PROFILE_ID
 
 ACTION_FEEDBACK_PREPARED_EVENT = "action_feedback_prepared"
 _PROMPT_NAME = "action/feedback_intake"
@@ -64,10 +106,9 @@ class ActionFeedbackBrief:
     criteria: tuple[str, ...]
 
 
-class _Decision(BaseModel):
+class _BriefDecision(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    kind: Literal["unrelated", "correction"]
     feedback_excerpt: Annotated[str, StringConstraints(max_length=_MAX_EXCERPT)] | None
     deficiency: Annotated[str, StringConstraints(max_length=_MAX_DEFICIENCY)] | None
     criteria: (
@@ -77,6 +118,15 @@ class _Decision(BaseModel):
         ]
         | None
     )
+
+
+class _Decision(_BriefDecision):
+    kind: Literal["unrelated", "correction"]
+
+
+class _PreparedDecision(_BriefDecision):
+    feedback_step_id: str
+    prior_terminal_event_id: str
 
 
 _TOOL = LlmToolDefinition(
@@ -100,13 +150,36 @@ _TOOL = LlmToolDefinition(
 )
 
 
-class _FeedbackClassifier(LlmToolUseMixin):
-    LLM_INFERENCE_PROFILE_ID = SUGGESTION_PROFILE_ID
+class _FeedbackModel(LlmToolUseMixin):
     DEFAULT_SYSTEM_INSTRUCTION = ""
 
-    def __init__(self, client: object) -> None:
+    def __init__(self, client: object, *, profile: str, user_id: str) -> None:
         self.client = client
         self.llm_config = {}
+        self.LLM_INFERENCE_PROFILE_ID = profile
+        self.sink = CountingSink()
+        self._user_id = user_id
+        self.send_tool_call: QualityReviewSender = partial(
+            self._generate_llm_tool_call,
+            sink=self.sink,
+            before_attempt=self._verify_owner,
+        )
+
+    def _verify_owner(self) -> None:
+        verify_current_owner(self._user_id)
+
+    async def send_turn(self, request: ConversationRequest) -> ActionTurnReply:
+        return await self._generate_llm_action_turn(
+            sink=self.sink,
+            prompt=request.prompt,
+            tools=request.tools,
+            max_parallel_tool_calls=request.max_parallel_tool_calls,
+            system_instruction=request.system_instruction,
+            file_inputs=[tool_image_file_input(image) for image in request.images],
+            conversation=request.conversation or None,
+            stage="action/feedback_document_revision",
+            before_attempt=self._verify_owner,
+        )
 
     async def classify(
         self, evidence: ActionFeedbackEvidence
@@ -115,8 +188,7 @@ class _FeedbackClassifier(LlmToolUseMixin):
         if not config.system_instruction:
             raise ActionFeedbackDecisionError("Action feedback instruction is missing")
         feedback = evidence.feedback_message.content.strip()
-        turn = await self._generate_llm_tool_call(
-            sink=CountingSink(),
+        turn = await self.send_tool_call(
             prompt=config.prompt.format(
                 input=json.dumps(
                     {
@@ -129,6 +201,7 @@ class _FeedbackClassifier(LlmToolUseMixin):
             ),
             tools=(_TOOL,),
             system_instruction=config.system_instruction,
+            file_inputs=[],
             stage=_PROMPT_NAME,
         )
         if (
@@ -143,21 +216,23 @@ class _FeedbackClassifier(LlmToolUseMixin):
             raise ActionFeedbackDecisionError(
                 "Invalid Action feedback decision"
             ) from None
-        return _check_decision(decision, feedback)
+        if decision.kind == "unrelated":
+            if any(
+                field is not None
+                for field in (
+                    decision.feedback_excerpt,
+                    decision.deficiency,
+                    decision.criteria,
+                )
+            ):
+                raise ActionFeedbackDecisionError(
+                    "Unrelated feedback has a revision brief"
+                )
+            return None
+        return _checked_brief(decision, feedback)
 
 
-def _check_decision(decision: _Decision, feedback: str) -> ActionFeedbackBrief | None:
-    if decision.kind == "unrelated":
-        if any(
-            field is not None
-            for field in (
-                decision.feedback_excerpt,
-                decision.deficiency,
-                decision.criteria,
-            )
-        ):
-            raise ActionFeedbackDecisionError("Unrelated feedback has a revision brief")
-        return None
+def _checked_brief(decision: _BriefDecision, feedback: str) -> ActionFeedbackBrief:
     excerpt = (decision.feedback_excerpt or "").strip()
     deficiency = (decision.deficiency or "").strip()
     criteria = [criterion.strip() for criterion in decision.criteria or []]
@@ -175,42 +250,44 @@ def _check_decision(decision: _Decision, feedback: str) -> ActionFeedbackBrief |
     return ActionFeedbackBrief(excerpt, deficiency, tuple(criteria))
 
 
-def _already_prepared(
-    connection: sqlite3.Connection, payload: ActionFeedbackJobPayload
-) -> bool:
-    return (
-        connection.execute(
-            "SELECT 1 FROM process_events WHERE process_id = ? AND event_name = ? LIMIT 1",
-            (payload["process_id"], ACTION_FEEDBACK_PREPARED_EVENT),
-        ).fetchone()
-        is not None
-    )
+def _load_prepared(
+    connection: sqlite3.Connection,
+    payload: ActionFeedbackJobPayload,
+    evidence: ActionFeedbackEvidence,
+) -> ActionFeedbackBrief | None:
+    row = connection.execute(
+        """
+        SELECT payload_json FROM process_events
+        WHERE process_id = ? AND event_name = ?
+        ORDER BY event_seq LIMIT 1
+        """,
+        (payload["process_id"], ACTION_FEEDBACK_PREPARED_EVENT),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        prepared = _PreparedDecision.model_validate_json(row[0])
+    except ValidationError:
+        raise ActionFeedbackDecisionError("Invalid prepared Action feedback") from None
+    if (
+        prepared.feedback_step_id != evidence.feedback_step_id
+        or prepared.prior_terminal_event_id != evidence.prior_terminal_event_id
+    ):
+        raise ActionFeedbackDecisionError("Prepared Action feedback source changed")
+    return _checked_brief(prepared, evidence.feedback_message.content)
 
 
-async def _run(payload: ActionFeedbackJobPayload) -> None:
-    from pantaray_agents.dependencies import get_llm_client
-
-    db_path, busy_timeout_ms = resolve_local_runtime_db_config(
-        fallback=read_local_runtime_db_config
-    )
-    with closing(sqlite3.connect(db_path)) as connection:
-        connection.row_factory = sqlite3.Row
-        configure_connection(connection, busy_timeout_ms)
-        connection.execute("BEGIN")
-        if _already_prepared(connection, payload):
-            return
-        evidence = load_action_feedback_evidence_in_connection(
-            connection=connection,
-            user_id=payload["user_id"],
-            action_id=payload["action_id"],
-            feedback_step_id=payload["feedback_step_id"],
-        )
-    if evidence is None:
-        return
-    decision = await _FeedbackClassifier(get_llm_client()).classify(evidence)
-    if decision is None:
-        return
-
+async def _prepare_brief(
+    *,
+    db_path: Path,
+    busy_timeout_ms: int,
+    payload: ActionFeedbackJobPayload,
+    evidence: ActionFeedbackEvidence,
+    judge: _FeedbackModel,
+) -> ActionFeedbackBrief | None:
+    brief = await judge.classify(evidence)
+    if brief is None:
+        return None
     await require_current_route_identity()
     verify_current_owner(payload["user_id"])
     with closing(sqlite3.connect(db_path)) as connection:
@@ -218,9 +295,12 @@ async def _run(payload: ActionFeedbackJobPayload) -> None:
         with immediate_transaction(connection):
             process = connection.execute(
                 """
-                SELECT 1 FROM processes
-                WHERE process_id = ? AND current_job_id = ? AND user_id = ?
-                  AND action_id = ? AND kind = ? AND status = 'running'
+                SELECT 1 FROM processes AS process
+                JOIN jobs AS job ON job.job_id = process.current_job_id
+                WHERE process.process_id = ? AND job.job_id = ?
+                  AND process.user_id = ? AND process.action_id = ?
+                  AND process.kind = ? AND process.status = 'running'
+                  AND job.status = 'running' AND job.cancel_requested_at IS NULL
                 """,
                 (
                     payload["process_id"],
@@ -232,8 +312,9 @@ async def _run(payload: ActionFeedbackJobPayload) -> None:
             ).fetchone()
             if process is None:
                 raise MigrationError("Action feedback process is no longer current")
-            if _already_prepared(connection, payload):
-                return
+            prepared = _load_prepared(connection, payload, evidence)
+            if prepared is not None:
+                return prepared
             append_process_event_in_connection(
                 connection=connection,
                 process_id=payload["process_id"],
@@ -241,10 +322,169 @@ async def _run(payload: ActionFeedbackJobPayload) -> None:
                 payload={
                     "feedback_step_id": evidence.feedback_step_id,
                     "prior_terminal_event_id": evidence.prior_terminal_event_id,
-                    "feedback_excerpt": decision.feedback_excerpt,
-                    "deficiency": decision.deficiency,
-                    "criteria": list(decision.criteria),
+                    "feedback_excerpt": brief.feedback_excerpt,
+                    "deficiency": brief.deficiency,
+                    "criteria": list(brief.criteria),
                 },
+                created_at=now_utc_iso(),
+            )
+    return brief
+
+
+def _text_repair_case(
+    evidence: ActionFeedbackEvidence, brief: ActionFeedbackBrief
+) -> ActionFeedbackRepairCase:
+    prior, correction = evidence.prior_request, evidence.feedback_message
+    original_request = render_action_user_visible_text(
+        content=prior.content, supplement=prior.supplement
+    )
+    feedback = render_action_user_visible_text(
+        content=correction.content, supplement=correction.supplement
+    )
+    return ActionFeedbackRepairCase(
+        original_request=original_request,
+        feedback=feedback,
+        criteria=tuple(
+            ReviewCriterion(
+                f"feedback:{index}",
+                criterion,
+                (
+                    EvidenceRequirement("source", "text", ("source:correction",)),
+                    EvidenceRequirement("baseline", "text", ("baseline:answer",)),
+                    EvidenceRequirement("candidate", "text", (CANDIDATE_ANSWER_ID,)),
+                ),
+            )
+            for index, criterion in enumerate(brief.criteria, start=1)
+        ),
+        evidence=(
+            ReviewEvidence("source:request", "source", "Request", original_request),
+            ReviewEvidence("source:correction", "source", "User correction", feedback),
+            ReviewEvidence(
+                "baseline:answer",
+                "baseline",
+                "Original answer",
+                evidence.prior_final_output,
+            ),
+        ),
+    )
+
+
+async def _run(payload: ActionFeedbackJobPayload) -> None:
+    from pantaray_agents.dependencies import get_llm_client
+
+    db_path, busy_timeout_ms = resolve_local_runtime_db_config(
+        fallback=read_local_runtime_db_config
+    )
+    user_id = payload["user_id"]
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.row_factory = sqlite3.Row
+        configure_connection(connection, busy_timeout_ms)
+        connection.execute("BEGIN")
+        if (
+            load_verified_action_feedback(
+                connection, user_id=user_id, process_id=payload["process_id"]
+            )
+            is not None
+        ):
+            return
+        evidence = load_action_feedback_evidence_in_connection(
+            connection=connection,
+            user_id=user_id,
+            action_id=payload["action_id"],
+            feedback_step_id=payload["feedback_step_id"],
+        )
+        if evidence is None:
+            return
+        brief = _load_prepared(connection, payload, evidence)
+
+    prior, correction = evidence.prior_request, evidence.feedback_message
+    # An attachment whose bytes the judge cannot see cannot support a verdict.
+    if correction.files or correction.images or correction.suggestion_files:
+        return
+    documents = linked_document_paths((evidence.prior_final_output,))
+    if not documents and (
+        prior.files
+        or prior.images
+        or prior.suggestion_files
+        or "pantaray-file:///" in evidence.prior_final_output
+    ):
+        return
+
+    await require_current_route_identity()
+    verify_current_owner(user_id)
+    client = get_llm_client()
+    judge = _FeedbackModel(client, profile=SUGGESTION_PROFILE_ID, user_id=user_id)
+    if brief is None:
+        brief = await _prepare_brief(
+            db_path=db_path,
+            busy_timeout_ms=busy_timeout_ms,
+            payload=payload,
+            evidence=evidence,
+            judge=judge,
+        )
+    if brief is None:
+        return
+
+    maker = _FeedbackModel(client, profile=ACTION_EXECUTING_PROFILE_ID, user_id=user_id)
+    files: tuple[ActionFeedbackResultFile, ...] = ()
+    if documents:
+        try:
+            result = await revise_action_feedback_documents(
+                evidence=evidence,
+                brief=brief,
+                payload=payload,
+                db_path=db_path,
+                busy_timeout_ms=busy_timeout_ms,
+                send=maker.send_turn,
+                usage=lambda: maker.sink.delta,
+                send_tool_call=judge.send_tool_call,
+            )
+        except ActionFeedbackDocumentEvidenceError:
+            return
+        if not isinstance(result, ActionFeedbackDocumentRevision):
+            return
+        repair = result.repair
+        files = tuple(
+            ActionFeedbackResultFile(file.key, file.content) for file in result.files
+        )
+    else:
+        text_result = await repair_action_feedback(
+            _text_repair_case(evidence, brief),
+            make_candidate=partial(
+                make_text_repair_candidate, send_tool_call=maker.send_tool_call
+            ),
+            send_tool_call=judge.send_tool_call,
+        )
+        if not isinstance(text_result, VerifiedRepair):
+            return
+        repair = text_result
+
+    await require_current_route_identity()
+    verify_current_owner(user_id)
+    storage = resolve_action_storage_paths(
+        db_path=db_path, user_id=user_id, action_id=payload["action_id"]
+    )
+    result_sha256 = await asyncio.to_thread(
+        store_verified_action_feedback_result,
+        storage=storage,
+        process_id=payload["process_id"],
+        repair=repair,
+        files=files,
+    )
+    await require_current_route_identity()
+    verify_current_owner(user_id)
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.row_factory = sqlite3.Row
+        configure_connection(connection, busy_timeout_ms)
+        with immediate_transaction(connection):
+            record_verified_action_feedback_in_connection(
+                connection=connection,
+                payload=payload,
+                repair=repair,
+                criteria=repair.criteria,
+                feedback_excerpt=brief.feedback_excerpt,
+                prior_terminal_event_id=evidence.prior_terminal_event_id,
+                result_sha256=result_sha256,
                 created_at=now_utc_iso(),
             )
 

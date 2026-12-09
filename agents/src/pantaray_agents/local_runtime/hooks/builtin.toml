@@ -9,6 +9,13 @@ trigger = { every = "15m", align = true, tz = "utc" }
 requires = ["owner_settled", "recording_ready"]
 run = { job = "generate_insight" }
 
+[[hooks]]
+id = "builtin.action_feedback"
+trigger = { on = ["action.feedback_requested"] }
+deliver = { immediate = ["action.feedback_requested"], collapse = "all" }
+requires = ["owner_settled", "background_can_send"]
+run = { job = "review_action_feedback" }
+
 # A Memory update runs once the oldest unhandled event has waited an hour, and
 # takes every short Insight, finished Action turn, chat message, dismissal and
 # rating that piled up: updating after each Insight cost most of the daily

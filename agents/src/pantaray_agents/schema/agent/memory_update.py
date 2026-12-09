@@ -8,6 +8,7 @@ class MemoryUpdateContext(BaseModel):
 
     Only derived evidence reaches the prompt. Raw activity capture stays out of
     the run entirely, and Action history stays behind the retrieval tools.
+    The Action section also carries compact, independently verified revisions.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)

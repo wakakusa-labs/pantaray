@@ -16,6 +16,15 @@ deliver = { immediate = ["action.feedback_requested"], collapse = "all" }
 requires = ["owner_settled", "background_can_send"]
 run = { job = "review_action_feedback" }
 
+# Learn from a verified correction on the next available tick. Keep its run
+# separate from ordinary sources, since a short Insight requests a Suggestion.
+[[hooks]]
+id = "builtin.feedback_memory_update"
+trigger = { on = ["action.feedback_verified"] }
+deliver = { immediate = ["action.feedback_verified"], collapse = "all" }
+requires = ["owner_settled", "background_can_send"]
+run = { job = "memory_update" }
+
 # A Memory update runs once the oldest unhandled event has waited an hour, and
 # takes every short Insight, finished Action turn, chat message, dismissal and
 # rating that piled up: updating after each Insight cost most of the daily
@@ -27,7 +36,6 @@ id = "builtin.memory_update"
 trigger = { on = [
     "insight.recorded",
     "action.turn_ended",
-    "action.feedback_verified",
     "chat.message_recorded",
     "suggestion.dismissed",
     "suggestion.rated",

@@ -28,6 +28,8 @@ from pantaray_agents.hooks.definitions import HookDefinition
 from pantaray_agents.local_runtime.action_conversation.history_deletion import (
     delete_history_item,
 )
+from pantaray_agents.local_runtime.hooks import gates
+from pantaray_agents.local_runtime.hooks.events import InsightRecorded
 from pantaray_agents.local_runtime.hooks.inbox import SqliteHookInbox
 from pantaray_agents.local_runtime.memory_catalog.agent_experience_content import (
     AgentExperienceContent,
@@ -71,7 +73,7 @@ from pantaray_agents.tasks.memory_update_completion import publish_memory_update
 from pantaray_agents.tasks.memory_update_context import prepare_memory_update_run
 from pantaray_llm.contracts.tool_use import LlmToolCall
 
-from .memory_update_hook import Tick, finish_memory_jobs, memory_payloads
+from .memory_update_hook import Tick, finish_memory_jobs, memory_payloads, record
 from .memory_update_hook import tick as tick
 from .test_action_feedback_evidence import (
     _BUSY_TIMEOUT_MS,
@@ -201,9 +203,7 @@ def _record(
                 feedback_excerpt=_FEEDBACK,
                 source_event_id=terminal,
                 result_sha256=result_sha256,
-                # Pin the event before the coalescing deadline; SQLite's current
-                # time still governs whether the enqueued Memory job can run.
-                created_at=format_utc_iso(datetime.now(UTC) - timedelta(hours=2)),
+                created_at=format_utc_iso(datetime.now(UTC)),
             )
 
 
@@ -221,11 +221,11 @@ async def test_verified_feedback_reaches_memory_as_compact_evidence(
     runtime: Path, feedback_hook: HookDefinition, tick: Tick
 ) -> None:
     payload, terminal = await _claim_feedback(runtime, feedback_hook)
-    # The earlier turn evidence can already have gone through a Memory job.
-    tick(runtime, datetime.now(UTC) + timedelta(hours=2))
-    (earlier,) = memory_payloads(runtime)
-    assert earlier["action_terminals"]
-    finish_memory_jobs(runtime)
+    record(
+        runtime,
+        InsightRecorded("pending-insight"),
+        at=format_utc_iso(datetime.now(UTC)),
+    )
     repair = await _repair()
     receipt_id = _record(runtime, payload, terminal, repair)
     assert _record(runtime, payload, terminal, repair) == receipt_id
@@ -235,11 +235,11 @@ async def test_verified_feedback_reaches_memory_as_compact_evidence(
     inbox = SqliteHookInbox(
         db_path=runtime, busy_timeout_ms=_BUSY_TIMEOUT_MS, user_id=_USER
     )
-    (event,) = [
-        item
-        for item in inbox.read("builtin.memory_update")
-        if item.name == "action.feedback_verified"
-    ]
+    (event,) = inbox.read("builtin.feedback_memory_update")
+    assert event.name == "action.feedback_verified"
+    ordinary = inbox.read("builtin.memory_update")
+    assert any(item.name == "insight.recorded" for item in ordinary)
+    assert any(item.name == "action.turn_ended" for item in ordinary)
     assert event.payload == {
         "action_id": payload["action_id"],
         "process_id": payload["process_id"],
@@ -281,9 +281,12 @@ async def test_verified_feedback_reaches_memory_as_compact_evidence(
     )
 
     tick(runtime, datetime.now(UTC))
-    _, memory_payload = memory_payloads(runtime)
+    (memory_payload,) = memory_payloads(runtime)
     assert not memory_payload["action_terminals"]
+    assert not memory_payload["short_insight_ids"]
     assert memory_payload["verified_feedback_process_ids"] == [payload["process_id"]]
+    assert inbox.read("builtin.memory_update") == ordinary
+    assert not inbox.read("builtin.feedback_memory_update")
     memory_job = claim_next_pending_job(
         db_path=str(runtime),
         busy_timeout_ms=_BUSY_TIMEOUT_MS,
@@ -358,6 +361,70 @@ async def test_verified_feedback_reaches_memory_as_compact_evidence(
             (f"agent_experience/entries/{experience_id}.md",),
         ).fetchall()
     assert any(_OBSERVATION in content for (content,) in saved)
+    assert not inbox.read("builtin.suggestion")
+    with closing(sqlite3.connect(runtime)) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM todo_items").fetchone() == (0,)
+        assert connection.execute(
+            "SELECT COUNT(*) FROM jobs WHERE job_type = 'generate_suggestion'"
+        ).fetchone() == (0,)
+
+
+@pytest.mark.asyncio
+async def test_verified_feedback_waits_for_owner_connection_and_the_shared_memory_job(
+    runtime: Path,
+    feedback_hook: HookDefinition,
+    tick: Tick,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload, terminal = await _claim_feedback(runtime, feedback_hook)
+    tick(runtime, datetime.now(UTC) + timedelta(hours=2))
+    (ordinary_job,) = memory_payloads(runtime)
+    assert ordinary_job["action_terminals"]
+
+    _record(runtime, payload, terminal, await _repair())
+    inbox = SqliteHookInbox(
+        db_path=runtime, busy_timeout_ms=_BUSY_TIMEOUT_MS, user_id=_USER
+    )
+    pending = inbox.read("builtin.feedback_memory_update")
+    assert pending
+
+    tick(runtime, datetime.now(UTC))
+    assert memory_payloads(runtime) == [ordinary_job]
+    assert inbox.read("builtin.feedback_memory_update") == pending
+    finish_memory_jobs(runtime)
+
+    monkeypatch.setattr(gates, "owner_is_settled", lambda: False)
+    tick(runtime, datetime.now(UTC))
+    assert memory_payloads(runtime) == [ordinary_job]
+    assert inbox.read("builtin.feedback_memory_update") == pending
+
+    monkeypatch.setattr(gates, "owner_is_settled", lambda: True)
+    monkeypatch.setattr(gates, "background_requests_can_send", lambda: False)
+    tick(runtime, datetime.now(UTC))
+    assert memory_payloads(runtime) == [ordinary_job]
+    assert inbox.read("builtin.feedback_memory_update") == pending
+
+    # Both hooks may fire now; the fresh correction holds the next Memory slot.
+    record(
+        runtime,
+        InsightRecorded("due-insight"),
+        at=format_utc_iso(datetime.now(UTC) - timedelta(hours=1)),
+    )
+    monkeypatch.setattr(gates, "background_requests_can_send", lambda: True)
+    tick(runtime, datetime.now(UTC))
+    _, feedback_job = memory_payloads(runtime)
+    assert feedback_job["verified_feedback_process_ids"] == [payload["process_id"]]
+    assert not feedback_job["short_insight_ids"]
+    assert not inbox.read("builtin.feedback_memory_update")
+    assert [event.name for event in inbox.read("builtin.memory_update")] == [
+        "insight.recorded"
+    ]
+
+    finish_memory_jobs(runtime)
+    tick(runtime, datetime.now(UTC))
+    _, _, later_ordinary_job = memory_payloads(runtime)
+    assert later_ordinary_job["short_insight_ids"] == ["due-insight"]
+    assert "verified_feedback_process_ids" not in later_ordinary_job
 
 
 @pytest.mark.asyncio
@@ -425,8 +492,5 @@ async def test_invalid_verdict_and_wrong_baseline_do_not_reach_memory(
     inbox = SqliteHookInbox(
         db_path=runtime, busy_timeout_ms=_BUSY_TIMEOUT_MS, user_id=_USER
     )
-    assert not any(
-        item.name == "action.feedback_verified"
-        for item in inbox.read("builtin.memory_update")
-    )
+    assert not inbox.read("builtin.feedback_memory_update")
     assert _receipt_count(runtime) == 0

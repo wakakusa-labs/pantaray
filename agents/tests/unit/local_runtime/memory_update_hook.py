@@ -1,4 +1,4 @@
-"""Run the builtin.memory_update hook alone against a test database."""
+"""Run the built-in hooks for Memory updates against a test database."""
 
 from __future__ import annotations
 
@@ -22,10 +22,13 @@ Tick = Callable[[Path, datetime], None]
 @pytest.fixture
 def tick(monkeypatch: pytest.MonkeyPatch) -> Tick:
     hooks = tuple(
-        hook for hook in builtin_hooks() if hook.id == "builtin.memory_update"
+        hook
+        for hook in builtin_hooks()
+        if hook.id in {"builtin.memory_update", "builtin.feedback_memory_update"}
     )
     monkeypatch.setattr(runner, "builtin_hooks", lambda: hooks)
     monkeypatch.setattr(gates, "owner_is_settled", lambda: True)
+    monkeypatch.setattr(gates, "background_requests_can_send", lambda: True)
 
     def run(db_path: Path, now: datetime) -> None:
         runner.run_hooks_once(

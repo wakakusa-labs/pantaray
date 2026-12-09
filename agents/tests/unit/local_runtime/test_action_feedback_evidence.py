@@ -987,7 +987,7 @@ async def test_quote_worker_uses_the_original_publication_after_the_action_finis
     assert any(
         event.name == "action.feedback_verified"
         and event.payload["process_id"] == receipt.process_id
-        for event in _feedback_inbox(runtime).read("builtin.memory_update")
+        for event in _feedback_inbox(runtime).read("builtin.feedback_memory_update")
     )
 
 
@@ -1353,7 +1353,7 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
     assert any(
         event.name == "action.feedback_verified"
         and event.payload["process_id"] == receipt.process_id
-        for event in _feedback_inbox(runtime).read("builtin.memory_update")
+        for event in _feedback_inbox(runtime).read("builtin.feedback_memory_update")
     )
     assert [item["name"] for item in result["files"]] == ["report.pdf", "source.html"]
     for item in result["files"]:

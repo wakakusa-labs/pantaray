@@ -56,7 +56,10 @@ from pantaray_agents.local_runtime.runtime.job_payload_models import (
 from pantaray_agents.local_runtime.runtime.suggestion_from_insight import (
     suggestion_id_for_insight,
 )
-from pantaray_agents.local_runtime.storage.migrations import MigrationError
+from pantaray_agents.local_runtime.storage.migrations import (
+    MigrationError,
+    load_default_migrations,
+)
 from pantaray_agents.local_runtime.todos.db import TODO_COLUMNS
 from pantaray_agents.schema.agent.action import (
     ActionUserMessageInput,
@@ -276,6 +279,12 @@ def _create_schema(db_path: Path) -> None:
             VALUES ('user-1', 'ja', '2026-08-16T00:00:00Z', '2026-08-16T00:00:00Z');
             """
         )
+        inbox = next(
+            migration
+            for migration in load_default_migrations()
+            if migration.name == "0148_hook_inbox.sql"
+        )
+        connection.executescript(inbox.sql)
         # Read by a reply, which reopens its Suggestion's TODO; none are written.
         connection.execute(
             f"CREATE TABLE todo_items (user_id TEXT, {', '.join(TODO_COLUMNS)})"

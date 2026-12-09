@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import sqlite3
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,6 +12,12 @@ import pytest
 from tests.unit.agents.action_agent.fixtures import (
     create_state,
     install_local_runtime_env,
+)
+from tests.unit.tasks.test_action_job_runtime_start_claim_paths import (
+    RUNTIME_MODULE,
+    _execution_result,
+    _FakeTerminalWriter,
+    _payload,
 )
 
 from pantaray_agents.action_status import (
@@ -35,6 +43,10 @@ from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.submit_fi
 )
 from pantaray_agents.agents.action_agent.runtime.state import create_initial_state
 from pantaray_agents.agents.action_agent.tools import DRAFT_FINAL_ANSWER_TOOL
+from pantaray_agents.application.action.ports import (
+    ActionAssistantMessageEmission,
+    ActionStepEmitter,
+)
 from pantaray_agents.local_runtime.action_conversation.history_row_summary import (
     linked_document_paths,
 )
@@ -50,11 +62,17 @@ from pantaray_agents.local_runtime.runtime import (
     action_terminal_feedback_artifacts,
     action_terminal_repository,
 )
+from pantaray_agents.local_runtime.runtime.action_assistant_messages import (
+    read_published_action_commentary,
+)
 from pantaray_agents.local_runtime.runtime.action_cancel_repository import (
     ActionCancelRepository,
 )
 from pantaray_agents.local_runtime.runtime.action_feedback_artifacts import (
     ActionFeedbackArtifactError,
+    ActionFeedbackArtifactSnapshot,
+    UnavailableFeedbackArtifact,
+    commentary_artifact_snapshot_key,
     load_action_feedback_artifacts,
     read_action_feedback_artifact,
 )
@@ -80,6 +98,7 @@ from pantaray_agents.local_runtime.runtime.job_queue_runtime import (
     claim_next_pending_action_job,
 )
 from pantaray_agents.local_runtime.runtime.process_events import (
+    append_local_action_step_event,
     append_process_event_in_connection,
 )
 from pantaray_agents.local_runtime.storage.migrations import (
@@ -99,9 +118,17 @@ from pantaray_agents.local_runtime.tooling.repository.executions import (
 from pantaray_agents.local_runtime.tooling.repository.manifests import (
     ensure_action_workspace_manifest,
 )
-from pantaray_agents.schema.agent.action import ActionUserMessageInput
+from pantaray_agents.schema.action_conversation import ActionAssistantMessageEventData
+from pantaray_agents.schema.agent.action import (
+    ActionAgentRequest,
+    ActionExecutionResult,
+    ActionUserMessageInput,
+)
+from pantaray_agents.schema.agent.base import JSONValue
+from pantaray_agents.tasks.action_job import _run_action_job
 from pantaray_agents.tasks.action_user_message import serialize_action_user_message
 from pantaray_agents.tasks.types import ActionJobPayload
+from pantaray_agents.tools.files.read_scope import ReadScope
 from pantaray_agents.utils.trace_context import TraceContextManager
 
 from .migrated_db import prepare_test_database
@@ -875,6 +902,212 @@ def linked_action(tmp_path: Path) -> LinkedAction:
         document,
         _successful_terminal_command(db_path, f"Generated [report]({final_output})."),
     )
+
+
+@pytest.mark.asyncio
+async def test_action_job_freezes_each_commentary_before_publishing_its_file_links(
+    linked_action: LinkedAction,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    repo, storage, pdf, _ = linked_action
+    html = storage.workspace / "report.html"
+    html.write_bytes(b"<h1>First version</h1>")
+    outside = repo.db_path.parent / "private.pdf"
+    outside.write_text("Private synthetic file.", encoding="utf-8")
+    missing = storage.workspace / "absent.pdf"
+    unsupported = storage.workspace / "data.csv"
+    unsupported.write_text("item\nexample\n", encoding="utf-8")
+    links = " ".join(
+        f"[{path.name}](pantaray-{path.as_uri()})"
+        for path in (pdf, html, outside, missing, unsupported)
+    )
+    steps = tuple(
+        ActionAssistantMessageEmission(
+            step_id=name,
+            step_number=number,
+            commentary=message,
+        )
+        for number, (name, message) in enumerate(
+            (
+                ("commentary-first", links),
+                ("commentary-next", links),
+                ("commentary-legacy", links),
+                ("commentary-text", "Preparing the remaining checks."),
+                ("commentary-io-failure", links),
+                ("commentary-uncommitted", links),
+            ),
+            start=2,
+        )
+    )
+    first, next_step, legacy, text_only, failed, uncommitted = steps
+    with sqlite3.connect(repo.db_path) as connection, connection:
+        connection.execute("UPDATE agent_actions SET status = 'queued'")
+        connection.executemany(
+            """
+            INSERT INTO agent_action_steps(
+                step_id, action_id, user_id, step_type, step_name, step_number,
+                local_step_number, short_step_id, status, goal_handle, retry_count,
+                prompt_tokens, completion_tokens, llm_response_text, adopted_process_id,
+                started_at, completed_at, created_at
+            ) VALUES (?, 'action-1', 'user-1', 'assistant_message', 'assistant_commentary',
+                ?, ?, ?, 'success', 'S', 0, 0, 0, ?, 'process-1',
+                '2026-03-24T00:00:02Z', '2026-03-24T00:00:02Z', '2026-03-24T00:00:02Z')
+            """,
+            (
+                (
+                    step.step_id,
+                    step.step_number,
+                    step.step_number,
+                    f"S-{step.step_number}-ASSISTANT",
+                    step.commentary,
+                )
+                for step in steps
+                if step != uncommitted
+            ),
+        )
+    append_local_action_step_event(
+        db_path=repo.db_path,
+        busy_timeout_ms=BUSY_TIMEOUT_MS,
+        process_id="process-1",
+        payload=ActionAssistantMessageEventData(
+            action_id="action-1",
+            process_id="process-1",
+            step_kind="assistant",
+            step_id=legacy.step_id,
+            step_number=legacy.step_number,
+            status="success",
+        ).model_dump(mode="json"),
+    )
+
+    def versions(step: ActionAssistantMessageEmission) -> tuple[bytes, ...]:
+        return tuple(
+            read_action_feedback_artifact(
+                storage=storage,
+                terminal_event_id=commentary_artifact_snapshot_key(step.step_id),
+                artifact_index=index,
+            )
+            for index in (0, 1)
+        )
+
+    first_versions = pdf.read_bytes(), html.read_bytes()
+    next_versions = b"%PDF-1.7 updated bytes", b"<h1>Second version</h1>"
+
+    def append_after_capture(
+        *,
+        db_path: Path,
+        busy_timeout_ms: int,
+        process_id: str,
+        payload: dict[str, object],
+    ) -> str | None:
+        if payload["step_id"] == first.step_id:
+            assert versions(first) == first_versions
+        return append_local_action_step_event(
+            db_path=db_path,
+            busy_timeout_ms=busy_timeout_ms,
+            process_id=process_id,
+            payload=payload,
+        )
+
+    class _ActionUseCase:
+        async def execute_action_runtime(
+            self,
+            req: ActionAgentRequest,
+            *,
+            emit_action_step: ActionStepEmitter,
+            emit_error: Callable[[Mapping[str, JSONValue]], Awaitable[None]],
+        ) -> ActionExecutionResult:
+            await emit_action_step(first)
+            pdf.write_bytes(next_versions[0])
+            html.write_bytes(next_versions[1])
+            for step in steps:
+                await emit_action_step(step)
+            return _execution_result(req)
+
+    async def get_use_case() -> _ActionUseCase:
+        return _ActionUseCase()
+
+    capture = action_terminal_feedback_artifacts.capture_action_feedback_artifacts
+
+    def fail_one_snapshot(
+        *,
+        storage: ActionStoragePaths,
+        terminal_event_id: str,
+        final_output: str,
+        scope: ReadScope,
+        allowed_suffixes: frozenset[str] | None = None,
+    ) -> ActionFeedbackArtifactSnapshot | None:
+        if terminal_event_id == commentary_artifact_snapshot_key(failed.step_id):
+            raise ActionFeedbackArtifactError(str(outside))
+        return capture(
+            storage=storage,
+            terminal_event_id=terminal_event_id,
+            final_output=final_output,
+            scope=scope,
+            allowed_suffixes=allowed_suffixes,
+        )
+
+    monkeypatch.setattr(
+        action_terminal_feedback_artifacts,
+        "capture_action_feedback_artifacts",
+        fail_one_snapshot,
+    )
+    monkeypatch.setenv("LOCAL_ARTIFACT_ROOT", str(repo.db_path.parent / "artifacts"))
+    install_local_runtime_env(monkeypatch=monkeypatch, db_path=repo.db_path)
+    monkeypatch.setattr(
+        f"{RUNTIME_MODULE}.ActionJobTerminalWriter", _FakeTerminalWriter
+    )
+    monkeypatch.setattr(
+        f"{RUNTIME_MODULE}.deps.get_action_application_service", get_use_case
+    )
+    monkeypatch.setattr(
+        f"{RUNTIME_MODULE}.append_local_action_step_event", append_after_capture
+    )
+
+    await _run_action_job(_payload())
+
+    assert versions(first) == first_versions
+    assert versions(next_step) == next_versions
+    snapshot = load_action_feedback_artifacts(
+        storage=storage,
+        terminal_event_id=commentary_artifact_snapshot_key(first.step_id),
+    )
+    assert snapshot is not None
+    assert snapshot.answer_sha256 == hashlib.sha256(links.encode()).hexdigest()
+    assert tuple(item.link_path for item in snapshot.artifacts) == tuple(
+        str(path) for path in (pdf, html, outside, missing)
+    )
+    assert [
+        item.reason
+        for item in snapshot.artifacts
+        if isinstance(item, UnavailableFeedbackArtifact)
+    ] == ["denied", "missing"]
+    assert (
+        "Action feedback artifact capture failed (ActionFeedbackArtifactError)"
+        in caplog.text
+    )
+    assert str(outside) not in caplog.text
+    for step in (legacy, text_only, failed, uncommitted):
+        assert (
+            load_action_feedback_artifacts(
+                storage=storage,
+                terminal_event_id=commentary_artifact_snapshot_key(step.step_id),
+            )
+            is None
+        )
+    with sqlite3.connect(repo.db_path) as connection:
+        assert all(
+            read_published_action_commentary(
+                connection, user_id="user-1", action_id="action-1", step_id=step.step_id
+            )
+            is not None
+            for step in (first, next_step, legacy, text_only, failed)
+        )
+        assert connection.execute(
+            """SELECT COUNT(*) FROM process_events
+            WHERE process_id = 'process-1' AND event_name = 'action_step'
+                AND json_type(payload_json, '$.commentary') IS NOT NULL"""
+        ).fetchone() == (0,)
 
 
 @pytest.mark.asyncio

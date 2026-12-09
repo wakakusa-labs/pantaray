@@ -37,6 +37,8 @@ class ActionToolStepEmission:
 class ActionAssistantMessageEmission:
     step_id: str
     step_number: int
+    # Committed commentary is supplied only to the local publication boundary.
+    commentary: str | None = None
 
 
 type ActionStepEmission = ActionToolStepEmission | ActionAssistantMessageEmission

@@ -23,6 +23,7 @@ import { createDesktopBrowsers } from './desktopBrowsers';
 import { runCommand } from '../browser/userBrowserConnection';
 import { openUserBrowser } from '../browser/userBrowserForward';
 import { createActionFetcher } from '../actions/actionFetch';
+import { createActionFeedbackFetcher } from '../actions/actionFeedbackFetch';
 import { createChatFetcher } from '../chat/chatFetch';
 import { createTodoFetcher } from '../todos/todoFetch';
 import { createSuggestionRatingFetcher } from '../suggestions/suggestionRating';
@@ -441,6 +442,7 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
         },
         actions: {
           ...actions,
+          ...createActionFeedbackFetcher({ client: localBackendClient, getUserId }),
           readConversationPage: (request) =>
             request.cursor === null && request.limit === ACTION_CONVERSATION_LATEST_PAGE_LIMIT
               ? latestActionPageReader.read(request.actionId).then(({ page }) => page)

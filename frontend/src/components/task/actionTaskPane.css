@@ -280,3 +280,75 @@
 .task-file-menu__list {
   -webkit-app-region: no-drag;
 }
+
+.action-task__feedback {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--fog-line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+.action-task__feedback h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: var(--weight-semibold);
+}
+
+.action-task__feedback p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.action-task__feedback ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.action-task__feedback li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.action-task__feedback li span {
+  flex: 1;
+  min-width: 0;
+}
+
+.action-task__feedback footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 8px;
+}
+
+.action-task__feedback button {
+  flex: none;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--fog-line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fog-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.action-task__feedback button:hover:not([aria-disabled='true']) {
+  background: var(--fog-mist);
+}
+
+.action-task__feedback button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.action-task__feedback button[aria-disabled='true'] {
+  color: var(--fog-text-3);
+  cursor: default;
+}

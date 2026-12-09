@@ -69,6 +69,7 @@ import type { RunFile } from '../actions/actionDocumentHtml';
 import type { HtmlPreviewPdfs } from '../render/htmlPreview';
 import type { AppPageViewer } from '../browser/pageViewer';
 import type { createActionFetcher } from '../actions/actionFetch';
+import type { createActionFeedbackFetcher } from '../actions/actionFeedbackFetch';
 import type { ActionLiveRefreshOutcome } from '../actions/actionLiveCore';
 import type { UserBrowserId } from '../browser/browserContract';
 import type { UserBrowserWaitKind } from '../browser/userBrowserConnection';
@@ -225,21 +226,22 @@ export type MainContext = {
 
   todoImports: ReturnType<typeof createTodoImportFetcher>;
 
-  actions: ReturnType<typeof createActionFetcher> & {
-    getCurrentSubjectId: () => string | null;
-    resolveOverlayIdForSender: (sender: IpcSenderIdentity) => string | null;
-    registerActionAssociation: (actionId: string, overlayId: string) => void;
-    refreshActionConversation: (actionId: string) => void;
-    /** Refreshes the Action's page and attaches its live run if one is unfinished. */
-    refreshAndResumeActionConversation: (actionId: string) => Promise<ActionLiveRefreshOutcome>;
-    /** Resolves once the Action's page no longer shows the run as its active one, or on reset. */
-    whenRunEnds: (request: { actionId: string; processId: string }) => Promise<void>;
-    /**
-     * Brings the user's browser to the front, on its debugging settings while those are off;
-     * rejects when macOS could not.
-     */
-    openUserBrowser: (browser: UserBrowserId, kind: UserBrowserWaitKind) => Promise<void>;
-  };
+  actions: ReturnType<typeof createActionFetcher> &
+    ReturnType<typeof createActionFeedbackFetcher> & {
+      getCurrentSubjectId: () => string | null;
+      resolveOverlayIdForSender: (sender: IpcSenderIdentity) => string | null;
+      registerActionAssociation: (actionId: string, overlayId: string) => void;
+      refreshActionConversation: (actionId: string) => void;
+      /** Refreshes the Action's page and attaches its live run if one is unfinished. */
+      refreshAndResumeActionConversation: (actionId: string) => Promise<ActionLiveRefreshOutcome>;
+      /** Resolves once the Action's page no longer shows the run as its active one, or on reset. */
+      whenRunEnds: (request: { actionId: string; processId: string }) => Promise<void>;
+      /**
+       * Brings the user's browser to the front, on its debugging settings while those are off;
+       * rejects when macOS could not.
+       */
+      openUserBrowser: (browser: UserBrowserId, kind: UserBrowserWaitKind) => Promise<void>;
+    };
 
   ui: {
     getLanguage: () => UiLanguage;

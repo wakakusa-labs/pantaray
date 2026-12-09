@@ -796,3 +796,16 @@ test('Send now resumes nothing when the Stop is refused or the owner changed mea
   assert.equal(await sent, undefined);
   assert.ok(!switched.calls.includes('resume'));
 });
+
+test('verified revision IPC rejects renderer-controlled route segments and owner input', async () => {
+  const invoke = register();
+  const acceptOnlyCanonicalRequest = [
+    ['action:readFeedbackResult', { actionId: 'action-1', userId: 'another-owner' }],
+    ['action:readFeedbackResult', { actionId: '..' }],
+    ['action:downloadFeedbackFile', { actionId: 'action-1', processId: 'p', fileIndex: -1 }],
+    ['action:discardFeedbackResult', { actionId: 'action-1', processId: '..' }],
+  ];
+  for (const [channel, request] of acceptOnlyCanonicalRequest) {
+    await assert.rejects(invoke(channel, request), { name: 'IpcValidationError' });
+  }
+});

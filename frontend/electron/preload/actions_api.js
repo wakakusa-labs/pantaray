@@ -64,6 +64,10 @@ function createActionsApi({ ipcRenderer }) {
       },
       readConversationPage: (request) => ipcRenderer.invoke('action:readConversationPage', request),
       readToolOutputPage: (request) => ipcRenderer.invoke('action:readToolOutputPage', request),
+      readFeedbackResult: (request) => ipcRenderer.invoke('action:readFeedbackResult', request),
+      downloadFeedbackFile: (request) => ipcRenderer.invoke('action:downloadFeedbackFile', request),
+      discardFeedbackResult: (request) =>
+        ipcRenderer.invoke('action:discardFeedbackResult', request),
       onConversationUpdated: (callback) => {
         subscribers.add(callback);
         if (pendingReset) {

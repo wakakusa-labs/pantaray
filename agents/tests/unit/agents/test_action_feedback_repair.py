@@ -32,6 +32,7 @@ from pantaray_agents.agents.core.llm_file_inputs import LlmFileInput
 from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import LlmToolCallTurn
 from pantaray_llm.contracts.json_value import JSONValue
 from pantaray_llm.contracts.tool_use import LlmToolCall, LlmToolDefinition
+from pantaray_llm.providers.tool_call_contract import validate_tool_arguments
 
 
 def _case() -> ActionFeedbackRepairCase:
@@ -154,7 +155,7 @@ async def test_repairs_a_failed_text_attempt_using_an_independent_verdict() -> N
         assert answer == "The outage starts at 09:00 UTC."
         return _pass()
 
-    async def make(attempt: RepairAttempt) -> RepairCandidate:
+    async def make(attempt: RepairAttempt) -> RepairCandidate | None:
         return await make_text_repair_candidate(attempt, send_tool_call=generate)
 
     result = await repair_action_feedback(
@@ -172,6 +173,87 @@ async def test_repairs_a_failed_text_attempt_using_an_independent_verdict() -> N
     for field in ("original_request", "feedback", "criteria", "evidence"):
         assert repair_prompts[0][field] == repair_prompts[1][field]
     assert review_prompts[0]["criteria"] == review_prompts[1]["criteria"]
+
+
+@pytest.mark.parametrize(
+    ("generated", "reason"),
+    [
+        ((None,), "No supportable revised answer was submitted."),
+        (("  ", None), "No supportable revised answer was submitted."),
+        (("", "  ", "\t"), "Invalid revised answer text"),
+    ],
+    ids=["explicit-withhold", "empty-then-withhold", "budget-exhausted"],
+)
+async def test_unconfirmed_date_produces_no_verified_revision(
+    generated: tuple[str | None, ...], reason: str
+) -> None:
+    case = ActionFeedbackRepairCase(
+        original_request="Give the confirmed publication date.",
+        feedback="If the notice has no confirmed date, withhold the revision.",
+        criteria=(
+            ReviewCriterion(
+                criterion_id="confirmed-date",
+                description="State only the confirmed publication date.",
+                requires=(
+                    EvidenceRequirement("source", "text", ("notice",)),
+                    EvidenceRequirement("candidate", "text"),
+                ),
+            ),
+        ),
+        evidence=(
+            ReviewEvidence(
+                "notice", "source", "Publication notice", text="Date pending."
+            ),
+        ),
+    )
+    attempts = iter(generated)
+    repair_prompts: list[dict[str, object]] = []
+
+    async def generate(
+        *,
+        prompt: str,
+        system_instruction: str,
+        tools: tuple[LlmToolDefinition, ...],
+        file_inputs: list[LlmFileInput],
+        stage: str,
+    ) -> LlmToolCallTurn:
+        repair_prompts.append(_request_at(prompt, "repair constraints\n"))
+        arguments: dict[str, JSONValue] = {"text": next(attempts)}
+        assert validate_tool_arguments(arguments=arguments, tool=tools[0]) is None
+        return _tool_call("submit_revised_answer", arguments)
+
+    async def make(attempt: RepairAttempt) -> RepairCandidate | None:
+        return await make_text_repair_candidate(attempt, send_tool_call=generate)
+
+    async def review(
+        *,
+        prompt: str,
+        system_instruction: str,
+        tools: tuple[LlmToolDefinition, ...],
+        file_inputs: list[LlmFileInput],
+        stage: str,
+    ) -> LlmToolCallTurn:
+        pytest.fail("Withheld or blank text cannot provide a reviewable candidate")
+
+    result = await repair_action_feedback(
+        case, make_candidate=make, send_tool_call=review
+    )
+
+    assert result == ExhaustedRepair(
+        failed_findings=(
+            UnmetCriterion("candidate:deliverables", "missing_evidence", reason),
+        ),
+        attempts=len(generated),
+    )
+    for prompt in repair_prompts[1:]:
+        assert prompt["previous_answer"] is None
+        assert prompt["failed_findings"] == [
+            {
+                "criterion_id": "candidate:deliverables",
+                "status": "missing_evidence",
+                "reason": "Invalid revised answer text",
+            }
+        ]
 
 
 async def test_exhausted_repair_keeps_no_candidate_when_evidence_is_missing() -> None:

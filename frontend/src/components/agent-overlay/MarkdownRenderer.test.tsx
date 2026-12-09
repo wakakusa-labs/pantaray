@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { UiLanguageProvider } from '@/context/UiLanguageContext';
 import { MarkdownBlock } from './MarkdownRenderer';
 import { OpenFileLinkContext } from './openFileLinkContext';
 
@@ -93,6 +94,34 @@ describe('MarkdownBlock', () => {
     expect(fireEvent.click(screen.getByRole('link', { name: '見積' }))).toBe(false);
     expect(onOpenFile).toHaveBeenCalledWith('/Users/name/My Docs/a.html');
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it('hands a published commentary document off from the small window without exposing a local link', async () => {
+    const open = vi.fn(async () => undefined);
+    const openTask = vi.fn(async () => undefined);
+    window.electron = {
+      actionFiles: { open },
+      agentOverlay: { openTask },
+    } as unknown as Window['electron'];
+    render(
+      <UiLanguageProvider initialLanguage="en">
+        <MarkdownBlock
+          isStreamFinished
+          commentary={{ actionId: 'action-1', stepId: 'step-2' }}
+          text="[page](pantaray-file:///work/board/../chart.HTM) [log](pantaray-file:///work/job.log)"
+        />
+      </UiLanguageProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'page' }));
+    expect(openTask).toHaveBeenCalledWith({
+      kind: 'action',
+      id: 'action-1',
+      fileStep: 'step-2',
+      file: '/work/board/../chart.HTM',
+    });
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('link', { name: 'log' }));
+    expect(open).toHaveBeenCalledWith({ path: '/work/job.log' });
   });
 
   it('opens a web link in a new window, which main sends to the browser', () => {

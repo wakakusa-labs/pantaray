@@ -1,5 +1,6 @@
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 
+import type { ActionCommentaryFileRequest } from '../../../electron/src/ipc/schemas/actionFiles';
 import { OpenFileLinkContext } from '@/components/agent-overlay/openFileLinkContext';
 import type { TodoPlaceName } from '@/todos/groupTodosByProject';
 
@@ -25,6 +26,7 @@ type TaskWorkspaceProps = {
   place?: TodoPlaceName | null;
   /** The file the suggestion this Action started from had open, which stays open. */
   initialPreview?: TaskPreview | null;
+  requestedCommentaryFile?: ActionCommentaryFileRequest | null;
   onAddProject: () => void;
   /** Told while a file or page is open beside the conversation, and once it closes. */
   onPreviewOpenChange?: (open: boolean) => void;
@@ -43,7 +45,7 @@ type TaskWorkspaceProps = {
  * request to view the page counts up, so it watches afresh, as after that page has closed.
  */
 type WorkspacePreview =
-  | Readonly<{ kind: 'file' } & TaskPreview>
+  | Readonly<{ kind: 'file'; commentary?: ActionCommentaryFileRequest } & TaskPreview>
   | Readonly<{ kind: 'browser'; request: number }>;
 
 /**
@@ -56,6 +58,7 @@ export function TaskWorkspace({
   title,
   place,
   initialPreview = null,
+  requestedCommentaryFile = null,
   onAddProject,
   onPreviewOpenChange,
   pageControls,
@@ -66,6 +69,14 @@ export function TaskWorkspace({
   const [preview, setPreview] = useState<WorkspacePreview | null>(
     initialPreview && { kind: 'file', ...initialPreview }
   );
+  useEffect(
+    () =>
+      window.electron?.actions?.onConversationUpdated((update) => {
+        if (update.kind !== 'reset') return;
+        setPreview((current) => (current?.kind === 'file' && current.commentary ? null : current));
+      }),
+    []
+  );
   // Before paint, so the page's layout changes with the preview, not a frame after it.
   const previewOpen = preview !== null;
   useLayoutEffect(() => {
@@ -73,14 +84,25 @@ export function TaskWorkspace({
     onPreviewOpenChange(true);
     return () => onPreviewOpenChange(false);
   }, [previewOpen, onPreviewOpenChange]);
-  const open = (file: TaskFile) =>
-    setPreview({ kind: 'file', target: { kind: 'action', id: actionId }, file });
+  const open = (file: TaskFile, commentary?: ActionCommentaryFileRequest) =>
+    setPreview({ kind: 'file', target: { kind: 'action', id: actionId }, file, commentary });
+  const [lastCommentaryRequest, setLastCommentaryRequest] = useState<string | null>(null);
+  const requestKey =
+    requestedCommentaryFile?.actionId === actionId
+      ? JSON.stringify([requestedCommentaryFile.stepId, requestedCommentaryFile.path])
+      : null;
+  if (requestKey !== lastCommentaryRequest) {
+    setLastCommentaryRequest(requestKey);
+    if (requestKey !== null && requestedCommentaryFile) {
+      open(taskFileAt(requestedCommentaryFile.path), requestedCommentaryFile);
+    }
+  }
   const watchBrowser = () =>
     setPreview((current) => ({
       kind: 'browser',
       request: current?.kind === 'browser' ? current.request + 1 : 0,
     }));
-  const filePath = preview?.kind === 'file' ? preview.file.path : null;
+  const filePath = preview?.kind === 'file' && !preview.commentary ? preview.file.path : null;
   const pane = (
     <ActionTaskPane
       actionId={actionId}
@@ -101,8 +123,9 @@ export function TaskWorkspace({
           />
         ) : preview ? (
           <FilePreviewPane
-            key={preview.file.path}
+            key={JSON.stringify([preview.target, preview.file.path, preview.commentary?.stepId])}
             target={preview.target}
+            commentary={preview.commentary}
             file={preview.file}
             revision={view ? latestCompletion(view) : null}
             onClose={() => setPreview(null)}
@@ -120,7 +143,7 @@ export function TaskWorkspace({
     />
   );
   return (
-    <OpenFileLinkContext.Provider value={(path) => open(taskFileAt(path))}>
+    <OpenFileLinkContext.Provider value={(path, commentary) => open(taskFileAt(path), commentary)}>
       {pane}
     </OpenFileLinkContext.Provider>
   );

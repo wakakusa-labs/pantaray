@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { parseRequestedCommentaryFile } from './historySelection';
 import { useShowHistoryItem } from './useShowHistoryItem';
 
 let showItem: ((payload: unknown) => void) | null;
@@ -103,4 +104,20 @@ it('ignores a request that does not name a work', () => {
   }
 
   expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent(/^\/workspace$/);
+});
+
+it('keeps the action, step and exactly decoded path when a commentary file is handed off', () => {
+  render(
+    <MemoryRouter initialEntries={['/workspace']}>
+      <MainWindow />
+    </MemoryRouter>
+  );
+  const path = '/work/draft/../Report #2.pdf';
+  act(() => showItem?.({ item: 'action:act-1', file: path, fileStep: 'step-3' }));
+  const route = screen.getByRole('status', { name: 'location' }).textContent ?? '';
+  expect(parseRequestedCommentaryFile(route.slice(route.indexOf('?')))).toEqual({
+    actionId: 'act-1',
+    stepId: 'step-3',
+    path,
+  });
 });

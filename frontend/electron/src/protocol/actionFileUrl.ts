@@ -12,9 +12,11 @@ export const ACTION_FILE_URL_HOST = 'local';
 export function buildActionFileUrl(
   target: TaskFileTarget,
   filePath: string,
-  renderId?: string
+  renderId?: string,
+  commentaryStepId?: string
 ): string {
   const query = new URLSearchParams({ kind: target.kind, id: target.id, path: filePath });
   if (renderId !== undefined) query.set('render', renderId);
+  if (commentaryStepId !== undefined) query.set('step', commentaryStepId);
   return `${ACTION_FILE_SCHEME}://${ACTION_FILE_URL_HOST}/?${query.toString()}`;
 }

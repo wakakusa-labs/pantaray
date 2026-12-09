@@ -29,7 +29,8 @@ export function usePreviewScrollAnchor(previewOpen: boolean) {
     if (previewOpen || !(event.target instanceof Element)) return;
     const control =
       event.target.closest('.task-file-chip') ??
-      (openFileLink && event.target.closest(`a[href^="${BARE_FILE_URL_START}"]`));
+      (openFileLink &&
+        event.target.closest(`a[href^="${BARE_FILE_URL_START}"], [data-frozen-commentary]`));
     if (!control) return;
 
     const scroll = event.currentTarget;

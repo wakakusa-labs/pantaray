@@ -1,4 +1,4 @@
-import React, { useContext } from 'react';
+import React, { createContext, useContext, useState, type ReactNode } from 'react';
 import styled from 'styled-components';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -10,9 +10,15 @@ import type { ComponentPropsWithoutRef } from 'react';
 import {
   BARE_FILE_URL_START,
   bareFileUrlAt,
+  commentaryFileLinkPath,
   localPathFromPantarayFileHref,
 } from '../../../electron/src/actions/pantarayFileLinks';
+import type { ActionCommentaryFileRequest } from '../../../electron/src/ipc/schemas/actionFiles';
+import { useI18n } from '@/context/useI18n';
 import { OpenFileLinkContext } from './openFileLinkContext';
+
+type CommentarySource = Pick<ActionCommentaryFileRequest, 'actionId' | 'stepId'>;
+const CommentarySourceContext = createContext<CommentarySource | null>(null);
 
 const MarkdownWrapper = styled.div`
   font-family: var(--font-sans);
@@ -81,12 +87,14 @@ const MarkdownWrapper = styled.div`
     border-radius: 6px;
   }
 
-  a {
+  a,
+  button[data-frozen-commentary] {
     color: rgba(186, 230, 253, 0.95); /* info: #bae6fd */
     text-decoration: underline;
     text-decoration-color: rgba(186, 230, 253, 0.55);
   }
-  a:hover {
+  a:hover,
+  button[data-frozen-commentary]:hover {
     color: rgba(255, 255, 255, 0.95);
     text-decoration-color: rgba(255, 255, 255, 0.55);
   }
@@ -220,8 +228,64 @@ function isWebUrl(href: string): boolean {
   }
 }
 
+const FrozenFileButton = styled.button`
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+`;
+
+function FrozenCommentaryLink({
+  file,
+  children,
+}: {
+  file: ActionCommentaryFileRequest;
+  children: ReactNode;
+}) {
+  const openFile = useContext(OpenFileLinkContext);
+  const { t } = useI18n();
+  const [unavailable, setUnavailable] = useState(false);
+  const open = async () => {
+    if (openFile) {
+      openFile(file.path, file);
+      return;
+    }
+    const openTask = window.electron?.agentOverlay?.openTask;
+    if (!openTask) {
+      setUnavailable(true);
+      return;
+    }
+    try {
+      await openTask({ kind: 'action', id: file.actionId, file: file.path, fileStep: file.stepId });
+    } catch {
+      setUnavailable(true);
+    }
+  };
+  return (
+    <>
+      <FrozenFileButton type="button" data-frozen-commentary="" onClick={() => void open()}>
+        {children}
+      </FrozenFileButton>
+      {unavailable ? <span role="alert">{t('overlay.frozenFileUnavailable')}</span> : null}
+    </>
+  );
+}
+
 function MarkdownLink({ href, children, ...props }: ComponentPropsWithoutRef<'a'>) {
   const openFile = useContext(OpenFileLinkContext);
+  const commentary = useContext(CommentarySourceContext);
+  const frozenPath = commentary && typeof href === 'string' ? commentaryFileLinkPath(href) : null;
+  if (commentary && frozenPath !== null) {
+    return (
+      <FrozenCommentaryLink file={{ ...commentary, path: frozenPath }}>
+        {children}
+      </FrozenCommentaryLink>
+    );
+  }
   const localPath = typeof href === 'string' ? localPathFromPantarayFileHref(href) : null;
   if (localPath) {
     return (
@@ -261,7 +325,8 @@ const markdownComponents = { a: MarkdownLink };
 export const MarkdownBlock: React.FC<{
   text: string;
   isStreamFinished?: boolean;
-}> = ({ text, isStreamFinished }) => {
+  commentary?: CommentarySource;
+}> = ({ text, isStreamFinished, commentary }) => {
   const markdownFallbackBlock: LLMOutputFallbackBlock = {
     component: ({ blockMatch }: { blockMatch: BlockMatch }) => (
       <ReactMarkdown
@@ -288,10 +353,12 @@ export const MarkdownBlock: React.FC<{
 
   return (
     <MarkdownWrapper>
-      {blockMatches.map((blockMatch, index) => {
-        const Component = blockMatch.block.component;
-        return <Component key={index} blockMatch={blockMatch} />;
-      })}
+      <CommentarySourceContext.Provider value={commentary ?? null}>
+        {blockMatches.map((blockMatch, index) => {
+          const Component = blockMatch.block.component;
+          return <Component key={index} blockMatch={blockMatch} />;
+        })}
+      </CommentarySourceContext.Provider>
     </MarkdownWrapper>
   );
 };

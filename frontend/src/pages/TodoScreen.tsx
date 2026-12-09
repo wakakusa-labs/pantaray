@@ -1,3 +1,4 @@
+import type { ActionCommentaryFileRequest } from '../../electron/src/ipc/schemas/actionFiles';
 import { Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
@@ -95,6 +96,7 @@ export function TodoScreen({
   onWorkspaceChanged,
   onPreviewOpenChange,
   requestedFile,
+  requestedCommentaryFile,
   handedPreview,
 }: {
   selection: TodoSelection;
@@ -119,6 +121,7 @@ export function TodoScreen({
   onPreviewOpenChange: (open: boolean) => void;
   /** A file of the selected TODO's suggestion an Overlay chip asked to preview. */
   requestedFile: string | null;
+  requestedCommentaryFile?: ActionCommentaryFileRequest | null;
   /** The file a suggestion had open, handed to the Action that took its place. */
   handedPreview: { actionId: string; preview: TaskPreview } | null;
 }) {
@@ -544,6 +547,7 @@ export function TodoScreen({
               onAddProject={onAddProject}
               onPreviewOpenChange={onPreviewOpenChange}
               requestedFile={requestedFile}
+              requestedCommentaryFile={requestedCommentaryFile}
               handedPreview={handedPreview}
               pageControls={
                 <PageControlButton

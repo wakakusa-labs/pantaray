@@ -3,7 +3,8 @@
  * names or a Suggestion made, for Chromium's PDF viewer in the main window's preview frame. With
  * `&render={id}`, the PDF `actionFile:read` printed from an HTML file at that path (`htmlPreview`).
  *
- * Every request passes the same check as `actionFile:read` (`resolveTaskFile`). Only a file whose
+ * Regular previews use the same file authorization as actionFile:read. Commentary previews
+ * use the exact owner, Action, step and path when reading their prepared PDF. Only a file whose
  * bytes start as a PDF, or a PDF printed from the file the request names, is served, as
  * `application/pdf`, so an HTML or script file can never be loaded into a frame through this
  * scheme. No response says it accepts byte ranges, so the viewer reads each one whole. Any
@@ -16,21 +17,22 @@ import { Readable } from 'stream';
 
 import {
   openRegularFile,
+  PDF_SIGNATURE,
   resolveTaskFile,
   type TaskFileRequest,
   type TaskFileSources,
 } from '../actions/actionFileAccess';
+import { commentaryPreviewKey } from '../actions/actionCommentaryPreview';
+import { commentaryDocumentFormat } from '../actions/pantarayFileLinks';
 import type { HtmlPreviewPdfs } from '../render/htmlPreview';
 import { ACTION_FILE_SCHEME, ACTION_FILE_URL_HOST } from './actionFileUrl';
-
-const PDF_SIGNATURE = Buffer.from('%PDF-');
 
 export type ActionFileProtocolSources = TaskFileSources &
   Readonly<{ readRenderedPdf: HtmlPreviewPdfs['readRendered'] }>;
 
 export function parseActionFileUrl(
   requestUrl: string
-): (TaskFileRequest & Readonly<{ renderId: string | null }>) | null {
+): (TaskFileRequest & Readonly<{ renderId: string | null; commentaryStepId?: string }>) | null {
   let url: URL;
   try {
     url = new URL(requestUrl);
@@ -43,7 +45,20 @@ export function parseActionFileUrl(
   const filePath = url.searchParams.get('path');
   if ((kind !== 'action' && kind !== 'suggestion') || !id || !filePath) return null;
   if (kind === 'action' && !path.isAbsolute(filePath)) return null;
-  return { target: { kind, id }, path: filePath, renderId: url.searchParams.get('render') };
+  const renderId = url.searchParams.get('render');
+  const commentaryStepId = url.searchParams.get('step');
+  if (commentaryStepId !== null) {
+    if (
+      kind !== 'action' ||
+      !renderId ||
+      !commentaryStepId ||
+      commentaryDocumentFormat(filePath) === null
+    ) {
+      return null;
+    }
+    return { target: { kind, id }, path: filePath, renderId, commentaryStepId };
+  }
+  return { target: { kind, id }, path: filePath, renderId };
 }
 
 function pdfResponse(body: Buffer | ReadableStream<Uint8Array>, size: number): Response {
@@ -65,6 +80,17 @@ export function createActionFileProtocolHandler(
   return async (request) => {
     const fileRequest = parseActionFileUrl(request.url);
     if (fileRequest === null) return notFound();
+    if (fileRequest.commentaryStepId !== undefined && fileRequest.renderId !== null) {
+      const owner = deps.getCurrentSubjectId();
+      if (owner === null) return notFound();
+      const key = commentaryPreviewKey(owner, {
+        actionId: fileRequest.target.id,
+        stepId: fileRequest.commentaryStepId,
+        path: fileRequest.path,
+      });
+      const pdf = deps.readRenderedPdf(fileRequest.renderId, key);
+      return pdf === null ? notFound() : pdfResponse(pdf, pdf.byteLength);
+    }
     let realPath: string | null;
     try {
       realPath = await resolveTaskFile(deps, fileRequest);

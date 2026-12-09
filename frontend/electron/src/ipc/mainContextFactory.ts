@@ -226,14 +226,15 @@ export function buildMainContext(params: {
           // no-op
         }
       },
-      showTask: async ({ kind, id, file }) => {
+      showTask: async ({ kind, id, file, fileStep }) => {
         // The same `?todo=`, or `?item=` and `&file=`, the renderer reads (todoSelection,
         // historySelection).
         const fileQuery = file === undefined ? '' : `&file=${encodeURIComponent(file)}`;
+        const stepQuery = fileStep === undefined ? '' : `&fileStep=${encodeURIComponent(fileStep)}`;
         const route =
           kind === 'todo'
             ? `/history?todo=${encodeURIComponent(id)}`
-            : `/history?item=${kind}:${encodeURIComponent(id)}${fileQuery}`;
+            : `/history?item=${kind}:${encodeURIComponent(id)}${fileQuery}${stepQuery}`;
         const mainWindow = params.getMainWindow();
         if (mainWindow && !mainWindow.isDestroyed()) {
           // A loaded page selects it in place: a load would drop its chat and task drafts. A page
@@ -247,6 +248,7 @@ export function buildMainContext(params: {
             mainWindow.webContents.send('history:showItem', {
               item: `${kind}:${id}`,
               ...(file === undefined ? {} : { file }),
+              ...(fileStep === undefined ? {} : { fileStep }),
             });
             restoreAndFocusWindow(mainWindow);
           }

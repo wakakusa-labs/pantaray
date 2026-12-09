@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 import { OVERLAY_APPROVAL_DECISIONS } from '../../actions/actionApprovalDecisionFetch';
 import { CanonicalIdentitySchema } from '../../actions/actionContracts';
+import { ActionCommentaryFilePathSchema, ActionCommentaryFileRequestSchema } from './actionFiles';
 import { MAX_PATH_LENGTH } from './limits';
 import { IdSchema } from './workspaceSettings';
 
@@ -31,8 +32,15 @@ export const OverlayOpenTaskRequestSchema = z
     kind: z.enum(['action', 'suggestion', 'todo']),
     id: CanonicalIdentitySchema,
     file: z.string().min(1).max(MAX_PATH_LENGTH).optional(),
+    fileStep: ActionCommentaryFileRequestSchema.shape.stepId.optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (request) =>
+      request.fileStep === undefined ||
+      (request.kind === 'action' && ActionCommentaryFilePathSchema.safeParse(request.file).success),
+    'a frozen file must belong to an Action'
+  );
 
 export type OverlayOpenTaskRequest = z.infer<typeof OverlayOpenTaskRequestSchema>;
 

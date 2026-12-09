@@ -22,6 +22,7 @@ import { clearBrowserArtifacts } from '../browser/capture';
 import { createDesktopBrowsers } from './desktopBrowsers';
 import { runCommand } from '../browser/userBrowserConnection';
 import { openUserBrowser } from '../browser/userBrowserForward';
+import { createActionCommentaryPreview } from '../actions/actionCommentaryPreview';
 import { createActionFetcher } from '../actions/actionFetch';
 import { createActionFeedbackFetcher } from '../actions/actionFeedbackFetch';
 import { createChatFetcher } from '../chat/chatFetch';
@@ -433,6 +434,11 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
             (await execFileAsync(file, [...args], { ...options, encoding: 'utf8' })).stdout,
           chooseApp,
           renderHtml: browsers.htmlPreviewPdfs.render,
+          readCommentary: createActionCommentaryPreview({
+            client: localBackendClient,
+            getUserId,
+            pdfs: browsers.htmlPreviewPdfs,
+          }),
         },
         clipboard: { writeText: (text) => clipboard.writeText(text) },
         browserView: browsers.pageViewer,

@@ -114,6 +114,7 @@ export const validInvokeChannels = [
   'actionFile:open',
   // Main window: preview a file an Action names, or open it in its default app or another
   'actionFile:read',
+  'actionFile:readCommentary',
   'actionFile:openInApp',
   'actionFile:openWithApp',
   'actionFile:reveal',

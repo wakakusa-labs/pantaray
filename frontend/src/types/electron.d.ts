@@ -364,6 +364,9 @@ declare global {
         open: (params: { path: string }) => Promise<void>;
         /** Main window only: a file its Action names or its Suggestion made, as text or an image. */
         read: (request: TaskFileRequest) => Promise<ActionFileReadResult>;
+        readCommentary: (
+          request: import('../../electron/src/ipc/schemas/actionFiles').ActionCommentaryFileRequest
+        ) => Promise<ActionFileReadResult>;
         /** Opens a file its Action names or its Suggestion made in its default app. */
         openInApp: (request: TaskFileRequest) => Promise<ActionFileOpenResult>;
         /** Main window only: asks for an app in /Applications and opens the file in it. */

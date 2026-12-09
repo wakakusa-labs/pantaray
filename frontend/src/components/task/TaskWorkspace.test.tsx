@@ -11,6 +11,7 @@ type ActionFiles = NonNullable<NonNullable<Window['electron']>['actionFiles']>;
 
 let listeners: Set<(update: ActionLiveUpdate) => void>;
 const read = vi.fn<ActionFiles['read']>();
+const readCommentary = vi.fn<ActionFiles['readCommentary']>();
 const openInApp = vi.fn<ActionFiles['openInApp']>();
 const quickLook = vi.fn<ActionFiles['quickLook']>();
 const reveal = vi.fn<ActionFiles['reveal']>();
@@ -107,6 +108,7 @@ const menuItem = (name: string) => screen.getByRole('menuitem', { name });
 beforeEach(() => {
   listeners = new Set();
   read.mockReset();
+  readCommentary.mockReset();
   openInApp.mockReset().mockResolvedValue({ kind: 'opened' });
   quickLook.mockReset().mockResolvedValue({ kind: 'shown' });
   reveal.mockReset().mockResolvedValue({ kind: 'revealed' });
@@ -132,7 +134,15 @@ beforeEach(() => {
         },
       },
       orchestration: { send: vi.fn() },
-      actionFiles: { open: revealLink, read, openInApp, quickLook, reveal, openWithApp },
+      actionFiles: {
+        open: revealLink,
+        read,
+        readCommentary,
+        openInApp,
+        quickLook,
+        reveal,
+        openWithApp,
+      },
       clipboard: { writeText },
       browserView: { watch, unwatch, onUpdate: () => () => {} },
     },
@@ -180,6 +190,54 @@ describe('TaskWorkspace', () => {
     expect(chip('quote_v3.html').getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByRole('textbox', { name: 'メッセージ' })).toBe(message);
     expect((message as HTMLTextAreaElement).value).toBe('単価をもう一度確認して');
+  });
+
+  it('previews the frozen PDF by its exact commentary link, with no mutable fallback or commands', async () => {
+    const preparedUrl = 'pantaray-action-file://local/?kind=action&id=act-1&render=frozen';
+    readCommentary.mockResolvedValueOnce({ kind: 'pdf', url: preparedUrl });
+    readCommentary.mockResolvedValueOnce({ kind: 'unavailable', reason: 'not_found' });
+    await renderFinishedTask();
+    const page = createActionPage('act-1', 'processing');
+    page.runs[0].entries = [
+      {
+        step_kind: 'assistant',
+        step_id: 'step-7',
+        feedback_source_step_id: 'step-7',
+        step_number: 1,
+        content:
+          '[公開版](pantaray-file:///work/reports/sub/../Report%20%231.pdf) ' +
+          '[別資料](pantaray-file:///work/reports/other.pdf)',
+      },
+    ];
+    emitPage(page, 2);
+
+    fireEvent.click(screen.getByRole('button', { name: '公開版' }));
+    const ready = await screen.findByRole('region', { name: 'Report #1.pdf' });
+    expect(readCommentary).toHaveBeenCalledWith({
+      actionId: 'act-1',
+      stepId: 'step-7',
+      path: '/work/reports/sub/../Report #1.pdf',
+    });
+    await waitFor(() => expect(ready.querySelector('iframe')).toHaveAttribute('src', preparedUrl));
+    expect(within(ready).getByText('この発言時点の版')).toBeVisible();
+    expect(
+      within(ready)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label'))
+    ).toEqual(['プレビューを閉じる']);
+
+    act(() => listeners.forEach((listener) => listener({ kind: 'reset' })));
+    expect(screen.queryByRole('region', { name: 'Report #1.pdf' })).toBeNull();
+    emitPage(page, 3);
+
+    fireEvent.click(screen.getByRole('button', { name: '別資料' }));
+    const missing = await screen.findByRole('region', { name: 'other.pdf' });
+    expect(
+      await within(missing).findByText('この発言時点のファイルを表示できません。')
+    ).toBeVisible();
+    expect(missing.querySelector('iframe')).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    expect(revealLink).not.toHaveBeenCalled();
   });
 
   it('renders a Markdown document and says when only its beginning is shown', async () => {

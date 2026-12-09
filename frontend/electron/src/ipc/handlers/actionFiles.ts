@@ -14,7 +14,11 @@ import { buildActionFileUrl } from '../../protocol/actionFileUrl';
 import type { MainContext } from '../context';
 import type { IpcRegistrar } from '../registrar';
 import { parseInput } from '../schemas/error';
-import { ActionFileOpenInputSchema, TaskFileRequestInputSchema } from '../schemas/actionFiles';
+import {
+  ActionCommentaryFileRequestSchema,
+  ActionFileOpenInputSchema,
+  TaskFileRequestInputSchema,
+} from '../schemas/actionFiles';
 
 const NOT_FOUND = { kind: 'unavailable', reason: 'not_found' } as const;
 const HTML_EXTENSIONS = new Set(['.html', '.htm']);
@@ -68,6 +72,11 @@ export function registerActionFileHandlers(ctx: MainContext, registrar: IpcRegis
       ? readActionFile(realPath)
       : await readDocumentAsHtml(realPath, format, ctx.actionFiles.runFile);
   });
+  registrar.handle('actionFile:readCommentary', async (_event, params) =>
+    ctx.actionFiles.readCommentary(
+      parseInput(ActionCommentaryFileRequestSchema, 'actionFile:readCommentary', params)
+    )
+  );
   registrar.handle('actionFile:openInApp', async (_event, params) => {
     const parsed = parseInput(TaskFileRequestInputSchema, 'actionFile:openInApp', params);
     const realPath = await resolve(parsed);

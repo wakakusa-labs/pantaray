@@ -109,6 +109,28 @@ class ActionFeedbackArtifactSnapshot(BaseModel):
     artifacts: tuple[FeedbackArtifact, ...] = Field(min_length=1)
 
 
+def action_output_read_scope(scope: ReadScope) -> ReadScope:
+    # Persistent copies use the explicitly permitted Action roots even when
+    # the temporary read tool permits access elsewhere on this machine.
+    roots = tuple(
+        root for root in scope.manifest_roots if root.source_type in _OUTPUT_ROOT_TYPES
+    )
+    return replace(
+        scope,
+        read_access_scope=READ_ACCESS_SCOPE_WORKSPACE,
+        manifest_roots=roots,
+        private_storage=replace(
+            scope.private_storage,
+            readable_roots=tuple(
+                root.canonical_real_path
+                for root in roots
+                if root.can_read
+                and root.canonical_real_path in scope.private_storage.readable_roots
+            ),
+        ),
+    )
+
+
 def capture_action_feedback_artifacts(
     *,
     storage: ActionStoragePaths,
@@ -130,25 +152,6 @@ def capture_action_feedback_artifacts(
     links = linked_document_paths((final_output,))
     if not links:
         return None
-    # Persistent copies use the explicitly permitted Action roots even when
-    # the temporary read tool permits access elsewhere on this machine.
-    roots = tuple(
-        root for root in scope.manifest_roots if root.source_type in _OUTPUT_ROOT_TYPES
-    )
-    output_scope = replace(
-        scope,
-        read_access_scope=READ_ACCESS_SCOPE_WORKSPACE,
-        manifest_roots=roots,
-        private_storage=replace(
-            scope.private_storage,
-            readable_roots=tuple(
-                root.canonical_real_path
-                for root in roots
-                if root.can_read
-                and root.canonical_real_path in scope.private_storage.readable_roots
-            ),
-        ),
-    )
     try:
         with ExitStack() as stack:
             root_fd = _open_storage_directory(stack, storage)
@@ -161,7 +164,7 @@ def capture_action_feedback_artifacts(
                 terminal_event_id=terminal_event_id,
                 answer_sha256=answer_sha256,
                 links=links,
-                scope=output_scope,
+                scope=action_output_read_scope(scope),
             )
     except (DescriptorPathError, OSError) as exc:
         raise ActionFeedbackArtifactError(

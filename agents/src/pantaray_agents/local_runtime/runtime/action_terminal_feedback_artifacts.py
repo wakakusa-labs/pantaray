@@ -12,6 +12,7 @@ from pantaray_agents.local_runtime.storage.migrations import MigrationError
 from pantaray_agents.local_runtime.suggestion_state.shared import configure_connection
 from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
     ActionSessionTempPathError,
+    ActionStoragePaths,
     resolve_action_storage_paths,
 )
 from pantaray_agents.local_runtime.tooling.outside_workspace_grant import (
@@ -40,38 +41,20 @@ def capture_terminal_feedback_artifacts(
     if final_output is None:
         return
     try:
-        roots = _load_action_read_roots(
+        authority = load_terminal_artifact_scope(
             db_path=db_path,
             busy_timeout_ms=busy_timeout_ms,
             user_id=command.user_id,
             action_id=command.action_id,
         )
-        if not roots:
+        if authority is None:
             return
-        storage = resolve_action_storage_paths(
-            db_path=db_path, user_id=command.user_id, action_id=command.action_id
-        )
-        private_storage = PrivateAppStorage(
-            storage_roots=app_owned_roots(db_path),
-            readable_roots=(storage.workspace,),
-        )
+        storage, scope = authority
         capture_action_feedback_artifacts(
             storage=storage,
             terminal_event_id=command.process_completed_event_id,
             final_output=final_output,
-            scope=ReadScope(
-                # The manifest also carries a private tool-results root, which
-                # may legitimately have no directory until a tool spills output.
-                manifest_roots=tuple(
-                    root
-                    for root in roots
-                    if not private_storage.hides(root.canonical_real_path)
-                ),
-                cwd_path=storage.workspace,
-                read_access_scope=READ_ACCESS_SCOPE_WORKSPACE,
-                scratch_root_path=storage.workspace,
-                private_storage=private_storage,
-            ),
+            scope=scope,
         )
     except (
         ActionFeedbackArtifactError,
@@ -85,6 +68,38 @@ def capture_terminal_feedback_artifacts(
         logger.warning(
             "Action feedback artifact capture failed (%s)", type(error).__name__
         )
+
+
+def load_terminal_artifact_scope(
+    *, db_path: Path, busy_timeout_ms: int, user_id: str, action_id: str
+) -> tuple[ActionStoragePaths, ReadScope] | None:
+    roots = _load_action_read_roots(
+        db_path=db_path,
+        busy_timeout_ms=busy_timeout_ms,
+        user_id=user_id,
+        action_id=action_id,
+    )
+    if not roots:
+        return None
+    storage = resolve_action_storage_paths(
+        db_path=db_path, user_id=user_id, action_id=action_id
+    )
+    private_storage = PrivateAppStorage(
+        storage_roots=app_owned_roots(db_path),
+        readable_roots=(storage.workspace,),
+    )
+    return storage, ReadScope(
+        # The private tool-results root can be absent until a tool spills.
+        manifest_roots=tuple(
+            root
+            for root in roots
+            if not private_storage.hides(root.canonical_real_path)
+        ),
+        cwd_path=storage.workspace,
+        read_access_scope=READ_ACCESS_SCOPE_WORKSPACE,
+        scratch_root_path=storage.workspace,
+        private_storage=private_storage,
+    )
 
 
 def _load_action_read_roots(

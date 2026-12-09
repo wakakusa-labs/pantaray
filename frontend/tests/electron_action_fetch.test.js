@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const {
   ActionWireContractError,
   codePointSpanInTrimmedText,
+  parseActionConversationPage,
 } = require('../electron/dist/actions/actionContracts.js');
 const {
   ACTION_CONVERSATION_REQUEST_TIMEOUT_MS,
@@ -174,6 +175,47 @@ test('Action fetcher は authenticated user path と3本のpaged wireをその�
       timeoutMs: 30_000,
     },
   ]);
+});
+
+test('Action conversation DTO accepts a public feedback source and an unannotated assistant entry', () => {
+  const plain = {
+    step_kind: 'assistant',
+    step_id: 'opening-text',
+    step_number: 1,
+    content: 'Prepare the report.',
+  };
+  const published = {
+    ...plain,
+    step_id: 'published-draft',
+    step_number: 3,
+    content: 'The report has a red cover.',
+    feedback_source_step_id: 'published-draft',
+  };
+  const payload = {
+    ...CONVERSATION_PAGE,
+    runs: [{ ...CONVERSATION_PAGE.runs[0], entries: [published, USER_ENTRY, plain] }],
+  };
+  assert.deepStrictEqual(parseActionConversationPage(payload).runs[0].entries, [
+    published,
+    USER_ENTRY,
+    plain,
+  ]);
+  for (const invalid of [null, '', 3]) {
+    const run = payload.runs[0];
+    assert.throws(
+      () =>
+        parseActionConversationPage({
+          ...payload,
+          runs: [
+            {
+              ...run,
+              entries: [{ ...published, feedback_source_step_id: invalid }, USER_ENTRY, plain],
+            },
+          ],
+        }),
+      ActionWireContractError
+    );
+  }
 });
 
 test('Action fetcher は authenticated user 不在時に送信せず timeout error を変換しない', async () => {

@@ -285,9 +285,9 @@ const AssistantEntrySchema = z
     step_id: CanonicalIdentitySchema,
     step_number: z.number().int().positive(),
     content: NonBlankTextSchema,
+    feedback_source_step_id: CanonicalIdentitySchema.optional(),
   })
   .strict();
-
 const ToolEntrySchema = z
   .object({
     step_kind: z.literal('tool'),

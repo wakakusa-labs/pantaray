@@ -278,6 +278,9 @@ class AssistantEntry(_ActionConversationModel):
     step_id: ActionConversationIdentity
     step_number: PositiveInt
     content: NonBlankText
+    feedback_source_step_id: ActionConversationIdentity | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ToolEntryFileEdit(_ActionConversationModel):

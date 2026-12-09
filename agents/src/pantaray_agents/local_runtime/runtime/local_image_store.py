@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Final
 from uuid import uuid4
@@ -15,6 +16,7 @@ from uuid import uuid4
 from pantaray_agents.local_runtime.descriptor_access import (
     DescriptorPathMissingError,
     DescriptorPathPolicyError,
+    open_directory_descriptor,
     open_regular_file_descriptor,
 )
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
@@ -147,4 +149,40 @@ def write_local_image_blob(
     )
 
 
-__all__ = ["LocalImageBlob", "read_local_image_blob", "write_local_image_blob"]
+@contextmanager
+def temporary_local_image_blob(
+    *,
+    user_id: str,
+    payload: bytes,
+    mime_type: str,
+) -> Iterator[LocalImageBlob]:
+    """Keep a freshly written image available for one request scope."""
+
+    artifact_root = read_local_runtime_artifact_root()
+    blob = write_local_image_blob(user_id=user_id, payload=payload, mime_type=mime_type)
+    path = PurePosixPath(blob.image_relative_path)
+    try:
+        yield blob
+    finally:
+        try:
+            parent_fd = open_directory_descriptor(
+                root_path=artifact_root, relative_path=path.parent.as_posix()
+            )
+        except DescriptorPathMissingError:
+            # The namespace was removed while the image was in use.
+            pass
+        else:
+            try:
+                os.unlink(path.name, dir_fd=parent_fd)
+            except FileNotFoundError:
+                pass
+            finally:
+                os.close(parent_fd)
+
+
+__all__ = [
+    "LocalImageBlob",
+    "read_local_image_blob",
+    "temporary_local_image_blob",
+    "write_local_image_blob",
+]

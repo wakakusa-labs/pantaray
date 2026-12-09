@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
-const { pathToFileURL } = require('node:url');
+const { fileURLToPath, pathToFileURL } = require('node:url');
 const { test } = require('node:test');
 
 const { PDF, fakeBrowserElectron } = require('./helpers/browser_electron_fakes');
@@ -11,6 +11,10 @@ const { registerActionFileHandlers } = require('../electron/dist/ipc/handlers/ac
 const {
   createActionFileProtocolHandler,
 } = require('../electron/dist/protocol/actionFileProtocol.js');
+const {
+  createActionCommentaryPreview,
+} = require('../electron/dist/actions/actionCommentaryPreview.js');
+const { LocalBackendRequestError } = require('../electron/dist/localBackend/client.js');
 const { buildActionFileUrl } = require('../electron/dist/protocol/actionFileUrl.js');
 const { decideFileAccess } = require('../electron/dist/browser/pagePolicy.js');
 
@@ -43,7 +47,7 @@ function loadOnElectron(electron) {
  * The preview of an Action whose answer links `linked`: `actionFile:read` and the
  * `pantaray-action-file` protocol over one set of printed PDFs.
  */
-function previewHarness({ linked, load }) {
+function previewHarness({ linked, load, owner = { id: 'user-1' } }) {
   const fake = fakeBrowserElectron({ load });
   const { createBrowserSessions, createHtmlPreviewPdfs } = loadOnElectron(fake.electron);
   const userDataDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pantaray-user-')));
@@ -64,7 +68,7 @@ function previewHarness({ linked, load }) {
       };
     },
     readSuggestionBootstrap: async () => null,
-    getCurrentSubjectId: () => 'user-1',
+    getCurrentSubjectId: () => owner.id,
   };
   const handlers = new Map();
   registerActionFileHandlers(
@@ -82,6 +86,7 @@ function previewHarness({ linked, load }) {
   return {
     ...fake,
     pageOwners,
+    pdfs,
     read: (file) =>
       handlers.get('actionFile:read')({}, { target: { kind: 'action', id: 'act-1' }, path: file }),
     fetch: (url) => protocol({ url }),
@@ -189,4 +194,62 @@ test('the preview loads its own folder in private storage, and no private storag
   assert.deepEqual(inHome.privateRootExceptions, []);
   assert.equal(decide(inHome, '/Users/me/img/chart.png'), null);
   assert.equal(decide(inHome, '/Users/me/Library/Pantaray/db.sqlite3'), 'outside_read_scope');
+});
+
+test('a frozen HTML preview prints only captured bytes and requires the exact owner and source', async () => {
+  const owner = { id: 'user-1' };
+  const file = { actionId: 'act-1', stepId: 'step-7', path: '/work/a/../My draft.html' };
+  let printedDirectory;
+  const h = previewHarness({
+    owner,
+    linked: [],
+    load: async (url) => {
+      const tempPath = fileURLToPath(url);
+      printedDirectory = path.dirname(tempPath);
+      assert.equal(fs.statSync(printedDirectory).mode & 0o777, 0o700);
+      assert.deepEqual(fs.readdirSync(printedDirectory), ['document.html']);
+      assert.equal(fs.readFileSync(tempPath, 'utf8'), '<p>Frozen</p>');
+    },
+  });
+  let mode = 'available';
+  const preview = createActionCommentaryPreview({
+    getUserId: () => owner.id,
+    pdfs: h.pdfs,
+    client: {
+      requestBytes: async (request, limit) => {
+        assert.equal(request.path, '/v1/agents/users/user-1/actions/act-1/commentary-files/read');
+        assert.equal(request.method, 'POST');
+        assert.deepEqual(request.body, { step_id: file.stepId, link_path: file.path });
+        assert.equal(limit, 20 * 1024 * 1024);
+        if (mode === 'missing') throw new LocalBackendRequestError('Missing', 404);
+        if (mode === 'switch') owner.id = 'user-2';
+        return new TextEncoder().encode('<p>Frozen</p>').buffer;
+      },
+    },
+  });
+  const result = await preview(file);
+  assert.equal(result.kind, 'pdf');
+  assert.equal(fs.existsSync(printedDirectory), false);
+  assert.equal(h.windows[0].destroyed, true);
+  const response = await h.fetch(result.url);
+  assert.equal(response.headers.get('content-type'), 'application/pdf');
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), PDF);
+  for (const [field, value] of [
+    ['path', '/work/My draft.html'],
+    ['step', 'step-8'],
+    ['id', 'act-2'],
+  ]) {
+    const another = new URL(result.url);
+    another.searchParams.set(field, value);
+    assert.equal((await h.fetch(another.toString())).status, 404);
+  }
+  owner.id = 'user-2';
+  assert.equal((await h.fetch(result.url)).status, 404);
+  owner.id = 'user-1';
+  mode = 'missing';
+  assert.deepEqual(await preview(file), { kind: 'unavailable', reason: 'not_found' });
+  mode = 'switch';
+  assert.deepEqual(await preview(file), { kind: 'unavailable', reason: 'not_found' });
+  assert.equal(h.windows.length, 1);
 });

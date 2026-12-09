@@ -137,6 +137,11 @@
   cursor: pointer;
 }
 
+.task-file-preview__version {
+  color: var(--fog-text-2);
+  font-size: var(--text-meta-size);
+}
+
 .task-file-preview__path:hover {
   background: var(--fog-mist);
   color: var(--fog-text-2);

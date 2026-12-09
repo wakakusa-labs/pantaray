@@ -195,6 +195,9 @@ export type MainContext = {
     chooseApp: () => Promise<string | null>;
     /** Prints a vetted HTML file to PDF for the preview's frame. */
     renderHtml: HtmlPreviewPdfs['render'];
+    readCommentary: ReturnType<
+      typeof import('../actions/actionCommentaryPreview').createActionCommentaryPreview
+    >;
   };
 
   clipboard: {

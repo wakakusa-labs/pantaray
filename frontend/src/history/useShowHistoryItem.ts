@@ -38,7 +38,11 @@ export function useShowHistoryItem(): void {
       // A Suggestion file whose Overlay chip was pressed opens in the work's preview.
       const file =
         request && 'file' in request && typeof request.file === 'string' ? request.file : null;
-      navigate({ pathname: '/history', search: historySelectionSearch(item, file) });
+      const fileStep =
+        request && 'fileStep' in request && typeof request.fileStep === 'string'
+          ? request.fileStep
+          : null;
+      navigate({ pathname: '/history', search: historySelectionSearch(item, file, fileStep) });
     });
   }, [navigate]);
 }

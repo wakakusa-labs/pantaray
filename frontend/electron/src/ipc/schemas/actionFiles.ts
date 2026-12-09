@@ -5,6 +5,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 
+import { commentaryDocumentFormat } from '../../actions/pantarayFileLinks';
 import { MAX_ID_LENGTH, MAX_PATH_LENGTH } from './limits';
 
 const AbsolutePathSchema = z
@@ -35,3 +36,22 @@ export const TaskFileRequestInputSchema = z
     (request) => request.target.kind === 'suggestion' || path.isAbsolute(request.path),
     'an Action file path must be absolute'
   );
+
+export const ActionCommentaryFilePathSchema = AbsolutePathSchema.refine(
+  (path) => commentaryDocumentFormat(path) !== null,
+  'expected an absolute PDF or HTML path'
+);
+
+export const ActionCommentaryFileRequestSchema = z
+  .object({
+    actionId: z
+      .string()
+      .min(1)
+      .max(MAX_ID_LENGTH)
+      .refine((id) => id !== '.' && id !== '..' && !id.includes('/') && !id.includes('\\')),
+    stepId: z.string().min(1).max(MAX_ID_LENGTH),
+    path: ActionCommentaryFilePathSchema,
+  })
+  .strict();
+
+export type ActionCommentaryFileRequest = z.infer<typeof ActionCommentaryFileRequestSchema>;

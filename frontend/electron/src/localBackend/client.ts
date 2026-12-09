@@ -77,6 +77,10 @@ const ALLOWED_LOCAL_BACKEND_ROUTES: ReadonlyArray<{
     methods: new Set(['POST']),
   },
   {
+    path: /^\/v1\/agents\/users\/[^/]+\/actions\/[^/]+\/commentary-files\/read$/,
+    methods: new Set(['POST']),
+  },
+  {
     path: /^\/v1\/agents\/users\/[^/]+\/actions\/messages$/,
     methods: new Set(['POST']),
   },

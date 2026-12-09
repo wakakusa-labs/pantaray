@@ -165,7 +165,15 @@ function StepItem({
       aria-label={`${title}, ${runLabel}`}
     >
       {line.kind === 'assistant' || line.kind === 'final_output' ? (
-        <MarkdownBlock text={line.text} isStreamFinished />
+        <MarkdownBlock
+          text={line.text}
+          isStreamFinished
+          commentary={
+            actionId === null || feedbackSourceStepId === undefined
+              ? undefined
+              : { actionId, stepId: feedbackSourceStepId }
+          }
+        />
       ) : (
         <p>{terminalOutcomeText(line.text, t)}</p>
       )}

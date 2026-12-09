@@ -24,6 +24,7 @@ export const ACTION_FILE_TEXT_MAX_BYTES = 512 * 1024;
 /** One IPC payload; a larger picture opens in its app instead. */
 export const ACTION_FILE_IMAGE_MAX_BYTES = 16 * 1024 * 1024;
 const IMAGE_SNIFF_BYTES = 12;
+export const PDF_SIGNATURE = Buffer.from('%PDF-');
 
 /*
  * `shell.openPath` runs these instead of showing them: apps, shell and Terminal scripts, Java

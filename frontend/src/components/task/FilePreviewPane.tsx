@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import { Check, Copy, X } from 'lucide-react';
 
 import type { TaskFileTarget } from '../../../electron/src/actions/actionFileAccess';
+import type { ActionCommentaryFileRequest } from '../../../electron/src/ipc/schemas/actionFiles';
 import { buildActionFileUrl } from '../../../electron/src/protocol/actionFileUrl';
 import { ToolDiffView } from '@/components/action-conversation/ToolDiffView';
 import { parseMultiFileDiff } from '@/components/action-conversation/toolDiff';
@@ -26,6 +27,7 @@ const COPY = {
     copyFailed: "Couldn't copy",
     close: 'Close preview',
     loading: 'Loading…',
+    frozenVersion: 'Version from this reply',
     truncated: 'Showing the beginning only.',
     appOnly: 'Open this file from the Open menu.',
     unavailable: "This file can't be shown here.",
@@ -43,6 +45,7 @@ const COPY = {
     copyFailed: 'コピーできませんでした',
     close: 'プレビューを閉じる',
     loading: '読み込んでいます…',
+    frozenVersion: 'この発言時点の版',
     truncated: '途中まで表示しています。',
     appOnly: 'このファイルは「開く」から見られます。',
     unavailable: 'このファイルはここでは表示できません。',
@@ -128,17 +131,27 @@ const READ_KINDS = new Set<TaskFile['kind']>([
  * Reads the file, and again for each new revision; the old content stays until the new one
  * arrives. The workspace keys this pane by path, so another file remounts it.
  */
-function useFileContent(target: TaskFileTarget, file: TaskFile, revision: string | null): Content {
-  const read = READ_KINDS.has(file.kind) ? window.electron?.actionFiles?.read : undefined;
+function useFileContent(
+  target: TaskFileTarget,
+  file: TaskFile,
+  revision: string | null,
+  commentary?: ActionCommentaryFileRequest
+): Content {
+  const actions = window.electron?.actionFiles;
+  const read = !commentary && READ_KINDS.has(file.kind) ? actions?.read : undefined;
+  const readCommentary = commentary ? actions?.readCommentary : undefined;
   const [content, setContent] = useState<Content>(() =>
-    read ? { kind: 'loading' } : { kind: 'unavailable', renderFailed: false }
+    read || readCommentary ? { kind: 'loading' } : { kind: 'unavailable', renderFailed: false }
   );
   const { kind, id } = target;
   useEffect(() => {
-    if (!read) return;
+    const pending = commentary
+      ? readCommentary?.(commentary)
+      : read?.({ target: { kind, id }, path: file.path });
+    if (!pending) return;
     let active = true;
     let imageUrl: string | null = null;
-    read({ target: { kind, id }, path: file.path }).then(
+    pending.then(
       (result) => {
         if (!active) return;
         if (result.kind === 'text') {
@@ -164,7 +177,7 @@ function useFileContent(target: TaskFileTarget, file: TaskFile, revision: string
       if (imageUrl) URL.revokeObjectURL(imageUrl);
     };
     // revision is not read inside: it only says the file may have changed since.
-  }, [kind, id, file.path, read, revision]);
+  }, [read, readCommentary, commentary, kind, id, file.path, revision]);
   return content;
 }
 
@@ -174,15 +187,22 @@ type FilePreviewPaneProps = {
   file: TaskFile;
   /** The conversation's latest finished run; a new one may have rewritten the file. */
   revision: string | null;
+  commentary?: ActionCommentaryFileRequest;
   onClose: () => void;
 };
 
 /** One file an Action or a Suggestion produced, shown read-only beside it. */
-export function FilePreviewPane({ target, file, revision, onClose }: FilePreviewPaneProps) {
-  const { language } = useI18n();
+export function FilePreviewPane({
+  target,
+  file,
+  revision,
+  commentary,
+  onClose,
+}: FilePreviewPaneProps) {
+  const { language, t } = useI18n();
   const copy = COPY[language];
   const nameId = useId();
-  const content = useFileContent(target, file, revision);
+  const content = useFileContent(target, file, commentary ? null : revision, commentary);
   // Text that does not read as a diff stays plain text rather than becoming unreadable.
   const diffs = useMemo(
     () =>
@@ -224,20 +244,24 @@ export function FilePreviewPane({ target, file, revision, onClose }: FilePreview
       <header className="task-file-preview__header">
         <div className="task-file-preview__title">
           <h2 id={nameId}>{file.name}</h2>
-          <button
-            type="button"
-            className="task-file-preview__path"
-            aria-label={`${copy.copyPath}: ${file.path}`}
-            data-tooltip={file.path}
-            onClick={() => void copyToClipboard(() => file.path)}
-          >
-            <span className="task-file-preview__path-text">{middleEllipsis(file.path)}</span>
-            {copyStatus === 'copied' ? (
-              <Check size={12} strokeWidth={1.8} aria-hidden />
-            ) : (
-              <Copy size={12} strokeWidth={1.8} aria-hidden />
-            )}
-          </button>
+          {commentary ? (
+            <span className="task-file-preview__version">{copy.frozenVersion}</span>
+          ) : (
+            <button
+              type="button"
+              className="task-file-preview__path"
+              aria-label={`${copy.copyPath}: ${file.path}`}
+              data-tooltip={file.path}
+              onClick={() => void copyToClipboard(() => file.path)}
+            >
+              <span className="task-file-preview__path-text">{middleEllipsis(file.path)}</span>
+              {copyStatus === 'copied' ? (
+                <Check size={12} strokeWidth={1.8} aria-hidden />
+              ) : (
+                <Copy size={12} strokeWidth={1.8} aria-hidden />
+              )}
+            </button>
+          )}
           <span className="action-conversation__sr-only" aria-live="polite">
             {copyStatus === 'copied'
               ? copy.pathCopied
@@ -246,7 +270,7 @@ export function FilePreviewPane({ target, file, revision, onClose }: FilePreview
                 : ''}
           </span>
         </div>
-        <FileOpenMenu label={copy.open} items={openItems} />
+        {commentary ? null : <FileOpenMenu label={copy.open} items={openItems} />}
         <button
           type="button"
           className="task-file-preview__close"
@@ -263,19 +287,21 @@ export function FilePreviewPane({ target, file, revision, onClose }: FilePreview
         </p>
       ) : null}
       <div className="task-file-preview__body">
-        {file.kind === 'pdf' ? (
+        {!commentary && file.kind === 'pdf' ? (
           pdfFrame(pdfUrl(target, file.path, revision))
         ) : content.kind === 'loading' ? (
           <p className="task-file-preview__status" role="status">
             {copy.loading}
           </p>
         ) : content.kind === 'unavailable' ? (
-          <p className="task-file-preview__status">
-            {file.kind === 'app_only'
-              ? copy.appOnly
-              : content.renderFailed
-                ? copy.renderFailed
-                : copy.unavailable}
+          <p className="task-file-preview__status" role={commentary ? 'status' : undefined}>
+            {commentary
+              ? t('overlay.frozenFileUnavailable')
+              : file.kind === 'app_only'
+                ? copy.appOnly
+                : content.renderFailed
+                  ? copy.renderFailed
+                  : copy.unavailable}
           </p>
         ) : content.kind === 'pdf' ? (
           pdfFrame(content.url)

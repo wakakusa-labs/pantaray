@@ -15,6 +15,27 @@ export function localPathFromPantarayFileHref(href: string): string | null {
 // no space, so the URL ends at whitespace, a quote, a Japanese stop, comma or quote
 // bracket, or a closing bracket it did not open, and drops trailing punctuation.
 export const BARE_FILE_URL_START = 'pantaray-file:///';
+
+/** The only file types frozen when an Action publishes a commentary. */
+export function commentaryDocumentFormat(path: string): 'pdf' | 'html' | null {
+  const dot = path.lastIndexOf('.');
+  const slash = path.lastIndexOf('/');
+  if (!path.startsWith('/') || dot <= slash + 1) return null;
+  const extension = path.slice(dot + 1).toLowerCase();
+  if (extension === 'pdf') return 'pdf';
+  return extension === 'html' || extension === 'htm' ? 'html' : null;
+}
+
+export function commentaryFileLinkPath(href: string): string | null {
+  if (!href.startsWith(BARE_FILE_URL_START)) return null;
+  try {
+    // The snapshot keys the decoded path as written, before the filesystem resolves dot segments.
+    const path = decodeURIComponent(href.slice('pantaray-file://'.length).split(/[?#]/, 1)[0]);
+    return commentaryDocumentFormat(path) === null ? null : path;
+  } catch {
+    return null;
+  }
+}
 const URL_STOPS = new Set([...'<>"“”。、「」『』']);
 const CLOSING_BRACKETS: Record<string, string> = { ')': '(', '）': '（', ']': '[', '】': '【' };
 const OPENING_BRACKETS = new Set(Object.values(CLOSING_BRACKETS));

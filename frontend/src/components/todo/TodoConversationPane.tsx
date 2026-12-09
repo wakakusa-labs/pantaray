@@ -1,3 +1,4 @@
+import type { ActionCommentaryFileRequest } from '../../../electron/src/ipc/schemas/actionFiles';
 import {
   useContext,
   useEffect,
@@ -45,6 +46,7 @@ export function TodoConversationPane({
   onAddProject,
   onPreviewOpenChange,
   requestedFile,
+  requestedCommentaryFile,
   handedPreview,
   pageControls,
 }: {
@@ -65,6 +67,7 @@ export function TodoConversationPane({
   onPreviewOpenChange: (open: boolean) => void;
   /** One of its suggestion's files to preview, asked for by an Overlay chip. */
   requestedFile: string | null;
+  requestedCommentaryFile?: ActionCommentaryFileRequest | null;
   /** The file a suggestion had open, handed to the Action that took its place. */
   handedPreview: { actionId: string; preview: TaskPreview } | null;
   pageControls: ReactNode;
@@ -105,6 +108,7 @@ export function TodoConversationPane({
         onAddProject={onAddProject}
         onPreviewOpenChange={onPreviewOpenChange}
         requestedFile={requestedFile}
+        requestedCommentaryFile={requestedCommentaryFile}
         handedPreview={handedPreview}
         pageControls={pageControls}
       />
@@ -122,6 +126,7 @@ function Conversation({
   onAddProject,
   onPreviewOpenChange,
   requestedFile,
+  requestedCommentaryFile,
   handedPreview,
   pageControls,
 }: {
@@ -134,6 +139,7 @@ function Conversation({
   onAddProject: () => void;
   onPreviewOpenChange: (open: boolean) => void;
   requestedFile: string | null;
+  requestedCommentaryFile?: ActionCommentaryFileRequest | null;
   handedPreview: { actionId: string; preview: TaskPreview } | null;
   pageControls: ReactNode;
 }) {
@@ -165,6 +171,7 @@ function Conversation({
         }
         onAddProject={onAddProject}
         onPreviewOpenChange={onPreviewOpenChange}
+        requestedCommentaryFile={requestedCommentaryFile}
         pageControls={pageControls}
         conversationStart={
           todo.origin.kind === 'hook' ? (

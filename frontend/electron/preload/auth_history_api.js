@@ -48,6 +48,7 @@ function createAuthHistoryApi({ ipcRenderer }) {
     actionFiles: {
       open: (params) => ipcRenderer.invoke('actionFile:open', params),
       read: (params) => ipcRenderer.invoke('actionFile:read', params),
+      readCommentary: (params) => ipcRenderer.invoke('actionFile:readCommentary', params),
       openInApp: (params) => ipcRenderer.invoke('actionFile:openInApp', params),
       openWithApp: (params) => ipcRenderer.invoke('actionFile:openWithApp', params),
       reveal: (params) => ipcRenderer.invoke('actionFile:reveal', params),

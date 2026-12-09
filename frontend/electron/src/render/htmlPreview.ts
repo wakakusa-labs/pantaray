@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { PDF_SIGNATURE } from '../actions/actionFileAccess';
 import { navigate } from '../browser/browserResponder';
 import {
   BROWSER_NAVIGATION_BUDGET_MS,
@@ -43,7 +44,13 @@ export type HtmlPreviewPdfs = Readonly<{
   /** Prints the real path `resolveTaskFile` returned. */
   render: (realPath: string) => Promise<HtmlPreviewRender>;
   /** The PDF printed from `realPath` under `renderId` while it is kept, or null. */
-  readRendered: (renderId: string, realPath: string) => Buffer | null;
+  readRendered: (renderId: string, sourceKey: string) => Buffer | null;
+  /** Prepares only the captured bytes as a PDF, under an owner-qualified key. */
+  prepareCaptured: (
+    bytes: ArrayBuffer,
+    format: 'html' | 'pdf',
+    sourceKey: string
+  ) => Promise<string | null>;
 }>;
 
 /**
@@ -83,57 +90,79 @@ export function createHtmlPreviewPdfs(params: {
   userDataDir: string;
   sessions: BrowserSessions;
 }): HtmlPreviewPdfs {
-  const kept = new Map<string, Readonly<{ realPath: string; pdf: Buffer }>>();
-  return {
-    render: async (realPath) => {
-      const scope = previewFileScope(
-        realPath,
-        appPrivateRoots(params.userDataDir),
-        sameDirectoryOnDisk
-      );
-      const operation = { action: 'navigate', target: { kind: 'file', path: realPath } } as const;
-      const sessionId = `html-preview-${randomUUID()}`;
-      let settled;
-      try {
-        // Loading and printing share one budget, as long as a navigation may take.
-        settled = await params.sessions.run(
-          {
-            session_id: sessionId,
-            // The user's own preview, which no Action's chat shows.
-            action_id: null,
-            operation,
-            policy: {
-              allow_network: false,
-              file_roots: scope.fileRoots,
-              private_roots: scope.privateRoots,
-              private_root_exceptions: scope.privateRootExceptions,
-              secret_paths: scope.secretPaths,
-              write_hosts: [],
-            },
+  const kept = new Map<string, Readonly<{ sourceKey: string; pdf: Buffer }>>();
+  const remember = (pdf: Buffer, sourceKey: string) => {
+    const renderId = randomUUID();
+    kept.set(renderId, { sourceKey, pdf });
+    setTimeout(() => kept.delete(renderId), RENDERED_PDF_KEPT_MS).unref();
+    return renderId;
+  };
+  const render = async (realPath: string, sourceKey: string): Promise<HtmlPreviewRender> => {
+    const scope = previewFileScope(
+      realPath,
+      appPrivateRoots(params.userDataDir),
+      sameDirectoryOnDisk
+    );
+    const operation = { action: 'navigate', target: { kind: 'file', path: realPath } } as const;
+    const sessionId = `html-preview-${randomUUID()}`;
+    let settled;
+    try {
+      // Loading and printing share one budget, as long as a navigation may take.
+      settled = await params.sessions.run(
+        {
+          session_id: sessionId,
+          // The user's own preview, which no Action's chat shows.
+          action_id: null,
+          operation,
+          policy: {
+            allow_network: false,
+            file_roots: scope.fileRoots,
+            private_roots: scope.privateRoots,
+            private_root_exceptions: scope.privateRootExceptions,
+            secret_paths: scope.secretPaths,
+            write_hosts: [],
           },
-          BROWSER_NAVIGATION_BUDGET_MS,
-          async (page) => {
-            await navigate(page.contents, operation.target);
-            // A font is fetched only once text uses it, which can be after `load`.
-            await page.contents.executeJavaScript('document.fonts.ready.then(() => undefined)');
-            return (await printPage(page.contents)).bytes;
-          }
-        );
-      } finally {
-        params.sessions.close(sessionId);
-      }
-      if (settled.status === 'failed') {
-        console.error('Failed to render an HTML file for preview', settled.code);
-        return { kind: 'failed', code: settled.code };
-      }
-      const renderId = randomUUID();
-      kept.set(renderId, { realPath, pdf: settled.value });
-      setTimeout(() => kept.delete(renderId), RENDERED_PDF_KEPT_MS).unref();
-      return { kind: 'rendered', renderId };
-    },
-    readRendered: (renderId, realPath) => {
+        },
+        BROWSER_NAVIGATION_BUDGET_MS,
+        async (page) => {
+          await navigate(page.contents, operation.target);
+          // A font is fetched only once text uses it, which can be after `load`.
+          await page.contents.executeJavaScript('document.fonts.ready.then(() => undefined)');
+          return (await printPage(page.contents)).bytes;
+        }
+      );
+    } finally {
+      params.sessions.close(sessionId);
+    }
+    if (settled.status === 'failed') {
+      console.error('Failed to render an HTML file for preview', settled.code);
+      return { kind: 'failed', code: settled.code };
+    }
+    return { kind: 'rendered', renderId: remember(settled.value, sourceKey) };
+  };
+  return {
+    render: (realPath) => render(realPath, realPath),
+    readRendered: (renderId, sourceKey) => {
       const entry = kept.get(renderId);
-      return entry?.realPath === realPath ? entry.pdf : null;
+      return entry?.sourceKey === sourceKey ? entry.pdf : null;
+    },
+    prepareCaptured: async (bytes, format, sourceKey) => {
+      const content = Buffer.from(bytes);
+      if (format === 'pdf') {
+        return content.subarray(0, PDF_SIGNATURE.length).equals(PDF_SIGNATURE)
+          ? remember(content, sourceKey)
+          : null;
+      }
+      // mkdtemp makes a private (0700) directory. Only the frozen file is available to the printer.
+      const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'pantaray-commentary-'));
+      try {
+        const htmlPath = path.join(await fs.promises.realpath(directory), 'document.html');
+        await fs.promises.writeFile(htmlPath, content, { mode: 0o600, flag: 'wx' });
+        const rendered = await render(htmlPath, sourceKey);
+        return rendered.kind === 'rendered' ? rendered.renderId : null;
+      } finally {
+        await fs.promises.rm(directory, { recursive: true, force: true });
+      }
     },
   };
 }

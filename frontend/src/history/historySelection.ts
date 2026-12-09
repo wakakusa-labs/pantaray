@@ -1,3 +1,5 @@
+import { commentaryDocumentFormat } from '../../electron/src/actions/pantarayFileLinks';
+import type { ActionCommentaryFileRequest } from '../../electron/src/ipc/schemas/actionFiles';
 import type { ConversationHistoryListItem } from '../../electron/src/history/historyContracts';
 import type { WorkKey } from '@/components/chat/chatTimeline';
 
@@ -9,6 +11,7 @@ const NEW_TASK = 'new';
 const SELECTION_PARAM = 'item';
 /** A Suggestion file an Overlay chip asked the detail pane to preview; main writes it too. */
 const FILE_PARAM = 'file';
+const FILE_STEP_PARAM = 'fileStep';
 const WORK_KEY = /^(action|suggestion):(.+)$/;
 
 /** The work a value names, or null when it is not a well-formed key. */
@@ -31,15 +34,28 @@ export function parseRequestedFile(search: string): string | null {
   return new URLSearchParams(search).get(FILE_PARAM) || null;
 }
 
+export function parseRequestedCommentaryFile(search: string): ActionCommentaryFileRequest | null {
+  const selection = parseHistorySelection(search);
+  if (selection === 'chat' || selection === NEW_TASK) return null;
+  const { kind, id } = splitWorkKey(selection);
+  const path = parseRequestedFile(search);
+  const stepId = new URLSearchParams(search).get(FILE_STEP_PARAM);
+  return kind === 'action' && path !== null && stepId && commentaryDocumentFormat(path)
+    ? { actionId: id, path, stepId }
+    : null;
+}
+
 export function historySelectionSearch(
   selection: HistorySelection,
-  file: string | null = null
+  file: string | null = null,
+  fileStep: string | null = null
 ): string {
   if (selection === 'chat' || selection === NEW_TASK) return `?${SELECTION_PARAM}=${selection}`;
   // A query may hold `:` as is, so the kind's separator stays readable; the id is encoded.
   const { kind, id } = splitWorkKey(selection);
   const fileQuery = file === null ? '' : `&${FILE_PARAM}=${encodeURIComponent(file)}`;
-  return `?${SELECTION_PARAM}=${kind}:${encodeURIComponent(id)}${fileQuery}`;
+  const stepQuery = fileStep === null ? '' : `&${FILE_STEP_PARAM}=${encodeURIComponent(fileStep)}`;
+  return `?${SELECTION_PARAM}=${kind}:${encodeURIComponent(id)}${fileQuery}${stepQuery}`;
 }
 
 /** The kind and id a work's key names. */

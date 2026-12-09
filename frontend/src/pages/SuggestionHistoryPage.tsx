@@ -28,6 +28,7 @@ import {
   historyItemSelection,
   historySelectionSearch,
   parseHistorySelection,
+  parseRequestedCommentaryFile,
   parseRequestedFile,
   splitWorkKey,
   type HistorySelection,
@@ -358,9 +359,11 @@ const SuggestionHistoryPage = () => {
   // The address comes to name what is shown: a TODO's conversation as that TODO's, and a file an
   // Overlay chip asked for only once the pane took it, so the same chip pressed again asks once
   // more. The file waits while the work's TODO is not known, for that TODO's pane to take it.
-  const requestedFile = parseRequestedFile(location.search);
+  const requestedCommentaryFile = parseRequestedCommentaryFile(location.search);
+  const requestedFile = requestedCommentaryFile ? null : parseRequestedFile(location.search);
   const shownSearch =
-    !ownerKnown || (ownerTodoId === null && requestedFile === null)
+    !ownerKnown ||
+    (ownerTodoId === null && requestedFile === null && requestedCommentaryFile === null)
       ? null
       : selection === null
         ? todoSelectionSearch(todoSelection)
@@ -417,6 +420,7 @@ const SuggestionHistoryPage = () => {
           actionId={id}
           title={title}
           initialPreview={handedPreview?.actionId === id ? handedPreview.preview : null}
+          requestedCommentaryFile={requestedCommentaryFile}
           onAddProject={addProject}
           pageControls={closeToList}
         />
@@ -474,6 +478,7 @@ const SuggestionHistoryPage = () => {
           onWorkspaceChanged={workspace.reload}
           onPreviewOpenChange={setPreviewBesideTodo}
           requestedFile={requestedFile}
+          requestedCommentaryFile={requestedCommentaryFile}
           handedPreview={handedPreview}
         />
       ) : (

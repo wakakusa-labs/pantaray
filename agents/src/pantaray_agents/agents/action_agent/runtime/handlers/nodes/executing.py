@@ -582,7 +582,13 @@ async def execution_think_step(  # noqa: C901
         for message in llm_turn.messages:
             await runtime.emit_action_step(
                 ActionAssistantMessageEmission(
-                    step_id=message.step_id, step_number=message.step_number
+                    step_id=message.step_id,
+                    step_number=message.step_number,
+                    commentary=(
+                        message.content
+                        if message.assistant_phase == "commentary"
+                        else None
+                    ),
                 )
             )
 

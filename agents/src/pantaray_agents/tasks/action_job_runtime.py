@@ -21,6 +21,7 @@ from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.action_st
     emit_visible_action_step,
 )
 from pantaray_agents.application.action.ports import (
+    ActionAssistantMessageEmission,
     ActionStepEmission,
     ActionStepEventPersistenceError,
     ActionUseCase,
@@ -31,6 +32,9 @@ from pantaray_agents.local_runtime.runtime.action_job_recovery import (
 from pantaray_agents.local_runtime.runtime.action_job_runtime_repository import (
     ActionJobRuntimeRepository,
     ActionJobStartSkipCommand,
+)
+from pantaray_agents.local_runtime.runtime.action_terminal_feedback_artifacts import (
+    capture_commentary_feedback_artifacts,
 )
 from pantaray_agents.local_runtime.runtime.bootstrap import (
     read_local_runtime_db_config,
@@ -317,6 +321,21 @@ async def _run_action_job(job_payload: ActionJobRuntimePayload) -> None:
                 ) from exc
 
         async def emit_action_step(event: ActionStepEmission) -> None:
+            if (
+                isinstance(event, ActionAssistantMessageEmission)
+                and event.commentary is not None
+                and "pantaray-file:///" in event.commentary
+            ):
+                await asyncio.to_thread(
+                    capture_commentary_feedback_artifacts,
+                    db_path=resolved_db_path,
+                    busy_timeout_ms=resolved_busy_timeout_ms,
+                    user_id=user_id,
+                    action_id=action_id,
+                    job_id=job_id,
+                    process_id=process_id,
+                    step=event,
+                )
             await emit_visible_action_step(
                 persist_action_step,
                 action_id=action_id,

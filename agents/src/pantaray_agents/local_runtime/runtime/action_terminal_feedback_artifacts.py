@@ -1,4 +1,4 @@
-"""Freeze terminal evidence under the Action's persisted file read authority."""
+"""Freeze published evidence under the Action's persisted file read authority."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 
 from pantaray_agents.action_status import FinalizeActionTerminalCommand
+from pantaray_agents.application.action.ports import ActionAssistantMessageEmission
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
 from pantaray_agents.local_runtime.suggestion_state.shared import configure_connection
 from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
@@ -26,35 +27,129 @@ from pantaray_agents.schema.read_access import READ_ACCESS_SCOPE_WORKSPACE
 from pantaray_agents.tools.files.private_storage import PrivateAppStorage
 from pantaray_agents.tools.files.read_scope import ReadScope
 
+from .action_assistant_messages import read_published_action_commentary
 from .action_feedback_artifacts import (
     ActionFeedbackArtifactError,
     capture_action_feedback_artifacts,
+    commentary_artifact_snapshot_key,
 )
 
 logger = logging.getLogger(__name__)
+_COMMENTARY_EVIDENCE_SUFFIXES = frozenset({".pdf", ".html", ".htm"})
 
 
 def capture_terminal_feedback_artifacts(
     *, db_path: Path, busy_timeout_ms: int, command: FinalizeActionTerminalCommand
 ) -> None:
-    final_output = command.final_output
-    if final_output is None:
-        return
-    try:
-        authority = load_terminal_artifact_scope(
+    if command.final_output is not None:
+        _capture_scoped_artifacts(
             db_path=db_path,
             busy_timeout_ms=busy_timeout_ms,
             user_id=command.user_id,
             action_id=command.action_id,
+            snapshot_key=command.process_completed_event_id,
+            content=command.final_output,
+        )
+
+
+def capture_commentary_feedback_artifacts(
+    *,
+    db_path: Path,
+    busy_timeout_ms: int,
+    user_id: str,
+    action_id: str,
+    job_id: str,
+    process_id: str,
+    step: ActionAssistantMessageEmission,
+) -> None:
+    """Freeze the committed commentary before the current job makes it public."""
+    content = step.commentary
+    if content is None:
+        return
+    try:
+        database_uri = f"{db_path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(database_uri, uri=True)) as connection:
+            configure_connection(connection, busy_timeout_ms)
+            connection.execute("BEGIN")
+            if (
+                read_published_action_commentary(
+                    connection,
+                    user_id=user_id,
+                    action_id=action_id,
+                    step_id=step.step_id,
+                )
+                is not None
+            ):
+                return
+            committed = connection.execute(
+                """
+                SELECT 1
+                FROM agent_action_steps AS step
+                JOIN processes AS run ON run.process_id = step.adopted_process_id
+                  AND run.user_id = step.user_id AND run.action_id = step.action_id
+                WHERE step.step_id = ? AND step.user_id = ? AND step.action_id = ?
+                  AND step.step_type = 'assistant_message'
+                  AND step.step_name = 'assistant_commentary' AND step.status = 'success'
+                  AND step.step_number = ? AND step.step_number > 0
+                  AND step.llm_response_text = ?
+                  AND run.process_id = ? AND run.current_job_id = ?
+                  AND run.kind = 'action' AND run.status = 'running'
+                  AND run.terminal_event_id IS NULL
+                """,
+                (
+                    step.step_id,
+                    user_id,
+                    action_id,
+                    step.step_number,
+                    content,
+                    process_id,
+                    job_id,
+                ),
+            ).fetchone()
+    except (MigrationError, OSError, sqlite3.Error) as error:
+        logger.warning(
+            "Action commentary artifact authority unavailable (%s)",
+            type(error).__name__,
+        )
+        return
+    if committed is not None:
+        _capture_scoped_artifacts(
+            db_path=db_path,
+            busy_timeout_ms=busy_timeout_ms,
+            user_id=user_id,
+            action_id=action_id,
+            snapshot_key=commentary_artifact_snapshot_key(step.step_id),
+            content=content,
+            allowed_suffixes=_COMMENTARY_EVIDENCE_SUFFIXES,
+        )
+
+
+def _capture_scoped_artifacts(
+    *,
+    db_path: Path,
+    busy_timeout_ms: int,
+    user_id: str,
+    action_id: str,
+    snapshot_key: str,
+    content: str,
+    allowed_suffixes: frozenset[str] | None = None,
+) -> None:
+    try:
+        authority = load_terminal_artifact_scope(
+            db_path=db_path,
+            busy_timeout_ms=busy_timeout_ms,
+            user_id=user_id,
+            action_id=action_id,
         )
         if authority is None:
             return
         storage, scope = authority
         capture_action_feedback_artifacts(
             storage=storage,
-            terminal_event_id=command.process_completed_event_id,
-            final_output=final_output,
+            terminal_event_id=snapshot_key,
+            final_output=content,
             scope=scope,
+            allowed_suffixes=allowed_suffixes,
         )
     except (
         ActionFeedbackArtifactError,
@@ -63,8 +158,7 @@ def capture_terminal_feedback_artifacts(
         OSError,
         sqlite3.Error,
     ) as error:
-        # Snapshot failure leaves the user answer intact. Feedback verification
-        # can report missing evidence without logging the document or its path.
+        # Capture failure leaves the public message intact and its evidence absent.
         logger.warning(
             "Action feedback artifact capture failed (%s)", type(error).__name__
         )

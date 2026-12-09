@@ -1,4 +1,4 @@
-"""Freeze the documents linked by one successful Action answer."""
+"""Freeze the documents linked by one published Action result."""
 
 from __future__ import annotations
 
@@ -109,6 +109,11 @@ class ActionFeedbackArtifactSnapshot(BaseModel):
     artifacts: tuple[FeedbackArtifact, ...] = Field(min_length=1)
 
 
+def commentary_artifact_snapshot_key(step_id: str) -> str:
+    """Keep assistant step IDs separate from the terminal event UUIDs on disk."""
+    return f"commentary-{step_id}"
+
+
 def action_output_read_scope(scope: ReadScope) -> ReadScope:
     # Persistent copies use the explicitly permitted Action roots even when
     # the temporary read tool permits access elsewhere on this machine.
@@ -137,11 +142,12 @@ def capture_action_feedback_artifacts(
     terminal_event_id: str,
     final_output: str,
     scope: ReadScope,
+    allowed_suffixes: frozenset[str] | None = None,
 ) -> ActionFeedbackArtifactSnapshot | None:
-    """Freeze a terminal's linked documents without changing the originals.
+    """Freeze linked documents without changing the originals.
 
-    Call before publishing the successful terminal and outside a SQLite write
-    transaction. A retry of the same terminal reuses its frozen bytes.
+    Call before publishing the result and outside a SQLite write transaction.
+    A retry with the same snapshot key reuses its frozen bytes.
     """
     existing = load_action_feedback_artifacts(
         storage=storage, terminal_event_id=terminal_event_id
@@ -150,6 +156,12 @@ def capture_action_feedback_artifacts(
     if existing is not None:
         return _require_same_answer(existing, answer_sha256)
     links = linked_document_paths((final_output,))
+    if allowed_suffixes is not None:
+        links = tuple(
+            link
+            for link in links
+            if PurePosixPath(link).suffix.lower() in allowed_suffixes
+        )
     if not links:
         return None
     try:
@@ -175,7 +187,11 @@ def capture_action_feedback_artifacts(
 def load_action_feedback_artifacts(
     *, storage: ActionStoragePaths, terminal_event_id: str
 ) -> ActionFeedbackArtifactSnapshot | None:
-    """Load the inventory for a caller-validated successful terminal event."""
+    """Load an inventory after its terminal or commentary publication was validated.
+
+    For commentary, the historical terminal_event_id field stores the namespaced
+    key returned by commentary_artifact_snapshot_key.
+    """
     try:
         with ExitStack() as stack:
             descriptor = _open_snapshot_directory(stack, storage, terminal_event_id)
@@ -316,7 +332,7 @@ def _capture_documents(
     snapshot_fd: int, links: tuple[str, ...], scope: ReadScope
 ) -> tuple[FeedbackArtifact, ...]:
     artifacts: list[FeedbackArtifact] = []
-    # Design limit: one terminal copies at most one document read's byte budget
+    # Design limit: one publication copies at most a document read's byte budget
     # and an Action message's file count. Revisit when a normal delivered
     # result exceeds MAX_DOCUMENT_BYTES or ACTION_MESSAGE_MAX_FILES.
     remaining = MAX_DOCUMENT_BYTES
@@ -419,7 +435,7 @@ def _read_manifest(
         raise ActionFeedbackArtifactError("Invalid Action snapshot manifest") from None
     if snapshot.terminal_event_id != terminal_event_id:
         raise ActionFeedbackArtifactError(
-            "Action snapshot belongs to a different terminal"
+            "Action snapshot belongs to a different publication"
         )
     return snapshot
 

@@ -121,7 +121,8 @@ export function ActionFeedbackResult({
 
   const actions = window.electron?.actions;
   if (!result || !actions || (stepId !== null && result.feedback_step_id !== stepId)) return null;
-  const { answer, process_id: processId } = result;
+  const { answer, notes, process_id: processId } = result;
+  const notesHeadingId = headingId + '-notes';
   const feedbackStatus = status?.processId === processId ? status.kind : null;
   const clipboard = window.electron?.clipboard;
   const revision = { actionId, processId };
@@ -209,6 +210,12 @@ export function ActionFeedbackResult({
           {t(`history.feedback.${feedbackStatus}`)}
         </p>
       ) : null}
+      {notes === undefined ? null : (
+        <section className="action-task__feedback-notes" aria-labelledby={notesHeadingId}>
+          <h3 id={notesHeadingId}>{t('history.feedback.notesTitle')}</h3>
+          <p>{notes}</p>
+        </section>
+      )}
     </section>
   );
 }

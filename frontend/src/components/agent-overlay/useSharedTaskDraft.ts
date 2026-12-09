@@ -48,7 +48,7 @@ function draftKey(draft: TaskDraft): string {
       m.start,
       m.end,
     ]),
-    draft.quotes.map((q) => [q.id, q.text, q.comment]),
+    draft.quotes.map((q) => [q.id, q.text, q.comment, q.source?.actionId, q.source?.stepId]),
     draft.attachments.map((a) =>
       a.kind === 'image' ? [a.storagePath] : [a.attachmentId, a.name, a.byteSize]
     ),

@@ -1,7 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, type Page } from '@playwright/test';
 import type { Plugin, ViteDevServer } from 'vite';
-import { parseActionConversationPage } from '../../electron/src/actions/actionContracts';
+import {
+  parseActionConversationPage,
+  type ActionMessageRequest,
+} from '../../electron/src/actions/actionContracts';
 import type { ActionFeedbackResult } from '../../electron/src/actions/actionFeedbackFetch';
 import type { ActionLiveUpdate } from '../../electron/src/actions/actionLiveCore';
 import type { ChatItem, ChatItemPage } from '../../electron/src/chat/chatContracts';
@@ -269,6 +272,26 @@ async function installBridge(
             },
             ...(feedbackUpdate
               ? {
+                  submitMessage: async (request: ActionMessageRequest) => {
+                    const html = document.documentElement;
+                    html.dataset.actionSubmissions = JSON.stringify([
+                      ...JSON.parse(html.dataset.actionSubmissions ?? '[]'),
+                      request,
+                    ]);
+                    if (request.target.kind !== 'existing')
+                      throw new Error('Expected an existing Action');
+                    await window.electron?.actions?.updateDraft({
+                      work: `action:${request.target.action_id}`,
+                      draft: {
+                        text: request.message.content,
+                        mentions: [],
+                        quotes: [],
+                        attachments: [],
+                        retry: request,
+                      },
+                    });
+                    throw new Error('Simulated disconnected renderer bridge');
+                  },
                   readFeedbackResult: async () => feedback,
                   downloadFeedbackFile: async () =>
                     new TextEncoder().encode('<p>Verified sample</p>').buffer,
@@ -519,6 +542,7 @@ test('text in either side’s bubbles, with its quote and link, copies with the 
   });
   const chat = page.getByRole('list', { name: 'Pantaray とのチャット' });
   await expect(chat.getByRole('link', { name: '見積書' })).toBeVisible();
+  await expect(chat.locator('[data-action-commentary-id]')).toHaveCount(0);
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
 
   await dragAcross(page, '.chat-row--mine .chat-bubble__text');
@@ -660,7 +684,7 @@ test('a suggestion the user has not answered has a chip and opens in the detail 
   ).toBeVisible();
 });
 
-test('a verified revision arrives quietly, saves exact bytes, expires and can be discarded', async ({
+test('a verified revision can be saved or discarded and commentary quotes retain their source on retry', async ({
   page,
 }, info) => {
   const fixedTime = '2026-12-10T00:00:00.000Z';
@@ -688,21 +712,30 @@ test('a verified revision arrives quietly, saves exact bytes, expires and can be
             final_output: '数量と前提を見積書にまとめました。',
             error: null,
             entries: [
-              { sequence: 2, content: '納期と対象範囲を明確にして。' },
-              { sequence: 1, content: '見積書のたたき台を作って。' },
-            ].map(({ sequence, content }) => ({
-              step_kind: 'user',
-              step_id: `step-${sequence}`,
-              step_number: sequence,
-              content,
-              chat_note: null,
-              approved_suggestion: null,
-              message_id: `message-${sequence}`,
-              accepted_sequence: sequence,
-              images: [],
-              project_refs: [],
-              status: 'adopted',
-            })),
+              {
+                step_kind: 'assistant',
+                step_id: 'commentary-3',
+                feedback_source_step_id: 'commentary-3',
+                step_number: 3,
+                content: '見積書を**初期設定**までに絞ります。',
+              },
+              ...[
+                { sequence: 2, content: '納期と対象範囲を明確にして。' },
+                { sequence: 1, content: '見積書のたたき台を作って。' },
+              ].map(({ sequence, content }) => ({
+                step_kind: 'user',
+                step_id: `step-${sequence}`,
+                step_number: sequence,
+                content,
+                chat_note: null,
+                approved_suggestion: null,
+                message_id: `message-${sequence}`,
+                accepted_sequence: sequence,
+                images: [],
+                project_refs: [],
+                status: 'adopted',
+              })),
+            ],
           },
         ],
         unadopted_messages: [],
@@ -777,4 +810,38 @@ test('a verified revision arrives quietly, saves exact bytes, expires and can be
   await expect(page.locator('.action-task__conversation')).toBeFocused();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(card).toHaveCount(0);
+
+  await page
+    .locator('.action-conversation__work-header > .action-conversation__disclosure')
+    .last()
+    .click();
+  await page.setViewportSize({ width: 1200, height: 860 });
+  await dragAcross(page, '[data-action-commentary-id="commentary-3"] p');
+  const add = page.getByRole('button', { name: '返信に追加' });
+  // The selection opens the same keyboard-reachable control and comment field as an ordinary quote.
+  await add.focus();
+  await add.press('Enter');
+  const comment = page.getByRole('textbox', { name: '選んだ部分へのコメント' });
+  await expect(comment).toBeFocused();
+  await comment.fill('対象に基本設計も加えてください。');
+  await comment.press('Enter');
+  const reply = page.getByRole('textbox', { name: 'メッセージ', exact: true });
+  await expect(reply).toBeFocused();
+  await expect(page.getByText('対象に基本設計も加えてください。')).toBeVisible();
+  await saveScreenshot(page, info, 'main-window-commentary-quote');
+  await reply.press('Enter');
+  const retryQuote = page.getByRole('button', { name: '同じメッセージを再送' });
+  await retryQuote.press('Enter', { timeout: 10_000 });
+  const requests = await page.evaluate(
+    () =>
+      JSON.parse(
+        document.documentElement.dataset.actionSubmissions ?? '[]'
+      ) as ActionMessageRequest[]
+  );
+  expect(requests).toHaveLength(2);
+  expect(requests[0].message).toMatchObject({
+    content: '> 見積書を初期設定までに絞ります。\n\n対象に基本設計も加えてください。',
+    feedback_source_step_id: 'commentary-3',
+  });
+  expect(requests[1]).toEqual(requests[0]);
 });

@@ -3,6 +3,7 @@ import type { ViteDevServer } from 'vite';
 import {
   parseActionConversationPage,
   type ActionConversationPage,
+  type ActionMessageRequest,
 } from '../../electron/src/actions/actionContracts';
 import type { ActionLiveUpdate } from '../../electron/src/actions/actionLiveCore';
 import type { OverlaySnapshotPayload } from '../../src/components/agent-overlay/model/overlayTypes';
@@ -148,6 +149,10 @@ async function installBridge(page: Page, language: 'ja' | 'en') {
           },
         },
         actions: {
+          submitMessage: async (request: ActionMessageRequest) => {
+            document.documentElement.dataset.submitted = JSON.stringify(request);
+            throw new Error('Simulated disconnected renderer bridge');
+          },
           onConversationUpdated: (callback: (update: ActionLiveUpdate) => void) => {
             const listener = (event: Event) =>
               callback((event as CustomEvent<ActionLiveUpdate>).detail);
@@ -701,3 +706,120 @@ test("ja: what the chat wrote shows as Pantaray's note, never as the user's bubb
   await expect(page.locator('html')).toHaveAttribute('data-copied', answer);
   await capture(page, info, 'collapsed-answer-copy');
 });
+
+test('small window: a quote spanning commentary and final answer sends no source step', async ({
+  page,
+}, info) => {
+  await installBridge(page, 'ja');
+  await page.goto(`${baseUrl}notification.html?mode=standalone&actionId=action-1`);
+  await expect(page.locator('html')).toHaveAttribute('data-conversation-ready', 'true');
+  const action = conversation(true, false);
+  await publish(page, 1, {
+    ...action,
+    runs: action.runs.map((run) => ({
+      ...run,
+      entries: run.entries
+        .filter((entry) => entry.step_kind !== 'tool')
+        .map((entry) =>
+          entry.step_kind === 'assistant' && entry.step_id === 'step-7'
+            ? { ...entry, feedback_source_step_id: entry.step_id }
+            : entry
+        ),
+    })),
+  });
+  await expect(page.getByText('必要な変更をまとめました。')).toBeVisible();
+  await page
+    .locator('.action-conversation__work-header > .action-conversation__disclosure')
+    .last()
+    .click();
+  await page.evaluate(() => {
+    const start = document.querySelector('[data-action-commentary-id="step-7"] p')?.firstChild;
+    const end = Array.from(document.querySelectorAll('.action-conversation__outcome p')).at(
+      -1
+    )?.firstChild;
+    if (!start || !end) throw new Error('Expected the commentary and final answer');
+    document.getSelection()?.setBaseAndExtent(start, 0, end, end.textContent?.length ?? 0);
+  });
+  const add = page.getByRole('button', { name: '返信に追加' });
+  await add.focus();
+  await add.press('Enter');
+  const comment = page.getByRole('textbox', { name: '選んだ部分へのコメント' });
+  await expect(comment).toBeFocused();
+  await comment.fill('全体の表現を整えてください。');
+  await comment.press('Enter');
+  const reply = page.getByRole('textbox', { name: 'メッセージ', exact: true });
+  await expect(reply).toBeFocused();
+  await expect(page.getByText('全体の表現を整えてください。')).toBeVisible();
+  await capture(page, info, 'small-window-quote-comment');
+  await reply.press('Enter');
+  const html = page.locator('html');
+  await expect(html).toHaveAttribute('data-submitted', /全体の表現を整えてください/);
+  const submitted = JSON.parse(
+    (await html.getAttribute('data-submitted'))!
+  ) as ActionMessageRequest;
+  expect(submitted.message.content).toMatch(/^> 影響する箇所[\s\S]*必要な変更をまとめました/);
+  expect(submitted.message).not.toHaveProperty('feedback_source_step_id');
+});
+
+for (const { stepId, stepNumber, text } of [
+  { stepId: 'opening', stepNumber: 1, text: 'まず設定を見ておきましょう。' },
+  { stepId: 'unpublished', stepNumber: 3, text: '設定先を確認しています。' },
+]) {
+  test(`small window: a quote without publication eligibility stays sendable (${stepId})`, async ({
+    page,
+  }, info) => {
+    await installBridge(page, 'ja');
+    await page.goto(`${baseUrl}notification.html?mode=standalone&actionId=action-1`);
+    await expect(page.locator('html')).toHaveAttribute('data-conversation-ready', 'true');
+    const action = conversation(true, false);
+    await publish(page, 1, {
+      ...action,
+      runs: action.runs.map((run) => ({
+        ...run,
+        entries: [
+          {
+            step_kind: 'assistant' as const,
+            step_id: stepId,
+            step_number: stepNumber,
+            content: text,
+          },
+          ...run.entries
+            .filter((entry) => entry.step_kind === 'user')
+            .slice(-1)
+            .map((entry) => ({ ...entry, step_number: 2 })),
+        ].sort((left, right) => right.step_number! - left.step_number!),
+      })),
+    });
+    const paragraph = page.getByText(text, { exact: true });
+    const disclosure = page.locator(
+      '.action-conversation__work-header > .action-conversation__disclosure'
+    );
+    if (stepId === 'unpublished') await disclosure.last().click();
+    await expect(paragraph).toBeVisible();
+    await expect(page.locator('[data-action-commentary-id]')).toHaveCount(0);
+    await paragraph.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const selected = document.getSelection();
+      selected?.removeAllRanges();
+      selected?.addRange(range);
+    });
+    await page.getByRole('button', { name: '返信に追加' }).press('Enter');
+    const comment = page.getByRole('textbox', { name: '選んだ部分へのコメント' });
+    await expect(comment).toBeFocused();
+    await comment.fill('この表現をそろえてください。');
+    await comment.press('Enter');
+    const reply = page.getByRole('textbox', { name: 'メッセージ', exact: true });
+    await expect(reply).toBeFocused();
+    if (stepId === 'opening') await capture(page, info, 'small-window-opening-quote');
+    await reply.press('Enter');
+
+    const html = page.locator('html');
+    await expect(html).toHaveAttribute('data-submitted', /この表現をそろえてください/);
+    const submitted = JSON.parse(
+      (await html.getAttribute('data-submitted'))!
+    ) as ActionMessageRequest;
+    expect(submitted.message.content).toBe(`> ${text}\n\nこの表現をそろえてください。`);
+    expect(submitted.message).not.toHaveProperty('feedback_source_step_id');
+  });
+}

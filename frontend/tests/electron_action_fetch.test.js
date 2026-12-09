@@ -24,6 +24,7 @@ const MESSAGE_REQUEST = {
     content: 'Continue the Action',
     images: [],
     language: 'ja',
+    feedback_source_step_id: 'step-commentary-1',
   },
 };
 const MESSAGE_RESPONSE = {

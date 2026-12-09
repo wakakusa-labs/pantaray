@@ -11,7 +11,7 @@ import type {
 import { ACTION_CONVERSATION_PAGE_LIMIT } from './conversationPaging';
 import { isActionSupplementWithinLimit, normalizeActionSupplement } from '@/types/websocket';
 import { mentionRefs, type ComposerMention } from './composerMentions';
-import { composeQuotedMessage, type ComposerQuote } from './messageQuotes';
+import { composeQuotedMessage, feedbackSourceStepId, type ComposerQuote } from './messageQuotes';
 import { useSharedTaskDraft } from './useSharedTaskDraft';
 
 import {
@@ -317,6 +317,10 @@ export function useOverlayComposerController({
           } as const)
         : null;
     if (target === null) return;
+    const feedbackStepId =
+      target.kind === 'existing'
+        ? feedbackSourceStepId(composer.quotes, target.action_id)
+        : undefined;
     const parsed = ActionMessageRequestSchema.safeParse({
       target,
       message: {
@@ -328,6 +332,7 @@ export function useOverlayComposerController({
         project_refs: refs.project_refs,
         files,
         work_refs: refs.work_refs,
+        ...(feedbackStepId === undefined ? {} : { feedback_source_step_id: feedbackStepId }),
       },
     });
     if (!parsed.success) {
@@ -453,9 +458,12 @@ export function useOverlayComposerController({
     }));
   const changeDraft = (draft: string, mentions: readonly ComposerMention[]) =>
     editMessage(() => ({ draft, mentions }));
-  const addQuote = (text: string, comment: string) =>
+  const addQuote = (text: string, comment: string, source?: ComposerQuote['source']) =>
     editMessage((current) => ({
-      quotes: [...current.quotes, { id: crypto.randomUUID(), text, comment }],
+      quotes: [
+        ...current.quotes,
+        { id: crypto.randomUUID(), text, comment, ...(source ? { source } : {}) },
+      ],
     }));
   const removeQuote = (id: string) =>
     editMessage((current) => ({ quotes: current.quotes.filter((quote) => quote.id !== id) }));

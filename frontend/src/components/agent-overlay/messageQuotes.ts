@@ -1,8 +1,23 @@
 // Quotes travel as the message's own text, each passage a Markdown blockquote followed by the
 // comment: models read it as is, the backend stores plain text, and a relayed message keeps it.
 
+import type { TaskDraft } from '../../../electron/src/ipc/schemas/taskDrafts';
+
 /** A passage the user picked, with what they want to say about it (possibly nothing). */
-export type ComposerQuote = Readonly<{ id: string; text: string; comment: string }>;
+export type ComposerQuote = Readonly<TaskDraft['quotes'][number]>;
+
+export function feedbackSourceStepId(
+  quotes: readonly ComposerQuote[],
+  actionId: string
+): string | undefined {
+  const source = quotes[0]?.source;
+  if (source?.actionId !== actionId) return undefined;
+  return quotes.every(
+    (quote) => quote.source?.actionId === actionId && quote.source.stepId === source.stepId
+  )
+    ? source.stepId
+    : undefined;
+}
 
 // The passage as it is quoted: lines kept, trailing spaces and the blank lines around it dropped.
 // Null when nothing but whitespace was picked.

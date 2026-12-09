@@ -301,6 +301,20 @@
   white-space: pre-wrap;
 }
 
+.action-task__feedback-notes {
+  display: grid;
+  gap: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--fog-line);
+  color: var(--fog-text-2);
+}
+
+.action-task__feedback-notes h3 {
+  margin: 0;
+  font-size: var(--text-meta-size);
+  font-weight: var(--weight-semibold);
+}
+
 .action-task__feedback ul {
   display: grid;
   gap: 4px;

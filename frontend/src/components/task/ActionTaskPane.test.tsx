@@ -51,6 +51,7 @@ const blocker: ActionApprovalBlocker = {
 let listeners: Set<(update: ActionLiveUpdate) => void>;
 const openConversation = vi.fn<Actions['openConversation']>();
 const readConversationPage = vi.fn<Actions['readConversationPage']>();
+const readFeedbackResult = vi.fn<Actions['readFeedbackResult']>();
 const submitMessage = vi.fn<Actions['submitMessage']>();
 const stopAction = vi.fn<NonNullable<NonNullable<Window['electron']>['actions']>['stopAction']>();
 const submitApprovalDecision = vi.fn();
@@ -93,6 +94,7 @@ beforeEach(() => {
   listeners = new Set();
   openConversation.mockReset().mockResolvedValue(undefined);
   readConversationPage.mockReset();
+  readFeedbackResult.mockReset().mockResolvedValue(null);
   submitMessage.mockReset().mockReturnValue(new Promise(() => {}));
   stopAction.mockReset().mockReturnValue(new Promise(() => {}));
   submitApprovalDecision.mockReset().mockResolvedValue(undefined);
@@ -108,6 +110,7 @@ beforeEach(() => {
         resumeAction: vi.fn(() => new Promise(() => {})),
         stopAction,
         readConversationPage,
+        readFeedbackResult,
         readToolOutputPage: vi.fn(),
         ...drafts.window(),
         discardAttachment: vi.fn(),
@@ -174,6 +177,34 @@ describe('ActionTaskPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('pantaray://task/act-1'));
+  });
+
+  it.each([
+    { notes: 'The current source does not include the final delivery date.' },
+    { notes: undefined },
+  ])('copies only the verified answer when notes are $notes', async ({ notes }) => {
+    const answer = 'The revised estimate includes installation.';
+    readFeedbackResult.mockResolvedValue({
+      process_id: 'revision-1',
+      feedback_step_id: 'feedback-1',
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      answer,
+      ...(notes === undefined ? {} : { notes }),
+      files: [],
+    });
+    await renderPane();
+    emit(update(createActionPage('act-1', 'success'), 1));
+
+    const revision = await screen.findByRole('region', { name: 'Verified revision' });
+    const notesSection = within(revision).queryByRole('region', { name: 'Notes for you' });
+    if (notes === undefined) {
+      expect(notesSection).toBeNull();
+    } else {
+      expect(notesSection).toHaveTextContent(notes);
+    }
+
+    fireEvent.click(within(revision).getByRole('button', { name: 'Copy text' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(answer));
   });
 
   it('says so when the link could not be copied', async () => {

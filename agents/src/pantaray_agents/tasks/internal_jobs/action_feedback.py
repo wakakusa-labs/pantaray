@@ -84,8 +84,11 @@ from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
 from pantaray_agents.schema.agent.action_message_codec import (
     render_action_user_visible_text,
 )
-from pantaray_agents.tasks.internal_jobs.action_feedback_document_revision import (
+from pantaray_agents.tasks.internal_jobs.action_feedback_document_baseline import (
     ActionFeedbackDocumentEvidenceError,
+    load_action_feedback_document_baseline,
+)
+from pantaray_agents.tasks.internal_jobs.action_feedback_document_revision import (
     ActionFeedbackDocumentRevision,
     revise_action_feedback_documents,
 )
@@ -100,8 +103,8 @@ _MAX_EXCERPT = 300
 _MAX_DEFICIENCY = 600
 _MAX_CRITERIA = 8
 _MAX_CRITERION = 400
-_COMMENTARY_FILE_LINK = re.compile(
-    r"(?:pantaray-file|file)://|(?:\]\(|^\s*\[[^\]\n]+\]:)\s*<?/(?!/)",
+_NONCANONICAL_COMMENTARY_FILE_LINK = re.compile(
+    r"pantaray-file:(?!///)/|(?<!pantaray-)(?i:file:/)|(?:\]\(|^\s*\[[^\]\n]+\]:)\s*<?/(?!/)",
     re.MULTILINE,
 )
 
@@ -420,8 +423,9 @@ async def _run(payload: ActionFeedbackJobPayload) -> None:
     # An attachment whose bytes the judge cannot see cannot support a verdict.
     if correction.files or correction.images or correction.suggestion_files:
         return
-    if evidence.source_kind == "commentary" and _COMMENTARY_FILE_LINK.search(
-        evidence.source_text
+    if (
+        evidence.source_kind == "commentary"
+        and _NONCANONICAL_COMMENTARY_FILE_LINK.search(evidence.source_text)
     ):
         return
     documents = linked_document_paths((evidence.source_text,))
@@ -435,6 +439,20 @@ async def _run(payload: ActionFeedbackJobPayload) -> None:
 
     await require_current_route_identity()
     verify_current_owner(user_id)
+    load_baseline = partial(
+        load_action_feedback_document_baseline,
+        evidence=evidence,
+        user_id=user_id,
+        db_path=db_path,
+        busy_timeout_ms=busy_timeout_ms,
+    )
+    baseline = None
+    if documents and evidence.source_kind == "commentary":
+        try:
+            baseline = await asyncio.to_thread(load_baseline)
+        except ActionFeedbackDocumentEvidenceError:
+            return
+
     client = get_llm_client()
     judge = _FeedbackModel(client, profile=SUGGESTION_PROFILE_ID, user_id=user_id)
     if brief is None:
@@ -452,9 +470,12 @@ async def _run(payload: ActionFeedbackJobPayload) -> None:
     files: tuple[ActionFeedbackResultFile, ...] = ()
     if documents:
         try:
+            if baseline is None:
+                baseline = await asyncio.to_thread(load_baseline)
             result = await revise_action_feedback_documents(
                 evidence=evidence,
                 brief=brief,
+                baseline=baseline,
                 payload=payload,
                 db_path=db_path,
                 busy_timeout_ms=busy_timeout_ms,

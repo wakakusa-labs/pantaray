@@ -11,9 +11,9 @@ from collections.abc import Callable
 from contextlib import AsyncExitStack, contextmanager
 from dataclasses import dataclass, replace
 from io import BytesIO
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from pantaray_agents.agents.action_feedback.document_maker import (
     DocumentFeedbackRequest,
@@ -49,12 +49,6 @@ from pantaray_agents.local_runtime.descriptor_access import (
     open_directory_descriptor,
     open_regular_file_at_descriptor,
 )
-from pantaray_agents.local_runtime.runtime.action_feedback_artifacts import (
-    ActionFeedbackArtifactError,
-    CapturedFeedbackArtifact,
-    load_action_feedback_artifacts,
-    read_action_feedback_artifact,
-)
 from pantaray_agents.local_runtime.runtime.action_feedback_evidence import (
     ActionFeedbackEvidence,
 )
@@ -67,9 +61,6 @@ from pantaray_agents.local_runtime.runtime.action_feedback_queue import (
 from pantaray_agents.local_runtime.runtime.browser_relay import BrowserOperationDone
 from pantaray_agents.local_runtime.tooling.action_feedback_document_tools import (
     build_feedback_document_tools,
-)
-from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
-    resolve_action_storage_paths,
 )
 from pantaray_agents.local_runtime.tooling.documents import (
     MAX_DOCUMENT_BYTES,
@@ -86,6 +77,12 @@ from pantaray_agents.schema.agent.action_message_codec import (
 )
 from pantaray_agents.tools.contract import BrokerPolicyError
 
+from .action_feedback_document_baseline import (
+    ActionFeedbackDocumentEvidenceError,
+    ActionFeedbackDocumentFile,
+    FeedbackDocumentFormat,
+    feedback_document_format,
+)
 from .action_feedback_html_screen_evidence import action_feedback_html_screen_evidence
 
 if TYPE_CHECKING:
@@ -93,22 +90,10 @@ if TYPE_CHECKING:
 
     from .action_feedback import ActionFeedbackBrief
 
-type _Format = Literal["pdf", "html"]
-_FORMATS: dict[str, _Format] = {".pdf": "pdf", ".html": "html", ".htm": "html"}
 _CORRECTION = "source:correction"
 # Design limit: eight batches of eight pages per attempt. Revisit when longer
 # documents are routinely revised without exhausting the background job budget.
 _MAX_REVIEW_PAGES = 8 * MAX_RENDERED_PAGES
-
-
-class ActionFeedbackDocumentEvidenceError(ValueError):
-    """The files available to the correction cannot support a verified revision."""
-
-
-@dataclass(frozen=True, slots=True)
-class ActionFeedbackDocumentFile:
-    key: str
-    content: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +110,7 @@ async def revise_action_feedback_documents(
     *,
     evidence: ActionFeedbackEvidence,
     brief: ActionFeedbackBrief,
+    baseline: tuple[ActionFeedbackDocumentFile, ...],
     payload: ActionFeedbackJobPayload,
     db_path: Path,
     busy_timeout_ms: int,
@@ -141,9 +127,6 @@ async def revise_action_feedback_documents(
         raise ActionFeedbackDocumentEvidenceError(
             "Correction belongs to another Action"
         )
-    baseline = await asyncio.to_thread(
-        _load_baseline, evidence=evidence, payload=payload, db_path=db_path
-    )
     verified_python = await asyncio.to_thread(
         load_and_verify_app_runtime_python_from_env
     )
@@ -187,7 +170,7 @@ async def revise_action_feedback_documents(
             fixed.append(
                 ReviewEvidence(evidence_id, "baseline", file.key, text=extracted.text)
             )
-        formats = tuple(_format(file.key) for file in baseline)
+        formats = tuple(feedback_document_format(file.key) for file in baseline)
         criteria = _content_criteria(brief, formats)
         latest: tuple[ActionFeedbackDocumentFile, ...] = ()
 
@@ -224,7 +207,7 @@ async def revise_action_feedback_documents(
                 artifacts = []
                 page_count = 0
                 for slot, file in enumerate(latest, start=1):
-                    html = _format(file.key) == "html"
+                    html = feedback_document_format(file.key) == "html"
                     pdf, screen = await _capture_document(
                         file, context=context, root=root, include_screen=html
                     )
@@ -327,63 +310,6 @@ async def revise_action_feedback_documents(
     return ActionFeedbackDocumentRevision(repair, latest)
 
 
-def _load_baseline(
-    *,
-    evidence: ActionFeedbackEvidence,
-    payload: ActionFeedbackJobPayload,
-    db_path: Path,
-) -> tuple[ActionFeedbackDocumentFile, ...]:
-    if evidence.source_kind != "terminal":
-        raise ActionFeedbackDocumentEvidenceError(
-            "Only terminal documents are snapshotted"
-        )
-    storage = resolve_action_storage_paths(
-        db_path=db_path, user_id=payload["user_id"], action_id=evidence.action_id
-    )
-    event_id = evidence.source_event_id
-    answer_hash = hashlib.sha256(evidence.source_text.encode("utf-8")).hexdigest()
-    try:
-        snapshot = load_action_feedback_artifacts(
-            storage=storage, terminal_event_id=event_id
-        )
-        if snapshot is None or snapshot.answer_sha256 != answer_hash:
-            raise ActionFeedbackDocumentEvidenceError(
-                "Original snapshot is unavailable"
-            )
-        files = []
-        for index, entry in enumerate(snapshot.artifacts):
-            if not isinstance(entry, CapturedFeedbackArtifact):
-                raise ActionFeedbackDocumentEvidenceError(
-                    "An original linked document was not captured"
-                )
-            name = PurePosixPath(entry.relative_path).name
-            _format(name)
-            files.append(
-                ActionFeedbackDocumentFile(
-                    key=name,
-                    content=read_action_feedback_artifact(
-                        storage=storage,
-                        terminal_event_id=event_id,
-                        artifact_index=index,
-                    ),
-                )
-            )
-    except ActionFeedbackArtifactError as exc:
-        raise ActionFeedbackDocumentEvidenceError(
-            "The original document snapshot could not be verified"
-        ) from exc
-    return tuple(files)
-
-
-def _format(key: str) -> _Format:
-    kind = _FORMATS.get(PurePosixPath(key).suffix.lower())
-    if kind is None:
-        raise ActionFeedbackDocumentEvidenceError(
-            "Expected a PDF or standalone HTML document"
-        )
-    return kind
-
-
 def _stage_baseline(
     directory: Path, files: tuple[ActionFeedbackDocumentFile, ...]
 ) -> tuple[str, ...]:
@@ -454,11 +380,14 @@ def _read_file(folder_fd: int, name: str, size_limit: int) -> bytes:
 
 
 def _match_deliverables(
-    files: tuple[ActionFeedbackDocumentFile, ...], formats: tuple[_Format, ...]
+    files: tuple[ActionFeedbackDocumentFile, ...],
+    formats: tuple[FeedbackDocumentFormat, ...],
 ) -> tuple[ActionFeedbackDocumentFile, ...]:
-    groups: dict[_Format, deque[ActionFeedbackDocumentFile]] = defaultdict(deque)
+    groups: dict[FeedbackDocumentFormat, deque[ActionFeedbackDocumentFile]] = (
+        defaultdict(deque)
+    )
     for file in files:
-        groups[_format(file.key)].append(file)
+        groups[feedback_document_format(file.key)].append(file)
     try:
         ordered = tuple(groups[kind].popleft() for kind in formats)
     except IndexError as exc:
@@ -477,7 +406,7 @@ async def _capture_document(
     root: Path,
     include_screen: bool,
 ) -> tuple[bytes, BrowserOperationDone | None]:
-    if _format(file.key) == "pdf":
+    if feedback_document_format(file.key) == "pdf":
         return file.content, None
     with _attempt_workspace(root, context) as workspace:
         inputs = workspace.candidate_folder.parent / "html-input"
@@ -538,7 +467,7 @@ def _text_id(role: EvidenceRole, slot: int) -> str:
 
 
 def _content_criteria(
-    brief: ActionFeedbackBrief, formats: tuple[_Format, ...]
+    brief: ActionFeedbackBrief, formats: tuple[FeedbackDocumentFormat, ...]
 ) -> tuple[ReviewCriterion, ...]:
     return tuple(
         ReviewCriterion(

@@ -26,6 +26,7 @@ from pantaray_agents.agents.action_agent.runtime.handlers.nodes.user_request imp
     project_persisted_user_request_step,
 )
 from pantaray_agents.agents.action_agent.runtime.state import create_initial_state
+from pantaray_agents.application.action.ports import ActionAssistantMessageEmission
 from pantaray_agents.auth_http import authentication_failed_exception
 from pantaray_agents.hooks.definitions import HookDefinition, RunJob
 from pantaray_agents.hooks.engine import run_hook_tick
@@ -46,6 +47,9 @@ from pantaray_agents.local_runtime.memory_catalog.draft import create_memory_dra
 from pantaray_agents.local_runtime.memory_catalog.models import MemoryDocument
 from pantaray_agents.local_runtime.memory_catalog.repository import (
     ensure_preparing_node,
+)
+from pantaray_agents.local_runtime.runtime.action_feedback_artifacts import (
+    commentary_artifact_snapshot_key,
 )
 from pantaray_agents.local_runtime.runtime.action_feedback_evidence import (
     ActionFeedbackEvidence,
@@ -73,6 +77,9 @@ from pantaray_agents.local_runtime.runtime.action_messages import (
     SubmitActionMessageCommand,
     SubmitActionMessageResult,
     submit_action_message,
+)
+from pantaray_agents.local_runtime.runtime.action_terminal_feedback_artifacts import (
+    capture_commentary_feedback_artifacts,
 )
 from pantaray_agents.local_runtime.runtime.action_terminal_repository import (
     ActionTerminalRepository,
@@ -576,7 +583,10 @@ _CRITERION = "State figures for a month and for the whole proposal."
 
 
 async def _adopt_quoted_correction(
-    db_path: Path, *, commentary: str
+    db_path: Path,
+    *,
+    commentary: str | Callable[[StartedActionMessageResult], str],
+    correction_text: str = _CORRECTION,
 ) -> tuple[StartedActionMessageResult, SubmitActionMessageResult, str]:
     initial = _submit("original", "Write a proposal.")
     assert isinstance(initial, StartedActionMessageResult)
@@ -590,7 +600,7 @@ async def _adopt_quoted_correction(
         step_number=2,
         local_step_number=2,
         short_step_id="S-2-ASSISTANT",
-        content=commentary,
+        content=commentary(initial) if callable(commentary) else commentary,
         created_at=occurred_at,
     )
     repo = LocalActionRepository(db_path=db_path, busy_timeout_ms=_BUSY_TIMEOUT_MS)
@@ -616,6 +626,20 @@ async def _adopt_quoted_correction(
         ),
     )
     assert persisted.error is None
+    if callable(commentary):
+        capture_commentary_feedback_artifacts(
+            db_path=db_path,
+            busy_timeout_ms=_BUSY_TIMEOUT_MS,
+            user_id=_USER,
+            action_id=initial.action_id,
+            job_id=initial.job_id,
+            process_id=initial.process_id,
+            step=ActionAssistantMessageEmission(
+                step_id=source.step_id,
+                step_number=source.step_number,
+                commentary=source.content,
+            ),
+        )
     publication = ActionAssistantMessageEventData(
         action_id=initial.action_id,
         process_id=initial.process_id,
@@ -633,7 +657,7 @@ async def _adopt_quoted_correction(
     assert source_event_id is not None
     correction = _submit(
         "correction",
-        _CORRECTION,
+        correction_text,
         action_id=initial.action_id,
         expected_process_id=initial.process_id,
         feedback_source_step_id=source.step_id,
@@ -974,6 +998,7 @@ async def test_quote_worker_uses_the_original_publication_after_the_action_finis
         "pantaray-file:///workspace/proposal.pdf",
         "[Draft](/workspace/proposal.pdf)",
         "[Draft](file:///workspace/proposal.pdf)",
+        "[Draft](file:/workspace/proposal.pdf)",
     ],
 )
 async def test_quote_worker_does_not_verify_linked_drafts_without_frozen_bytes(
@@ -987,6 +1012,63 @@ async def test_quote_worker_does_not_verify_linked_drafts_without_frozen_bytes(
     )
     _feedback_tick(runtime, feedback_hook)
     assert await asyncio.to_thread(_intake_worker, runtime)
+    assert not _prepared_feedback(runtime)
+    assert _latest_revision(runtime, initial.action_id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["partial", "corrupt", "mixed-raw", "mixed-format"])
+async def test_quote_worker_requires_the_complete_immutable_document_set_before_classifying(
+    runtime: Path,
+    feedback_models: list[dict[str, JSONValue]],
+    feedback_classifications: list[dict[str, JSONValue]],
+    feedback_hook: HookDefinition,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    set_minimum_local_runtime_env(
+        monkeypatch=monkeypatch, db_path=runtime, tmp_path=tmp_path
+    )
+
+    def produce_baseline(initial: StartedActionMessageResult) -> str:
+        context = ensure_action_scratch_execution_context(
+            db_path=runtime,
+            busy_timeout_ms=_BUSY_TIMEOUT_MS,
+            user_id=_USER,
+            action_id=initial.action_id,
+            started_at=now_utc_iso(),
+            allowed_tool_ids=(),
+        )
+        pdf = context.workspace_path / "report.pdf"
+        pdf.write_bytes(_pdf(False))
+        first_link = f"[Report]({_link(pdf)})"
+        if fault == "partial":
+            return f"{first_link} [Companion]({_link(pdf.with_suffix('.html'))})"
+        if fault == "mixed-raw":
+            return f"{first_link} [Companion]({pdf.with_suffix('.html')})"
+        if fault == "mixed-format":
+            csv = pdf.with_suffix(".csv")
+            csv.write_text("label\ncover\n", encoding="utf-8")
+            return f"{first_link} [Data]({_link(csv)})"
+        return first_link
+
+    initial, _, _ = await _adopt_quoted_correction(runtime, commentary=produce_baseline)
+    storage = resolve_action_storage_paths(
+        db_path=runtime, user_id=_USER, action_id=initial.action_id
+    )
+    snapshot = (
+        storage.action_root
+        / "feedback-artifacts"
+        / f"event-{commentary_artifact_snapshot_key('quoted-draft')}"
+    )
+    assert (snapshot / "manifest.json").is_file()
+    if fault == "corrupt":
+        (snapshot / "artifact-0.bin").write_bytes(b"unverified bytes")
+
+    _feedback_tick(runtime, feedback_hook)
+    assert await asyncio.to_thread(_intake_worker, runtime)
+    assert not feedback_classifications
     assert not _prepared_feedback(runtime)
     assert _latest_revision(runtime, initial.action_id) is None
 
@@ -1072,6 +1154,7 @@ def test_feedback_worker_resumes_a_persisted_brief_without_classifying(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("source_kind", ["terminal", "commentary"])
 async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
     runtime: Path,
     feedback_hook: HookDefinition,
@@ -1079,16 +1162,15 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
     result_client: TestClient,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    source_kind: str,
 ) -> None:
     set_minimum_local_runtime_env(
         monkeypatch=monkeypatch, db_path=runtime, tmp_path=tmp_path
     )
     artifact_root = read_local_runtime_artifact_root()
     artifact_root.mkdir()
-    initial = _submit("original", "Produce the report in PDF and standalone HTML.")
-    assert isinstance(initial, StartedActionMessageResult)
 
-    def produce_baseline() -> str:
+    def produce_baseline(initial: StartedActionMessageResult) -> str:
         context = ensure_action_scratch_execution_context(
             db_path=runtime,
             busy_timeout_ms=_BUSY_TIMEOUT_MS,
@@ -1103,11 +1185,25 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
         html.write_text(_html(False))
         return f"[PDF]({_link(pdf)})\n[HTML]({_link(html)})"
 
-    await _finish(runtime, initial, output=produce_baseline)
-    correction = _submit(
-        "correction", "Use a green cover.", action_id=initial.action_id
-    )
-    assert isinstance(correction, StartedActionMessageResult)
+    if source_kind == "commentary":
+        initial, correction, source_event_id = await _adopt_quoted_correction(
+            runtime, commentary=produce_baseline, correction_text="Use a green cover."
+        )
+        workspace = resolve_action_storage_paths(
+            db_path=runtime, user_id=_USER, action_id=initial.action_id
+        ).workspace
+        (workspace / "report.pdf").write_bytes(_pdf(True))
+        (workspace / "source.html").write_text(_html(True), encoding="utf-8")
+    else:
+        initial = _submit("original", "Produce the report in PDF and standalone HTML.")
+        assert isinstance(initial, StartedActionMessageResult)
+        source_event_id, _ = await _finish(
+            runtime, initial, output=lambda: produce_baseline(initial)
+        )
+        correction = _submit(
+            "correction", "Use a green cover.", action_id=initial.action_id
+        )
+        assert isinstance(correction, StartedActionMessageResult)
     _feedback_tick(runtime, feedback_hook)
     reviewed_visuals: set[str] = set()
 
@@ -1121,7 +1217,12 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
         if isinstance(request, LlmActionTurnRequest):
             assert config.inference_profile == ACTION_EXECUTING_PROFILE_ID
             _, details = prompt.split("\n", 1)
-            candidate = Path(json.loads(details)["candidate_folder"])
+            context = json.loads(details)
+            candidate = Path(context["candidate_folder"])
+            assert [Path(path).read_bytes() for path in context["fixed_inputs"]] == [
+                _pdf(False),
+                _html(False).encode("utf-8"),
+            ]
             if not (candidate / "source.html").exists():
                 name = "apply_patch"
                 arguments = {
@@ -1153,6 +1254,7 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
         assert config.inference_profile == SUGGESTION_PROFILE_ID
         name = request.tools[0].name
         if name == "submit_action_feedback":
+            assert json.loads(prompt.split("\n", 1)[1])["source_kind"] == source_kind
             arguments = {
                 "kind": "correction",
                 "feedback_excerpt": "Use a green cover.",
@@ -1246,6 +1348,13 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
     assert response.status_code == 200
     result = response.json()
     assert result["feedback_step_id"] == correction.user_step_id
+    receipt = _latest_revision(runtime, initial.action_id)
+    assert receipt is not None and receipt.outcome.source_event_id == source_event_id
+    assert any(
+        event.name == "action.feedback_verified"
+        and event.payload["process_id"] == receipt.process_id
+        for event in _feedback_inbox(runtime).read("builtin.memory_update")
+    )
     assert [item["name"] for item in result["files"]] == ["report.pdf", "source.html"]
     for item in result["files"]:
         index = item["file_index"]
@@ -1260,8 +1369,13 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
     original_workspace = resolve_action_storage_paths(
         db_path=runtime, user_id=_USER, action_id=initial.action_id
     ).workspace
-    assert (original_workspace / "report.pdf").read_bytes() == _pdf(False)
-    assert (original_workspace / "source.html").read_text() == _html(False)
+    workspace_has_new_version = source_kind == "commentary"
+    assert (original_workspace / "report.pdf").read_bytes() == _pdf(
+        workspace_has_new_version
+    )
+    assert (original_workspace / "source.html").read_text() == _html(
+        workspace_has_new_version
+    )
     with closing(sqlite3.connect(runtime)) as connection:
         assert connection.execute("SELECT COUNT(*) FROM todo_items").fetchone() == (0,)
 

@@ -52,8 +52,11 @@ from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.read_access import READ_ACCESS_SCOPE_WORKSPACE
 from pantaray_agents.tasks.internal_jobs.action_feedback import ActionFeedbackBrief
-from pantaray_agents.tasks.internal_jobs.action_feedback_document_revision import (
+from pantaray_agents.tasks.internal_jobs.action_feedback_document_baseline import (
     ActionFeedbackDocumentEvidenceError,
+    load_action_feedback_document_baseline,
+)
+from pantaray_agents.tasks.internal_jobs.action_feedback_document_revision import (
     ActionFeedbackDocumentRevision,
     revise_action_feedback_documents,
 )
@@ -388,9 +391,16 @@ async def test_document_revision_checks_each_exact_pdf_and_html(
         )
         try:
             with expected:
+                baseline = load_action_feedback_document_baseline(
+                    evidence=evidence,
+                    user_id=workspace.user_id,
+                    db_path=workspace.db_path,
+                    busy_timeout_ms=workspace.busy_timeout_ms,
+                )
                 result = await revise_action_feedback_documents(
                     evidence=evidence,
                     brief=_BRIEF,
+                    baseline=baseline,
                     payload=payload,
                     db_path=workspace.db_path,
                     busy_timeout_ms=workspace.busy_timeout_ms,

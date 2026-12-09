@@ -217,6 +217,9 @@ def test_openapi_publishes_required_typed_request_body() -> None:
     message = schema["properties"]["message"]["properties"]
     content = message["content"]
     message_id = message["message_id"]
+    feedback_source = message["feedback_source_step_id"]
+    assert "feedback_source_step_id" not in schema["properties"]["message"]["required"]
+    assert feedback_source["anyOf"][0]["maxLength"] == ACTION_MESSAGE_ID_MAX_CODEPOINTS
     assert content["maxLength"] == ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS
     assert message_id["maxLength"] == ACTION_MESSAGE_ID_MAX_CODEPOINTS
     existing_target = next(

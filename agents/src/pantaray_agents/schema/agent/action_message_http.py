@@ -87,6 +87,7 @@ class ActionMessageHttpMessage(_ActionMessageHttpModel):
         Field(json_schema_extra={"maxItems": ACTION_MESSAGE_MAX_IMAGES}),
     ]
     language: Literal["en", "ja"] | None = None
+    feedback_source_step_id: ActionMessageId | None = None
     project_refs: Annotated[
         tuple[ActionProjectRef, ...],
         Field(json_schema_extra={"maxItems": ACTION_MESSAGE_MAX_PROJECT_REFS}),

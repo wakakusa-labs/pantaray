@@ -463,6 +463,8 @@ class ActionUserMessageInput(BaseModel):
     # Only the submit boundary sets it.
     todo_project_change: TodoProjectChangeInput | None = None
     todo_import_handoff: TodoImportHandoffInput | None = None
+    # Metadata for the quoted public commentary, kept out of the rendered request.
+    feedback_source_step_id: ActionMessageId | None = None
 
     _validate_message_id = field_validator("message_id")(_non_blank_text)
     _validate_content = field_validator("content")(_non_blank_text)

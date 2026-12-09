@@ -288,6 +288,10 @@ class ActionMessageSubmissionError(RuntimeError):
     """Base failure raised by the canonical Action message submit boundary."""
 
 
+class ActionFeedbackSourceUnavailableError(ActionMessageSubmissionError):
+    """The cited commentary is unavailable to this Action message."""
+
+
 class ActionMessageConflictError(ActionMessageSubmissionError):
     """The message identity or requested Action transition conflicts with storage."""
 
@@ -339,6 +343,7 @@ __all__ = [
     "ActionHookTurn",
     "ActionMessageOrigin",
     "action_hook_request_text",
+    "ActionFeedbackSourceUnavailableError",
     "ActionMessageConflictError",
     "ActionNotFoundError",
     "ActionMessageSubmissionError",

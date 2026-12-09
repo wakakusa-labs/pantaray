@@ -20,6 +20,7 @@ from pantaray_llm.contracts.tool_use import LlmToolDefinition
 
 from .verification import (
     EvidenceModality,
+    EvidenceRequirement,
     EvidenceRole,
     QualityReview,
     QualityReviewRequest,
@@ -77,6 +78,7 @@ class RepairArtifact:
     key: str
     sha256: str
     evidence: tuple[ReviewEvidence, ...]
+    review_all_pages: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +92,10 @@ class UnmetCriterion:
     criterion_id: str
     status: Literal["fail", "missing_evidence"]
     reason: str
+
+
+class InvalidRepairCandidateError(FeedbackRepairError):
+    """The maker can fix a problem with this candidate on a later attempt."""
 
 
 class MissingFixedRepairEvidenceError(FeedbackRepairError):
@@ -115,6 +121,7 @@ class VerifiedRepair:
     review: QualityReview
     attempts: int
     status: Literal["verified"] = "verified"
+    criteria: tuple[ReviewCriterion, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,30 +150,32 @@ async def repair_action_feedback(
     previous: RepairCandidate | None = None
     failed: tuple[UnmetCriterion, ...] = ()
     for number in range(1, _MAX_ATTEMPTS + 1):
-        candidate = _copy_candidate(
-            await make_candidate(
-                RepairAttempt(
-                    case=replace(
-                        frozen_case, evidence=_copy_evidence(frozen_case.evidence)
-                    ),
-                    number=number,
-                    previous_candidate=None
-                    if previous is None
-                    else _copy_candidate(previous),
-                    failed_findings=failed,
-                )
-            )
+        attempt = RepairAttempt(
+            case=replace(frozen_case, evidence=_copy_evidence(frozen_case.evidence)),
+            number=number,
+            previous_candidate=None if previous is None else _copy_candidate(previous),
+            failed_findings=failed,
         )
+        try:
+            candidate = _copy_candidate(await make_candidate(attempt))
+        except InvalidRepairCandidateError as exc:
+            failed = (
+                UnmetCriterion("candidate:deliverables", "missing_evidence", str(exc)),
+            )
+            continue
+        criteria = frozen_case.criteria + _page_review_criteria(candidate)
         review = await review_artifact_quality(
             QualityReviewRequest(
-                criteria=frozen_case.criteria,
+                criteria=criteria,
                 evidence=frozen_case.evidence + _candidate_evidence(candidate),
             ),
             send_tool_call=send_tool_call,
         )
         if review.passed:
             _require_reviewed_candidate(candidate, review)
-            return VerifiedRepair(candidate=candidate, review=review, attempts=number)
+            return VerifiedRepair(
+                candidate=candidate, review=review, attempts=number, criteria=criteria
+            )
         failed = tuple(
             UnmetCriterion(finding.criterion_id, finding.status, finding.reason)
             for finding in review.findings
@@ -174,6 +183,34 @@ async def repair_action_feedback(
         )
         previous = candidate
     return ExhaustedRepair(failed_findings=failed, attempts=_MAX_ATTEMPTS)
+
+
+def _page_review_criteria(candidate: RepairCandidate) -> tuple[ReviewCriterion, ...]:
+    criteria = []
+    for artifact in candidate.artifacts:
+        if not artifact.review_all_pages:
+            continue
+        pages = tuple(unit for unit in artifact.evidence if unit.image is not None)
+        if not pages:
+            raise FeedbackRepairError(
+                "A document marked for page review has no renders"
+            )
+        for page in pages:
+            criteria.append(
+                ReviewCriterion(
+                    criterion_id=f"layout:{page.evidence_id}",
+                    description=(
+                        f"Inspect {page.locator} on its own. Confirm the page is usable "
+                        "and readable without missing or clipped content, overlapping "
+                        "elements, or visual problems. Check the user's correction on "
+                        "this page wherever it applies."
+                    ),
+                    requires=(
+                        EvidenceRequirement("candidate", "visual", (page.evidence_id,)),
+                    ),
+                )
+            )
+    return tuple(criteria)
 
 
 def _require_fixed_evidence(case: ActionFeedbackRepairCase) -> None:

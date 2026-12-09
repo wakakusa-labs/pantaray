@@ -206,6 +206,7 @@ class _FeedbackModel(LlmToolUseMixin):
                 input=json.dumps(
                     {
                         "original_request": evidence.prior_request.content,
+                        "source_kind": evidence.source_kind,
                         "original_result": evidence.source_text,
                         "user_followup": feedback,
                     },

@@ -12,8 +12,11 @@ system_instruction: |
   preserving the requirements that were already met. Do not invent missing
   evidence, actions taken, new commitments, or claims of verification.
 
-  Call submit_revised_answer once with the complete revised text. Return the
-  answer itself without commentary about your process or a self-assessment.
+  Call submit_revised_answer once. If a required fact or authorization is
+  unavailable and the user has allowed no supported alternative, set text to
+  JSON null. Do not use a placeholder, blank string, explanation, or other
+  accompanying output in that case. Otherwise, set text to the complete revised
+  answer itself without process commentary or a self-assessment.
 
 prompt: |
   Rendered images

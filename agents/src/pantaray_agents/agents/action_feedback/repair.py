@@ -39,13 +39,15 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _TEXT_PROMPT = "action/feedback_repair_text"
 _TEXT_TOOL = LlmToolDefinition(
     name="submit_revised_answer",
-    description="Provide the completed private candidate answer for review.",
+    description=(
+        "Provide a complete private candidate answer, or null when the user's "
+        "requirements leave no supported answer."
+    ),
     parameters={
         "type": "object",
         "properties": {
             "text": {
-                "type": "string",
-                "minLength": 1,
+                "type": ["string", "null"],
                 "maxLength": ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
             }
         },
@@ -112,7 +114,9 @@ class RepairAttempt:
     failed_findings: tuple[UnmetCriterion, ...]
 
 
-type RepairCandidateProducer = Callable[[RepairAttempt], Awaitable[RepairCandidate]]
+type RepairCandidateProducer = Callable[
+    [RepairAttempt], Awaitable[RepairCandidate | None]
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +143,7 @@ async def repair_action_feedback(
 ) -> VerifiedRepair | ExhaustedRepair:
     """Keep one rubric and evidence snapshot across every private attempt.
 
+    An explicit absence of a candidate ends the repair before judging.
     The judge is called through a stateless sender for every candidate. Only a
     passing verdict can return a candidate to the caller. An invalid verdict
     or unavailable provider propagates to the job rather than becoming a pass.
@@ -157,17 +162,30 @@ async def repair_action_feedback(
             failed_findings=failed,
         )
         try:
-            candidate = _copy_candidate(await make_candidate(attempt))
+            produced = await make_candidate(attempt)
+            if produced is None:
+                return ExhaustedRepair(
+                    failed_findings=(
+                        UnmetCriterion(
+                            "candidate:deliverables",
+                            "missing_evidence",
+                            "No supportable revised answer was submitted.",
+                        ),
+                    ),
+                    attempts=number,
+                )
+            candidate = _copy_candidate(produced)
+            criteria = frozen_case.criteria + _page_review_criteria(candidate)
+            candidate_evidence = _candidate_evidence(candidate)
         except InvalidRepairCandidateError as exc:
             failed = (
                 UnmetCriterion("candidate:deliverables", "missing_evidence", str(exc)),
             )
             continue
-        criteria = frozen_case.criteria + _page_review_criteria(candidate)
         review = await review_artifact_quality(
             QualityReviewRequest(
                 criteria=criteria,
-                evidence=frozen_case.evidence + _candidate_evidence(candidate),
+                evidence=frozen_case.evidence + candidate_evidence,
             ),
             send_tool_call=send_tool_call,
         )
@@ -297,7 +315,7 @@ def _candidate_evidence(candidate: RepairCandidate) -> tuple[ReviewEvidence, ...
             not candidate.text.strip()
             or len(candidate.text) > ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS
         ):
-            raise FeedbackRepairError("Invalid revised answer text")
+            raise InvalidRepairCandidateError("Invalid revised answer text")
         units.append(
             ReviewEvidence(
                 evidence_id=CANDIDATE_ANSWER_ID,
@@ -324,8 +342,8 @@ def _candidate_evidence(candidate: RepairCandidate) -> tuple[ReviewEvidence, ...
 
 async def make_text_repair_candidate(
     attempt: RepairAttempt, *, send_tool_call: QualityReviewSender
-) -> RepairCandidate:
-    """Generate the complete revised answer with one native tool call."""
+) -> RepairCandidate | None:
+    """Withhold or generate a complete revised answer with one native tool call."""
     config = load_config(_TEXT_PROMPT)
     if not config.system_instruction:
         raise FeedbackRepairError("Repair text system instruction is missing")
@@ -382,6 +400,8 @@ async def make_text_repair_candidate(
     ):
         raise FeedbackRepairError("Expected one complete revised answer")
     answer = turn.call.arguments["text"]
+    if answer is None:
+        return None
     if not isinstance(answer, str):
-        raise FeedbackRepairError("Revised answer must be text")
+        raise FeedbackRepairError("Revised answer must be text or null")
     return RepairCandidate(text=answer)

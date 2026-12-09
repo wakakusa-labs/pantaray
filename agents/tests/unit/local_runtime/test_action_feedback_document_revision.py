@@ -71,8 +71,17 @@ from .worker_daemon_test_support import set_minimum_local_runtime_env
 _FEEDBACK = "Use a green cover."
 _BRIEF = ActionFeedbackBrief(_FEEDBACK, "Cover was red", ("Use a green cover.",))
 type _Mode = Literal[
-    "repaired", "missing", "recovered-missing", "bad-companion", "missing-baseline"
+    "repaired",
+    "missing",
+    "recovered-missing",
+    "bad-companion",
+    "missing-baseline",
+    "truncated-screen",
+    "screen-only-fail",
 ]
+
+
+_SCREEN_CROP = "<style>@media screen {h1{max-height:.5rem;overflow:hidden}}</style>"
 
 
 def _html(green: bool) -> str:
@@ -96,6 +105,7 @@ class _PrintingDesktop(Electron):
     """Synchronize a native print reply with the bytes the job asked to print."""
 
     _document: str
+    truncate_screen = False
 
     def _success(
         self, request: dict[str, object], blocked: list[dict[str, str]], mismatch: bool
@@ -110,23 +120,42 @@ class _PrintingDesktop(Electron):
             assert isinstance(policy, dict) and policy["allow_network"] is False
             assert request["action_id"] is None
             return _ok(blocked=blocked, artifact=None)
-        assert operation["action"] == "print"
-        pdf = _pdf(self._document == _html(True))
+        green = _html(True) in self._document
+        if operation["action"] == "screenshot":
+            assert operation["full_page"] is True
+            width, height = 240, 1900
+            with Image.new(
+                "RGB", (width, height), (0, 255, 0) if green else (255, 0, 0)
+            ) as image:
+                if _SCREEN_CROP in self._document:
+                    image.paste((255, 0, 0), (0, 1650, width, height))
+                png = BytesIO()
+                image.save(png, format="PNG")
+            data, kind = png.getvalue(), "png"
+            dimensions = {"width_px": width, "height_px": height}
+        else:
+            assert operation["action"] == "print"
+            data, kind = _pdf(green), "pdf"
+            dimensions = {}
         artifact_path = (
             self.artifact_root
             / BROWSER_TEMP_DIRECTORY
-            / f"{request['operation_request_id']}.pdf"
+            / f"{request['operation_request_id']}.{kind}"
         )
         artifact_path.parent.mkdir(parents=True, exist_ok=True)
-        artifact_path.write_bytes(pdf)
-        return _ok(
+        artifact_path.write_bytes(data)
+        response = _ok(
             blocked=blocked,
             artifact={
-                "kind": "pdf",
-                "byte_size": len(pdf),
-                "sha256": hashlib.sha256(pdf).hexdigest(),
+                "kind": kind,
+                "byte_size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                **dimensions,
             },
         )
+        if kind == "png" and self.truncate_screen:
+            return response.model_copy(update={"truncated": "page_too_tall"})
+        return response
 
 
 def _evidence(
@@ -180,7 +209,15 @@ def _call(name: str, arguments: dict[str, JSONValue], *, number: int) -> LlmTool
 
 @pytest.mark.parametrize(
     "mode",
-    ["repaired", "missing", "recovered-missing", "bad-companion", "missing-baseline"],
+    [
+        "repaired",
+        "missing",
+        "recovered-missing",
+        "bad-companion",
+        "missing-baseline",
+        "truncated-screen",
+        "screen-only-fail",
+    ],
 )
 async def test_document_revision_checks_each_exact_pdf_and_html(
     mode: _Mode,
@@ -216,6 +253,8 @@ async def test_document_revision_checks_each_exact_pdf_and_html(
                     if mode in ("missing", "recovered-missing")
                     else "HTML cover remains red"
                 )
+                if mode == "truncated-screen":
+                    reason = "full HTML browser screen is unavailable"
                 assert any(
                     reason in f["reason"] for f in context["previous_unmet_findings"]
                 )
@@ -232,9 +271,14 @@ async def test_document_revision_checks_each_exact_pdf_and_html(
                 number=attempts * 10 + step,
             )
         elif step in (1, 3):
-            green = step == 1 or (
-                mode in ("repaired", "recovered-missing") and attempts > 1
+            green = (
+                step == 1
+                or mode in ("truncated-screen", "screen-only-fail")
+                or (mode in ("repaired", "recovered-missing") and attempts > 1)
             )
+            html = _html(green)
+            if mode == "screen-only-fail" and step == 3:
+                html += _SCREEN_CROP
             call = _call(
                 "apply_patch",
                 {
@@ -242,7 +286,7 @@ async def test_document_revision_checks_each_exact_pdf_and_html(
                         {
                             "op": "add",
                             "path": "print-source.html" if step == 1 else "source.html",
-                            "new_lines": [_html(green)],
+                            "new_lines": [html],
                             "trailing_newline": False,
                         }
                     ]
@@ -289,6 +333,8 @@ async def test_document_revision_checks_each_exact_pdf_and_html(
         assert all(
             "Red cover" in units[f"baseline:{slot}:text"]["text"] for slot in (1, 2)
         )
+        assert "HTML browser screen tile 2" in units["candidate:2:screen:2"]["locator"]
+        assert "HTML print page 1" in units["candidate:2:print:page:1"]["locator"]
         findings: list[JSONValue] = []
         for criterion in query["criteria"]:
             status = "pass"
@@ -328,7 +374,9 @@ async def test_document_revision_checks_each_exact_pdf_and_html(
         )
 
     with desktop_session() as desktop:
-        server = asyncio.create_task(_PrintingDesktop(desktop, artifact_root).serve())
+        printer = _PrintingDesktop(desktop, artifact_root)
+        object.__setattr__(printer, "truncate_screen", mode == "truncated-screen")
+        server = asyncio.create_task(printer.serve())
         sink = CountingSink()
         expected = (
             pytest.raises(
@@ -363,9 +411,22 @@ async def test_document_revision_checks_each_exact_pdf_and_html(
             and "deliverable is missing" in result.failed_findings[0].reason
         )
         return
+    if mode == "truncated-screen":
+        assert isinstance(result, ExhaustedRepair) and result.attempts == 3
+        assert (
+            not verdicts
+            and "full HTML browser screen is unavailable"
+            in result.failed_findings[0].reason
+        )
+        return
     assert ("layout:candidate:1:page:1", "pass") in verdicts
     if mode != "recovered-missing":
-        assert ("layout:candidate:2:page:1", "fail") in verdicts
+        assert ("layout:candidate:2:screen:2", "fail") in verdicts
+    if mode == "screen-only-fail":
+        assert isinstance(result, ExhaustedRepair) and result.attempts == 3
+        for criterion in ("screen:1", "print:page:1"):
+            assert (f"layout:candidate:2:{criterion}", "pass") in verdicts
+        return
     if mode == "bad-companion":
         assert isinstance(result, ExhaustedRepair) and result.attempts == 3
         return
@@ -373,7 +434,8 @@ async def test_document_revision_checks_each_exact_pdf_and_html(
         isinstance(result, ActionFeedbackDocumentRevision)
         and result.repair.attempts == 2
     )
-    assert ("layout:candidate:2:page:1", "pass") in verdicts
+    for requirement in ("screen:1", "screen:2", "print:page:1"):
+        assert (f"layout:candidate:2:{requirement}", "pass") in verdicts
     assert tuple(item.criterion_id for item in result.criteria) == tuple(
         item.criterion_id for item in result.repair.review.findings
     )

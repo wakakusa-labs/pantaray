@@ -66,6 +66,7 @@ class FeedbackDocumentTools:
     input_folder: Path
     candidate_folder: PinnedFolder
     definitions: tuple[ReactToolDefinition, ...]
+    html_pages: BackgroundHtmlPages
 
     def stage(self, paths: list[str]) -> tuple[StagedFeedbackDocument, ...]:
         """Bind the submitted names to regular files in the current attempt."""
@@ -154,17 +155,18 @@ def build_feedback_document_tools(
             )
         return await patch.execute(call, step)
 
+    html_pages = BackgroundHtmlPages(
+        files=files,
+        folder=candidate,
+        resolve_owner=lambda: owner,
+        browser_turn=asyncio.Lock(),
+    )
     return FeedbackDocumentTools(
         input_folder=inputs.path,
         candidate_folder=candidate,
         definitions=(
             *files.definitions(),
-            *BackgroundHtmlPages(
-                files=files,
-                folder=candidate,
-                resolve_owner=lambda: owner,
-                browser_turn=asyncio.Lock(),
-            ).definitions(),
+            *html_pages.definitions(),
             *(
                 tool
                 for tool in commands.definitions()
@@ -172,6 +174,7 @@ def build_feedback_document_tools(
             ),
             replace(patch, execute=apply_patch),
         ),
+        html_pages=html_pages,
     )
 
 

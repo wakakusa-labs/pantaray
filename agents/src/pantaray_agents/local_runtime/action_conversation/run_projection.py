@@ -7,6 +7,9 @@ from typing import cast
 
 from pydantic import ValidationError
 
+from pantaray_agents.local_runtime.runtime.action_assistant_messages import (
+    read_published_action_commentaries,
+)
 from pantaray_agents.local_runtime.runtime.action_logical_run_authority import (
     ActionLogicalRunAuthority,
     ActionLogicalRunSelection,
@@ -99,6 +102,18 @@ def read_action_conversation_page_in_connection(
                 if action_user_row_is_visible(row)
             )
         else:
+            feedback_source_step_ids = frozenset(
+                read_published_action_commentaries(
+                    connection,
+                    user_id=user_id,
+                    action_id=action_id,
+                    step_ids=tuple(
+                        row.step_id
+                        for row in history.rows
+                        if isinstance(row, ActionHistoryAssistantRow)
+                    ),
+                )
+            )
             runs = tuple(
                 _project_run(
                     user_id=user_id,
@@ -106,6 +121,7 @@ def read_action_conversation_page_in_connection(
                     run_id=run_id,
                     rows=rows,
                     authority=authority_by_run[run_id],
+                    feedback_source_step_ids=feedback_source_step_ids,
                 )
                 for run_id, rows in _group_run_rows(history.rows)
             )
@@ -158,6 +174,7 @@ def _project_run(
     run_id: str,
     rows: tuple[TimelineHistoryRow, ...],
     authority: ActionLogicalRunAuthority,
+    feedback_source_step_ids: frozenset[str],
 ) -> ActionRun:
     entries = tuple(
         project_action_user_entry(row)
@@ -167,6 +184,9 @@ def _project_run(
             step_id=row.step_id,
             step_number=row.step_number,
             content=row.content,
+            feedback_source_step_id=(
+                row.step_id if row.step_id in feedback_source_step_ids else None
+            ),
         )
         if isinstance(row, ActionHistoryAssistantRow)
         else project_action_tool_entry(row)

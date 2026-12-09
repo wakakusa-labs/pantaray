@@ -428,6 +428,7 @@ def test_a_todo_pickup_shows_the_ai_text_and_never_its_request_as_the_users(
     assert state.status_code == 200, state.text
     assert ACTION_TODO_PICKUP_REQUEST_TEXT not in state.text
     page = ActionConversationPage.model_validate_json(state.text)
+    assert "feedback_source_step_id" not in state.json()["runs"][0]["entries"][0]
     assert [
         [(entry.step_kind, entry.content) for entry in run.entries] for run in page.runs
     ] == [[("assistant", todo_text)]]
@@ -444,6 +445,18 @@ def test_a_todo_pickup_shows_the_ai_text_and_never_its_request_as_the_users(
         )
         assert search.status_code == 200, search.text
         assert [item["action_id"] for item in search.json()["items"]] == found
+
+    reply = client.post(
+        MESSAGES_PATH,
+        json=_message(
+            "todo-followup",
+            f"> {todo_text}\n\nUse the latest figures.",
+            action_id=action_id,
+            expected_process_id=started.process_id,
+        ),
+    )
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["disposition"] == "pending"
 
 
 def test_a_reply_to_the_welcome_continues_it_as_an_ordinary_conversation(
@@ -843,6 +856,22 @@ async def test_submit_rejects_unpublished_mismatched_or_other_action_commentary(
 
     assert_unavailable(correction)  # The step does not exist at acceptance.
     source = await _commit_feedback_source(db_path, payload, preparation)
+
+    def read_commentary() -> dict[str, object]:
+        return next(
+            entry
+            for run in _read_state(client, source.action_id)["runs"]
+            for entry in run["entries"]
+            if entry["step_id"] == source.step_id
+        )
+
+    before_publication = read_commentary()
+    assert before_publication == {
+        "step_kind": "assistant",
+        "step_id": source.step_id,
+        "step_number": source.step_number,
+        "content": "The report currently uses a red cover.",
+    }
     assert_unavailable(correction)  # The step exists but has no publication.
     assert append_local_action_step_event(
         db_path=db_path,
@@ -853,12 +882,17 @@ async def test_submit_rejects_unpublished_mismatched_or_other_action_commentary(
         ),
     )
     assert_unavailable(correction)
+    assert read_commentary() == before_publication
     assert append_local_action_step_event(
         db_path=db_path,
         busy_timeout_ms=BUSY_TIMEOUT_MS,
         process_id=source.process_id,
         payload=source.model_dump(mode="json"),
     )
+    assert read_commentary() == {
+        **before_publication,
+        "feedback_source_step_id": source.step_id,
+    }
     other_action = client.post(
         MESSAGES_PATH, json=_message("other-request", "Write another report.")
     ).json()

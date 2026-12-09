@@ -1,5 +1,6 @@
 """Read durable Action assistant utterances and their publication records."""
 
+import json
 import sqlite3
 from dataclasses import dataclass
 
@@ -53,29 +54,57 @@ def read_published_action_commentary(
     step_id: str,
 ) -> PublishedActionCommentary | None:
     """Resolve a committed commentary step and its first matching notification."""
-    row = connection.execute(
+    return read_published_action_commentaries(
+        connection, user_id=user_id, action_id=action_id, step_ids=(step_id,)
+    ).get(step_id)
+
+
+def read_published_action_commentaries(
+    connection: sqlite3.Connection,
+    *,
+    user_id: str,
+    action_id: str,
+    step_ids: tuple[str, ...],
+) -> dict[str, PublishedActionCommentary]:
+    """Resolve the requested steps through one ordered scan per owning run."""
+    if not step_ids:
+        return {}
+    rows = connection.execute(
         """
-        SELECT run.process_id, publication.event_id, step.step_number, step.llm_response_text
-        FROM agent_action_steps AS step
-        JOIN processes AS run ON run.process_id = step.adopted_process_id
-          AND run.user_id = step.user_id AND run.action_id = step.action_id
-          AND run.kind = 'action'
-        JOIN process_events AS publication ON publication.process_id = run.process_id
-          AND publication.event_name = 'action_step'
-          AND json_extract(publication.payload_json, '$.step_kind') = 'assistant'
-          AND json_extract(publication.payload_json, '$.action_id') = step.action_id
-          AND json_extract(publication.payload_json, '$.process_id') = run.process_id
-          AND json_extract(publication.payload_json, '$.step_id') = step.step_id
-          AND json_type(publication.payload_json, '$.step_number') = 'integer'
-          AND json_extract(publication.payload_json, '$.step_number') = step.step_number
-          AND json_extract(publication.payload_json, '$.status') = 'success'
-        WHERE step.step_id = ? AND step.user_id = ? AND step.action_id = ?
-          AND step.step_type = 'assistant_message' AND step.step_name = 'assistant_commentary'
-          AND step.status = 'success' AND step.step_number > 0
-          AND step.llm_response_text IS NOT NULL
-        ORDER BY publication.event_seq
-        LIMIT 1
+        WITH requested_steps AS MATERIALIZED (
+            SELECT step_id, adopted_process_id, user_id, action_id, step_number, llm_response_text
+            FROM agent_action_steps
+            WHERE step_id IN (SELECT value FROM json_each(?))
+              AND user_id = ? AND action_id = ?
+              AND step_type = 'assistant_message' AND step_name = 'assistant_commentary'
+              AND status = 'success' AND step_number > 0 AND llm_response_text IS NOT NULL
+        ), ranked AS (
+            SELECT step.step_id, run.process_id, publication.event_id,
+                   step.step_number, step.llm_response_text,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY step.step_id ORDER BY publication.event_seq
+                   ) AS publication_order
+            FROM processes AS run
+            CROSS JOIN process_events AS publication ON publication.process_id = run.process_id
+              AND publication.event_name = 'action_step'
+              AND json_extract(publication.payload_json, '$.step_kind') = 'assistant'
+              AND json_extract(publication.payload_json, '$.process_id') = run.process_id
+              AND json_type(publication.payload_json, '$.step_number') = 'integer'
+              AND json_extract(publication.payload_json, '$.status') = 'success'
+            CROSS JOIN requested_steps AS step ON step.adopted_process_id = run.process_id
+              AND step.user_id = run.user_id AND step.action_id = run.action_id
+              AND step.action_id = json_extract(publication.payload_json, '$.action_id')
+              AND step.step_id = json_extract(publication.payload_json, '$.step_id')
+              AND step.step_number = json_extract(publication.payload_json, '$.step_number')
+            WHERE run.process_id IN (SELECT adopted_process_id FROM requested_steps)
+              AND run.kind = 'action'
+        )
+        SELECT step_id, process_id, event_id, step_number, llm_response_text
+        FROM ranked WHERE publication_order = 1
         """,
-        (step_id, user_id, action_id),
-    ).fetchone()
-    return PublishedActionCommentary(*row) if row is not None else None
+        (json.dumps(step_ids), user_id, action_id),
+    )
+    return {
+        step_id: PublishedActionCommentary(process_id, event_id, step_number, content)
+        for step_id, process_id, event_id, step_number, content in rows
+    }

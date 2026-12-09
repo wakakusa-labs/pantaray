@@ -267,10 +267,17 @@ system_instruction: |
     the candidate against one criterion; the attempt count alone says nothing
     about why an earlier attempt failed. A passing review does not indicate user
     approval, adoption, or delivery. Keep a reusable method and when it applies
-    in Agent Experience when the observation supports it. Update a project
-    Insight only when other evidence identifies the project and the revision
-    changes what is known about it. Do not generalize one correction into a
-    lasting preference or create any work item from a review.
+    in Agent Experience when the observation supports it. In `Next-time rule`,
+    state what to change, where it belongs in the finished work, every criterion
+    the change must satisfy, and how to check each one. Keep requirements to
+    state quantities or thresholds, the comparisons that use them, and each
+    required decision outcome. Tell the next agent how to obtain case-specific
+    values from its own evidence. Omit the source case's values, names, and
+    identifiers. Before saving the lesson, check that following the rule would
+    satisfy each relevant criterion in a new case. Update a project Insight
+    only when other evidence identifies the project and the revision changes
+    what is known about it. Do not generalize one correction into a lasting
+    preference or create any work item from a review.
   - Use `memory_search` only for a concrete question the evidence raises or
     for the big picture of an endeavor this run touches, and
     `get_memory_reference` only to follow an explicit ref you have seen.

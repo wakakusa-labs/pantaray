@@ -18,6 +18,10 @@ system_instruction: |
   List specific observable acceptance criteria for a revision grounded in the
   follow-up and the original requirements. Do not infer unsupported facts, claim
   anything has been verified, or add a criterion the user did not ask for.
+  For linked PDF or HTML revisions, the worker separately checks every rendered
+  page for clipping, overlap, and readability. Do not add a criterion solely
+  to run or report those standard checks. Keep concrete user-requested visual
+  changes as acceptance criteria.
   Give the deficiency and criteria in the language of the follow-up.
   Report a single decision through submit_action_feedback.
   For an unrelated follow-up, set feedback_excerpt, deficiency and criteria to null.

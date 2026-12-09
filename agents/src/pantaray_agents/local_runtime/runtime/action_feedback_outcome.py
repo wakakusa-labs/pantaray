@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 import uuid
+from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -17,6 +19,7 @@ from .action_feedback_evidence import load_action_feedback_evidence_in_connectio
 from .action_feedback_queue import ActionFeedbackJobPayload
 from .job_types import ACTION_FEEDBACK_PROCESS_KIND, LOCAL_ACTION_FEEDBACK_JOB_TYPE
 from .process_events import append_process_event_in_connection
+from .utc_timestamps import parse_utc_iso
 
 if TYPE_CHECKING:
     from pantaray_agents.agents.action_feedback.repair import VerifiedRepair
@@ -199,9 +202,53 @@ def load_verified_action_feedback(
     ).fetchone()
     if row is None:
         return None
-    outcome = VerifiedActionFeedback.model_validate_json(row[0])
-    if outcome.action_id != row[1]:
+    return _parse_verified_action_feedback(row[0], row[1])
+
+
+def _parse_verified_action_feedback(
+    payload_json: str, action_id: str
+) -> VerifiedActionFeedback:
+    outcome = VerifiedActionFeedback.model_validate_json(payload_json)
+    if outcome.action_id != action_id:
         raise MigrationError(
             "Verified Action feedback receipt is bound to another Action"
         )
     return outcome
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedActionFeedbackReceipt:
+    process_id: str
+    created_at: datetime
+    outcome: VerifiedActionFeedback
+
+
+def load_latest_verified_action_feedback(
+    connection: sqlite3.Connection, *, user_id: str, action_id: str
+) -> VerifiedActionFeedbackReceipt | None:
+    """Select the newest receipt before deciding whether its result is available."""
+
+    row = connection.execute(
+        """
+        SELECT event.payload_json, event.process_id, event.event_id, event.created_at
+        FROM processes AS process
+        JOIN agent_actions AS action ON action.action_id = process.action_id
+          AND action.user_id = process.user_id
+        JOIN process_events AS event ON event.process_id = process.process_id
+        WHERE action.user_id = ? AND action.action_id = ?
+          AND process.kind = ? AND event.event_name = ?
+        ORDER BY event.created_at DESC, event.process_event_rowid DESC
+        LIMIT 1
+        """,
+        (user_id, action_id, ACTION_FEEDBACK_PROCESS_KIND, _VERIFIED_EVENT),
+    ).fetchone()
+    if row is None:
+        return None
+    payload_json, process_id, event_id, created_at = row
+    if event_id != _receipt_id(process_id):
+        raise MigrationError("Invalid verified Action feedback receipt identity")
+    return VerifiedActionFeedbackReceipt(
+        process_id=process_id,
+        created_at=parse_utc_iso(created_at),
+        outcome=_parse_verified_action_feedback(payload_json, action_id),
+    )

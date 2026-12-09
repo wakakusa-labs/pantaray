@@ -161,7 +161,7 @@ async def _publish(
                     repair=repair,
                     criteria=_CRITERIA,
                     feedback_excerpt=_FEEDBACK,
-                    prior_terminal_event_id=terminal,
+                    source_event_id=terminal,
                     result_sha256=digest,
                     created_at=format_utc_iso(created_at),
                 )

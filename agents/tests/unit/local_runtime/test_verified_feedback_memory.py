@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
@@ -186,7 +187,7 @@ def _record(
                 repair=repair,
                 criteria=_CRITERIA,
                 feedback_excerpt=_FEEDBACK,
-                prior_terminal_event_id=terminal,
+                source_event_id=terminal,
                 result_sha256=result_sha256,
                 # Pin the event before the coalescing deadline; SQLite's current
                 # time still governs whether the enqueued Memory job can run.
@@ -247,6 +248,21 @@ async def test_verified_feedback_reaches_memory_as_compact_evidence(
         ).fetchone()
         assert _CANDIDATE not in row[0] and "Total: 15 credits." not in row[0]
     assert receipt is not None
+    assert receipt.source_event_id == terminal
+    # Receipts written before the source was generalized must still feed Memory.
+    legacy = json.loads(row[0])
+    legacy["prior_terminal_event_id"] = legacy.pop("source_event_id")
+    with closing(sqlite3.connect(runtime)) as connection, connection:
+        connection.execute(
+            "UPDATE process_events SET payload_json = ? WHERE event_id = ?",
+            (json.dumps(legacy), receipt_id),
+        )
+        assert (
+            load_verified_action_feedback(
+                connection, user_id=_USER, process_id=payload["process_id"]
+            )
+            == receipt
+        )
     assert receipt.result_sha256 == _RESULT_SHA256
     assert receipt.candidate_digests == (
         hashlib.sha256(_CANDIDATE.encode()).hexdigest(),

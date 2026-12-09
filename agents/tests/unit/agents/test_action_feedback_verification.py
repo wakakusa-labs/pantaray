@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Callable, Coroutine
 from dataclasses import replace
 
@@ -355,3 +356,199 @@ async def test_rejects_a_truncated_or_malformed_submission(
 
     with pytest.raises(QualityReviewError, match="invalid shape"):
         await review(_turn(_scope(), {**_hierarchy(), "status": "approved"}))
+
+
+def _long_request() -> QualityReviewRequest:
+    first_pages = tuple(f"page-{number}" for number in range(1, 8))
+    last_pages = tuple(f"page-{number}" for number in range(9, 15))
+    return QualityReviewRequest(
+        criteria=(
+            ReviewCriterion(
+                "title",
+                "Preserve the cover hierarchy on the opening pages.",
+                (
+                    EvidenceRequirement("baseline", "visual"),
+                    EvidenceRequirement("candidate", "visual", first_pages),
+                    EvidenceRequirement("candidate", "visual"),
+                ),
+            ),
+            ReviewCriterion(
+                "milestone",
+                "Make the milestone on page 8 legible.",
+                (EvidenceRequirement("candidate", "visual", ("page-8",)),),
+            ),
+            ReviewCriterion(
+                "footer",
+                "Keep the milestone dates in the final pages' footers.",
+                (
+                    EvidenceRequirement("candidate", "visual", last_pages),
+                    EvidenceRequirement("source", "text", ("milestone-dates",)),
+                ),
+            ),
+        ),
+        evidence=(
+            ReviewEvidence(
+                "old-cover", "baseline", "Original cover", image=_image("page-1")
+            ),
+            ReviewEvidence(
+                "milestone-dates",
+                "source",
+                "Updated schedule",
+                text="Delivery begins in February.",
+            ),
+            *(
+                ReviewEvidence(
+                    evidence_id=f"page-{number}",
+                    role="candidate",
+                    locator=f"Revised PDF, page {number}",
+                    text="Delivery begins in February." if number == 9 else None,
+                    image=_image(f"page-{number}"),
+                )
+                for number in range(1, 15)
+            ),
+        ),
+    )
+
+
+def _visual_finding(
+    criterion_id: str, page_ids: tuple[str, ...]
+) -> dict[str, JSONValue]:
+    return {
+        "criterion_id": criterion_id,
+        "status": "pass",
+        "reason": "The rendered pages show the requested layout.",
+        "citations": [
+            {"evidence_id": page_id, "modality": "visual", "quote": None}
+            for page_id in page_ids
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "second_verdict", ["pass", "fail", "missing", "unattached", "incomplete"]
+)
+async def test_reviews_long_documents_in_complete_ordered_batches(
+    second_verdict: str,
+) -> None:
+    request = _long_request()
+    title = _visual_finding(
+        "title", ("old-cover", *(f"page-{number}" for number in range(1, 8)))
+    )
+    milestone = _visual_finding("milestone", ("page-8",))
+    last_pages = tuple(f"page-{number}" for number in range(9, 15))
+    footer_citations: list[JSONValue] = [
+        {
+            "evidence_id": "milestone-dates",
+            "modality": "text",
+            "quote": "begins in February",
+        },
+        *(
+            {"evidence_id": page, "modality": "visual", "quote": None}
+            for page in last_pages
+        ),
+    ]
+    footer = {**_visual_finding("footer", last_pages), "citations": footer_citations}
+    if second_verdict == "incomplete":
+        request = replace(request, evidence=request.evidence[:-1])
+        footer = {**footer, "citations": footer_citations[:-1]}
+    elif second_verdict == "unattached":
+        footer = {
+            **footer,
+            "citations": [
+                *footer_citations,
+                {"evidence_id": "old-cover", "modality": "visual", "quote": None},
+            ],
+        }
+    elif second_verdict == "fail":
+        footer = {
+            **footer,
+            "status": "fail",
+            "reason": "The last page's footer omits the milestone date.",
+        }
+
+    delivered: list[list[str]] = []
+
+    async def send(
+        *,
+        prompt: str,
+        system_instruction: str,
+        tools: tuple[LlmToolDefinition, ...],
+        file_inputs: list[LlmFileInput],
+        stage: str,
+    ) -> LlmToolCallTurn:
+        data = json.loads(
+            prompt.split("Acceptance criteria and evidence units\n", 1)[1]
+        )
+        criteria = [criterion["criterion_id"] for criterion in data["criteria"]]
+        delivered.append(criteria)
+        units = {unit["evidence_id"]: unit for unit in data["evidence"]}
+        assert units["milestone-dates"]["text"] == "Delivery begins in February."
+        if criteria == ["title", "milestone"]:
+            expected_images = tuple(f"page-{number}" for number in range(1, 9))
+            assert units["old-cover"]["image_ref"] == units["page-1"]["image_ref"]
+            assert units["page-9"]["image_ref"] is None
+            assert units["page-9"]["text"] == "Delivery begins in February."
+            turn = _turn(milestone, title)
+        else:
+            assert criteria == ["footer"]
+            assert "old-cover" not in units
+            expected_images = (
+                last_pages[:-1] if second_verdict == "incomplete" else last_pages
+            )
+            turn = _turn() if second_verdict == "missing" else _turn(footer)
+        assert [item["ref"] for item in file_inputs] == [
+            _image(page)["ref"] for page in expected_images
+        ]
+        return turn
+
+    errors = {
+        "missing": "every supplied criterion",
+        "unattached": "unknown evidence",
+        "incomplete": "missing its required evidence",
+    }
+    if second_verdict in errors:
+        with pytest.raises(QualityReviewError, match=errors[second_verdict]):
+            await review_artifact_quality(request, send_tool_call=send)
+    else:
+        result = await review_artifact_quality(request, send_tool_call=send)
+        assert result.passed is (second_verdict == "pass")
+        assert [finding.criterion_id for finding in result.findings] == [
+            "title",
+            "milestone",
+            "footer",
+        ]
+    assert delivered == [["title", "milestone"], ["footer"]]
+
+
+@pytest.mark.parametrize(
+    ("required_ids", "needed"),
+    [(tuple(f"page-{number}" for number in range(1, 10)), 9), ((), 14)],
+)
+async def test_rejects_an_unsplittable_criterion_before_any_model_call(
+    required_ids: tuple[str, ...], needed: int
+) -> None:
+    request = _long_request()
+    request = replace(
+        request,
+        criteria=(
+            request.criteria[0],
+            ReviewCriterion(
+                "progression",
+                "Compare the entire sequence before deciding.",
+                (EvidenceRequirement("candidate", "visual", required_ids),),
+            ),
+        ),
+    )
+
+    async def send(
+        *,
+        prompt: str,
+        system_instruction: str,
+        tools: tuple[LlmToolDefinition, ...],
+        file_inputs: list[LlmFileInput],
+        stage: str,
+    ) -> LlmToolCallTurn:
+        pytest.fail("The verifier cannot start a review that it cannot finish.")
+
+    with pytest.raises(QualityReviewError, match=f"'progression' needs {needed}"):
+        await review_artifact_quality(request, send_tool_call=send)

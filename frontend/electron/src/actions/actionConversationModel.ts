@@ -49,6 +49,7 @@ export type ActionConversationToolItem = Readonly<{
 export type ActionConversationAssistantItem = Readonly<{
   kind: 'assistant';
   key: string;
+  feedbackSourceStepId?: string;
   visibility: 'always';
   text: string;
 }>;
@@ -241,6 +242,9 @@ function projectRun(accumulator: RunAccumulator): ActionConversationRunItem {
             ? {
                 kind: 'assistant',
                 key: `step:${entry.step_id}`,
+                ...(entry.feedback_source_step_id === undefined
+                  ? {}
+                  : { feedbackSourceStepId: entry.feedback_source_step_id }),
                 visibility: 'always',
                 text: entry.content,
               }

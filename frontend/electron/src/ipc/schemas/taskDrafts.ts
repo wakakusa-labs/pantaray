@@ -75,6 +75,10 @@ export const TaskDraftSchema = z
             id: z.string().uuid(),
             text: z.string().min(1).max(TASK_DRAFT_MAX_TEXT_LENGTH),
             comment: z.string().max(TASK_DRAFT_MAX_TEXT_LENGTH),
+            source: z
+              .object({ actionId: CanonicalIdentitySchema, stepId: CanonicalIdentitySchema })
+              .strict()
+              .optional(),
           })
           .strict()
       )

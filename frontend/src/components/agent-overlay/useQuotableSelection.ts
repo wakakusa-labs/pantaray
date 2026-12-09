@@ -1,10 +1,11 @@
 import { useEffect, useState, type RefObject } from 'react';
 
-import { quotedPassage } from './messageQuotes';
+import { quotedPassage, type ComposerQuote } from './messageQuotes';
 
 /** Text selected inside the conversation, and where it and the conversation are on screen. */
 export type QuotableSelection = Readonly<{
   text: string;
+  source?: ComposerQuote['source'];
   /** The selection's box; `endRight` is where its last line ends. */
   top: number;
   bottom: number;
@@ -19,14 +20,22 @@ function readSelection(source: HTMLElement | null): QuotableSelection | null {
   const selection = document.getSelection();
   if (!source || !selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
-  if (!source.contains(range.commonAncestorContainer)) return null;
+  const container = range.commonAncestorContainer;
+  if (!source.contains(container)) return null;
   const text = quotedPassage(selection.toString());
   if (text === null) return null;
   const box = range.getBoundingClientRect();
   const rects = range.getClientRects();
   const pane = source.getBoundingClientRect();
+  const element = container instanceof Element ? container : container.parentElement;
+  const commentary = element?.closest<HTMLElement>('[data-action-commentary-id][data-action-id]');
+  const actionId = commentary?.dataset.actionId;
+  const stepId = commentary?.dataset.actionCommentaryId;
   return {
     text,
+    ...(commentary && source.contains(commentary) && actionId && stepId
+      ? { source: { actionId, stepId } }
+      : {}),
     top: box.top,
     bottom: box.bottom,
     left: box.left,

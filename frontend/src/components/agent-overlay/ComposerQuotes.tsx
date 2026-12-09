@@ -12,7 +12,7 @@ export type ComposerQuoting = Readonly<{
   quotes: readonly ComposerQuote[];
   /** The conversation whose selected text can be added to the reply. */
   sourceRef: RefObject<HTMLElement>;
-  onAdd: (text: string, comment: string) => void;
+  onAdd: (text: string, comment: string, source?: ComposerQuote['source']) => void;
   onRemove: (id: string) => void;
 }>;
 
@@ -113,7 +113,7 @@ export function ComposerQuotes({
         <QuoteCommentPopover
           selection={commenting}
           onAdd={(comment) => {
-            quoting.onAdd(commenting.text, comment);
+            quoting.onAdd(commenting.text, comment, commenting.source);
             document.getSelection()?.removeAllRanges();
             close(true);
           }}

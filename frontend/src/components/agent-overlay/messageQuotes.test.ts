@@ -1,6 +1,11 @@
 import { expect, it } from 'vitest';
 
-import { composeQuotedMessage, quotedPassage, splitQuotedText } from './messageQuotes';
+import {
+  composeQuotedMessage,
+  feedbackSourceStepId,
+  quotedPassage,
+  splitQuotedText,
+} from './messageQuotes';
 
 const quote = (text: string, comment = '') => ({ id: text, text, comment });
 
@@ -34,4 +39,22 @@ it('reads a composed message back as its quotes and words, with code-point start
 
 it('leaves a message without quotes as one block of words', () => {
   expect(splitQuotedText('a\n\nb')).toEqual([{ kind: 'text', text: 'a\n\nb', start: 0 }]);
+});
+
+it('attributes a correction only when every quote names the same commentary in the outgoing Action', () => {
+  const quote = (actionId: string, stepId: string) => ({
+    id: 'quote',
+    text: 'One passage',
+    comment: 'Change this',
+    source: { actionId, stepId },
+  });
+  const first = quote('action-1', 'step-2');
+  expect(feedbackSourceStepId([first, quote('action-1', 'step-2')], 'action-1')).toBe('step-2');
+  expect(feedbackSourceStepId([first, quote('action-1', 'step-3')], 'action-1')).toBeUndefined();
+  expect(feedbackSourceStepId([first, quote('action-2', 'step-2')], 'action-1')).toBeUndefined();
+  expect(feedbackSourceStepId([first], 'action-2')).toBeUndefined();
+  expect(
+    feedbackSourceStepId([{ ...first, source: undefined }, first], 'action-1')
+  ).toBeUndefined();
+  expect(feedbackSourceStepId([], 'action-1')).toBeUndefined();
 });

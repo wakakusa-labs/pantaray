@@ -17,6 +17,7 @@ from pantaray_agents.local_runtime.runtime.action_file_attachments import (
 )
 from pantaray_agents.local_runtime.runtime.action_message_models import (
     ACTION_RESUME_REQUEST_TEXT,
+    ActionFeedbackSourceUnavailableError,
 )
 from pantaray_agents.local_runtime.runtime.action_message_withdrawal import (
     ActionMessageAdoptedError,
@@ -180,6 +181,8 @@ async def submit_action_message(
         result = await _submit_action_message(command)
     except ActionFileAttachmentUnavailableError:
         return _message_field_failure("message.files")
+    except ActionFeedbackSourceUnavailableError:
+        return _message_field_failure("message.feedback_source_step_id")
     except ActionNotFoundError:
         return _not_found_failure()
     except ActionMessageConflictError as exc:
@@ -324,6 +327,7 @@ def _canonical_command(
             version=message.version,
             message_id=message.message_id,
             content=message.content,
+            feedback_source_step_id=message.feedback_source_step_id,
             images=message.images,
             language=message.language,
             project_refs=message.project_refs,

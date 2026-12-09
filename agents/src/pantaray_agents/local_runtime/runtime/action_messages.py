@@ -28,11 +28,13 @@ from pantaray_agents.tasks.action_user_message import (
 
 from ..todos.clock import read_todo_clock
 from ..todos.message_effects import record_todo_message
+from .action_assistant_messages import read_published_action_commentary_process_id
 from .action_file_attachments import ActionFileAttachmentLinks
 from .action_invalidation_events import append_action_invalidation_event
 from .action_message_approvals import set_aside_pending_approvals_in_connection
 from .action_message_models import (
     ACTION_STEP_NAME_BY_ORIGIN,
+    ActionFeedbackSourceUnavailableError,
     ActionMessageConflictError,
     ActionMessageSubmissionError,
     ActionNotFoundError,
@@ -135,6 +137,21 @@ def submit_action_message(
                     created_at=created_at,
                 )
             )
+            source_step_id = command.message.feedback_source_step_id
+            if source_step_id is not None and (
+                command.origin != "user"
+                or not isinstance(command.target, ExistingActionTarget)
+                or read_published_action_commentary_process_id(
+                    connection,
+                    user_id=command.user_id,
+                    action_id=action_id,
+                    step_id=source_step_id,
+                )
+                is None
+            ):
+                raise ActionFeedbackSourceUnavailableError(
+                    "Action feedback source is unavailable"
+                )
             command = suggestion_files.copy(command, action_id, connection)
             user_message_json = serialize_action_user_message(command.message)
             starts_run = process_disposition is None or (

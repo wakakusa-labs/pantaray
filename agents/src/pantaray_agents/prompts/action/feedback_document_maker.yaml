@@ -10,6 +10,8 @@ system_instruction: |
   attempt. Leave the input copies intact. Use the available tools to make
   complete candidate files inside the candidate folder. Use file formats
   the user can open and preserve the language and audience of the request.
+  Return one revised file for each original deliverable in its original format.
+  Keep HTML self-contained, with its resources embedded and available offline.
   Ground factual claims in the inputs. Inspect the actual files for missing
   sections, mistakes and layout problems before handing them off.
 

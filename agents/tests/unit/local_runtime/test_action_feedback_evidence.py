@@ -511,7 +511,15 @@ def _prepared_feedback(db_path: Path) -> list[tuple[str, dict[str, object]]]:
 
 
 @pytest.fixture
-def feedback_models(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, JSONValue]]:
+def feedback_classifications() -> list[dict[str, JSONValue]]:
+    return []
+
+
+@pytest.fixture
+def feedback_models(
+    monkeypatch: pytest.MonkeyPatch,
+    feedback_classifications: list[dict[str, JSONValue]],
+) -> list[dict[str, JSONValue]]:
     """Run the real native-tool request through a stub provider."""
     replies: list[dict[str, JSONValue]] = []
 
@@ -521,6 +529,10 @@ def feedback_models(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, JSONValue
         assert isinstance(contents, list) and contents
         assert config.tool_use is not None
         tool_name = config.tool_use.tools[0].name
+        if tool_name == "submit_action_feedback":
+            (prompt,) = contents
+            assert isinstance(prompt, str)
+            feedback_classifications.append(json.loads(prompt[prompt.index("{") :]))
         assert config.inference_profile == (
             ACTION_EXECUTING_PROFILE_ID
             if tool_name == "submit_revised_answer"
@@ -746,6 +758,7 @@ def result_client() -> Iterator[TestClient]:
 def test_feedback_worker_revises_privately_and_delivers_only_a_verified_result(
     runtime: Path,
     feedback_models: list[dict[str, JSONValue]],
+    feedback_classifications: list[dict[str, JSONValue]],
     feedback_hook: HookDefinition,
     monkeypatch: pytest.MonkeyPatch,
     result_client: TestClient,
@@ -830,6 +843,9 @@ def test_feedback_worker_revises_privately_and_delivers_only_a_verified_result(
         assert _intake_worker(runtime)
     assert not unrelated_db.exists()
     assert not feedback_models
+    (classification,) = feedback_classifications
+    assert classification["source_kind"] == "terminal"
+    assert classification["original_result"] == _BASELINE
     prepared = _prepared_feedback(runtime)
     assert prepared == [
         (
@@ -897,6 +913,7 @@ def test_feedback_worker_revises_privately_and_delivers_only_a_verified_result(
 async def test_quote_worker_uses_the_original_publication_after_the_action_finishes(
     runtime: Path,
     feedback_models: list[dict[str, JSONValue]],
+    feedback_classifications: list[dict[str, JSONValue]],
     feedback_hook: HookDefinition,
     result_client: TestClient,
 ) -> None:
@@ -927,6 +944,9 @@ async def test_quote_worker_uses_the_original_publication_after_the_action_finis
     _feedback_tick(runtime, feedback_hook)
     assert await asyncio.to_thread(_intake_worker, runtime)
     assert not feedback_models
+    (classification,) = feedback_classifications
+    assert classification["source_kind"] == "commentary"
+    assert classification["original_result"] == _BASELINE
     receipt = _latest_revision(runtime, initial.action_id)
     assert receipt is not None
     assert (receipt.outcome.source_event_id, receipt.outcome.feedback_step_id) == (

@@ -126,15 +126,23 @@ def _is_document(path: str) -> bool:
     return extension != "" and extension not in _CODE_EXTENSIONS
 
 
+def linked_document_paths(answers: Iterable[str]) -> tuple[str, ...]:
+    """Each linked document path once, in the order the answers name it."""
+
+    return tuple(
+        dict.fromkeys(
+            path
+            for answer in answers
+            for path in _linked_paths(answer)
+            if _is_document(path)
+        )
+    )
+
+
 def linked_document_names(answers: Iterable[str]) -> tuple[str, ...]:
     """The names of the documents the answers link, each path once, oldest first."""
 
-    paths: dict[str, None] = {}
-    for answer in answers:
-        for path in _linked_paths(answer):
-            if _is_document(path):
-                paths.setdefault(path, None)
-    return tuple(_name(path) for path in paths)
+    return tuple(_name(path) for path in linked_document_paths(answers))
 
 
 def artifact_names(paths: Iterable[str]) -> tuple[str, ...]:
@@ -148,4 +156,5 @@ __all__ = [
     "artifact_names",
     "first_line",
     "linked_document_names",
+    "linked_document_paths",
 ]

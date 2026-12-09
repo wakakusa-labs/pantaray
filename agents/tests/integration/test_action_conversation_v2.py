@@ -37,6 +37,7 @@ from pantaray_agents.application.action.resume_service import (
 )
 from pantaray_agents.auth_http import get_current_user_id_from_token
 from pantaray_agents.local_runtime.agent_state import LocalActionRepository
+from pantaray_agents.local_runtime.hooks.events import ActionTurnEnded
 from pantaray_agents.local_runtime.memory_catalog.checkpoint import (
     serialize_memory_draft,
 )
@@ -708,8 +709,8 @@ async def test_success_then_followup_projects_two_runs_and_one_history_item(
         with sqlite3.connect(db_path) as connection:
             start, end = connection.execute(
                 "SELECT json_extract(payload_json, '$.turn_start_step_number'), json_extract(payload_json, '$.turn_end_step_number') "
-                "FROM hook_inbox WHERE json_extract(payload_json, '$.action_id') = ?",
-                (first_result["action_id"],),
+                "FROM hook_inbox WHERE event_name = ? AND json_extract(payload_json, '$.action_id') = ?",
+                (ActionTurnEnded.NAME, first_result["action_id"]),
             ).fetchone()
         memory_tools = AgentExperienceActionHistoryTools(
             db_path=db_path,
@@ -864,8 +865,8 @@ async def test_success_then_followup_projects_two_runs_and_one_history_item(
         with sqlite3.connect(db_path) as connection:
             starts = connection.execute(
                 "SELECT json_extract(payload_json, '$.turn_start_step_number') AS start FROM hook_inbox "
-                "WHERE json_extract(payload_json, '$.action_id') = ? ORDER BY start",
-                (first_result["action_id"],),
+                "WHERE event_name = ? AND json_extract(payload_json, '$.action_id') = ? ORDER BY start",
+                (ActionTurnEnded.NAME, first_result["action_id"]),
             ).fetchall()
         assert starts == [(1,), (second_preparation.context.user_step_number,)]
 
@@ -1297,8 +1298,8 @@ async def test_a_resumed_run_reaches_its_own_terminal(
             row[0]
             for row in connection.execute(
                 "SELECT json_extract(payload_json, '$.source_id') FROM hook_inbox "
-                "WHERE json_extract(payload_json, '$.action_id') = ? ORDER BY delivery_id",
-                (action_id,),
+                "WHERE event_name = ? AND json_extract(payload_json, '$.action_id') = ? ORDER BY delivery_id",
+                (ActionTurnEnded.NAME, action_id),
             )
         ]
     # The stop and the resumed turn each own a turn, so neither key is the other.

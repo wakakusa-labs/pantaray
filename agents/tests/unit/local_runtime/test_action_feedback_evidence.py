@@ -32,6 +32,7 @@ from pantaray_agents.hooks.engine import run_hook_tick
 from pantaray_agents.local_runtime.action_conversation.history_deletion import (
     delete_history_item,
 )
+from pantaray_agents.local_runtime.agent_state import LocalActionRepository
 from pantaray_agents.local_runtime.hooks.builtin import builtin_hooks
 from pantaray_agents.local_runtime.hooks.events import ActionFeedbackRequested
 from pantaray_agents.local_runtime.hooks.inbox import SqliteHookInbox, record_event_for
@@ -76,6 +77,9 @@ from pantaray_agents.local_runtime.runtime.action_messages import (
 from pantaray_agents.local_runtime.runtime.action_terminal_repository import (
     ActionTerminalRepository,
 )
+from pantaray_agents.local_runtime.runtime.action_user_adoption import (
+    adopt_pending_action_user_steps_at_parent_think,
+)
 from pantaray_agents.local_runtime.runtime.identity import (
     register_logged_out_owner,
     reset_logged_out_owner,
@@ -92,6 +96,7 @@ from pantaray_agents.local_runtime.runtime.local_worker import (
     run_next_local_job,
 )
 from pantaray_agents.local_runtime.runtime.process_events import (
+    append_local_action_step_event,
     append_process_event_in_connection,
 )
 from pantaray_agents.local_runtime.runtime.runtime_env import (
@@ -112,8 +117,18 @@ from pantaray_agents.local_runtime.tooling.bootstrap import (
 from pantaray_agents.routers.action_feedback_results import (
     router as feedback_result_router,
 )
-from pantaray_agents.schema.agent.action import RuntimeStateCheckpointPayload
+from pantaray_agents.schema.action_conversation import ActionAssistantMessageEventData
+from pantaray_agents.schema.agent.action import (
+    ActionAgentRequest,
+    RuntimeStateCheckpointPayload,
+    StepType,
+)
+from pantaray_agents.schema.agent.action_assistant_message import (
+    ActionAssistantMessageStep,
+    ActionLlmTurnCommit,
+)
 from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
+from pantaray_agents.schema.agent.base import StepStatusType
 from pantaray_agents.tasks.internal_jobs.action_feedback import (
     ACTION_FEEDBACK_PREPARED_EVENT,
 )
@@ -161,6 +176,7 @@ def _submit(
     *,
     action_id: str | None = None,
     expected_process_id: str | None = None,
+    feedback_source_step_id: str | None = None,
 ) -> SubmitActionMessageResult:
     return submit_action_message(
         SubmitActionMessageCommand(
@@ -172,7 +188,11 @@ def _submit(
                     action_id=action_id, expected_process_id=expected_process_id
                 )
             ),
-            message=ActionUserMessageInput(message_id=message_id, content=content),
+            message=ActionUserMessageInput(
+                message_id=message_id,
+                content=content,
+                feedback_source_step_id=feedback_source_step_id,
+            ),
         )
     )
 
@@ -194,13 +214,9 @@ def _read(
         )
 
 
-async def _finish(
-    db_path: Path,
-    run: StartedActionMessageResult,
-    *,
-    output: str | Callable[[], str] | None,
-    prior_context: ActionJobExecutionContext | None = None,
-) -> tuple[str, ActionJobExecutionContext]:
+def _prepare_action(
+    db_path: Path, run: StartedActionMessageResult
+) -> ActionJobExecutionContext:
     payload = claim_next_pending_action_job(
         db_path=db_path,
         busy_timeout_ms=_BUSY_TIMEOUT_MS,
@@ -212,7 +228,18 @@ async def _finish(
         db_path=db_path, busy_timeout_ms=_BUSY_TIMEOUT_MS
     ).prepare_execution(payload=payload, started_at=now_utc_iso())
     assert preparation.skip_outcome is None
-    context = preparation.context
+    return preparation.context
+
+
+async def _finish(
+    db_path: Path,
+    run: StartedActionMessageResult,
+    *,
+    output: str | Callable[[], str] | None,
+    prior_context: ActionJobExecutionContext | None = None,
+    context: ActionJobExecutionContext | None = None,
+) -> tuple[str, ActionJobExecutionContext]:
+    context = context or _prepare_action(db_path, run)
     if callable(output):
         output = output()
     memory_draft_json = None
@@ -327,11 +354,12 @@ async def test_feedback_keeps_the_result_at_acceptance_after_a_later_result(
             message_id="feedback", content="Please make the pricing concrete."
         ),
         prior_process_id=initial.process_id,
-        prior_terminal_event_id=original_event_id,
+        source_event_id=original_event_id,
+        source_kind="terminal",
         prior_request=ActionUserMessageInput(
             message_id="original", content="Make a proposal."
         ),
-        prior_final_output="Original proposal.",
+        source_text="Original proposal.",
     )
     assert _read(runtime, feedback, user_id=_OTHER_USER) is None
 
@@ -534,6 +562,117 @@ _REVISED = "The proposal costs $120 per month and $1,440 in total."
 _CRITERION = "State figures for a month and for the whole proposal."
 
 
+async def _adopt_quoted_correction(
+    db_path: Path, *, commentary: str
+) -> tuple[StartedActionMessageResult, SubmitActionMessageResult, str]:
+    initial = _submit("original", "Write a proposal.")
+    assert isinstance(initial, StartedActionMessageResult)
+    context = _prepare_action(db_path, initial)
+    resolve_action_storage_paths(
+        db_path=db_path, user_id=_USER, action_id=initial.action_id
+    ).workspace.mkdir(parents=True)
+    occurred_at = now_utc_iso()
+    source = ActionAssistantMessageStep(
+        step_id="quoted-draft",
+        step_number=2,
+        local_step_number=2,
+        short_step_id="S-2-ASSISTANT",
+        content=commentary,
+        created_at=occurred_at,
+    )
+    repo = LocalActionRepository(db_path=db_path, busy_timeout_ms=_BUSY_TIMEOUT_MS)
+    persisted = await repo.save_action_step(
+        step_id="draft-think",
+        user_id=_USER,
+        action_id=initial.action_id,
+        step_number=3,
+        local_step_number=3,
+        short_step_id="S-3-THINK",
+        step_type=StepType.LLM_OUTPUT,
+        step_name="supervisor_think",
+        status=StepStatusType.SUCCESS,
+        goal_handle="S",
+        parent_step_id=context.user_step_id,
+        llm_response_text="Continue drafting.",
+        runtime_state_checkpoint={"step": 4},
+        runtime_state_checkpoint_version=4,
+        started_at=occurred_at,
+        completed_at=occurred_at,
+        llm_turn=ActionLlmTurnCommit(
+            user_step_id=context.user_step_id, messages=(source,)
+        ),
+    )
+    assert persisted.error is None
+    publication = ActionAssistantMessageEventData(
+        action_id=initial.action_id,
+        process_id=initial.process_id,
+        step_kind="assistant",
+        step_id=source.step_id,
+        step_number=source.step_number,
+        status="success",
+    ).model_dump(mode="json")
+    source_event_id = append_local_action_step_event(
+        db_path=db_path,
+        busy_timeout_ms=_BUSY_TIMEOUT_MS,
+        process_id=initial.process_id,
+        payload=publication,
+    )
+    assert source_event_id is not None
+    correction = _submit(
+        "correction",
+        _CORRECTION,
+        action_id=initial.action_id,
+        expected_process_id=initial.process_id,
+        feedback_source_step_id=source.step_id,
+    )
+    assert correction.disposition == "pending"
+    assert _read(db_path, correction) is None
+    # A retried notification for the same immutable step must keep its first identity.
+    assert (
+        append_local_action_step_event(
+            db_path=db_path,
+            busy_timeout_ms=_BUSY_TIMEOUT_MS,
+            process_id=initial.process_id,
+            payload=publication,
+        )
+        != source_event_id
+    )
+    request = ActionAgentRequest(
+        user_id=_USER,
+        action_id=initial.action_id,
+        user_step_id=context.user_step_id,
+        user_step_number=context.user_step_number,
+        user_step_local_step_number=context.user_step_local_step_number,
+        user_step_short_id=context.user_step_short_id,
+        user_step_created_at=context.user_step_created_at,
+        user_message=context.user_message,
+    )
+    state = create_initial_state(
+        user_id=_USER,
+        suggestion_id=None,
+        action_id=initial.action_id,
+        started_at=context.accepted_at,
+        max_steps=20,
+        max_tool_steps=10,
+        token_budget=None,
+    )
+    state["phase"] = "executing"
+    state["step"] = 4
+    state["context"]["local_step_counters"]["S"] = 3
+    adopt_pending_action_user_steps_at_parent_think(
+        db_path=db_path,
+        busy_timeout_ms=_BUSY_TIMEOUT_MS,
+        job_id=initial.job_id,
+        process_id=initial.process_id,
+        request=request,
+        state=state,
+    )
+    await _finish(
+        db_path, initial, output="The final report is already priced.", context=context
+    )
+    return initial, correction, source_event_id
+
+
 def _passing_text_review() -> dict[str, JSONValue]:
     return {
         "findings": [
@@ -649,7 +788,7 @@ def test_feedback_worker_revises_privately_and_delivers_only_a_verified_result(
             initial.action_id,
             {
                 "feedback_step_id": feedback.user_step_id,
-                "prior_terminal_event_id": event_id,
+                "source_event_id": event_id,
                 "feedback_excerpt": "replace the vague price",
                 "deficiency": "The draft names no price.",
                 "criteria": [_CRITERION],
@@ -704,10 +843,121 @@ def test_feedback_worker_revises_privately_and_delivers_only_a_verified_result(
     assert _latest_revision(runtime, initial.action_id) == verified
 
 
+@pytest.mark.asyncio
+async def test_quote_worker_uses_the_original_publication_after_the_action_finishes(
+    runtime: Path,
+    feedback_models: list[dict[str, JSONValue]],
+    feedback_hook: HookDefinition,
+    result_client: TestClient,
+) -> None:
+    initial, correction, source_event_id = await _adopt_quoted_correction(
+        runtime, commentary=_BASELINE
+    )
+    evidence = _read(runtime, correction)
+    assert evidence is not None
+    assert (evidence.source_kind, evidence.source_event_id, evidence.source_text) == (
+        "commentary",
+        source_event_id,
+        _BASELINE,
+    )
+    assert evidence.prior_request.content == "Write a proposal."
+    assert evidence.prior_process_id == initial.process_id
+    feedback_models.extend(
+        (
+            {
+                "kind": "correction",
+                "feedback_excerpt": "replace the vague price",
+                "deficiency": "The draft names no price.",
+                "criteria": [_CRITERION],
+            },
+            {"text": _REVISED},
+            _passing_text_review(),
+        )
+    )
+    _feedback_tick(runtime, feedback_hook)
+    assert await asyncio.to_thread(_intake_worker, runtime)
+    assert not feedback_models
+    receipt = _latest_revision(runtime, initial.action_id)
+    assert receipt is not None
+    assert (receipt.outcome.source_event_id, receipt.outcome.feedback_step_id) == (
+        source_event_id,
+        correction.user_step_id,
+    )
+    assert _prepared_feedback(runtime)[0][1]["source_event_id"] == source_event_id
+    response = result_client.get(
+        f"/v1/agents/users/{_USER}/actions/{initial.action_id}/feedback-result",
+        headers={"Authorization": f"Bearer {_USER}"},
+    )
+    assert response.status_code == 200
+    assert response.json()["answer"] == _REVISED
+    assert any(
+        event.name == "action.feedback_verified"
+        and event.payload["process_id"] == receipt.process_id
+        for event in _feedback_inbox(runtime).read("builtin.memory_update")
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "link",
+    [
+        "pantaray-file:///workspace/proposal.pdf",
+        "[Draft](/workspace/proposal.pdf)",
+        "[Draft](file:///workspace/proposal.pdf)",
+    ],
+)
+async def test_quote_worker_does_not_verify_linked_drafts_without_frozen_bytes(
+    runtime: Path,
+    feedback_models: list[dict[str, JSONValue]],
+    feedback_hook: HookDefinition,
+    link: str,
+) -> None:
+    initial, _, _ = await _adopt_quoted_correction(
+        runtime, commentary=f"{_BASELINE} See {link}."
+    )
+    _feedback_tick(runtime, feedback_hook)
+    assert await asyncio.to_thread(_intake_worker, runtime)
+    assert not _prepared_feedback(runtime)
+    assert _latest_revision(runtime, initial.action_id) is None
+
+
+@pytest.mark.asyncio
+async def test_quote_worker_does_not_fall_back_when_the_publication_disappears(
+    runtime: Path,
+    feedback_models: list[dict[str, JSONValue]],
+    feedback_hook: HookDefinition,
+) -> None:
+    initial, correction, _ = await _adopt_quoted_correction(
+        runtime, commentary=_BASELINE
+    )
+    # This second quote is accepted after a successful terminal now exists.
+    # A fallback would be able to revise that terminal as an ordinary follow-up.
+    after_terminal = _submit(
+        "second-correction",
+        _CORRECTION,
+        action_id=initial.action_id,
+        feedback_source_step_id="quoted-draft",
+    )
+    assert isinstance(after_terminal, StartedActionMessageResult)
+    with closing(sqlite3.connect(runtime)) as connection, connection:
+        connection.execute(
+            "DELETE FROM process_events WHERE process_id = ? AND event_name = 'action_step'",
+            (initial.process_id,),
+        )
+    assert _read(runtime, correction) is None
+    assert _read(runtime, after_terminal) is None
+    _feedback_tick(runtime, feedback_hook)
+    _feedback_tick(runtime, feedback_hook)
+    assert not await asyncio.to_thread(_intake_worker, runtime)
+    assert _latest_revision(runtime, initial.action_id) is None
+
+
+@pytest.mark.parametrize("valid_source", [True, False])
 def test_feedback_worker_resumes_a_persisted_brief_without_classifying(
     runtime: Path,
     feedback_models: list[dict[str, JSONValue]],
     feedback_hook: HookDefinition,
+    valid_source: bool,
 ) -> None:
     initial = _submit("original", "Write a proposal.")
     assert isinstance(initial, StartedActionMessageResult)
@@ -729,7 +979,9 @@ def test_feedback_worker_resumes_a_persisted_brief_without_classifying(
             event_name=ACTION_FEEDBACK_PREPARED_EVENT,
             payload={
                 "feedback_step_id": feedback.user_step_id,
-                "prior_terminal_event_id": event_id,
+                "prior_terminal_event_id": event_id
+                if valid_source
+                else "different-result",
                 "feedback_excerpt": "replace the vague price",
                 "deficiency": "The draft names no price.",
                 "criteria": [_CRITERION],
@@ -737,6 +989,11 @@ def test_feedback_worker_resumes_a_persisted_brief_without_classifying(
             created_at=now_utc_iso(),
         )
 
+    if not valid_source:
+        with pytest.raises(LocalJobExecutionError, match="ActionFeedbackDecisionError"):
+            _intake_worker(runtime)
+        assert _latest_revision(runtime, initial.action_id) is None
+        return
     feedback_models.extend(({"text": _REVISED}, _passing_text_review()))
     assert _intake_worker(runtime)
     assert not feedback_models

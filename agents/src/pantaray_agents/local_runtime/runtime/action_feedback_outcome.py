@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StringConstraints
 
 from pantaray_agents.local_runtime.hooks.events import ActionFeedbackVerified
 from pantaray_agents.local_runtime.hooks.inbox import record_event
@@ -43,7 +43,10 @@ class VerifiedActionFeedback(BaseModel):
 
     action_id: str = Field(min_length=1)
     feedback_step_id: str = Field(min_length=1)
-    prior_terminal_event_id: str = Field(min_length=1)
+    source_event_id: str = Field(
+        min_length=1,
+        validation_alias=AliasChoices("source_event_id", "prior_terminal_event_id"),
+    )
     feedback_excerpt: str = Field(min_length=1, max_length=300)
     attempts: int = Field(ge=1)
     findings: tuple[VerifiedFeedbackFinding, ...] = Field(min_length=1)
@@ -66,7 +69,7 @@ def record_verified_action_feedback_in_connection(
     repair: VerifiedRepair,
     criteria: tuple[ReviewCriterion, ...],
     feedback_excerpt: str,
-    prior_terminal_event_id: str,
+    source_event_id: str,
     result_sha256: str,
     created_at: str,
 ) -> str:
@@ -108,7 +111,7 @@ def record_verified_action_feedback_in_connection(
     )
     if (
         evidence is None
-        or evidence.prior_terminal_event_id != prior_terminal_event_id
+        or evidence.source_event_id != source_event_id
         or not feedback_excerpt.strip()
         or feedback_excerpt not in evidence.feedback_message.content
     ):
@@ -135,7 +138,7 @@ def record_verified_action_feedback_in_connection(
     outcome = VerifiedActionFeedback(
         action_id=evidence.action_id,
         feedback_step_id=evidence.feedback_step_id,
-        prior_terminal_event_id=evidence.prior_terminal_event_id,
+        source_event_id=evidence.source_event_id,
         feedback_excerpt=feedback_excerpt,
         attempts=repair.attempts,
         findings=tuple(

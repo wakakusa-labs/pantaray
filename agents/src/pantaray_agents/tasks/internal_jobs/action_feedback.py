@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
@@ -11,7 +12,14 @@ from functools import partial
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+)
 
 from pantaray_agents.agents.action_feedback.repair import (
     CANDIDATE_ANSWER_ID,
@@ -93,6 +101,10 @@ _MAX_EXCERPT = 300
 _MAX_DEFICIENCY = 600
 _MAX_CRITERIA = 8
 _MAX_CRITERION = 400
+_COMMENTARY_FILE_LINK = re.compile(
+    r"(?:pantaray-file|file)://|(?:\]\(|^\s*\[[^\]\n]+\]:)\s*<?/(?!/)",
+    re.MULTILINE,
+)
 
 
 class ActionFeedbackDecisionError(ValueError):
@@ -126,7 +138,9 @@ class _Decision(_BriefDecision):
 
 class _PreparedDecision(_BriefDecision):
     feedback_step_id: str
-    prior_terminal_event_id: str
+    source_event_id: str = Field(
+        validation_alias=AliasChoices("source_event_id", "prior_terminal_event_id")
+    )
 
 
 _TOOL = LlmToolDefinition(
@@ -193,7 +207,7 @@ class _FeedbackModel(LlmToolUseMixin):
                 input=json.dumps(
                     {
                         "original_request": evidence.prior_request.content,
-                        "original_result": evidence.prior_final_output,
+                        "original_result": evidence.source_text,
                         "user_followup": feedback,
                     },
                     ensure_ascii=False,
@@ -271,7 +285,7 @@ def _load_prepared(
         raise ActionFeedbackDecisionError("Invalid prepared Action feedback") from None
     if (
         prepared.feedback_step_id != evidence.feedback_step_id
-        or prepared.prior_terminal_event_id != evidence.prior_terminal_event_id
+        or prepared.source_event_id != evidence.source_event_id
     ):
         raise ActionFeedbackDecisionError("Prepared Action feedback source changed")
     return _checked_brief(prepared, evidence.feedback_message.content)
@@ -321,7 +335,7 @@ async def _prepare_brief(
                 event_name=ACTION_FEEDBACK_PREPARED_EVENT,
                 payload={
                     "feedback_step_id": evidence.feedback_step_id,
-                    "prior_terminal_event_id": evidence.prior_terminal_event_id,
+                    "source_event_id": evidence.source_event_id,
                     "feedback_excerpt": brief.feedback_excerpt,
                     "deficiency": brief.deficiency,
                     "criteria": list(brief.criteria),
@@ -363,7 +377,7 @@ def _text_repair_case(
                 "baseline:answer",
                 "baseline",
                 "Original answer",
-                evidence.prior_final_output,
+                evidence.source_text,
             ),
         ),
     )
@@ -380,19 +394,24 @@ async def _run(payload: ActionFeedbackJobPayload) -> None:
         connection.row_factory = sqlite3.Row
         configure_connection(connection, busy_timeout_ms)
         connection.execute("BEGIN")
-        if (
-            load_verified_action_feedback(
-                connection, user_id=user_id, process_id=payload["process_id"]
-            )
-            is not None
-        ):
-            return
+        existing = load_verified_action_feedback(
+            connection, user_id=user_id, process_id=payload["process_id"]
+        )
         evidence = load_action_feedback_evidence_in_connection(
             connection=connection,
             user_id=user_id,
             action_id=payload["action_id"],
             feedback_step_id=payload["feedback_step_id"],
         )
+        if existing is not None:
+            if evidence is None or (
+                existing.feedback_step_id,
+                existing.source_event_id,
+            ) != (evidence.feedback_step_id, evidence.source_event_id):
+                raise ActionFeedbackDecisionError(
+                    "Verified Action feedback source changed"
+                )
+            return
         if evidence is None:
             return
         brief = _load_prepared(connection, payload, evidence)
@@ -401,12 +420,16 @@ async def _run(payload: ActionFeedbackJobPayload) -> None:
     # An attachment whose bytes the judge cannot see cannot support a verdict.
     if correction.files or correction.images or correction.suggestion_files:
         return
-    documents = linked_document_paths((evidence.prior_final_output,))
+    if evidence.source_kind == "commentary" and _COMMENTARY_FILE_LINK.search(
+        evidence.source_text
+    ):
+        return
+    documents = linked_document_paths((evidence.source_text,))
     if not documents and (
         prior.files
         or prior.images
         or prior.suggestion_files
-        or "pantaray-file:///" in evidence.prior_final_output
+        or "pantaray-file:///" in evidence.source_text
     ):
         return
 
@@ -483,7 +506,7 @@ async def _run(payload: ActionFeedbackJobPayload) -> None:
                 repair=repair,
                 criteria=repair.criteria,
                 feedback_excerpt=brief.feedback_excerpt,
-                prior_terminal_event_id=evidence.prior_terminal_event_id,
+                source_event_id=evidence.source_event_id,
                 result_sha256=result_sha256,
                 created_at=now_utc_iso(),
             )

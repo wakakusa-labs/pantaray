@@ -333,13 +333,15 @@ def _load_baseline(
     payload: ActionFeedbackJobPayload,
     db_path: Path,
 ) -> tuple[ActionFeedbackDocumentFile, ...]:
+    if evidence.source_kind != "terminal":
+        raise ActionFeedbackDocumentEvidenceError(
+            "Only terminal documents are snapshotted"
+        )
     storage = resolve_action_storage_paths(
         db_path=db_path, user_id=payload["user_id"], action_id=evidence.action_id
     )
-    event_id = evidence.prior_terminal_event_id
-    answer_hash = hashlib.sha256(
-        evidence.prior_final_output.encode("utf-8")
-    ).hexdigest()
+    event_id = evidence.source_event_id
+    answer_hash = hashlib.sha256(evidence.source_text.encode("utf-8")).hexdigest()
     try:
         snapshot = load_action_feedback_artifacts(
             storage=storage, terminal_event_id=event_id

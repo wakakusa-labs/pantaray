@@ -28,7 +28,7 @@ from pantaray_agents.tasks.action_user_message import (
 
 from ..todos.clock import read_todo_clock
 from ..todos.message_effects import record_todo_message
-from .action_assistant_messages import read_published_action_commentary_process_id
+from .action_assistant_messages import read_published_action_commentary
 from .action_file_attachments import ActionFileAttachmentLinks
 from .action_invalidation_events import append_action_invalidation_event
 from .action_message_approvals import set_aside_pending_approvals_in_connection
@@ -141,7 +141,7 @@ def submit_action_message(
             if source_step_id is not None and (
                 command.origin != "user"
                 or not isinstance(command.target, ExistingActionTarget)
-                or read_published_action_commentary_process_id(
+                or read_published_action_commentary(
                     connection,
                     user_id=command.user_id,
                     action_id=action_id,

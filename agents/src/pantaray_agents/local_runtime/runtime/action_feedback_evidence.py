@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from typing import Literal
 
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
 from pantaray_agents.local_runtime.suggestion_state.public_projection import (
@@ -12,6 +13,7 @@ from pantaray_agents.local_runtime.suggestion_state.public_projection import (
 from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
 from pantaray_agents.tasks.action_user_message import parse_action_user_message
 
+from .action_assistant_messages import read_published_action_commentary
 from .action_logical_run_authority import (
     ActionLogicalRunSelection,
     parse_action_run_terminal_command,
@@ -26,9 +28,10 @@ class ActionFeedbackEvidence:
     feedback_step_id: str
     feedback_message: ActionUserMessageInput
     prior_process_id: str
-    prior_terminal_event_id: str
+    source_event_id: str
+    source_kind: Literal["terminal", "commentary"]
     prior_request: ActionUserMessageInput
-    prior_final_output: str
+    source_text: str
 
 
 def load_action_feedback_evidence_in_connection(
@@ -40,7 +43,8 @@ def load_action_feedback_evidence_in_connection(
 ) -> ActionFeedbackEvidence | None:
     """Read evidence in the caller's snapshot for an adopted user follow-up.
 
-    The reply's acceptance and the public terminal share sequence order. A
+    An explicit quote was bound to a committed publication at acceptance.
+    Otherwise, the reply's acceptance and the terminal share sequence order. A
     terminal published after the user sent the reply cannot be its baseline.
     A send targeting a run that had not published its terminal at acceptance
     has no attributable result, even if another run has already completed.
@@ -62,6 +66,17 @@ def load_action_feedback_evidence_in_connection(
     ).fetchone()
     if feedback is None:
         return None
+
+    message = _read_message(feedback)
+    if message.feedback_source_step_id is not None:
+        return _read_commentary_evidence(
+            connection,
+            user_id=user_id,
+            action_id=action_id,
+            feedback_step_id=feedback_step_id,
+            message=message,
+            source_step_id=message.feedback_source_step_id,
+        )
 
     prior = connection.execute(
         """
@@ -123,11 +138,52 @@ def load_action_feedback_evidence_in_connection(
     return ActionFeedbackEvidence(
         action_id=action_id,
         feedback_step_id=feedback_step_id,
-        feedback_message=_read_message(feedback),
+        feedback_message=message,
         prior_process_id=prior_process_id,
-        prior_terminal_event_id=terminal.process_completed_event_id,
+        source_event_id=terminal.process_completed_event_id,
+        source_kind="terminal",
         prior_request=_read_message(original),
-        prior_final_output=terminal.final_output,
+        source_text=terminal.final_output,
+    )
+
+
+def _read_commentary_evidence(
+    connection: sqlite3.Connection,
+    *,
+    user_id: str,
+    action_id: str,
+    feedback_step_id: str,
+    message: ActionUserMessageInput,
+    source_step_id: str,
+) -> ActionFeedbackEvidence | None:
+    source = read_published_action_commentary(
+        connection, user_id=user_id, action_id=action_id, step_id=source_step_id
+    )
+    if source is None:
+        return None
+    # A later USER may have been adopted by this run. Stop at the quoted step.
+    original = connection.execute(
+        """
+        SELECT user_message_id, user_message_json
+        FROM agent_action_steps
+        WHERE user_id = ? AND action_id = ? AND adopted_process_id = ?
+          AND step_type = 'user_request' AND status = 'success' AND step_number < ?
+        ORDER BY step_number DESC, step_id DESC
+        LIMIT 1
+        """,
+        (user_id, action_id, source.process_id, source.step_number),
+    ).fetchone()
+    if original is None:
+        return None
+    return ActionFeedbackEvidence(
+        action_id=action_id,
+        feedback_step_id=feedback_step_id,
+        feedback_message=message,
+        prior_process_id=source.process_id,
+        source_event_id=source.event_id,
+        source_kind="commentary",
+        prior_request=_read_message(original),
+        source_text=source.content,
     )
 
 

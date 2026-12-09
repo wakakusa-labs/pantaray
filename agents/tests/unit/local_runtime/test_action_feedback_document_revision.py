@@ -195,11 +195,12 @@ def _evidence(
             message_id="correction", content=_FEEDBACK
         ),
         prior_process_id="baseline-process",
-        prior_terminal_event_id="original-result",
+        source_event_id="original-result",
+        source_kind="terminal",
         prior_request=ActionUserMessageInput(
             message_id="original-request", content="Produce the report in PDF and HTML."
         ),
-        prior_final_output=answer,
+        source_text=answer,
     )
 
 

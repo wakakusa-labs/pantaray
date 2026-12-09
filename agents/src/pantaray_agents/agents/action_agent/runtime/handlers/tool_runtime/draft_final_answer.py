@@ -31,6 +31,7 @@ from pantaray_agents.local_runtime.storage.migrations.connection import (
 )
 from pantaray_agents.schema.agent.base import JSONValue
 
+from .final_answer_file_links import link_action_output_files
 from .shared import UnprojectedToolExecutionResult
 
 COMMON_DRAFT_NEXT_STEP = (
@@ -55,6 +56,9 @@ def store_final_answer_draft(state: ActionAgentState, answer: str) -> str:
     then leaves the pending answer and its draft as they were.
     """
 
+    answer = link_action_output_files(
+        answer, user_id=state["user_id"], action_id=state["action_id"]
+    )
     existing = state.get("supervisor_memory_draft")
     if existing is None:
         db_path, busy_timeout_ms = read_local_runtime_db_config()

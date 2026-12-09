@@ -3,9 +3,14 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from tests.unit.agents.action_agent.fixtures import (
+    create_state,
+    install_local_runtime_env,
+)
 
 from pantaray_agents.action_status import (
     ACTION_FAILURE_CODE_CANCELED,
@@ -21,7 +26,18 @@ from pantaray_agents.agents.action_agent.runtime.checkpoint import (
 from pantaray_agents.agents.action_agent.runtime.handlers.nodes.user_request import (
     project_persisted_user_request_step,
 )
+from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.draft_final_answer import (
+    run_draft_final_answer_tool,
+)
+from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.submit_final_answer import (
+    end_turn_with_reply,
+    submit_pending_final_answer,
+)
 from pantaray_agents.agents.action_agent.runtime.state import create_initial_state
+from pantaray_agents.agents.action_agent.tools import DRAFT_FINAL_ANSWER_TOOL
+from pantaray_agents.local_runtime.action_conversation.history_row_summary import (
+    linked_document_paths,
+)
 from pantaray_agents.local_runtime.memory_catalog.checkpoint import (
     serialize_memory_draft,
 )
@@ -86,6 +102,7 @@ from pantaray_agents.local_runtime.tooling.repository.manifests import (
 from pantaray_agents.schema.agent.action import ActionUserMessageInput
 from pantaray_agents.tasks.action_user_message import serialize_action_user_message
 from pantaray_agents.tasks.types import ActionJobPayload
+from pantaray_agents.utils.trace_context import TraceContextManager
 
 from .migrated_db import prepare_test_database
 
@@ -858,6 +875,98 @@ def linked_action(tmp_path: Path) -> LinkedAction:
         document,
         _successful_terminal_command(db_path, f"Generated [report]({final_output})."),
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "finalize_reply", [True, False], ids=["assistant-reply", "draft-tool"]
+)
+async def test_final_answer_publishes_and_freezes_authorized_absolute_links(
+    linked_action: LinkedAction,
+    monkeypatch: pytest.MonkeyPatch,
+    finalize_reply: bool,
+) -> None:
+    repo, storage, _, command = linked_action
+    install_local_runtime_env(monkeypatch=monkeypatch, db_path=repo.db_path)
+    artifact_root = repo.db_path.parent / "private-artifacts"
+    artifact_root.mkdir()
+    monkeypatch.setenv("LOCAL_ARTIFACT_ROOT", str(artifact_root))
+    private = artifact_root / "private.txt"
+    private.write_text("private", encoding="utf-8")
+    escaping_symlink = storage.workspace / "outside.pdf"
+    escaping_symlink.symlink_to(private)
+
+    pdf = storage.workspace / "概要 (改訂).pdf"
+    pdf.write_bytes(b"%PDF-1.7 original bytes")
+    html = storage.workspace / "report.html"
+    html.write_bytes(b"<html><p>Illustrative report</p></html>")
+    link_example = f"[example]({html})"
+    pdf_uri = pdf.resolve().as_uri()
+    html_uri = html.resolve().as_uri()
+    unchanged = (
+        f"\\{link_example}; `{link_example}`; !{link_example}\n"
+        f"``A code span\n{link_example}``\n"
+        f"```markdown\n{link_example}\n```\n"
+        f"- ~~~markdown\n\n  {link_example}\n  ~~~\n"
+        f"<code>{link_example}</code>\n"
+        f"[private]({private}) [alias]({escaping_symlink}) "
+        f"[directory]({storage.workspace}) [missing]({storage.workspace}/missing.pdf)\n"
+        "[website](https://example.invalid/report.pdf)\n"
+        f"[Existing HTML link](pantaray-{html_uri})\n"
+    )
+    raw = (
+        f'Opened [PDF](<{pdf}> "Print") and [HTML]({html}). '
+        f"[Encoded PDF path]({pdf_uri.removeprefix('file://')}).\n\n{unchanged}"
+    )
+    expected = (
+        f'Opened [PDF](<pantaray-{pdf_uri}> "Print") '
+        f"and [HTML](pantaray-{html_uri}). "
+        f"[Encoded PDF path](pantaray-{pdf_uri}).\n\n{unchanged}"
+    ).strip()
+    state = create_state(action_id="action-1")
+    state["user_id"] = "user-1"
+    with TraceContextManager(
+        user_id="user-1",
+        action_id="action-1",
+        local_job_id="job-1",
+        extra={"process_id": "process-1"},
+    ):
+        if finalize_reply:
+            assert end_turn_with_reply(state, raw) is None
+        else:
+            drafted = await run_draft_final_answer_tool(
+                object(), "draft-link", DRAFT_FINAL_ANSWER_TOOL, {"answer": raw}, state
+            )
+            assert drafted.status == "success"
+            assert state["supervisor_pending_final_answer"] == expected
+            submit_pending_final_answer(state)
+
+    final = state["final_output"]
+    assert final == expected
+    draft = state["supervisor_memory_draft"]
+    assert draft.documents[0].content == final
+    assert linked_document_paths((final,)) == (str(pdf.resolve()), str(html.resolve()))
+    command = replace(
+        command, final_output=final, memory_draft_json=draft.model_dump_json()
+    )
+    result = await repo.finalize_action_job_terminal(
+        command=command, job_id="job-1", runtime_state_checkpoint=None
+    )
+    assert result.final_output == final
+    with sqlite3.connect(repo.db_path) as connection:
+        (payload,) = connection.execute(
+            """SELECT payload_json FROM process_events
+            WHERE process_id = 'process-1' AND event_name = 'stream_end'"""
+        ).fetchone()
+    assert json.loads(payload)["final_output"] == final
+    assert tuple(
+        read_action_feedback_artifact(
+            storage=storage,
+            terminal_event_id=command.process_completed_event_id,
+            artifact_index=index,
+        )
+        for index in range(2)
+    ) == (pdf.read_bytes(), html.read_bytes())
 
 
 @pytest.mark.asyncio

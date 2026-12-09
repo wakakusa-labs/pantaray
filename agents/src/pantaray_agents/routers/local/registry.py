@@ -7,6 +7,7 @@ from pantaray_agents.routers import (
     action,
     action_approval,
     action_browser,
+    action_commentary_files,
     action_feedback_results,
     action_messages,
     action_screen_capture,
@@ -30,6 +31,7 @@ def register_local_routers(app: FastAPI) -> None:
     app.include_router(suggestion.router)
     app.include_router(action.router)
     app.include_router(action_feedback_results.router)
+    app.include_router(action_commentary_files.router)
     app.include_router(action_approval.router)
     app.include_router(action_messages.router)
     app.include_router(action_tool_output.router)

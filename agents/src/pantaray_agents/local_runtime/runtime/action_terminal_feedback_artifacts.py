@@ -6,9 +6,9 @@ import logging
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pantaray_agents.action_status import FinalizeActionTerminalCommand
-from pantaray_agents.application.action.ports import ActionAssistantMessageEmission
 from pantaray_agents.local_runtime.storage.migrations import MigrationError
 from pantaray_agents.local_runtime.suggestion_state.shared import configure_connection
 from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
@@ -29,13 +29,17 @@ from pantaray_agents.tools.files.read_scope import ReadScope
 
 from .action_assistant_messages import read_published_action_commentary
 from .action_feedback_artifacts import (
+    COMMENTARY_EVIDENCE_SUFFIXES,
     ActionFeedbackArtifactError,
     capture_action_feedback_artifacts,
     commentary_artifact_snapshot_key,
 )
 
+if TYPE_CHECKING:
+    from pantaray_agents.application.action.ports import ActionAssistantMessageEmission
+
+
 logger = logging.getLogger(__name__)
-_COMMENTARY_EVIDENCE_SUFFIXES = frozenset({".pdf", ".html", ".htm"})
 
 
 def capture_terminal_feedback_artifacts(
@@ -120,7 +124,7 @@ def capture_commentary_feedback_artifacts(
             action_id=action_id,
             snapshot_key=commentary_artifact_snapshot_key(step.step_id),
             content=content,
-            allowed_suffixes=_COMMENTARY_EVIDENCE_SUFFIXES,
+            allowed_suffixes=COMMENTARY_EVIDENCE_SUFFIXES,
         )
 
 

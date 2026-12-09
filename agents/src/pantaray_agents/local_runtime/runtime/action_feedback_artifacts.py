@@ -10,7 +10,7 @@ import uuid
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import PurePosixPath
-from typing import Annotated, Literal
+from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -43,6 +43,8 @@ from pantaray_agents.tools.files.workspace_descriptor_access import (
     WorkspacePathMissingError,
     open_workspace_file_descriptor,
 )
+
+COMMENTARY_EVIDENCE_SUFFIXES: Final = frozenset({".pdf", ".html", ".htm"})
 
 _SNAPSHOT_DIRECTORY = "feedback-artifacts"
 _MANIFEST_NAME = "manifest.json"
@@ -114,6 +116,17 @@ def commentary_artifact_snapshot_key(step_id: str) -> str:
     return f"commentary-{step_id}"
 
 
+def action_feedback_document_links(
+    content: str, *, allowed_suffixes: frozenset[str] | None
+) -> tuple[str, ...]:
+    links = linked_document_paths((content,))
+    if allowed_suffixes is None:
+        return links
+    return tuple(
+        link for link in links if PurePosixPath(link).suffix.lower() in allowed_suffixes
+    )
+
+
 def action_output_read_scope(scope: ReadScope) -> ReadScope:
     # Persistent copies use the explicitly permitted Action roots even when
     # the temporary read tool permits access elsewhere on this machine.
@@ -155,13 +168,9 @@ def capture_action_feedback_artifacts(
     answer_sha256 = hashlib.sha256(final_output.encode("utf-8")).hexdigest()
     if existing is not None:
         return _require_same_answer(existing, answer_sha256)
-    links = linked_document_paths((final_output,))
-    if allowed_suffixes is not None:
-        links = tuple(
-            link
-            for link in links
-            if PurePosixPath(link).suffix.lower() in allowed_suffixes
-        )
+    links = action_feedback_document_links(
+        final_output, allowed_suffixes=allowed_suffixes
+    )
     if not links:
         return None
     try:
@@ -205,13 +214,19 @@ def load_action_feedback_artifacts(
 
 
 def read_action_feedback_artifact(
-    *, storage: ActionStoragePaths, terminal_event_id: str, artifact_index: int
+    *,
+    storage: ActionStoragePaths,
+    terminal_event_id: str,
+    artifact_index: int,
+    expected_snapshot: ActionFeedbackArtifactSnapshot | None = None,
 ) -> bytes:
     """Read a frozen attachment by its inventory index, checking its bytes."""
     try:
         with ExitStack() as stack:
             snapshot_fd = _open_snapshot_directory(stack, storage, terminal_event_id)
             snapshot = _read_manifest(snapshot_fd, terminal_event_id)
+            if expected_snapshot is not None and snapshot != expected_snapshot:
+                raise ActionFeedbackArtifactError("Action artifact snapshot changed")
             if not 0 <= artifact_index < len(snapshot.artifacts):
                 raise ActionFeedbackArtifactError("Unknown Action snapshot artifact")
             artifact = snapshot.artifacts[artifact_index]

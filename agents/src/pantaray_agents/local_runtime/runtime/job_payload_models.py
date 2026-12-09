@@ -154,6 +154,7 @@ def parse_memory_update_job_payload_json(
             "enqueued_at",
             "short_insight_ids",
             "action_terminals",
+            "verified_feedback_process_ids",
             "chat",
             "dismissed_suggestion_ids",
             "rated_suggestion_ids",
@@ -168,19 +169,24 @@ def parse_memory_update_job_payload_json(
         "short_insight_ids": _require_source_ids(payload, "short_insight_ids"),
         "action_terminals": _require_action_terminals(payload),
     }
+    if "verified_feedback_process_ids" in payload:
+        parsed["verified_feedback_process_ids"] = _require_pinned_source_ids(
+            payload, "verified_feedback_process_ids"
+        )
     if "chat" in payload:
         parsed["chat"] = _require_chat_range(payload["chat"])
     if "dismissed_suggestion_ids" in payload:
-        parsed["dismissed_suggestion_ids"] = _require_pinned_suggestion_ids(
+        parsed["dismissed_suggestion_ids"] = _require_pinned_source_ids(
             payload, "dismissed_suggestion_ids"
         )
     if "rated_suggestion_ids" in payload:
-        parsed["rated_suggestion_ids"] = _require_pinned_suggestion_ids(
+        parsed["rated_suggestion_ids"] = _require_pinned_source_ids(
             payload, "rated_suggestion_ids"
         )
     if not (
         parsed["short_insight_ids"]
         or parsed["action_terminals"]
+        or "verified_feedback_process_ids" in parsed
         or "chat" in parsed
         or "dismissed_suggestion_ids" in parsed
         or "rated_suggestion_ids" in parsed
@@ -189,9 +195,7 @@ def parse_memory_update_job_payload_json(
     return parsed
 
 
-def _require_pinned_suggestion_ids(
-    payload: Mapping[str, object], key: str
-) -> list[str]:
+def _require_pinned_source_ids(payload: Mapping[str, object], key: str) -> list[str]:
     ids = _require_source_ids(payload, key)
     if not ids:
         raise MigrationError(f"Memory update {key} is empty")

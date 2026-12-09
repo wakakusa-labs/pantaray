@@ -19,6 +19,7 @@ from typing import Protocol
 from pantaray_agents.hooks.definitions import EventValue
 from pantaray_agents.hooks.engine import InboxEvent
 from pantaray_agents.local_runtime.hooks.events import (
+    ActionFeedbackVerified,
     ActionTurnEnded,
     ChatMessageRecorded,
     InsightRecorded,
@@ -46,8 +47,10 @@ from .memory_dismissal_range import dismissals_for_one_run
 from .memory_rating_range import ratings_for_one_run
 from .process_events import append_process_event_in_connection
 
-# Insights and Action turns share one run's item bound, oldest first.
-_SOURCE_EVENTS = frozenset({InsightRecorded.NAME, ActionTurnEnded.NAME})
+# Insights, Action turns, and verified revisions share a run's oldest-first bound.
+_SOURCE_EVENTS = frozenset(
+    {InsightRecorded.NAME, ActionTurnEnded.NAME, ActionFeedbackVerified.NAME}
+)
 
 
 class MemoryUpdateEnqueueConflictError(MigrationError):
@@ -114,6 +117,9 @@ def enqueue_memory_update_from_inbox(
                 if event.name == ActionTurnEnded.NAME
             ],
         }
+        feedback_ids = _ids(sources, ActionFeedbackVerified.NAME, "process_id")
+        if feedback_ids:
+            payload["verified_feedback_process_ids"] = feedback_ids
         chat = [event for event in events if event.name == ChatMessageRecorded.NAME]
         if chat:
             sequences = [_int(event.payload, "sequence") for event in chat]

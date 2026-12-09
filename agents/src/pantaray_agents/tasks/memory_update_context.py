@@ -79,9 +79,13 @@ from pantaray_agents.local_runtime.tooling.repository.workspace_context import (
 )
 from pantaray_agents.schema.agent.memory_update import MemoryUpdateContext
 from pantaray_agents.tasks.memory_update_evidence import (
+    MemoryRequest,
+    load_memory_requests,
     render_chat_messages,
+    render_session_memories,
     render_short_insights,
     render_suggestion_feedback,
+    render_verified_feedback,
 )
 from pantaray_agents.tasks.types import (
     MemoryUpdateActionTerminal,
@@ -103,19 +107,6 @@ from pantaray_agents.utils.local_time import (
 # Memory no longer keeps this file. Revisions published before that still hold
 # it; a run edits and publishes its category without it.
 _RETIRED_DOCUMENT_PATH = "insights/todos.md"
-
-
-@dataclass(frozen=True, slots=True)
-class MemoryRequest:
-    """One note the Action's remember tool recorded in a turn this run binds."""
-
-    request_id: str
-    action_id: str
-    short_step_id: str
-    # The memory_note node's source_record_id, which the remember tool keys by
-    # the step that recorded it.
-    note_record_id: str
-    note: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,10 +181,17 @@ def prepare_memory_update_run(
             user_id=user_id,
             insight_ids=tuple(payload["short_insight_ids"]),
         )
-        memory_requests = _load_memory_requests(
+        verified_feedback = render_verified_feedback(
+            connection=connection,
+            user_id=user_id,
+            verified_process_ids=tuple(
+                payload.get("verified_feedback_process_ids", ())
+            ),
+        )
+        memory_requests = load_memory_requests(
             connection=connection, user_id=user_id, terminals=terminals
         )
-        session_memories = _render_session_memories(
+        session_memories = render_session_memories(
             connection=connection, user_id=user_id, terminals=terminals
         )
         chat = payload.get("chat")
@@ -256,7 +254,11 @@ def prepare_memory_update_run(
         user_id=user_id,
         run_id=job_id,
         short_term_insights=short_term_insights,
-        action_turns=_render_action_turns(terminals),
+        action_turns="\n\n".join(
+            item
+            for item in (_render_action_turns(terminals), verified_feedback)
+            if item
+        ),
         memory_requests=_render_memory_requests(memory_requests),
         memory_request_ids=tuple(request.request_id for request in memory_requests),
         session_memories=session_memories,
@@ -528,36 +530,6 @@ def _render_action_turns(
     )
 
 
-def _load_memory_requests(
-    *,
-    connection: sqlite3.Connection,
-    user_id: str,
-    terminals: tuple[MemoryUpdateActionTerminal, ...],
-) -> tuple[MemoryRequest, ...]:
-    requests: list[MemoryRequest] = []
-    for terminal in terminals:
-        rows = connection.execute(
-            _REMEMBER_STEPS_SQL,
-            (
-                user_id,
-                terminal["action_id"],
-                terminal["turn_start_step_number"],
-                terminal["turn_end_step_number"],
-            ),
-        ).fetchall()
-        for row in rows:
-            requests.append(
-                MemoryRequest(
-                    request_id=f"R{len(requests) + 1}",
-                    action_id=terminal["action_id"],
-                    short_step_id=str(row["short_step_id"]),
-                    note_record_id=f"{terminal['action_id']}:{row['step_id']}",
-                    note=str(row["note"]),
-                )
-            )
-    return tuple(requests)
-
-
 def _render_memory_requests(requests: tuple[MemoryRequest, ...]) -> str:
     # The note is the Action's own wording; JSON keeps it one literal string.
     return "\n".join(
@@ -566,72 +538,6 @@ def _render_memory_requests(requests: tuple[MemoryRequest, ...]) -> str:
         f"{json.dumps(request.note, ensure_ascii=False)}"
         for request in requests
     )
-
-
-def _render_session_memories(
-    *,
-    connection: sqlite3.Connection,
-    user_id: str,
-    terminals: tuple[MemoryUpdateActionTerminal, ...],
-) -> str:
-    # The session memory at a turn's end may have been written in an earlier
-    # turn of the same Action, so the search starts at the Action's first step.
-    entries: list[str] = []
-    for terminal in terminals:
-        row = connection.execute(
-            _SESSION_MEMORY_SQL,
-            (user_id, terminal["action_id"], 1, terminal["turn_end_step_number"]),
-        ).fetchone()
-        if row is not None:
-            entries.append(
-                f"- action_id: {terminal['action_id']} (step {row['short_step_id']}) "
-                f"content: {json.dumps(row['content'], ensure_ascii=False)}"
-            )
-    return "\n".join(entries)
-
-
-# A step retried under one short_step_id resolves to its latest attempt, as the
-# Action history tools resolve it, so only a call that finally succeeded counts.
-_RESOLVED_STEPS_CTE = """
-WITH ranked_steps AS (
-    SELECT
-        step_id, short_step_id, step_number, local_step_number, step_name,
-        status, created_at, tool_args,
-        ROW_NUMBER() OVER (
-            PARTITION BY short_step_id
-            ORDER BY
-                completed_at IS NULL ASC,
-                completed_at DESC,
-                created_at DESC,
-                step_id DESC
-        ) AS resolution_rank
-    FROM agent_action_steps
-    WHERE user_id = ? AND action_id = ? AND step_number BETWEEN ? AND ?
-      AND short_step_id IS NOT NULL
-)
-"""
-
-_REMEMBER_STEPS_SQL = (
-    _RESOLVED_STEPS_CTE
-    + """
-SELECT step_id, short_step_id, json_extract(tool_args, '$.args.note') AS note
-FROM ranked_steps
-WHERE resolution_rank = 1 AND step_name = 'tool::remember' AND status = 'success'
-ORDER BY step_number, local_step_number, created_at, short_step_id
-"""
-)
-
-_SESSION_MEMORY_SQL = (
-    _RESOLVED_STEPS_CTE
-    + """
-SELECT short_step_id, json_extract(tool_args, '$.args.content') AS content
-FROM ranked_steps
-WHERE resolution_rank = 1 AND step_name = 'tool::write_session_memory'
-  AND status = 'success'
-ORDER BY step_number DESC, local_step_number DESC, created_at DESC
-LIMIT 1
-"""
-)
 
 
 __all__ = [

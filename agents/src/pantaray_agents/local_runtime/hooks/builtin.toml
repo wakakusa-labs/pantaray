@@ -20,6 +20,7 @@ id = "builtin.memory_update"
 trigger = { on = [
     "insight.recorded",
     "action.turn_ended",
+    "action.feedback_verified",
     "chat.message_recorded",
     "suggestion.dismissed",
     "suggestion.rated",

@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
-from dataclasses import dataclass
+from contextlib import closing
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from pantaray_agents.action_status import FinalizeActionTerminalCommand
+from pantaray_agents.local_runtime.action_conversation.history_row_summary import (
+    linked_document_paths,
+)
 from pantaray_agents.local_runtime.hooks.events import ActionTurnEnded
 from pantaray_agents.local_runtime.hooks.inbox import record_event
 from pantaray_agents.local_runtime.memory_catalog.models import MemoryRevision
@@ -32,6 +37,7 @@ from .action_subagent_parent_lifecycle import (
     settle_action_subagent_children_in_connection,
 )
 from .action_subagent_process_stop import stop_action_subagent_processes
+from .action_terminal_feedback_artifacts import capture_terminal_feedback_artifacts
 from .action_terminal_handoff import (
     apply_action_terminal_handoff_in_connection,
     validate_action_terminal_handoff_in_connection,
@@ -69,42 +75,75 @@ class ActionTerminalRepository:
             parent_process_id=command.process_id,
         )
 
-        with sqlite3.connect(self.db_path) as connection:
+        final_output = command.final_output
+        snapshot_attempted = False
+        needs_snapshot = command.action_status == "success" and bool(
+            final_output and linked_document_paths((final_output,))
+        )
+        with closing(sqlite3.connect(self.db_path)) as connection:
             configure_connection(connection, self.busy_timeout_ms)
-            with immediate_transaction(connection):
-                # The durable Stop fence decides the winner before the replay
-                # branch reads it back, so one event id always resolves to the
-                # status this transaction persisted.
-                winner = resolve_action_terminal_cancel_winner_in_connection(
-                    connection=connection,
-                    command=command,
-                    job_id=job_id,
-                )
-                if _internal_stream_end_exists(
-                    connection=connection,
-                    process_id=winner.process_id,
-                    event_id=winner.process_completed_event_id,
-                ):
-                    return finalize_action_job_terminal_in_connection(
-                        connection=connection,
-                        command=winner,
-                        job_id=job_id,
+            while True:
+                with immediate_transaction(connection):
+                    # Resolve the durable Stop fence before replaying the event.
+                    winner = resolve_action_terminal_cancel_winner_in_connection(
+                        connection=connection, command=command, job_id=job_id
                     )
-                # A live child keeps its claims until its own worker settles it,
-                # so the recorded cancel requests are committed without the
-                # parent terminal and the caller retries this transaction.
-                settled = settle_action_subagent_children_in_connection(
-                    connection=connection,
+                    if snapshot_attempted and winner.action_status == "canceled":
+                        # Stop can commit its own terminal while file I/O runs.
+                        stopped = connection.execute(
+                            "SELECT terminal_event_id FROM processes "
+                            "WHERE process_id = ? AND status = 'canceled'",
+                            (winner.process_id,),
+                        ).fetchone()
+                        if (
+                            stopped is not None
+                            and not action_run_terminal_is_pending_in_connection(
+                                connection=connection,
+                                command=winner,
+                                job_id=job_id,
+                                physical_run_only=False,
+                            )
+                        ):
+                            winner = replace(
+                                winner, process_completed_event_id=stopped[0]
+                            )
+                    if _internal_stream_end_exists(
+                        connection=connection,
+                        process_id=winner.process_id,
+                        event_id=winner.process_completed_event_id,
+                    ):
+                        return finalize_action_job_terminal_in_connection(
+                            connection=connection, command=winner, job_id=job_id
+                        )
+                    # Commit cancel requests and wait for live children to
+                    # release their resource claims before freezing files.
+                    if not settle_action_subagent_children_in_connection(
+                        connection=connection, command=winner, job_id=job_id
+                    ):
+                        break
+                    if (
+                        not needs_snapshot
+                        or snapshot_attempted
+                        or winner.action_status != "success"
+                    ):
+                        return self._finalize_settled_parent(
+                            connection=connection,
+                            command=winner,
+                            job_id=job_id,
+                            runtime_state_checkpoint=runtime_state_checkpoint,
+                        )
+                    validate_action_terminal_handoff_in_connection(
+                        connection=connection, command=winner, job_id=job_id
+                    )
+                # File I/O runs outside the write lock. Recheck Stop and handoff
+                # authority before publishing the result or starting the next turn.
+                await asyncio.to_thread(
+                    capture_terminal_feedback_artifacts,
+                    db_path=self.db_path,
+                    busy_timeout_ms=self.busy_timeout_ms,
                     command=winner,
-                    job_id=job_id,
                 )
-                if settled:
-                    return self._finalize_settled_parent(
-                        connection=connection,
-                        command=winner,
-                        job_id=job_id,
-                        runtime_state_checkpoint=runtime_state_checkpoint,
-                    )
+                snapshot_attempted = True
         raise ActionChildSettlementPendingError(
             f"Action {command.action_id} still owns an unsettled subagent child"
         )

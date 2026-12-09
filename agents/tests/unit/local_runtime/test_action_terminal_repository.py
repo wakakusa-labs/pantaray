@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 from pathlib import Path
@@ -11,6 +12,7 @@ from pantaray_agents.action_status import (
     ACTION_FAILURE_MESSAGE_CANCELED,
     ACTION_FAILURE_STAGE_RUNNING_FAILED,
     ACTION_STATUS_CANCELED,
+    FinalizeActionTerminalCommand,
     build_finalize_action_terminal_command,
 )
 from pantaray_agents.agents.action_agent.runtime.checkpoint import (
@@ -27,6 +29,18 @@ from pantaray_agents.local_runtime.memory_catalog.draft import create_memory_dra
 from pantaray_agents.local_runtime.memory_catalog.models import MemoryDocument
 from pantaray_agents.local_runtime.memory_catalog.repository import (
     ensure_preparing_node,
+)
+from pantaray_agents.local_runtime.runtime import (
+    action_terminal_feedback_artifacts,
+    action_terminal_repository,
+)
+from pantaray_agents.local_runtime.runtime.action_cancel_repository import (
+    ActionCancelRepository,
+)
+from pantaray_agents.local_runtime.runtime.action_feedback_artifacts import (
+    ActionFeedbackArtifactError,
+    load_action_feedback_artifacts,
+    read_action_feedback_artifact,
 )
 from pantaray_agents.local_runtime.runtime.action_job_runtime_repository import (
     ActionJobRuntimeRepository,
@@ -58,6 +72,17 @@ from pantaray_agents.local_runtime.storage.migrations import (
 )
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
 from pantaray_agents.local_runtime.suggestion_state.shared import configure_connection
+from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
+    ActionStoragePaths,
+    resolve_action_storage_paths,
+)
+from pantaray_agents.local_runtime.tooling.models import ExecutionSessionCreateInput
+from pantaray_agents.local_runtime.tooling.repository.executions import (
+    create_execution_session,
+)
+from pantaray_agents.local_runtime.tooling.repository.manifests import (
+    ensure_action_workspace_manifest,
+)
 from pantaray_agents.schema.agent.action import ActionUserMessageInput
 from pantaray_agents.tasks.action_user_message import serialize_action_user_message
 from pantaray_agents.tasks.types import ActionJobPayload
@@ -216,7 +241,7 @@ def _enqueue_and_claim_action(
                 )
 
 
-def _action_memory_draft_json(db_path: Path) -> str:
+def _action_memory_draft_json(db_path: Path, body: str = "done") -> str:
     with sqlite3.connect(db_path) as connection:
         connection.row_factory = sqlite3.Row
         with connection:
@@ -230,7 +255,7 @@ def _action_memory_draft_json(db_path: Path) -> str:
         user_id="user-1",
         owner_node_id=node.node_id,
         base_revision_id=None,
-        documents=(MemoryDocument("body.md", "done"),),
+        documents=(MemoryDocument("body.md", body),),
     )
     return serialize_memory_draft(draft).model_dump_json()
 
@@ -643,17 +668,10 @@ def test_malformed_stream_rejects_wrong_command_before_writing(tmp_path: Path) -
         ).fetchone() == (0,)
 
 
-@pytest.mark.asyncio
-async def test_finalize_action_job_terminal_closes_runtime_state_and_enqueues_pipeline(
-    tmp_path: Path,
-) -> None:
-    db_path = _bootstrap_db(tmp_path)
-    _enqueue_and_claim_action(db_path)
-    repo = ActionTerminalRepository(
-        db_path=db_path,
-        busy_timeout_ms=BUSY_TIMEOUT_MS,
-    )
-    command = build_finalize_action_terminal_command(
+def _successful_terminal_command(
+    db_path: Path, final_output: str = "done"
+) -> FinalizeActionTerminalCommand:
+    return build_finalize_action_terminal_command(
         process_completed_event_id="event-1",
         user_id="user-1",
         suggestion_id="sug-1",
@@ -665,7 +683,7 @@ async def test_finalize_action_job_terminal_closes_runtime_state_and_enqueues_pi
         action_status="success",
         failure_code=None,
         error_payload=None,
-        final_output="done",
+        final_output=final_output,
         failure_stage=None,
         failure_message_public=None,
         final_prompt_text="final prompt",
@@ -676,8 +694,21 @@ async def test_finalize_action_job_terminal_closes_runtime_state_and_enqueues_pi
         total_tool_steps=1,
         total_prompt_tokens=20,
         total_completion_tokens=10,
-        memory_draft_json=_action_memory_draft_json(db_path),
+        memory_draft_json=_action_memory_draft_json(db_path, final_output),
     )
+
+
+@pytest.mark.asyncio
+async def test_finalize_action_job_terminal_closes_runtime_state_and_enqueues_pipeline(
+    tmp_path: Path,
+) -> None:
+    db_path = _bootstrap_db(tmp_path)
+    _enqueue_and_claim_action(db_path)
+    repo = ActionTerminalRepository(
+        db_path=db_path,
+        busy_timeout_ms=BUSY_TIMEOUT_MS,
+    )
+    command = _successful_terminal_command(db_path)
 
     result = await repo.finalize_action_job_terminal(
         command=command,
@@ -771,6 +802,187 @@ async def test_finalize_action_job_terminal_closes_runtime_state_and_enqueues_pi
     assert str(trigger_row[4]).startswith("rev_")
     assert trigger_row[5:] == (1, 1, "action/executing", "1.0", "sug-1")
     assert next_event_seq_row == (2,)
+
+
+type LinkedAction = tuple[
+    ActionTerminalRepository, ActionStoragePaths, Path, FinalizeActionTerminalCommand
+]
+
+
+@pytest.fixture
+def linked_action(tmp_path: Path) -> LinkedAction:
+    db_path = _bootstrap_db(tmp_path)
+    _enqueue_and_claim_action(db_path)
+    storage = resolve_action_storage_paths(
+        db_path=db_path, user_id="user-1", action_id="action-1"
+    )
+    storage.workspace.mkdir(parents=True)
+    document = storage.workspace / "report.pdf"
+    document.write_bytes(b"%PDF-1.7 original bytes")
+    started_at = "2026-03-24T00:00:02Z"
+    create_execution_session(
+        db_path=db_path,
+        busy_timeout_ms=BUSY_TIMEOUT_MS,
+        session=ExecutionSessionCreateInput(
+            execution_session_id="session-1",
+            user_id="user-1",
+            action_id="action-1",
+            parent_execution_session_id=None,
+            exec_mode="brokered_file_ops",
+            cwd_path=str(storage.workspace),
+            action_temp_dir=str(storage.session_temp_root),
+            app_runtime_python=None,
+            network_policy="cloud-proxy-only",
+            read_access_scope="workspace",
+            capability_snapshot_json={},
+            tool_allowlist_json=[],
+            status="running",
+            started_at=started_at,
+            expires_at=None,
+        ),
+    )
+    ensure_action_workspace_manifest(
+        db_path=db_path,
+        busy_timeout_ms=BUSY_TIMEOUT_MS,
+        user_id="user-1",
+        action_id="action-1",
+        execution_session_id="session-1",
+        workspace_path=storage.workspace,
+        tool_results_path=storage.tool_results,
+        created_at=started_at,
+    )
+    final_output = document.as_uri().replace("file:", "pantaray-file:", 1)
+    return (
+        ActionTerminalRepository(db_path=db_path, busy_timeout_ms=BUSY_TIMEOUT_MS),
+        storage,
+        document,
+        _successful_terminal_command(db_path, f"Generated [report]({final_output})."),
+    )
+
+
+@pytest.mark.asyncio
+async def test_linked_action_freezes_original_bytes_before_publishing_success(
+    linked_action: LinkedAction,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo, storage, document, command = linked_action
+    capture = action_terminal_repository.capture_terminal_feedback_artifacts
+
+    def capture_before_terminal(
+        *, db_path: Path, busy_timeout_ms: int, command: FinalizeActionTerminalCommand
+    ) -> None:
+        with sqlite3.connect(db_path, timeout=0) as connection:
+            with immediate_transaction(connection):
+                assert connection.execute(
+                    "SELECT status FROM processes WHERE process_id = 'process-1'"
+                ).fetchone() == ("running",)
+        capture(db_path=db_path, busy_timeout_ms=busy_timeout_ms, command=command)
+
+    monkeypatch.setattr(
+        action_terminal_repository,
+        "capture_terminal_feedback_artifacts",
+        capture_before_terminal,
+    )
+    result = await repo.finalize_action_job_terminal(
+        command=command, job_id="job-1", runtime_state_checkpoint=None
+    )
+    assert result.action_status == "success"
+    document.write_bytes(b"%PDF-1.7 later edits")
+    replay = await repo.finalize_action_job_terminal(
+        command=command, job_id="job-1", runtime_state_checkpoint=None
+    )
+    assert replay == result
+    assert (
+        read_action_feedback_artifact(
+            storage=storage,
+            terminal_event_id=command.process_completed_event_id,
+            artifact_index=0,
+        )
+        == b"%PDF-1.7 original bytes"
+    )
+
+
+@pytest.mark.asyncio
+async def test_linked_action_replays_stop_that_won_during_artifact_capture(
+    linked_action: LinkedAction,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo, storage, _, command = linked_action
+    capture = action_terminal_repository.capture_terminal_feedback_artifacts
+    loop = asyncio.get_running_loop()
+    stop_repo = ActionCancelRepository(
+        db_path=repo.db_path, busy_timeout_ms=repo.busy_timeout_ms
+    )
+
+    def capture_then_stop(
+        *, db_path: Path, busy_timeout_ms: int, command: FinalizeActionTerminalCommand
+    ) -> None:
+        capture(db_path=db_path, busy_timeout_ms=busy_timeout_ms, command=command)
+        stopped = asyncio.run_coroutine_threadsafe(
+            stop_repo.cancel_processing_action(
+                user_id=command.user_id,
+                action_id=command.action_id,
+                expected_process_id=command.process_id,
+                completed_at="2026-03-24T00:03:01Z",
+                process_completed_event_id="stop-terminal",
+            ),
+            loop,
+        ).result(timeout=5)
+        assert stopped.action_status == "canceled"
+
+    monkeypatch.setattr(
+        action_terminal_repository,
+        "capture_terminal_feedback_artifacts",
+        capture_then_stop,
+    )
+    result = await repo.finalize_action_job_terminal(
+        command=command, job_id="job-1", runtime_state_checkpoint=None
+    )
+    assert result.action_status == "canceled" and result.final_output is None
+    with sqlite3.connect(repo.db_path) as connection:
+        assert connection.execute(
+            "SELECT event_id FROM agent_process_events "
+            "WHERE action_id = 'action-1' AND event_name = 'process_completed'"
+        ).fetchall() == [("stop-terminal",)]
+    assert (
+        load_action_feedback_artifacts(
+            storage=storage, terminal_event_id="stop-terminal"
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_linked_action_publishes_success_when_optional_snapshot_fails(
+    linked_action: LinkedAction,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    repo, storage, document, command = linked_action
+
+    def failed_capture(**_kwargs: object) -> None:
+        raise ActionFeedbackArtifactError(f"Cannot write snapshot for {document}")
+
+    monkeypatch.setattr(
+        action_terminal_feedback_artifacts,
+        "capture_action_feedback_artifacts",
+        failed_capture,
+    )
+    result = await repo.finalize_action_job_terminal(
+        command=command, job_id="job-1", runtime_state_checkpoint=None
+    )
+    assert (
+        result.action_status == "success"
+        and result.final_output == command.final_output
+    )
+    assert (
+        load_action_feedback_artifacts(
+            storage=storage, terminal_event_id=command.process_completed_event_id
+        )
+        is None
+    )
+    assert "capture failed (ActionFeedbackArtifactError)" in caplog.text
+    assert str(document) not in caplog.text
 
 
 @pytest.mark.asyncio

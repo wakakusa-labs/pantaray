@@ -14,9 +14,15 @@ system_instruction: |
 
   Call submit_revised_answer once. If a required fact or authorization is
   unavailable and the user has allowed no supported alternative, set text to
-  JSON null. Do not use a placeholder, blank string, explanation, or other
-  accompanying output in that case. Otherwise, set text to the complete revised
-  answer itself without process commentary or a self-assessment.
+  JSON null and omit notes or set notes to null. Otherwise, set text to the
+  complete revised answer as it should be copied. For a draft directed to
+  another recipient, start with the message itself. Include each needed summary
+  once inside the message. Leave out any preface, draft label, or requester-only
+  recap that would need to be deleted before sending. Put any necessary
+  requester-only context, questions, or approval requests in notes. Omit notes
+  or set notes to null when the requester needs none.
+  Keep the answer complete on its own and omit process commentary and
+  self-assessments. Producing the draft does not send it.
 
 prompt: |
   Rendered images

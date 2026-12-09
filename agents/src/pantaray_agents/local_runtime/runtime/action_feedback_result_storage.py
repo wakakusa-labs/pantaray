@@ -14,7 +14,10 @@ from zipfile import ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from pantaray_agents.agents.action_feedback.repair import CANDIDATE_ANSWER_ID
+from pantaray_agents.agents.action_feedback.repair import (
+    CANDIDATE_ANSWER_ID,
+    CANDIDATE_NOTES_ID,
+)
 from pantaray_agents.local_runtime.descriptor_access import (
     DescriptorPathError,
     DescriptorPathMissingError,
@@ -46,6 +49,7 @@ if TYPE_CHECKING:
 _RESULT_DIRECTORY = "feedback-results"
 _MANIFEST_NAME = "manifest.json"
 _ANSWER_NAME = "answer.txt"
+_NOTES_NAME = "notes.txt"
 _SHA256_PATTERN = r"[0-9a-f]{64}"
 # JSON can escape an individual byte to six ASCII bytes. The remaining 4 KiB
 # covers the manifest fields and the ZIP records for the fixed entry names.
@@ -69,6 +73,7 @@ class ActionFeedbackResultFile:
 class ActionFeedbackResult:
     text: str | None
     files: tuple[ActionFeedbackResultFile, ...]
+    notes: str | None = None
 
 
 class _ResultManifest(BaseModel):
@@ -77,6 +82,7 @@ class _ResultManifest(BaseModel):
     binding: Annotated[str, Field(pattern=f"^{_SHA256_PATTERN}$")]
     has_text: bool
     keys: SuggestionArtifacts
+    has_notes: bool = False
 
 
 def store_verified_action_feedback_result(
@@ -99,7 +105,15 @@ def store_verified_action_feedback_result(
         for finding in repair.review.findings
         for citation in finding.citations
     }
-    if (candidate.text is not None and CANDIDATE_ANSWER_ID not in reviewed_ids) or any(
+    expected_text_ids = {
+        evidence_id
+        for evidence_id, text in (
+            (CANDIDATE_ANSWER_ID, candidate.text),
+            (CANDIDATE_NOTES_ID, candidate.notes),
+        )
+        if text is not None
+    }
+    if not expected_text_ids.issubset(reviewed_ids) or any(
         not any(
             unit.role == "candidate" and unit.evidence_id in reviewed_ids
             for unit in artifact.evidence
@@ -114,8 +128,10 @@ def store_verified_action_feedback_result(
             binding=binding,
             has_text=candidate.text is not None,
             keys=[artifact.key for artifact in candidate.artifacts],
+            has_notes=candidate.notes is not None,
         )
-        answer = _encode_answer(candidate.text)
+        answer = _encode_text(candidate.text)
+        notes = _encode_text(candidate.notes)
     except (ValidationError, UnicodeEncodeError):
         raise ActionFeedbackResultStorageError(
             "Invalid Action feedback result metadata"
@@ -124,9 +140,13 @@ def store_verified_action_feedback_result(
         raise ActionFeedbackResultStorageError(
             "Action feedback result files differ from the review"
         )
+    if answer is None and notes is not None:
+        raise ActionFeedbackResultStorageError(
+            "Requester notes require a revised answer"
+        )
     if answer is None and not files:
         raise ActionFeedbackResultStorageError("Action feedback result is empty")
-    _require_content_budget(files, answer)
+    _require_content_budget(files, answer, notes)
     if any(
         _digest(file.content) != artifact.sha256
         for file, artifact in zip(files, candidate.artifacts, strict=True)
@@ -135,7 +155,7 @@ def store_verified_action_feedback_result(
             "Action feedback file bytes differ from the review"
         )
 
-    data = _pack_result(manifest=manifest, answer=answer, files=files)
+    data = _pack_result(manifest=manifest, answer=answer, notes=notes, files=files)
     sha256 = _digest(data)
     name = _package_name(binding, sha256)
     try:
@@ -199,10 +219,13 @@ def read_action_feedback_result(
                 )
             entries = package.infolist()
             artifact_names = _artifact_names(manifest)
-            answer_names = [_ANSWER_NAME] if manifest.has_text else []
+            text_names = [_ANSWER_NAME] if manifest.has_text else []
+            if manifest.has_notes:
+                text_names.append(_NOTES_NAME)
             if (
-                [entry.filename for entry in entries]
-                != [_MANIFEST_NAME, *answer_names, *artifact_names]
+                (manifest.has_notes and not manifest.has_text)
+                or [entry.filename for entry in entries]
+                != [_MANIFEST_NAME, *text_names, *artifact_names]
                 or not all(_is_stored_entry(entry) for entry in entries)
                 or sum(entry.file_size for entry in entries[1:]) > MAX_DOCUMENT_BYTES
             ):
@@ -214,7 +237,13 @@ def read_action_feedback_result(
                 if manifest.has_text
                 else None
             )
-            _encode_answer(answer)
+            notes = (
+                package.read(_NOTES_NAME).decode("utf-8")
+                if manifest.has_notes
+                else None
+            )
+            _encode_text(answer)
+            _encode_text(notes)
             files = tuple(
                 ActionFeedbackResultFile(key=key, content=package.read(name))
                 for key, name in zip(manifest.keys, artifact_names, strict=True)
@@ -225,7 +254,7 @@ def read_action_feedback_result(
         ) from exc
     if answer is None and not files:
         raise ActionFeedbackResultStorageError("Action feedback result is empty")
-    return ActionFeedbackResult(text=answer, files=files)
+    return ActionFeedbackResult(text=answer, files=files, notes=notes)
 
 
 def discard_action_feedback_result(
@@ -273,7 +302,7 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _encode_answer(text: str | None) -> bytes | None:
+def _encode_text(text: str | None) -> bytes | None:
     if text is None:
         return None
     if not text.strip() or len(text) > ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS:
@@ -282,9 +311,11 @@ def _encode_answer(text: str | None) -> bytes | None:
 
 
 def _require_content_budget(
-    files: tuple[ActionFeedbackResultFile, ...], answer: bytes | None
+    files: tuple[ActionFeedbackResultFile, ...],
+    answer: bytes | None,
+    notes: bytes | None,
 ) -> None:
-    size = (0 if answer is None else len(answer)) + sum(
+    size = sum(len(part) for part in (answer, notes) if part is not None) + sum(
         len(file.content) for file in files
     )
     if size > MAX_DOCUMENT_BYTES:
@@ -305,14 +336,19 @@ def _pack_result(
     *,
     manifest: _ResultManifest,
     answer: bytes | None,
+    notes: bytes | None,
     files: tuple[ActionFeedbackResultFile, ...],
 ) -> bytes:
     output = BytesIO()
     with ZipFile(output, mode="w", allowZip64=False) as package:
         # Fixed timestamps and entry order make an equivalent retry byte-identical.
-        package.writestr(ZipInfo(_MANIFEST_NAME), manifest.model_dump_json())
+        package.writestr(
+            ZipInfo(_MANIFEST_NAME), manifest.model_dump_json(exclude_defaults=True)
+        )
         if answer is not None:
             package.writestr(ZipInfo(_ANSWER_NAME), answer)
+        if notes is not None:
+            package.writestr(ZipInfo(_NOTES_NAME), notes)
         for name, file in zip(_artifact_names(manifest), files, strict=True):
             package.writestr(ZipInfo(name), file.content)
     return output.getvalue()

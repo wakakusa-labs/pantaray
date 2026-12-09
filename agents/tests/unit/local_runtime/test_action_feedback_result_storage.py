@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import stat
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
 from typing import Literal
+from zipfile import ZipFile
 
 import pytest
 
 from pantaray_agents.agents.action_feedback.repair import (
     CANDIDATE_ANSWER_ID,
+    CANDIDATE_NOTES_ID,
     RepairArtifact,
     RepairCandidate,
     VerifiedRepair,
@@ -59,6 +62,7 @@ def _repair(
     files: tuple[ActionFeedbackResultFile, ...],
     *,
     status: Literal["pass", "fail", "missing_evidence"] = "pass",
+    notes: str | None = None,
 ) -> VerifiedRepair:
     artifacts = tuple(
         RepairArtifact(
@@ -86,8 +90,14 @@ def _repair(
                 evidence_id=CANDIDATE_ANSWER_ID, modality="text", quote="Corrected"
             ),
         )
+    if notes is not None:
+        citations += (
+            ReviewCitation(
+                evidence_id=CANDIDATE_NOTES_ID, modality="text", quote=notes
+            ),
+        )
     return VerifiedRepair(
-        candidate=RepairCandidate(text=text, artifacts=artifacts),
+        candidate=RepairCandidate(text=text, artifacts=artifacts, notes=notes),
         review=QualityReview(
             findings=(
                 CriterionFinding(
@@ -103,25 +113,39 @@ def _repair(
 
 
 @pytest.mark.parametrize(
-    ("text", "files"),
-    [(None, _FILES), ("Corrected café\n", ()), ("Corrected café\n", _FILES)],
+    ("text", "files", "notes"),
+    [
+        (None, _FILES, None),
+        ("Corrected café\n", (), None),
+        ("Corrected café\n", _FILES, None),
+        ("Corrected café\n", (), "Confirm the recipient.\n"),
+    ],
 )
 def test_verified_package_round_trips_exact_content(
     storage: ActionStoragePaths,
     text: str | None,
     files: tuple[ActionFeedbackResultFile, ...],
+    notes: str | None,
 ) -> None:
     sha256 = store_verified_action_feedback_result(
         storage=storage,
         process_id=_PROCESS_ID,
-        repair=_repair(text, files),
+        repair=_repair(text, files, notes=notes),
         files=files,
     )
 
     assert read_action_feedback_result(
         storage=storage, process_id=_PROCESS_ID, expected_sha256=sha256
-    ) == ActionFeedbackResult(text=text, files=files)
+    ) == ActionFeedbackResult(text=text, files=files, notes=notes)
     (package,) = (storage.action_root / "feedback-results").iterdir()
+    with ZipFile(package) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        if notes is None:
+            assert "has_notes" not in manifest
+            assert "notes.txt" not in archive.namelist()
+        else:
+            assert manifest["has_notes"] is True
+            assert archive.read("notes.txt").decode("utf-8") == notes
     assert stat.S_IMODE(package.stat().st_mode) == 0o600
     assert not list(storage.workspace.iterdir())
 
@@ -140,16 +164,22 @@ def test_nonpassing_review_never_creates_a_package(
     assert not (storage.action_root / "feedback-results").exists()
 
 
+@pytest.mark.parametrize(
+    "evidence_id", ["file:0", CANDIDATE_ANSWER_ID, CANDIDATE_NOTES_ID]
+)
 def test_passing_review_must_cover_the_whole_result(
-    storage: ActionStoragePaths,
+    storage: ActionStoragePaths, evidence_id: str
 ) -> None:
-    repair = _repair("Corrected", _FILES)
+    repair = _repair("Corrected", _FILES, notes="Confirm the recipient.")
     finding = repair.review.findings[0]
+    citations = tuple(
+        citation
+        for citation in finding.citations
+        if citation.evidence_id != evidence_id
+    )
     repair = replace(
         repair,
-        review=QualityReview(
-            (finding.model_copy(update={"citations": finding.citations[1:]}),)
-        ),
+        review=QualityReview((finding.model_copy(update={"citations": citations}),)),
     )
     with pytest.raises(ActionFeedbackResultStorageError, match="not fully reviewed"):
         store_verified_action_feedback_result(

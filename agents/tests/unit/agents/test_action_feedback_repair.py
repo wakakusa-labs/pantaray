@@ -77,20 +77,32 @@ def _verdict(
     status: str,
     reason: str,
     citations: list[JSONValue],
+    copy_ready_quote: str | None = None,
 ) -> LlmToolCallTurn:
-    return _tool_call(
-        "submit_quality_review",
+    findings: list[JSONValue] = [
         {
-            "findings": [
-                {
-                    "criterion_id": "time",
-                    "status": status,
-                    "reason": reason,
-                    "citations": citations,
-                }
-            ]
-        },
-    )
+            "criterion_id": "time",
+            "status": status,
+            "reason": reason,
+            "citations": citations,
+        }
+    ]
+    if copy_ready_quote is not None:
+        findings.append(
+            {
+                "criterion_id": "delivery:copy_ready",
+                "status": "pass",
+                "reason": "The answer contains only the notice.",
+                "citations": [
+                    {
+                        "evidence_id": CANDIDATE_ANSWER_ID,
+                        "modality": "text",
+                        "quote": copy_ready_quote,
+                    }
+                ],
+            }
+        )
+    return _tool_call("submit_quality_review", {"findings": findings})
 
 
 def _pass(candidate_id: str = CANDIDATE_ANSWER_ID) -> LlmToolCallTurn:
@@ -101,6 +113,7 @@ def _pass(candidate_id: str = CANDIDATE_ANSWER_ID) -> LlmToolCallTurn:
             {"evidence_id": "schedule", "modality": "text", "quote": "09:00 UTC"},
             {"evidence_id": candidate_id, "modality": "text", "quote": "09:00 UTC"},
         ],
+        copy_ready_quote="09:00 UTC" if candidate_id == CANDIDATE_ANSWER_ID else None,
     )
 
 
@@ -144,6 +157,7 @@ async def test_repairs_a_failed_text_attempt_using_an_independent_verdict() -> N
             return _verdict(
                 status="fail",
                 reason="Add the time zone.",
+                copy_ready_quote="09:00",
                 citations=[
                     {
                         "evidence_id": CANDIDATE_ANSWER_ID,
@@ -176,16 +190,34 @@ async def test_repairs_a_failed_text_attempt_using_an_independent_verdict() -> N
 
 
 @pytest.mark.parametrize(
-    ("generated", "reason"),
+    ("generated", "reason", "retry_reason"),
     [
-        ((None,), "No supportable revised answer was submitted."),
-        (("  ", None), "No supportable revised answer was submitted."),
-        (("", "  ", "\t"), "Invalid revised answer text"),
+        (({"text": None},), "No supportable revised answer was submitted.", ""),
+        (
+            ({"text": "  "}, {"text": None}),
+            "No supportable revised answer was submitted.",
+            "Invalid revised answer text",
+        ),
+        (
+            ({"text": ""}, {"text": "  "}, {"text": "\t"}),
+            "Invalid revised answer text",
+            "Invalid revised answer text",
+        ),
+        (
+            ({"text": None, "notes": "Please confirm."}, {"text": None, "notes": None}),
+            "No supportable revised answer was submitted.",
+            "Invalid requester notes for the revised answer",
+        ),
     ],
-    ids=["explicit-withhold", "empty-then-withhold", "budget-exhausted"],
+    ids=[
+        "explicit-withhold",
+        "empty-then-withhold",
+        "budget-exhausted",
+        "notes-without-answer",
+    ],
 )
 async def test_unconfirmed_date_produces_no_verified_revision(
-    generated: tuple[str | None, ...], reason: str
+    generated: tuple[dict[str, JSONValue], ...], reason: str, retry_reason: str
 ) -> None:
     case = ActionFeedbackRepairCase(
         original_request="Give the confirmed publication date.",
@@ -218,7 +250,7 @@ async def test_unconfirmed_date_produces_no_verified_revision(
         stage: str,
     ) -> LlmToolCallTurn:
         repair_prompts.append(_request_at(prompt, "repair constraints\n"))
-        arguments: dict[str, JSONValue] = {"text": next(attempts)}
+        arguments = next(attempts)
         assert validate_tool_arguments(arguments=arguments, tool=tools[0]) is None
         return _tool_call("submit_revised_answer", arguments)
 
@@ -251,7 +283,7 @@ async def test_unconfirmed_date_produces_no_verified_revision(
             {
                 "criterion_id": "candidate:deliverables",
                 "status": "missing_evidence",
-                "reason": "Invalid revised answer text",
+                "reason": retry_reason,
             }
         ]
 

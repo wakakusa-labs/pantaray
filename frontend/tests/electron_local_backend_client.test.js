@@ -481,3 +481,32 @@ test('feedback downloads are binary, bounded and scoped to the owner after the r
   });
   await assert.rejects(fetcher.downloadFeedbackFile(selection), /Local owner changed/);
 });
+
+test('feedback metadata keeps copy-ready text separate from optional requester notes', async (t) => {
+  const answer = 'Monthly: 120 credits.\nTotal: 1,440 credits.';
+  const notes = 'Confirm the recipient before sending.';
+  const result = {
+    process_id: 'process-1',
+    feedback_step_id: 'step-1',
+    expires_at: '2026-03-01T00:00:00Z',
+    answer,
+    files: [],
+  };
+  const fetcher = createActionFeedbackFetcher({ client: readyClient, getUserId: () => 'owner' });
+  const selection = { actionId: 'action-1' };
+  const withNotes = { ...result, notes };
+  const fetch = t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response(JSON.stringify(withNotes))
+  );
+  assert.deepEqual(await fetcher.readFeedbackResult(selection), withNotes);
+
+  fetch.mock.mockImplementation(async () => new Response(JSON.stringify(result)));
+  assert.deepEqual(await fetcher.readFeedbackResult(selection), result);
+
+  fetch.mock.mockImplementation(
+    async () => new Response(JSON.stringify({ ...result, notes: ' \t' }))
+  );
+  await assert.rejects(fetcher.readFeedbackResult(selection));
+});

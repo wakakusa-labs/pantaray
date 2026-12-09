@@ -559,6 +559,7 @@ def feedback_models(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, JSONValue
 _BASELINE = "The price depends."
 _CORRECTION = "Please replace the vague price with $120 monthly and $1,440 total."
 _REVISED = "The proposal costs $120 per month and $1,440 in total."
+_REQUESTER_NOTE = "Who should receive this quote?"
 _CRITERION = "State figures for a month and for the whole proposal."
 
 
@@ -673,7 +674,23 @@ async def _adopt_quoted_correction(
     return initial, correction, source_event_id
 
 
-def _passing_text_review() -> dict[str, JSONValue]:
+def _delivery_review(answer: str, notes: str | None = None) -> dict[str, JSONValue]:
+    citations: list[JSONValue] = [
+        {"evidence_id": "candidate:answer", "modality": "text", "quote": answer}
+    ]
+    if notes is not None:
+        citations.append(
+            {"evidence_id": "candidate:notes", "modality": "text", "quote": notes}
+        )
+    return {
+        "criterion_id": "delivery:copy_ready",
+        "status": "pass",
+        "reason": "The quote is ready to copy and any private guidance is separate.",
+        "citations": citations,
+    }
+
+
+def _passing_text_review(notes: str | None = None) -> dict[str, JSONValue]:
     return {
         "findings": [
             {
@@ -697,7 +714,8 @@ def _passing_text_review() -> dict[str, JSONValue]:
                         "quote": _REVISED,
                     },
                 ],
-            }
+            },
+            _delivery_review(_REVISED, notes),
         ]
     }
 
@@ -732,7 +750,7 @@ def test_feedback_worker_revises_privately_and_delivers_only_a_verified_result(
     monkeypatch: pytest.MonkeyPatch,
     result_client: TestClient,
 ) -> None:
-    initial = _submit("original", "Write a proposal.")
+    initial = _submit("original", "Draft a quote I can send to a customer.")
     assert isinstance(initial, StartedActionMessageResult)
     assert not _feedback_inbox(runtime).read(_FEEDBACK_HOOK_ID)
     # The Action tool bootstrap creates this layout during ordinary execution.
@@ -740,7 +758,11 @@ def test_feedback_worker_revises_privately_and_delivers_only_a_verified_result(
         db_path=runtime, user_id=_USER, action_id=initial.action_id
     ).workspace.mkdir(parents=True)
     event_id, _ = asyncio.run(_finish(runtime, initial, output=_BASELINE))
-    feedback = _submit("correction", _CORRECTION, action_id=initial.action_id)
+    feedback = _submit(
+        "correction",
+        _CORRECTION + " Ask me privately to confirm the recipient.",
+        action_id=initial.action_id,
+    )
     assert isinstance(feedback, StartedActionMessageResult)
     (delivery,) = _feedback_inbox(runtime).read(_FEEDBACK_HOOK_ID)
     assert delivery.payload == {
@@ -750,27 +772,53 @@ def test_feedback_worker_revises_privately_and_delivers_only_a_verified_result(
     _feedback_tick(runtime, feedback_hook, connected=False)
     assert not _intake_worker(runtime)
 
+    private_criterion = "Ask the requester privately to confirm the recipient."
+    private_finding: JSONValue = {
+        "criterion_id": "feedback:2",
+        "status": "pass",
+        "reason": "The requester-only question asks for the recipient.",
+        "citations": [
+            {
+                "evidence_id": "source:correction",
+                "modality": "text",
+                "quote": "Ask me privately to confirm the recipient.",
+            },
+            {"evidence_id": "baseline:answer", "modality": "text", "quote": _BASELINE},
+            {
+                "evidence_id": "candidate:notes",
+                "modality": "text",
+                "quote": _REQUESTER_NOTE,
+            },
+        ],
+    }
+    passing_review = _passing_text_review(_REQUESTER_NOTE)
+    passing_findings = passing_review["findings"]
+    assert isinstance(passing_findings, list)
+    passing_findings.append(private_finding)
+    wrapped_answer = f"Summary: {_REVISED}\n\nDraft message\n{_REVISED}"
+    wrapped_review = {
+        "findings": [
+            passing_findings[0],
+            {
+                **_delivery_review(wrapped_answer, _REQUESTER_NOTE),
+                "status": "fail",
+                "reason": "The requester would have to delete the overview and draft label.",
+            },
+            private_finding,
+        ],
+    }
     feedback_models.extend(
         (
             {
                 "kind": "correction",
                 "feedback_excerpt": "replace the vague price",
                 "deficiency": "The draft names no price.",
-                "criteria": [_CRITERION],
+                "criteria": [_CRITERION, private_criterion],
             },
-            {"text": "The proposal costs $120 per month."},
-            {
-                "findings": [
-                    {
-                        "criterion_id": "feedback:1",
-                        "status": "fail",
-                        "reason": "The total is still missing.",
-                        "citations": [],
-                    }
-                ]
-            },
-            {"text": _REVISED},
-            _passing_text_review(),
+            {"text": wrapped_answer, "notes": _REQUESTER_NOTE},
+            wrapped_review,
+            {"text": _REVISED, "notes": _REQUESTER_NOTE},
+            passing_review,
         )
     )
     _feedback_tick(runtime, feedback_hook)
@@ -791,7 +839,7 @@ def test_feedback_worker_revises_privately_and_delivers_only_a_verified_result(
                 "source_event_id": event_id,
                 "feedback_excerpt": "replace the vague price",
                 "deficiency": "The draft names no price.",
-                "criteria": [_CRITERION],
+                "criteria": [_CRITERION, private_criterion],
             },
         )
     ]
@@ -803,11 +851,13 @@ def test_feedback_worker_revises_privately_and_delivers_only_a_verified_result(
     )
     assert response.status_code == 200
     assert response.json()["answer"] == _REVISED
+    assert response.json()["notes"] == _REQUESTER_NOTE
     assert response.json()["feedback_step_id"] == feedback.user_step_id
     denied = result_client.get(
         result_url, headers={"Authorization": f"Bearer {_OTHER_USER}"}
     )
     assert denied.status_code == 403
+    assert _REQUESTER_NOTE not in denied.text
 
     # Replay the same durable notification after terminal completion.
     with closing(sqlite3.connect(runtime)) as connection, connection:
@@ -1196,10 +1246,49 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
         assert connection.execute("SELECT COUNT(*) FROM todo_items").fetchone() == (0,)
 
 
+def test_feedback_worker_withholds_without_a_result_package(
+    runtime: Path,
+    feedback_models: list[dict[str, JSONValue]],
+    feedback_hook: HookDefinition,
+    result_client: TestClient,
+) -> None:
+    initial = _submit("original", "Draft a quote.")
+    assert isinstance(initial, StartedActionMessageResult)
+    asyncio.run(_finish(runtime, initial, output=_BASELINE))
+    _submit("correction", "Use a confirmed price.", action_id=initial.action_id)
+    _feedback_tick(runtime, feedback_hook)
+    feedback_models.extend(
+        (
+            {
+                "kind": "correction",
+                "feedback_excerpt": "Use a confirmed price.",
+                "deficiency": "The draft has no confirmed price.",
+                "criteria": ["State the confirmed price."],
+            },
+            {"text": None, "notes": None},
+        )
+    )
+
+    assert _intake_worker(runtime)
+    assert not feedback_models
+    assert _latest_revision(runtime, initial.action_id) is None
+    storage = resolve_action_storage_paths(
+        db_path=runtime, user_id=_USER, action_id=initial.action_id
+    )
+    assert not (storage.action_root / "feedback-results").exists()
+    response = result_client.get(
+        f"/v1/agents/users/{_USER}/actions/{initial.action_id}/feedback-result",
+        headers={"Authorization": f"Bearer {_USER}"},
+    )
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize("missing_notes_review", [False, True])
 def test_feedback_worker_keeps_an_unsubstantiated_verdict_private(
     runtime: Path,
     feedback_models: list[dict[str, JSONValue]],
     feedback_hook: HookDefinition,
+    missing_notes_review: bool,
 ) -> None:
     initial = _submit("original", "Write a proposal.")
     assert isinstance(initial, StartedActionMessageResult)
@@ -1214,8 +1303,10 @@ def test_feedback_worker_keeps_an_unsubstantiated_verdict_private(
                 "deficiency": "The draft names no price.",
                 "criteria": [_CRITERION],
             },
-            {"text": "The fee will be confirmed later."},
-            # The verdict quotes numbers that do not appear in this candidate.
+            {"text": _REVISED, "notes": _REQUESTER_NOTE}
+            if missing_notes_review
+            else {"text": "The fee will be confirmed later."},
+            # Notes require their own citations, and quoted amounts must exist.
             _passing_text_review(),
         )
     )

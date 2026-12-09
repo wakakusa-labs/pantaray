@@ -56,6 +56,7 @@ class ActionFeedbackReadyResult(BaseModel):
     expires_at: datetime
     answer: str | None
     files: tuple[ActionFeedbackFile, ...]
+    notes: str | None = None
 
 
 def _expires_at(receipt: VerifiedActionFeedbackReceipt) -> datetime:
@@ -133,7 +134,9 @@ def _read_ready_result(
     return result
 
 
-@router.get("", response_model=ActionFeedbackReadyResult)
+@router.get(
+    "", response_model=ActionFeedbackReadyResult, response_model_exclude_defaults=True
+)
 def action_feedback_result(
     user_id: str, action_id: str, response: Response, resolved_user_id: _Owner
 ) -> ActionFeedbackReadyResult:
@@ -147,6 +150,7 @@ def action_feedback_result(
         feedback_step_id=receipt.outcome.feedback_step_id,
         expires_at=_expires_at(receipt),
         answer=result.text,
+        notes=result.notes,
         files=tuple(
             ActionFeedbackFile(file_index=index, name=PurePosixPath(file.key).name)
             for index, file in enumerate(result.files)

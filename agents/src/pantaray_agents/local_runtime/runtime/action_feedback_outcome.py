@@ -131,10 +131,11 @@ def record_verified_action_feedback_in_connection(
     candidate_digests = tuple(
         artifact.sha256 for artifact in repair.candidate.artifacts
     )
-    if repair.candidate.text:
-        candidate_digests += (
-            hashlib.sha256(repair.candidate.text.encode("utf-8")).hexdigest(),
-        )
+    candidate_digests += tuple(
+        hashlib.sha256(text.encode("utf-8")).hexdigest()
+        for text in (repair.candidate.text, repair.candidate.notes)
+        if text is not None
+    )
     outcome = VerifiedActionFeedback(
         action_id=evidence.action_id,
         feedback_step_id=evidence.feedback_step_id,

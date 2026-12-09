@@ -31,6 +31,7 @@ from .verification import (
 )
 
 CANDIDATE_ANSWER_ID: Final = "candidate:answer"
+CANDIDATE_NOTES_ID: Final = "candidate:notes"
 # Design limit: at most three candidate generations and three independent
 # verdicts per correction. Revisit when useful repairs regularly hit the cap
 # within the job's existing inference budget.
@@ -40,8 +41,8 @@ _TEXT_PROMPT = "action/feedback_repair_text"
 _TEXT_TOOL = LlmToolDefinition(
     name="submit_revised_answer",
     description=(
-        "Provide a complete private candidate answer, or null when the user's "
-        "requirements leave no supported answer."
+        "Provide the complete answer and any separate requester-only notes. "
+        "Use null text when the user's requirements leave no supported answer."
     ),
     parameters={
         "type": "object",
@@ -49,7 +50,12 @@ _TEXT_TOOL = LlmToolDefinition(
             "text": {
                 "type": ["string", "null"],
                 "maxLength": ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
-            }
+            },
+            "notes": {
+                "type": ["string", "null"],
+                "description": "Separate guidance or questions for the requester.",
+                "maxLength": ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS,
+            },
         },
         "required": ["text"],
         "additionalProperties": False,
@@ -87,6 +93,7 @@ class RepairArtifact:
 class RepairCandidate:
     text: str | None = None
     artifacts: tuple[RepairArtifact, ...] = ()
+    notes: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,8 +182,12 @@ async def repair_action_feedback(
                     attempts=number,
                 )
             candidate = _copy_candidate(produced)
-            criteria = frozen_case.criteria + _page_review_criteria(candidate)
             candidate_evidence = _candidate_evidence(candidate)
+            criteria = (
+                frozen_case.criteria
+                + _page_review_criteria(candidate)
+                + _delivery_review_criteria(candidate)
+            )
         except InvalidRepairCandidateError as exc:
             failed = (
                 UnmetCriterion("candidate:deliverables", "missing_evidence", str(exc)),
@@ -231,6 +242,35 @@ def _page_review_criteria(candidate: RepairCandidate) -> tuple[ReviewCriterion, 
     return tuple(criteria)
 
 
+def _delivery_review_criteria(
+    candidate: RepairCandidate,
+) -> tuple[ReviewCriterion, ...]:
+    if candidate.text is None:
+        return ()
+    ids: tuple[str, ...] = (CANDIDATE_ANSWER_ID,)
+    description = (
+        "The answer alone must be ready to copy for its intended audience. "
+        "For a draft addressed to someone else, the answer must start with the "
+        "message itself and include each needed summary once within it. Fail if "
+        "sending would require deleting a preface, draft label, requester-only "
+        "recap, question, or approval request."
+    )
+    if candidate.notes is not None:
+        ids += (CANDIDATE_NOTES_ID,)
+        description += (
+            " Check the notes separately: they must be useful only to the requester, "
+            "grounded in the request and evidence, and contain no required part of the "
+            "recipient-facing answer."
+        )
+    return (
+        ReviewCriterion(
+            "delivery:copy_ready",
+            description,
+            (EvidenceRequirement("candidate", "text", ids),),
+        ),
+    )
+
+
 def _require_fixed_evidence(case: ActionFeedbackRepairCase) -> None:
     available: dict[tuple[EvidenceRole, EvidenceModality], set[str]] = {}
     for unit in case.evidence:
@@ -273,6 +313,8 @@ def _require_reviewed_candidate(
     }
     if candidate.text is not None and CANDIDATE_ANSWER_ID not in reviewed_ids:
         raise FeedbackRepairError("A passing review did not cite the revised answer")
+    if candidate.notes is not None and CANDIDATE_NOTES_ID not in reviewed_ids:
+        raise FeedbackRepairError("A passing review did not cite the requester notes")
     if any(
         not any(unit.evidence_id in reviewed_ids for unit in artifact.evidence)
         for artifact in candidate.artifacts
@@ -300,6 +342,14 @@ def _copy_candidate(candidate: RepairCandidate) -> RepairCandidate:
 
 
 def _candidate_evidence(candidate: RepairCandidate) -> tuple[ReviewEvidence, ...]:
+    if candidate.notes is not None and (
+        candidate.text is None
+        or not candidate.notes.strip()
+        or len(candidate.notes) > ACTION_MESSAGE_CONTENT_MAX_CODEPOINTS
+    ):
+        raise InvalidRepairCandidateError(
+            "Invalid requester notes for the revised answer"
+        )
     if candidate.text is None and not candidate.artifacts:
         raise FeedbackRepairError("A repair attempt must produce an answer or a file")
     try:
@@ -320,8 +370,17 @@ def _candidate_evidence(candidate: RepairCandidate) -> tuple[ReviewEvidence, ...
             ReviewEvidence(
                 evidence_id=CANDIDATE_ANSWER_ID,
                 role="candidate",
-                locator="Revised Action answer",
+                locator="Copy-ready Action answer",
                 text=candidate.text,
+            )
+        )
+    if candidate.notes is not None:
+        units.append(
+            ReviewEvidence(
+                evidence_id=CANDIDATE_NOTES_ID,
+                role="candidate",
+                locator="Notes for the requester only",
+                text=candidate.notes,
             )
         )
     for artifact in candidate.artifacts:
@@ -380,6 +439,11 @@ async def make_text_repair_candidate(
             if attempt.previous_candidate is None
             else attempt.previous_candidate.text
         ),
+        "previous_notes": (
+            None
+            if attempt.previous_candidate is None
+            else attempt.previous_candidate.notes
+        ),
         "failed_findings": [asdict(finding) for finding in attempt.failed_findings],
     }
     turn = await send_tool_call(
@@ -396,12 +460,18 @@ async def make_text_repair_candidate(
         len(turn.calls) != 1
         or turn.dropped_call_names
         or turn.call.name != _TEXT_TOOL.name
-        or turn.call.arguments.keys() != {"text"}
+        or "text" not in turn.call.arguments
+        or turn.call.arguments.keys() - {"text", "notes"}
     ):
         raise FeedbackRepairError("Expected one complete revised answer")
     answer = turn.call.arguments["text"]
+    notes = turn.call.arguments.get("notes")
+    if notes is not None and (answer is None or not isinstance(notes, str)):
+        raise InvalidRepairCandidateError(
+            "Invalid requester notes for the revised answer"
+        )
     if answer is None:
         return None
     if not isinstance(answer, str):
         raise FeedbackRepairError("Revised answer must be text or null")
-    return RepairCandidate(text=answer)
+    return RepairCandidate(text=answer, notes=notes)

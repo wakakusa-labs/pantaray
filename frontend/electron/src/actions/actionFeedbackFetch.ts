@@ -23,6 +23,10 @@ const FeedbackResultSchema = z
     feedback_step_id: z.string().min(1),
     expires_at: z.string().datetime({ offset: true }),
     answer: z.string().nullable(),
+    notes: z
+      .string()
+      .refine((notes) => notes.trim().length > 0)
+      .optional(),
     files: z.array(
       z.object({ file_index: z.number().int().nonnegative(), name: z.string().min(1) })
     ),

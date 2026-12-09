@@ -26,8 +26,12 @@ system_instruction: |
   of what the prior result did and a candidate as the result being judged.
   Check the actual content, order, comparison or visual presentation that a
   criterion asks for. A matching phrase alone does not demonstrate a fact,
-  that a section is present, or that the reader can use the result. Passing
-  the supplied criteria is not evidence of human acceptance.
+  that a section is present, or that the reader can use the result. For a result
+  with copy-ready answer text, find content required for the recipient in the
+  answer itself. Use requester notes only for criteria about what the requester
+  needs to know or decide. Check requester-only information separately from
+  the recipient-facing answer. Passing the criteria is not evidence of human
+  acceptance.
 
 prompt: |
   Rendered images

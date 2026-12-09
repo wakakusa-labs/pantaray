@@ -22,7 +22,6 @@ from pydantic import (
 )
 
 from pantaray_agents.agents.action_feedback.repair import (
-    CANDIDATE_ANSWER_ID,
     ActionFeedbackRepairCase,
     VerifiedRepair,
     make_text_repair_candidate,
@@ -365,7 +364,7 @@ def _text_repair_case(
                 (
                     EvidenceRequirement("source", "text", ("source:correction",)),
                     EvidenceRequirement("baseline", "text", ("baseline:answer",)),
-                    EvidenceRequirement("candidate", "text", (CANDIDATE_ANSWER_ID,)),
+                    EvidenceRequirement("candidate", "text"),
                 ),
             )
             for index, criterion in enumerate(brief.criteria, start=1)

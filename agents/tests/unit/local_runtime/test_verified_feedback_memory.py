@@ -148,7 +148,19 @@ async def _repair() -> VerifiedRepair:
                                         "quote": "Total: 15 credits.",
                                     }
                                 ],
-                            }
+                            },
+                            {
+                                "criterion_id": "delivery:copy_ready",
+                                "status": "pass",
+                                "reason": "The answer contains the requested breakdown only.",
+                                "citations": [
+                                    {
+                                        "evidence_id": CANDIDATE_ANSWER_ID,
+                                        "modality": "text",
+                                        "quote": "Total: 15 credits.",
+                                    }
+                                ],
+                            },
                         ]
                     },
                 ),
@@ -185,7 +197,7 @@ def _record(
                 connection=connection,
                 payload=payload,
                 repair=repair,
-                criteria=_CRITERIA,
+                criteria=repair.criteria,
                 feedback_excerpt=_FEEDBACK,
                 source_event_id=terminal,
                 result_sha256=result_sha256,
@@ -393,13 +405,16 @@ async def test_invalid_verdict_and_wrong_baseline_do_not_reach_memory(
 ) -> None:
     payload, terminal = await _claim_feedback(runtime, feedback_hook)
     passed = await _repair()
-    (finding,) = passed.review.findings
+    finding, delivery = passed.review.findings
     failed = replace(
-        passed, review=QualityReview((finding.model_copy(update={"status": "fail"}),))
+        passed,
+        review=QualityReview((finding.model_copy(update={"status": "fail"}), delivery)),
     )
     different_criteria = replace(
         passed,
-        review=QualityReview((finding.model_copy(update={"criterion_id": "scope"}),)),
+        review=QualityReview(
+            (finding.model_copy(update={"criterion_id": "scope"}), delivery)
+        ),
     )
     for candidate in (failed, different_criteria):
         with pytest.raises(MigrationError, match="every criterion"):

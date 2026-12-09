@@ -143,6 +143,9 @@ export const validInvokeChannels = [
   'action:discardAttachment',
   'action:readConversationPage',
   'action:readToolOutputPage',
+  'action:readFeedbackResult',
+  'action:downloadFeedbackFile',
+  'action:discardFeedbackResult',
   // The single chat (main window only)
   'chat:sendMessage',
   'chat:listItems',

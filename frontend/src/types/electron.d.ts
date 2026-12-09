@@ -1,3 +1,4 @@
+import type { ElectronActions } from './electronActions';
 import type { CaptureEditingRequest } from '../../electron/src/screenshot/captureEditing';
 import type {
   CapturePrivacySettings,
@@ -35,31 +36,13 @@ import type {
 } from './websocket';
 import type { UiLanguage } from '../i18n/types';
 import type {
-  ActionMessageRequest,
-  ActionMessageSubmitResult,
-  ActionResumeRequest,
-  ActionStopRequest,
-  ActionToolOutputDetail,
-  ActionWithdrawMessageRequest,
-  ActionWithdrawMessageResult,
-} from '../../electron/src/actions/actionContracts';
-import type {
-  ActionConversationPageReadResult,
-  ActionConversationPageRequest,
-  ActionToolOutputRequest,
-} from '../../electron/src/actions/actionFetch';
-import type { UserBrowserId } from '../../electron/src/browser/browserContract';
-import type {
   BrowserViewUpdate,
   BrowserViewWatchResult,
 } from '../../electron/src/browser/pageViewer';
-import type { ActionLiveUpdate } from '../../electron/src/actions/actionLiveCore';
-import type { TaskDraftChange } from '../../electron/src/actions/taskDraftStore';
 import type {
   SuggestionRateRequest,
   SuggestionRatingView,
 } from '../../electron/src/suggestions/suggestionRating';
-import type { TaskDraft, TaskDraftWork } from '../../electron/src/ipc/schemas/taskDrafts';
 import type {
   ChatItem,
   ChatItemPage,
@@ -106,10 +89,7 @@ import type {
   TodoImportStartRequest,
   TodoImportWriteRequest,
 } from '../../electron/src/todos/todoImportContracts';
-import type { ActionImageAttachResult } from '../../electron/src/ipc/schemas/actionImages';
-import type { ActionAttachFileResult } from '../../electron/src/ipc/schemas/actionAttachments';
 import type { OverlayOpenTaskRequest } from '../../electron/src/ipc/schemas/overlay';
-import type { ActionImageMimeType } from '../../electron/src/protocol/imageStoragePath';
 import type {
   ActionFileOpenResult,
   ActionFileOpenWithResult,
@@ -400,52 +380,7 @@ declare global {
       clipboard?: {
         writeText: (text: string) => Promise<void>;
       };
-      actions?: {
-        submitMessage: (request: ActionMessageRequest) => Promise<ActionMessageSubmitResult>;
-        resumeAction: (request: ActionResumeRequest) => Promise<ActionMessageSubmitResult>;
-        withdrawMessage: (
-          request: ActionWithdrawMessageRequest
-        ) => Promise<ActionWithdrawMessageResult>;
-        /** Main window only: shows the Action in place; updates arrive on onConversationUpdated. */
-        openConversation: (request: { actionId: string }) => Promise<void>;
-        /** Stops the run the window shows; rejects when the Stop was not accepted. */
-        stopAction: (request: ActionStopRequest) => Promise<void>;
-        /**
-         * Brings the browser the Action waits on to the front, on its debugging settings while
-         * those are off; a failure is only logged.
-         */
-        openUserBrowser: (request: {
-          browser: UserBrowserId;
-          kind: 'debugging_off' | 'allow';
-        }) => Promise<void>;
-        /**
-         * Stops that run and, once it has ended, resumes it with the messages waiting for it.
-         * Rejects when the Stop was not accepted.
-         */
-        sendNow: (request: ActionStopRequest) => Promise<void>;
-        attachImage: (request: {
-          bytes: ArrayBuffer;
-          declaredMimeType: ActionImageMimeType;
-        }) => Promise<ActionImageAttachResult>;
-        revealImage: (request: { storagePath: string }) => Promise<{ revealed: boolean }>;
-        /** Stages a document; the returned id goes into the next message's `files`. */
-        attachFile: (request: {
-          bytes: ArrayBuffer;
-          name: string;
-        }) => Promise<ActionAttachFileResult>;
-        discardAttachment: (request: { attachmentId: string }) => Promise<void>;
-        /** Subscribes this composer to a task's shared draft and returns it. */
-        openDraft: (request: { work: TaskDraftWork }) => Promise<TaskDraft | null>;
-        updateDraft: (request: { work: TaskDraftWork; draft: TaskDraft }) => Promise<void>;
-        closeDraft: (request: { work: TaskDraftWork }) => Promise<void>;
-        /** Another window changed a task's draft; `draft` is null once it is cleared. */
-        onDraftChanged: (callback: (change: TaskDraftChange) => void) => () => void;
-        readConversationPage: (
-          request: ActionConversationPageRequest
-        ) => Promise<ActionConversationPageReadResult>;
-        readToolOutputPage: (request: ActionToolOutputRequest) => Promise<ActionToolOutputDetail>;
-        onConversationUpdated: (callback: (update: ActionLiveUpdate) => void) => () => void;
-      };
+      actions?: ElectronActions;
       /**
        * Main window only: the app's page an Action works on, view only. A watch shows the page the
        * Action touched last and follows it; a new watch replaces the window's earlier one.

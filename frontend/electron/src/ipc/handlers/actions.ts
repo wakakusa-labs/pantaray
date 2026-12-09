@@ -10,6 +10,11 @@ import type {
   ActionMessageSubmitResult,
   ActionWithdrawMessageResult,
 } from '../../actions/actionContracts';
+import {
+  ActionFeedbackActionSchema,
+  ActionFeedbackFileSchema,
+  ActionFeedbackRevisionSchema,
+} from '../../actions/actionFeedbackFetch';
 import { LocalBackendRequestError } from '../../localBackend/client';
 import { answeredSendOutcome, sendWork, type TaskSendOutcome } from '../../actions/taskDraftStore';
 import {
@@ -300,6 +305,21 @@ export function registerActionHandlers(ctx: MainContext, registrar: IpcRegistrar
       throw error;
     }
   });
+  registrar.handle('action:readFeedbackResult', async (_event, request) =>
+    ctx.actions.readFeedbackResult(
+      parseInput(ActionFeedbackActionSchema, 'action:readFeedbackResult', request)
+    )
+  );
+  registrar.handle('action:downloadFeedbackFile', async (_event, request) =>
+    ctx.actions.downloadFeedbackFile(
+      parseInput(ActionFeedbackFileSchema, 'action:downloadFeedbackFile', request)
+    )
+  );
+  registrar.handle('action:discardFeedbackResult', async (_event, request) =>
+    ctx.actions.discardFeedbackResult(
+      parseInput(ActionFeedbackRevisionSchema, 'action:discardFeedbackResult', request)
+    )
+  );
   registrar.handle('action:readToolOutputPage', async (_event, request) =>
     ctx.actions.readToolOutputPage(
       parseInput(ActionToolOutputRequestSchema, 'action:readToolOutputPage', request)

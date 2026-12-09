@@ -1,5 +1,9 @@
+import { readFile } from 'node:fs/promises';
 import { test, expect, type Page } from '@playwright/test';
 import type { Plugin, ViteDevServer } from 'vite';
+import { parseActionConversationPage } from '../../electron/src/actions/actionContracts';
+import type { ActionFeedbackResult } from '../../electron/src/actions/actionFeedbackFetch';
+import type { ActionLiveUpdate } from '../../electron/src/actions/actionLiveCore';
 import type { ChatItem, ChatItemPage } from '../../electron/src/chat/chatContracts';
 import type { ConversationHistoryListItem } from '../../electron/src/history/historyContracts';
 import { waitForAnimationsToSettle } from './animations';
@@ -133,13 +137,20 @@ const HISTORY: ConversationHistoryListItem[] = [
 async function installBridge(
   page: Page,
   chatPage: ChatItemPage = CHAT,
-  historyItems: ConversationHistoryListItem[] = HISTORY
+  historyItems: ConversationHistoryListItem[] = HISTORY,
+  feedbackUpdate?: ActionLiveUpdate
 ) {
   await page.addInitScript(
-    ({ chat, history }) => {
+    ({ chat, history, feedbackUpdate }) => {
       localStorage.setItem('pantaray_ui_language', 'ja');
       const noop = () => {};
       let sequence = 100;
+      let feedback: ActionFeedbackResult | null = null;
+      if (feedbackUpdate) {
+        window.addEventListener('test:feedback', (event) => {
+          feedback = (event as CustomEvent<ActionFeedbackResult | null>).detail;
+        });
+      }
       Object.defineProperty(window, 'electron', {
         value: {
           ipcRenderer: { on: () => noop, send: noop },
@@ -251,13 +262,26 @@ async function installBridge(
             }),
             attachImage: async () => ({ kind: 'rejected', reason: 'failed' }),
             discardAttachment: async () => undefined,
-            openConversation: () => new Promise(() => {}),
-            onConversationUpdated: () => noop,
+            openConversation: feedbackUpdate ? async () => undefined : () => new Promise(() => {}),
+            onConversationUpdated: (callback: (update: ActionLiveUpdate) => void) => {
+              if (feedbackUpdate) callback(feedbackUpdate);
+              return noop;
+            },
+            ...(feedbackUpdate
+              ? {
+                  readFeedbackResult: async () => feedback,
+                  downloadFeedbackFile: async () =>
+                    new TextEncoder().encode('<p>Verified sample</p>').buffer,
+                  discardFeedbackResult: async () => {
+                    feedback = null;
+                  },
+                }
+              : {}),
           },
         },
       });
     },
-    { chat: chatPage, history: historyItems }
+    { chat: chatPage, history: historyItems, feedbackUpdate }
   );
   await installTaskDrafts(page);
   await page.goto(`${baseUrl}#/history`);
@@ -634,4 +658,123 @@ test('a suggestion the user has not answered has a chip and opens in the detail 
       name: '来週の登壇資料、構成案からスライドの下書きを作っておきましょうか？',
     })
   ).toBeVisible();
+});
+
+test('a verified revision arrives quietly, saves exact bytes, expires and can be discarded', async ({
+  page,
+}, info) => {
+  const fixedTime = '2026-12-10T00:00:00.000Z';
+  await page.clock.install({ time: new Date(fixedTime) });
+  await installBridge(page, CHAT, HISTORY, {
+    kind: 'action_updated',
+    snapshot: {
+      actionId: 'estimate',
+      page: parseActionConversationPage({
+        action: {
+          action_id: 'estimate',
+          suggestion_id: null,
+          status: 'success',
+          latest_run_id: 'run-1',
+          approved_suggestion: null,
+          resumable: false,
+        },
+        runs: [
+          {
+            run_id: 'run-1',
+            status: 'success',
+            started_at: '2026-12-09T23:00:00.000000Z',
+            completed_at: '2026-12-09T23:01:00.000000Z',
+            completion_event_id: 'finished',
+            final_output: '数量と前提を見積書にまとめました。',
+            error: null,
+            entries: [
+              { sequence: 2, content: '納期と対象範囲を明確にして。' },
+              { sequence: 1, content: '見積書のたたき台を作って。' },
+            ].map(({ sequence, content }) => ({
+              step_kind: 'user',
+              step_id: `step-${sequence}`,
+              step_number: sequence,
+              content,
+              chat_note: null,
+              approved_suggestion: null,
+              message_id: `message-${sequence}`,
+              accepted_sequence: sequence,
+              images: [],
+              project_refs: [],
+              status: 'adopted',
+            })),
+          },
+        ],
+        unadopted_messages: [],
+        next_cursor: null,
+      }),
+      pageVersion: 1,
+      transientToolSteps: [],
+      approvalBlockers: [],
+      userBrowserWaits: [],
+      appBrowserLive: false,
+      lifecycle: null,
+    },
+  });
+  await sidebarOf(page)
+    .getByRole('button', { name: /^見積書のたたき台を作る/ })
+    .click();
+  await expect(page.getByText('数量と前提を見積書にまとめました。')).toBeVisible();
+  const card = page.getByRole('region', { name: '検証済みの修正版' });
+  await expect(card).toHaveCount(0);
+
+  const update = (processId: string, expireAfterMs: number) =>
+    page.evaluate(
+      ({ processId: id, expireAfterMs: delay }) => {
+        window.dispatchEvent(
+          new CustomEvent('test:feedback', {
+            detail: {
+              process_id: id,
+              feedback_step_id: 'step-2',
+              expires_at: new Date(Date.now() + delay).toISOString(),
+              answer: '納期を発注から10営業日と明記し、対象範囲を設計と初期設定に絞りました。',
+              files: [{ file_index: 0, name: '見積書_修正版.html' }],
+            } satisfies ActionFeedbackResult,
+          })
+        );
+      },
+      { processId, expireAfterMs }
+    );
+  await update('verified-1', 120_000);
+  // No new Action event is needed when the separate verifier finishes.
+  await page.clock.fastForward(15_000);
+  await expect(card).toBeVisible();
+  await card.scrollIntoViewIfNeeded();
+  await waitForAnimationsToSettle(page);
+  await saveScreenshot(page, info, 'verified-revision-desktop');
+
+  const save = card.getByRole('button', { name: '見積書_修正版.htmlを保存' });
+  await save.focus();
+  await expect(save).toBeFocused();
+  const downloading = page.waitForEvent('download');
+  await page.keyboard.press('Enter');
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe('見積書_修正版.html');
+  expect(await readFile((await download.path())!, 'utf8')).toBe('<p>Verified sample</p>');
+  await expect(page).toHaveURL(/action:estimate$/);
+
+  await page.setViewportSize({ width: 620, height: 780 });
+  await expect(card).toBeVisible();
+  await saveScreenshot(page, info, 'verified-revision-narrow');
+  expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.clock.fastForward(120_001);
+  await expect(card).toHaveCount(0);
+  await expect(page.locator('.action-task__conversation')).toBeFocused();
+
+  await update('verified-2', 120_000);
+  // A foreground return checks the current result again.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(card).toBeVisible();
+  const discard = card.getByRole('button', { name: '捨てる' });
+  await discard.focus();
+  await page.keyboard.press('Enter');
+  await expect(card).toHaveCount(0);
+  await expect(page.locator('.action-task__conversation')).toBeFocused();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(card).toHaveCount(0);
 });

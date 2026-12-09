@@ -61,6 +61,18 @@ const ALLOWED_LOCAL_BACKEND_ROUTES: ReadonlyArray<{
     methods: new Set(['GET']),
   },
   {
+    path: /^\/v1\/agents\/users\/[^/]+\/actions\/[^/]+\/feedback-result$/,
+    methods: new Set(['GET']),
+  },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/actions\/[^/]+\/feedback-result\/[^/]+$/,
+    methods: new Set(['DELETE']),
+  },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/actions\/[^/]+\/feedback-result\/[^/]+\/files\/\d+$/,
+    methods: new Set(['GET']),
+  },
+  {
     path: /^\/v1\/agents\/users\/[^/]+\/actions\/[^/]+\/approvals$/,
     methods: new Set(['POST']),
   },
@@ -304,79 +316,122 @@ export function createLocalBackendClient(params: {
   getRuntimeBackendUrl: () => string | null;
   getLocalApiToken: () => string | null;
   getRuntimeState: RuntimeStateAccessor;
-}): {
-  requestJson: <T>(request: LocalBackendRequest) => Promise<T>;
-} {
-  return {
-    requestJson: async <T>(request: LocalBackendRequest): Promise<T> => {
-      const localApiToken = requireLocalApiToken(
-        params.getRuntimeState(),
-        params.getLocalApiToken()
-      );
-      const url = buildRequestUrl(
-        params.getRuntimeBackendUrl(),
-        request.path,
-        request.method,
-        request.query
-      );
+}) {
+  const requestBody = async <T>(
+    request: LocalBackendRequest,
+    accept: string,
+    read: (response: Response) => Promise<T>
+  ): Promise<T> => {
+    const localApiToken = requireLocalApiToken(params.getRuntimeState(), params.getLocalApiToken());
+    const url = buildRequestUrl(
+      params.getRuntimeBackendUrl(),
+      request.path,
+      request.method,
+      request.query
+    );
 
-      let response: Response;
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: request.method,
+        redirect: 'error',
+        headers: {
+          Authorization: `Bearer ${localApiToken}`,
+          Accept: accept,
+          ...(request.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
+        ...(request.timeoutMs === undefined
+          ? {}
+          : { signal: AbortSignal.timeout(request.timeoutMs) }),
+      });
+    } catch (error) {
+      const timeoutError = asTimeoutRequestError(error, url);
+      if (timeoutError) throw timeoutError;
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new LocalBackendRequestError(
+        `Failed to reach local backend endpoint: ${url} (${detail})`
+      );
+    }
+
+    if (!response.ok) {
+      let errorPayload: unknown = null;
       try {
-        response = await fetch(url, {
-          method: request.method,
-          redirect: 'error',
-          headers: {
-            Authorization: `Bearer ${localApiToken}`,
-            Accept: 'application/json',
-            ...(request.body === undefined ? {} : { 'Content-Type': 'application/json' }),
-          },
-          ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
-          ...(request.timeoutMs === undefined
-            ? {}
-            : { signal: AbortSignal.timeout(request.timeoutMs) }),
-        });
+        errorPayload = (await response.json()) as unknown;
       } catch (error) {
         const timeoutError = asTimeoutRequestError(error, url);
         if (timeoutError) throw timeoutError;
-        const detail = error instanceof Error ? error.message : String(error);
-        throw new LocalBackendRequestError(
-          `Failed to reach local backend endpoint: ${url} (${detail})`
-        );
+        errorPayload = null;
       }
-
-      if (!response.ok) {
-        let errorPayload: unknown = null;
-        try {
-          errorPayload = (await response.json()) as unknown;
-        } catch (error) {
-          const timeoutError = asTimeoutRequestError(error, url);
-          if (timeoutError) throw timeoutError;
-          errorPayload = null;
-        }
-        if (response.status === 401) {
-          const detail = extractErrorDetail(errorPayload, AUTHENTICATION_REQUIRED_FALLBACK_MESSAGE);
-          throw new LocalBackendRequestError(
-            detail.message,
-            response.status,
-            detail.errorCode ?? AUTHENTICATION_REQUIRED_ERROR_CODE
-          );
-        }
-        const fallback = 'Local backend request failed.';
-        const detail = extractErrorDetail(errorPayload, fallback);
+      if (response.status === 401) {
+        const detail = extractErrorDetail(errorPayload, AUTHENTICATION_REQUIRED_FALLBACK_MESSAGE);
         throw new LocalBackendRequestError(
           detail.message,
           response.status,
-          detail.errorCode,
-          errorPayload
+          detail.errorCode ?? AUTHENTICATION_REQUIRED_ERROR_CODE
         );
       }
-      // 204 carries no body; its callers type the result as `void`.
-      if (response.status === 204) return undefined as T;
-      try {
-        return (await response.json()) as T;
-      } catch (error) {
-        throw asTimeoutRequestError(error, url) ?? error;
-      }
-    },
+      const fallback = 'Local backend request failed.';
+      const detail = extractErrorDetail(errorPayload, fallback);
+      throw new LocalBackendRequestError(
+        detail.message,
+        response.status,
+        detail.errorCode,
+        errorPayload
+      );
+    }
+    try {
+      return await read(response);
+    } catch (error) {
+      throw asTimeoutRequestError(error, url) ?? error;
+    }
   };
+
+  return {
+    requestJson: <T>(request: LocalBackendRequest): Promise<T> =>
+      requestBody(
+        request,
+        'application/json',
+        async (response) =>
+          // 204 carries no body; its callers type the result as void.
+          (response.status === 204 ? undefined : await response.json()) as T
+      ),
+    requestBytes: (request: LocalBackendRequest, maxBytes: number): Promise<ArrayBuffer> =>
+      requestBody(request, 'application/octet-stream', (response) =>
+        readBinaryResponse(response, maxBytes)
+      ),
+  };
+}
+
+async function readBinaryResponse(response: Response, maxBytes: number): Promise<ArrayBuffer> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new LocalBackendRequestError('Missing local backend binary response.');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    if (response.headers.get('Content-Type') !== 'application/octet-stream') {
+      throw new LocalBackendRequestError('Unexpected local backend binary content type.');
+    }
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        throw new LocalBackendRequestError('Local backend binary response exceeds the byte limit.');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    // The reader also owns cleanup when the stream is rejected before being fully read.
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes.buffer;
 }

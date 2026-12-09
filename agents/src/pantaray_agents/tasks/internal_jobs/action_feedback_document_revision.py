@@ -64,6 +64,7 @@ from pantaray_agents.local_runtime.runtime.action_feedback_page_evidence import 
 from pantaray_agents.local_runtime.runtime.action_feedback_queue import (
     ActionFeedbackJobPayload,
 )
+from pantaray_agents.local_runtime.runtime.browser_relay import BrowserOperationDone
 from pantaray_agents.local_runtime.tooling.action_feedback_document_tools import (
     build_feedback_document_tools,
 )
@@ -80,14 +81,12 @@ from pantaray_agents.local_runtime.tooling.documents import (
 from pantaray_agents.local_runtime.tooling.suggestion_research.commands import (
     PinnedFolder,
 )
-from pantaray_agents.local_runtime.tooling.suggestion_research.html_pages import (
-    SAVE_HTML_AS_PDF_TOOL_ID,
-)
 from pantaray_agents.schema.agent.action_message_codec import (
     render_action_user_visible_text,
 )
-from pantaray_agents.tools.contract import ReactToolCall, ReactToolRegistry
-from pantaray_llm.contracts.tool_use import LlmToolCall
+from pantaray_agents.tools.contract import BrokerPolicyError
+
+from .action_feedback_html_screen_evidence import action_feedback_html_screen_evidence
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -180,7 +179,9 @@ async def revise_action_feedback_documents(
             ReviewEvidence(_CORRECTION, "source", "User correction", text=feedback),
         ]
         for slot, file in enumerate(baseline, start=1):
-            pdf = await _to_pdf(file, context=context, root=root)
+            pdf, _ = await _capture_document(
+                file, context=context, root=root, include_screen=False
+            )
             extracted = await asyncio.to_thread(_extract_pdf, pdf)
             evidence_id = _text_id("baseline", slot)
             fixed.append(
@@ -223,14 +224,37 @@ async def revise_action_feedback_documents(
                 artifacts = []
                 page_count = 0
                 for slot, file in enumerate(latest, start=1):
-                    pdf = await _to_pdf(file, context=context, root=root)
+                    html = _format(file.key) == "html"
+                    pdf, screen = await _capture_document(
+                        file, context=context, root=root, include_screen=html
+                    )
+                    screen_artifact = f"candidate:{slot}"
+                    tiles: tuple[ReviewEvidence, ...] = ()
+                    if html:
+                        if screen is None:
+                            raise ActionFeedbackDocumentEvidenceError(
+                                "HTML browser screen was not captured"
+                            )
+                        try:
+                            tiles = await pages.enter_async_context(
+                                action_feedback_html_screen_evidence(
+                                    user_id=context.user_id,
+                                    capture=screen,
+                                    artifact_id=screen_artifact,
+                                )
+                            )
+                        except DocumentExtractionError as exc:
+                            raise ActionFeedbackDocumentEvidenceError(str(exc)) from exc
                     extracted = await asyncio.to_thread(_extract_pdf, pdf)
-                    page_count += extracted.total_units
+                    page_count += extracted.total_units + len(tiles)
                     if page_count > _MAX_REVIEW_PAGES:
                         raise ActionFeedbackDocumentEvidenceError(
                             "The candidate has too many pages to verify completely"
                         )
-                    rendered: list[ReviewEvidence] = []
+                    rendered = list(tiles)
+                    print_artifact = (
+                        f"{screen_artifact}:print" if html else screen_artifact
+                    )
                     for start in range(
                         1, extracted.total_units + 1, MAX_RENDERED_PAGES
                     ):
@@ -242,7 +266,7 @@ async def revise_action_feedback_documents(
                                 action_feedback_pdf_evidence(
                                     user_id=context.user_id,
                                     pdf_bytes=pdf,
-                                    artifact_id=f"candidate:{slot}",
+                                    artifact_id=print_artifact,
                                     role="candidate",
                                     python_executable=python,
                                     pages=tuple(range(start, stop)),
@@ -256,7 +280,18 @@ async def revise_action_feedback_documents(
                             raise ActionFeedbackDocumentEvidenceError(
                                 "Document page count changed during review"
                             )
-                        rendered.extend(review_pages.evidence)
+                        if html:
+                            rendered.extend(
+                                replace(
+                                    item,
+                                    locator=f"{screen_artifact}, HTML print page {number}",
+                                )
+                                for number, item in enumerate(
+                                    review_pages.evidence, start=start
+                                )
+                            )
+                        else:
+                            rendered.extend(review_pages.evidence)
                     text_id = _text_id("candidate", slot)
                     text = ReviewEvidence(
                         text_id, "candidate", file.key, text=extracted.text
@@ -401,9 +436,7 @@ def _freeze_candidate(
         ) from exc
 
 
-def _read_file(
-    folder_fd: int, name: str, size_limit: int, *, exact: bool = True
-) -> bytes:
+def _read_file(folder_fd: int, name: str, size_limit: int) -> bytes:
     fd = open_regular_file_at_descriptor(
         parent_descriptor=folder_fd, relative_path=name
     )
@@ -411,11 +444,7 @@ def _read_file(
         if os.fstat(handle.fileno()).st_nlink != 1:
             raise ActionFeedbackDocumentEvidenceError("Candidate refers to a hard link")
         content = handle.read(size_limit + 1)
-    if (
-        not content
-        or len(content) > size_limit
-        or (exact and len(content) != size_limit)
-    ):
+    if not content or len(content) != size_limit:
         raise ActionFeedbackDocumentEvidenceError(
             "Candidate size changed or exceeds the byte budget"
         )
@@ -439,68 +468,49 @@ def _match_deliverables(
     return ordered
 
 
-async def _to_pdf(
+async def _capture_document(
     file: ActionFeedbackDocumentFile,
     *,
     context: DocumentFeedbackWorkspace,
     root: Path,
-) -> bytes:
+    include_screen: bool,
+) -> tuple[bytes, BrowserOperationDone | None]:
     if _format(file.key) == "pdf":
-        return file.content
-    with TemporaryDirectory(dir=root, prefix="offline-print-") as directory:
-        print_root = Path(directory)
-        inputs = print_root / "inputs"
+        return file.content, None
+    with _attempt_workspace(root, context) as workspace:
+        inputs = workspace.candidate_folder.parent / "html-input"
         inputs.mkdir(mode=0o700)
-        frozen_name = "document.html"
-        (inputs / frozen_name).write_bytes(file.content)
-        printing = replace(
-            context,
-            input_folder=inputs,
-            candidate_folder=print_root / "print",
-            spill_root=print_root / "spill",
-        )
-        printing.candidate_folder.mkdir(mode=0o700)
-        printing.spill_root.mkdir(mode=0o700)
+        frozen = inputs / "document.html"
+        frozen.write_bytes(file.content)
         tools = await asyncio.to_thread(
-            build_feedback_document_tools, printing, input_paths=(frozen_name,)
+            build_feedback_document_tools,
+            replace(workspace, input_folder=inputs),
+            input_paths=(frozen.name,),
         )
-        result = await ReactToolRegistry(tools.definitions).execute(
-            ReactToolCall.from_llm_call(
-                LlmToolCall(
-                    call_id="verify-html",
-                    name=SAVE_HTML_AS_PDF_TOOL_ID,
-                    arguments={
-                        "path": str(inputs / frozen_name),
-                        "pdf_path": "document.pdf",
-                    },
-                )
-            ),
-            0,
-        )
-        output = result.output
-        if result.status != "success":
-            code = output.get("error_code") if isinstance(output, dict) else None
-            if code not in (
+        try:
+            _, capture = await tools.html_pages.capture(
+                str(frozen), include_screen=include_screen
+            )
+        except BrokerPolicyError as exc:
+            if exc.code not in (
                 "BROWSER_NAVIGATION_FAILED",
                 "BROWSER_TIMED_OUT",
                 "BROWSER_RENDERER_CRASHED",
                 "BROWSER_ACTION_FAILED",
             ):
-                raise RuntimeError(f"Offline HTML printer failed: {code}")
-        if not isinstance(output, dict) or output.get("blocked_requests") != []:
+                raise
+            raise ActionFeedbackDocumentEvidenceError(
+                "The browser could not capture or print the standalone HTML"
+            ) from exc
+        if capture.blocked:
             raise ActionFeedbackDocumentEvidenceError(
                 "HTML could not be checked as a standalone offline document"
             )
-        try:
-            fd = open_directory_descriptor(root_path=printing.candidate_folder)
-            try:
-                return _read_file(fd, "document.pdf", MAX_DOCUMENT_BYTES, exact=False)
-            finally:
-                os.close(fd)
-        except (DescriptorPathError, OSError) as exc:
+        if len(capture.pdf) > MAX_DOCUMENT_BYTES:
             raise ActionFeedbackDocumentEvidenceError(
-                "Offline HTML print is unavailable"
-            ) from exc
+                "The printed HTML exceeds the document byte budget"
+            )
+        return capture.pdf, capture.screen
 
 
 def _extract_pdf(pdf: bytes) -> ExtractedDocument:
@@ -537,6 +547,15 @@ def _content_criteria(
                 EvidenceRequirement("baseline", "text", (_text_id("baseline", slot),)),
                 EvidenceRequirement(
                     "candidate", "text", (_text_id("candidate", slot),)
+                ),
+                *(
+                    (
+                        EvidenceRequirement(
+                            "candidate", "visual", (f"candidate:{slot}:screen:1",)
+                        ),
+                    )
+                    if kind == "html"
+                    else ()
                 ),
             ),
         )

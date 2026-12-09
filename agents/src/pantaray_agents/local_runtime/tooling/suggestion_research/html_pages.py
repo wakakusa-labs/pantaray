@@ -30,7 +30,9 @@ from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.websocket.server_messages import (
     BrowserFileTarget,
     BrowserNavigateOperation,
+    BrowserOperation,
     BrowserPrintOperation,
+    BrowserScreenshotOperation,
 )
 from pantaray_agents.tools.contract import (
     BrokerPolicyError,
@@ -84,7 +86,7 @@ BLOCKED_REQUESTS_NOTE: Final = "Some resources were refused; see blocked_request
 _RETRY_ONCE_HINT: Final = (
     "Try once more; if it fails again, tell the user the page could not be checked."
 )
-# Only the codes a navigate to a local file and a print can end in have a hint.
+# Only operations on the offline local page can produce these hints.
 _FAILURE_HINTS: Final[dict[BrowserRelayFailureCode, str]] = {
     "BROWSER_NAVIGATION_FAILED": "Check that the file is a complete HTML page.",
     "BROWSER_TIMED_OUT": (
@@ -105,9 +107,10 @@ type _Run = Callable[[ReactToolCall, BaseModel], Awaitable[ReactToolResult]]
 
 
 @dataclass(frozen=True, slots=True)
-class _Printed:
+class BackgroundHtmlCapture:
     pdf: bytes
     blocked: tuple[BrowserBlockedRequest, ...]
+    screen: BrowserOperationDone | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,7 +198,10 @@ class BackgroundHtmlPages:
 
         return execute
 
-    async def _print(self, raw_path: str) -> tuple[ReadTarget, _Printed]:
+    async def capture(
+        self, raw_path: str, *, include_screen: bool = False
+    ) -> tuple[ReadTarget, BackgroundHtmlCapture]:
+        """Capture offline screen and print evidence in one isolated session."""
         scope = self.files.scope
         target = resolve_html_file(scope=scope, raw_path=raw_path)
         owner = self.resolve_owner()
@@ -204,16 +210,14 @@ class BackgroundHtmlPages:
                 target,
                 BrowserRelayFailed(
                     code="BROWSER_SESSION_GONE",
-                    message="This Suggestion has no run to own a browser.",
+                    message="This background job has no run to own a browser.",
                     network=(),
                 ),
             )
         # The network is off, as for make-stage commands: the page reaches no host.
         policy = browser_page_policy(scope, allow_network=False)
 
-        async def operate(
-            operation: BrowserNavigateOperation | BrowserPrintOperation,
-        ) -> BrowserOperationDone:
+        async def operate(operation: BrowserOperation) -> BrowserOperationDone:
             outcome = await request_browser_operation(
                 db_path=owner.db_path,
                 busy_timeout_ms=owner.busy_timeout_ms,
@@ -240,6 +244,13 @@ class BackgroundHtmlPages:
                         ),
                     )
                 )
+                screen = (
+                    await operate(
+                        BrowserScreenshotOperation(action="screenshot", full_page=True)
+                    )
+                    if include_screen
+                    else None
+                )
                 printed = await operate(BrowserPrintOperation(action="print"))
             finally:
                 await close_browser_session(
@@ -247,17 +258,19 @@ class BackgroundHtmlPages:
                 )
         # The relay has verified the PDF a print answer claims.
         assert printed.artifact is not None
-        return target, _Printed(
+        return target, BackgroundHtmlCapture(
             pdf=printed.artifact,
             blocked=(
                 *loaded.result.page_data.blocked,
+                *(() if screen is None else screen.result.page_data.blocked),
                 *printed.result.page_data.blocked,
             ),
+            screen=screen,
         )
 
     async def _render(self, call: ReactToolCall, request: BaseModel) -> ReactToolResult:
         assert isinstance(request, RenderHtmlPageToolArgs)
-        target, printed = await self._print(request.path)
+        target, printed = await self.capture(request.path)
         drawn, message = await draw_printed_pages(
             pdf=printed.pdf,
             name=target.display_path,
@@ -288,7 +301,7 @@ class BackgroundHtmlPages:
         assert isinstance(request, SaveHtmlAsPdfToolArgs)
         # Refused before printing, so a call that cannot be saved never prints.
         relative = folder_relative(self.folder.path, request.pdf_path)
-        target, printed = await self._print(request.path)
+        target, printed = await self.capture(request.path)
         replaced = await asyncio.to_thread(self._write, relative, printed.pdf)
         notes = [f"Saved {target.display_path} as {relative}."]
         if replaced:
@@ -340,7 +353,7 @@ class BackgroundHtmlPages:
         return existing is not None
 
 
-def _blocked_requests_output(printed: _Printed) -> list[JSONValue]:
+def _blocked_requests_output(printed: BackgroundHtmlCapture) -> list[JSONValue]:
     return [
         {"reason": blocked.reason, "url": blocked.url} for blocked in printed.blocked
     ]

@@ -782,12 +782,11 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
     )
     assert isinstance(correction, StartedActionMessageResult)
     _feedback_tick(runtime, feedback_hook)
-    judge_images = 0
+    reviewed_visuals: set[str] = set()
 
     async def generate_content(
         *, contents: list[str | dict[str, object]], config: GenerateContentConfig
     ) -> object:
-        nonlocal judge_images
         request = config.tool_use
         assert request is not None
         prompt = "".join(part for part in contents if isinstance(part, str))
@@ -864,7 +863,7 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
                                 (screenshot.width // 12, screenshot.height * 11 // 12)
                             )
                             assert green > red
-                            judge_images += 1
+                            reviewed_visuals.add(evidence_id)
                         else:
                             quote = unit["text"].strip().splitlines()[-1]
                             if need["role"] == "baseline":
@@ -908,7 +907,12 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
             with suppress(asyncio.CancelledError):
                 await server
 
-    assert judge_images == 2
+    assert reviewed_visuals == {
+        "candidate:1:page:1",
+        "candidate:2:print:page:1",
+        "candidate:2:screen:1",
+        "candidate:2:screen:2",
+    }
     url = f"/v1/agents/users/{_USER}/actions/{initial.action_id}/feedback-result"
     headers = {"Authorization": f"Bearer {_USER}"}
     response = result_client.get(url, headers=headers)

@@ -67,6 +67,8 @@ def record_event_for(
 ) -> None:
     """Put the event in the inbox of each of ``hook_ids``, in the caller's
     transaction: for a writer that knows which hooks it is for."""
+    if not hook_ids:
+        return
     payload_json = json.dumps(event.payload(), ensure_ascii=False, sort_keys=True)
     connection.executemany(
         """INSERT INTO hook_inbox(hook_id, user_id, event_name, payload_json, occurred_at)

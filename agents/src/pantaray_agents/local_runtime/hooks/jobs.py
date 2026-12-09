@@ -8,6 +8,9 @@ from pathlib import Path
 
 from pantaray_agents.hooks.definitions import RunJob
 from pantaray_agents.hooks.engine import Fire, FireOutcome
+from pantaray_agents.local_runtime.runtime.action_feedback_queue import (
+    enqueue_action_feedback_from_inbox,
+)
 from pantaray_agents.local_runtime.runtime.insight_queue import (
     enqueue_short_insight_job,
 )
@@ -15,6 +18,7 @@ from pantaray_agents.local_runtime.runtime.job_status import (
     ACTIVE_DEDUPE_JOB_STATUSES,
 )
 from pantaray_agents.local_runtime.runtime.job_types import (
+    LOCAL_ACTION_FEEDBACK_JOB_TYPE,
     LOCAL_INSIGHT_JOB_TYPE,
     LOCAL_MEMORY_UPDATE_JOB_TYPE,
     LOCAL_SUGGESTION_JOB_TYPE,
@@ -65,6 +69,16 @@ def enqueue_hook_job(
             busy_timeout_ms=busy_timeout_ms,
             user_id=user_id,
             moment=fire.occurrence,
+        )
+        return "done"
+    if run.job == LOCAL_ACTION_FEEDBACK_JOB_TYPE:
+        enqueue_action_feedback_from_inbox(
+            db_path=db_path,
+            busy_timeout_ms=busy_timeout_ms,
+            user_id=user_id,
+            hook_id=fire.hook.id,
+            events=fire.events,
+            enqueued_at=format_utc_iso(fire.now),
         )
         return "done"
     if run.job == LOCAL_MEMORY_UPDATE_JOB_TYPE:

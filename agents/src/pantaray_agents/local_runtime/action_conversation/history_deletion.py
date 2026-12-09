@@ -106,7 +106,7 @@ _DELETE_STATEMENTS = (
     f"DELETE FROM memory_revisions WHERE user_id = :user_id AND node_id IN ({_COPY_NODES})",
     f"DELETE FROM memory_nodes WHERE user_id = :user_id AND node_id IN ({_COPY_NODES})",
     """DELETE FROM hook_inbox WHERE user_id = :user_id
-         AND event_name = 'action.turn_ended'
+         AND event_name IN ('action.turn_ended', 'action.feedback_requested')
          AND json_extract(payload_json, '$.action_id') = :action_id""",
     # Audits RESTRICT the approval sessions that cascade from the Action.
     """DELETE FROM command_invocation_audits WHERE invocation_id IN (

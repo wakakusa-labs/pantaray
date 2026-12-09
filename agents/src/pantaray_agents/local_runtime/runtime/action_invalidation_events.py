@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from pantaray_agents.local_runtime.hooks.events import ActionFeedbackRequested
+from pantaray_agents.local_runtime.hooks.inbox import record_event
 from pantaray_agents.local_runtime.suggestion_state.public_process_events import (
     append_public_process_event,
 )
@@ -9,6 +11,8 @@ from pantaray_agents.schema.action_conversation import (
     ActionMessageAcceptedEventData,
     ActionMessageAdoptedEventData,
 )
+
+from .action_message_models import ACTION_USER_STEP_NAME
 
 ACTION_MESSAGE_ACCEPTED_EVENT = "action_message_accepted"
 ACTION_MESSAGE_ADOPTED_EVENT = "action_message_adopted"
@@ -31,11 +35,13 @@ def _validate_action_step_identity(
     connection: sqlite3.Connection,
     user_id: str,
     data: ActionInvalidationEventData,
-) -> int | None:
+) -> sqlite3.Row:
     row = connection.execute(
         """
         SELECT action_id, user_id, user_message_id, step_type, accepted_sequence,
-               adopted_process_id
+               adopted_process_id, step_name,
+               (SELECT initial_user_message_id FROM agent_actions
+                WHERE action_id = agent_action_steps.action_id) AS initial_user_message_id
         FROM agent_action_steps
         WHERE step_id = ?
         """,
@@ -67,8 +73,7 @@ def _validate_action_step_identity(
             raise ActionInvalidationIdentityError(
                 "Action acceptance invalidation requires durable acceptance order"
             )
-        return accepted_sequence
-    return None
+    return row
 
 
 def append_action_invalidation_event(
@@ -102,11 +107,24 @@ def append_action_invalidation_event(
         }
     else:
         raise TypeError("unsupported Action invalidation event data")
-    reserved_action_sequence = _validate_action_step_identity(
+    step = _validate_action_step_identity(
         connection=connection,
         user_id=user_id,
         data=data,
     )
+    if (
+        isinstance(data, ActionMessageAdoptedEventData)
+        and step["step_name"] == ACTION_USER_STEP_NAME
+        and data.message_id != step["initial_user_message_id"]
+    ):
+        record_event(
+            connection,
+            user_id=user_id,
+            event=ActionFeedbackRequested(
+                action_id=data.action_id, feedback_step_id=data.step_id
+            ),
+            occurred_at=created_at,
+        )
     return append_public_process_event(
         connection=connection,
         event_id=event_id,
@@ -116,7 +134,11 @@ def append_action_invalidation_event(
         event_name=event_name,
         payload={"data": payload},
         created_at=created_at,
-        reserved_action_sequence=reserved_action_sequence,
+        reserved_action_sequence=(
+            step["accepted_sequence"]
+            if isinstance(data, ActionMessageAcceptedEventData)
+            else None
+        ),
     )
 
 

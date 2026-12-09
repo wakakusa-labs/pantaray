@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
 
+from pantaray_agents.tasks.internal_jobs.action_feedback import run_action_feedback_job
 from pantaray_agents.tasks.internal_jobs.action_subagent import (
     run_action_subagent_job,
 )
@@ -21,6 +22,10 @@ from pantaray_agents.tasks.types import (
 )
 
 from ..storage.migrations import MigrationError
+from .action_feedback_queue import (
+    ActionFeedbackJobPayload,
+    parse_action_feedback_job_payload_json,
+)
 from .admission import admission_is_open
 from .connection_store import (
     llm_connection_can_send,
@@ -48,6 +53,7 @@ from .job_payload_models import (
     parse_suggestion_job_payload_json,
 )
 from .job_types import (
+    LOCAL_ACTION_FEEDBACK_JOB_TYPE,
     LOCAL_ACTION_JOB_TYPE,
     LOCAL_ACTION_SUBAGENT_JOB_TYPE,
     LOCAL_INSIGHT_JOB_TYPE,
@@ -172,6 +178,9 @@ def build_default_local_worker_specs(
     def _run_action_payload(payload: object) -> None:
         action_runner(cast(ActionJobRuntimePayload, payload))
 
+    def _run_action_feedback_payload(payload: object) -> None:
+        run_action_feedback_job(cast(ActionFeedbackJobPayload, payload))
+
     def _run_action_subagent_payload(payload: object) -> None:
         run_action_subagent_job(cast(ActionSubagentJobPayload, payload))
 
@@ -208,6 +217,17 @@ def build_default_local_worker_specs(
             success_job_status="completed",
             failure_job_status="failed",
             finalize_after_run=False,
+        ),
+        LOCAL_ACTION_FEEDBACK_JOB_TYPE: LocalWorkerSpec(
+            job_type=LOCAL_ACTION_FEEDBACK_JOB_TYPE,
+            parse_payload=parse_action_feedback_job_payload_json,
+            run=_run_action_feedback_payload,
+            process_pending_status="enqueued",
+            process_running_status="running",
+            process_success_status="success",
+            process_failure_status="error",
+            success_job_status="completed",
+            failure_job_status="failed",
         ),
         LOCAL_SUGGESTION_JOB_TYPE: LocalWorkerSpec(
             job_type=LOCAL_SUGGESTION_JOB_TYPE,

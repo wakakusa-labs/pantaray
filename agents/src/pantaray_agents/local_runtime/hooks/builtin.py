@@ -13,6 +13,7 @@ from pantaray_agents.hooks.definitions import (
     load_hook_definitions,
 )
 from pantaray_agents.local_runtime.runtime.job_types import (
+    LOCAL_ACTION_FEEDBACK_JOB_TYPE,
     LOCAL_INSIGHT_JOB_TYPE,
     LOCAL_MEMORY_UPDATE_JOB_TYPE,
     LOCAL_SUGGESTION_JOB_TYPE,
@@ -39,6 +40,7 @@ def _validate_run(run: RunJob) -> None:
     if (
         run.job
         not in {
+            LOCAL_ACTION_FEEDBACK_JOB_TYPE,
             LOCAL_INSIGHT_JOB_TYPE,
             LOCAL_MEMORY_UPDATE_JOB_TYPE,
             LOCAL_SUGGESTION_JOB_TYPE,

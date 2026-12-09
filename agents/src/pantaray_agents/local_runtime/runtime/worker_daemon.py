@@ -21,6 +21,7 @@ from .job_claim import (
 )
 from .job_executor import execute_claimed_local_job
 from .job_types import (
+    LOCAL_ACTION_FEEDBACK_JOB_TYPE,
     LOCAL_ACTION_JOB_TYPE,
     LOCAL_ACTION_SUBAGENT_JOB_TYPE,
     LOCAL_INSIGHT_JOB_TYPE,
@@ -56,6 +57,7 @@ _GENERAL_JOB_TYPE_LIMITS: Final[dict[str, int]] = {
     LOCAL_SUGGESTION_JOB_TYPE: 1,
     LOCAL_INSIGHT_JOB_TYPE: 1,
     LOCAL_MEMORY_UPDATE_JOB_TYPE: 1,
+    LOCAL_ACTION_FEEDBACK_JOB_TYPE: 1,
 }
 _THREAD_LOCK = threading.Lock()
 _STOP_EVENT = threading.Event()

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from pantaray_agents.agents.suggestion_agent.research import SuggestionMakeTools
@@ -24,6 +26,10 @@ from pantaray_agents.tools.memory.retrieval import (
 from pantaray_agents.tools.memory.sql_tool import MemorySqlSession
 from pantaray_agents.tools.web.session import WebResearchToolSession
 
+from ...runtime.db_execution_context import resolve_local_runtime_db_config
+from ...runtime.job_types import SUGGESTION_PROCESS_KIND
+from ...runtime.runtime_env import read_local_runtime_db_config
+from ...storage.migrations.connection import configure_connection
 from ..action_session_temp_paths import (
     MANAGED_DIRECTORY_MODE,
     resolve_local_runtime_storage_base,
@@ -34,7 +40,7 @@ from ..outside_workspace_grant import app_owned_roots
 from ..tool_result_storage import discard_run_tool_results
 from .artifact_patch import SuggestionArtifactPatch
 from .commands import PinnedFolder, SuggestionCommandSession
-from .html_pages import SuggestionHtmlPages
+from .html_pages import BackgroundBrowserOwner, BackgroundHtmlPages
 from .integrations import IntegrationRunBudget, SuggestionIntegrationSession
 from .snapshot import SuggestionResearchSnapshot
 from .zanei import InsightActivityStart, SuggestionZaneiSession
@@ -45,6 +51,28 @@ MEMORY_SEARCH_CONTENT_MAX_CHARS = 6_000
 MEMORY_SEARCH_MAX_RESULTS = 8
 MEMORY_REFERENCE_CONTENT_MAX_CHARS = 4_000
 SUGGESTION_TOOL_RESULTS_DIRNAME = "suggestion_tool_results"
+
+
+_SUGGESTION_PROCESS_SQL = """
+SELECT process_id FROM processes
+WHERE user_id = ? AND kind = ? AND suggestion_id = ?
+"""
+
+
+def _suggestion_browser_owner(
+    *, user_id: str, suggestion_id: str
+) -> BackgroundBrowserOwner | None:
+    db_path, busy_timeout_ms = resolve_local_runtime_db_config(
+        fallback=read_local_runtime_db_config
+    )
+    with sqlite3.connect(db_path) as connection:
+        configure_connection(connection, busy_timeout_ms)
+        row = connection.execute(
+            _SUGGESTION_PROCESS_SQL, (user_id, SUGGESTION_PROCESS_KIND, suggestion_id)
+        ).fetchone()
+    if row is None:
+        return None
+    return BackgroundBrowserOwner(db_path, busy_timeout_ms, user_id, str(row[0]))
 
 
 def suggestion_tool_results_root(*, db_path: Path, run_id: str) -> Path:
@@ -172,11 +200,12 @@ class LocalSuggestionResearchTools:
             *(
                 ()
                 if artifact_folder is None
-                else SuggestionHtmlPages(
+                else BackgroundHtmlPages(
                     files=files,
                     folder=artifact_folder,
-                    user_id=user_id,
-                    run_id=run_id,
+                    resolve_owner=partial(
+                        _suggestion_browser_owner, user_id=user_id, suggestion_id=run_id
+                    ),
                     browser_turn=self.browser_turn,
                 ).definitions()
             ),

@@ -546,6 +546,10 @@ async def test_reviews_long_documents_in_complete_ordered_batches(
         if criteria == ["title", "milestone"]:
             expected_images = tuple(f"page-{number}" for number in range(1, 9))
             assert units["old-cover"]["image_ref"] == units["page-1"]["image_ref"]
+            assert (
+                'Attached image for evidence IDs ["old-cover", "page-1"]: '
+                + units["page-1"]["image_ref"]
+            ) in prompt
             assert units["page-9"]["image_ref"] is None
             assert units["page-9"]["text_lines"] == [
                 {"line": 1, "text": "Delivery begins in February."}

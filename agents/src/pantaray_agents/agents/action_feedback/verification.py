@@ -176,9 +176,18 @@ async def _review_batch(
     system_instruction: str,
     send_tool_call: QualityReviewSender,
 ) -> tuple[CriterionFinding, ...]:
-    # Place the known image refs before the JSON containing untrusted document
-    # text, so the sender's media interleaving finds the intended position.
-    image_input_lines = "\n".join(f"Image {ref}" for ref in batch.images)
+    # Put each evidence identity next to its image so the reviewer does not
+    # have to match opaque blob references through the JSON that follows.
+    evidence_ids_by_ref: dict[str, list[str]] = {}
+    for unit in batch.evidence.values():
+        if unit.image is not None:
+            evidence_ids_by_ref.setdefault(unit.image["ref"], []).append(
+                unit.evidence_id
+            )
+    image_input_lines = "\n".join(
+        f"Attached image for evidence IDs {json.dumps(evidence_ids_by_ref[ref])}: {ref}"
+        for ref in batch.images
+    )
     text_lines = {
         unit.evidence_id: _text_lines(unit.text) for unit in batch.evidence.values()
     }

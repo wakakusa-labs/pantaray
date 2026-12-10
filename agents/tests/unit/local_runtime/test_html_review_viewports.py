@@ -17,7 +17,10 @@ from pantaray_agents.local_runtime.runtime.html_review_viewports import (
     HtmlReviewScrollEnd,
     capture_html_review_viewports,
 )
-from pantaray_agents.schema.websocket.server_messages import BrowserOperation
+from pantaray_agents.schema.websocket.server_messages import (
+    BrowserOperation,
+    BrowserWaitOperation,
+)
 
 
 @dataclass
@@ -31,9 +34,20 @@ class _Page:
     blocked: bool = False
     stops_scroll_after: int | None = None
     next_button_only_at: int | None = None
+    clamped: bool = False
+    arrow_stops_at: int | None = None
+    repaint_on_key_after_click: bool = False
+    show_focus_outline: bool = False
+    disable_next_at_end: bool = True
+    button_end: int | None = None
+    reset_position: int = 0
     position: int = 0
     snapshots: int = 0
     clicks: list[str] = field(default_factory=list)
+
+    async def reset(self) -> BrowserOperationDone:
+        self.position = self.reset_position
+        return await self.operate(BrowserWaitOperation(action="wait", seconds=0.01))
 
     async def operate(self, op: BrowserOperation) -> BrowserOperationDone:
         claim = None
@@ -44,11 +58,26 @@ class _Page:
                 self.position = len(self.pages) - 1
             else:
                 assert op.key == "ArrowRight"
-                if self.arrows:
-                    self.position = (self.position + 1) % len(self.pages)
+                button_disabled = self.disable_next_at_end and (
+                    self.position + 1 == len(self.pages)
+                )
+                if (
+                    self.repaint_on_key_after_click
+                    and self.clicks
+                    and not button_disabled
+                ):
+                    self.show_focus_outline = True
+                if self.arrows and self.position != self.arrow_stops_at:
+                    next_position = self.position + 1
+                    self.position = (
+                        min(next_position, len(self.pages) - 1)
+                        if self.clamped
+                        else next_position % len(self.pages)
+                    )
         elif op.action == "click":
             self.clicks.append(op.ref)
-            self.position += 1
+            end = len(self.pages) - 1 if self.button_end is None else self.button_end
+            self.position = min(self.position + 1, end)
         elif op.action == "scroll":
             assert op.direction == "down"
             if (
@@ -59,6 +88,8 @@ class _Page:
             self.position += 1
         elif op.action == "screenshot":
             png = b"full" if op.full_page else self.pages[self.position][1]
+            if not op.full_page and self.show_focus_outline:
+                png += b"button focus outline"
             claim = BrowserPngClaim(
                 kind="png",
                 byte_size=len(png),
@@ -71,13 +102,17 @@ class _Page:
         elif op.action == "snapshot":
             self.snapshots += 1
             tree = f'- heading "{self.pages[self.position][0]}" [ref=e{self.snapshots + 20}]'
-            disabled = " [disabled]" if self.position + 1 == len(self.pages) else ""
+            disabled = (
+                " [disabled]"
+                if self.disable_next_at_end and self.position + 1 == len(self.pages)
+                else ""
+            )
             if self.next_button_only_at in (None, self.position):
                 tree += "".join(
                     f'\n- button "{label}"{disabled} [ref=e{index}]'
                     for index, label in enumerate(self.buttons, 1)
                 )
-        else:
+        elif op.action != "wait":
             raise AssertionError(op.action)
         return BrowserOperationDone(
             session_id="offline-browser",
@@ -114,7 +149,9 @@ def _pages(count: int) -> tuple[tuple[str, bytes], ...]:
 
 async def test_six_printed_pages_get_six_observed_viewport_images() -> None:
     page = _Page(_pages(6))
-    views = await capture_html_review_viewports(page.operate, printed_pages=6)
+    views = await capture_html_review_viewports(
+        page.operate, printed_pages=6, reset=page.reset
+    )
 
     assert tuple(view.artifact for view in views) == tuple(png for _, png in page.pages)
     assert not page.clicks
@@ -133,15 +170,21 @@ async def test_repeated_pixels_repeated_content_and_cycles_do_not_count(
 ) -> None:
     page = _Page(pages)
     with pytest.raises(HtmlReviewCoverageError, match="distinct slides"):
-        await capture_html_review_viewports(page.operate, printed_pages=3)
+        await capture_html_review_viewports(
+            page.operate, printed_pages=3, reset=page.reset
+        )
 
 
 @pytest.mark.parametrize("label", ["NeXt SlIdE", "次のスライド"])
 async def test_one_accessible_next_button_advances_a_click_only_deck(
     label: str,
 ) -> None:
-    page = _Page(_pages(3), buttons=(label,), arrows=False)
-    views = await capture_html_review_viewports(page.operate, printed_pages=3)
+    page = _Page(
+        _pages(3), buttons=(label,), arrows=False, repaint_on_key_after_click=True
+    )
+    views = await capture_html_review_viewports(
+        page.operate, printed_pages=3, reset=page.reset
+    )
 
     assert tuple(view.artifact for view in views) == (b"view 1", b"view 2", b"view 3")
     assert set(page.clicks) == {"e1"}
@@ -155,14 +198,18 @@ async def test_noop_arrow_never_clicks_ambiguous_or_unrelated_buttons(
     with pytest.raises(
         HtmlReviewCoverageError, match="one accessible Next slide button"
     ):
-        await capture_html_review_viewports(page.operate, printed_pages=3)
+        await capture_html_review_viewports(
+            page.operate, printed_pages=3, reset=page.reset
+        )
 
     assert not page.clicks
 
 
 async def test_single_page_needs_no_pagination_evidence() -> None:
     page = _Page(_pages(1))
-    views = await capture_html_review_viewports(page.operate, printed_pages=1)
+    views = await capture_html_review_viewports(
+        page.operate, printed_pages=1, reset=page.reset
+    )
 
     assert tuple(view.artifact for view in views) == (b"view 1",)
     assert not page.clicks
@@ -175,13 +222,17 @@ async def test_print_must_include_all_pages_for_a_paginated_deck(
 ) -> None:
     page = _Page(_pages(3), buttons=() if arrows else ("Next slide",), arrows=arrows)
     with pytest.raises(HtmlReviewCoverageError, match="Print all the slides"):
-        await capture_html_review_viewports(page.operate, printed_pages=printed_pages)
+        await capture_html_review_viewports(
+            page.operate, printed_pages=printed_pages, reset=page.reset
+        )
 
 
 async def test_long_page_keeps_full_capture_and_each_reached_scroll_position() -> None:
     # The screen snaps to the bottom before the estimated third scroll.
     page = _Page(_pages(3), full_height=2600, arrows=False)
-    views = await capture_html_review_viewports(page.operate, printed_pages=17)
+    views = await capture_html_review_viewports(
+        page.operate, printed_pages=17, reset=page.reset
+    )
 
     assert tuple(view.artifact for view in views) == (
         b"full",
@@ -191,18 +242,82 @@ async def test_long_page_keeps_full_capture_and_each_reached_scroll_position() -
     )
 
 
-@pytest.mark.parametrize("arrows", [True, False])
-async def test_a_tall_deck_with_additional_paginated_views_is_incomplete(
-    arrows: bool,
-) -> None:
+async def test_scrollable_six_slide_viewer_keeps_overlapping_views_from_both_paths() -> (
+    None
+):
+    page = _Page(
+        tuple(
+            ("Every slide is in the accessibility tree", png) for _, png in _pages(6)
+        ),
+        full_height=4800,
+        buttons=("次のスライド",),
+        clamped=True,
+        repaint_on_key_after_click=True,
+        disable_next_at_end=False,
+    )
+    views = await capture_html_review_viewports(
+        page.operate, printed_pages=6, reset=page.reset
+    )
+
+    assert tuple(view.artifact for view in views) == (
+        b"full",
+        *(png for _, png in page.pages),
+    )
+    assert page.clicks == ["e1"]  # The terminal probe is the only click.
+
+
+async def test_scrollable_viewer_rejects_page_reachable_only_by_keyboard() -> None:
+    page = _Page(
+        _pages(4),
+        full_height=2720,
+        buttons=("Next slide",),
+        button_end=2,
+        clamped=True,
+        disable_next_at_end=False,
+    )
+    with pytest.raises(HtmlReviewCoverageError, match="Print all the slides"):
+        await capture_html_review_viewports(
+            page.operate, printed_pages=3, reset=page.reset
+        )
+
+
+async def test_scroll_alone_cannot_cover_unreachable_pager_state() -> None:
     page = _Page(
         _pages(3),
         full_height=2080,
-        buttons=() if arrows else ("次のスライド",),
-        arrows=arrows,
+        buttons=("Next slide",),
+        button_end=1,
+        arrows=False,
+        clamped=True,
+        disable_next_at_end=False,
     )
-    with pytest.raises(HtmlReviewCoverageError, match="single scrollable deck"):
-        await capture_html_review_viewports(page.operate, printed_pages=3)
+    with pytest.raises(HtmlReviewCoverageError, match="Only 2 of 3 distinct slides"):
+        await capture_html_review_viewports(
+            page.operate, printed_pages=3, reset=page.reset
+        )
+
+
+async def test_terminal_key_wrap_does_not_click_next_on_an_earlier_slide() -> None:
+    page = _Page(_pages(3), buttons=("Next slide",), disable_next_at_end=False)
+    with pytest.raises(HtmlReviewCoverageError, match="Print all the slides"):
+        await capture_html_review_viewports(
+            page.operate, printed_pages=3, reset=page.reset
+        )
+
+    assert not page.clicks
+
+
+async def test_scrollable_viewer_cannot_restart_at_a_different_slide() -> None:
+    page = _Page(
+        _pages(3),
+        full_height=2080,
+        buttons=("Next slide",),
+        reset_position=1,
+    )
+    with pytest.raises(HtmlReviewCoverageError, match="restore the first slide"):
+        await capture_html_review_viewports(
+            page.operate, printed_pages=3, reset=page.reset
+        )
 
 
 async def test_next_control_revealed_mid_scroll_does_not_get_ignored() -> None:
@@ -210,23 +325,37 @@ async def test_next_control_revealed_mid_scroll_does_not_get_ignored() -> None:
         _pages(3),
         full_height=2080,
         buttons=("Next slide",),
-        arrows=False,
+        clamped=True,
+        arrow_stops_at=1,
         next_button_only_at=1,
     )
-    with pytest.raises(HtmlReviewCoverageError, match="single scrollable deck"):
-        await capture_html_review_viewports(page.operate, printed_pages=3)
+    views = await capture_html_review_viewports(
+        page.operate, printed_pages=3, reset=page.reset
+    )
+
+    assert page.clicks == ["e1"]
+    assert tuple(view.artifact for view in views) == (
+        b"full",
+        b"view 1",
+        b"view 2",
+        b"view 3",
+    )
 
 
 async def test_a_scroll_that_stalls_before_the_end_is_incomplete() -> None:
     page = _Page(_pages(3), full_height=2080, arrows=False, stops_scroll_after=1)
     with pytest.raises(HtmlReviewCoverageError, match="include the end"):
-        await capture_html_review_viewports(page.operate, printed_pages=3)
+        await capture_html_review_viewports(
+            page.operate, printed_pages=3, reset=page.reset
+        )
 
 
 async def test_a_tall_page_that_never_scrolls_is_incomplete() -> None:
     page = _Page(_pages(1), full_height=1600)
     with pytest.raises(HtmlReviewCoverageError, match="scrollable"):
-        await capture_html_review_viewports(page.operate, printed_pages=2)
+        await capture_html_review_viewports(
+            page.operate, printed_pages=2, reset=page.reset
+        )
 
 
 @pytest.mark.parametrize(
@@ -238,4 +367,6 @@ async def test_nonreviewable_browser_responses_are_rejected(
 ) -> None:
     page = _Page(_pages(1), missing_png=missing_png, blocked=blocked)
     with pytest.raises(HtmlReviewCoverageError, match=message):
-        await capture_html_review_viewports(page.operate, printed_pages=1)
+        await capture_html_review_viewports(
+            page.operate, printed_pages=1, reset=page.reset
+        )

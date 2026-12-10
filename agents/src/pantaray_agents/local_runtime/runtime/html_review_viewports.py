@@ -13,6 +13,7 @@ from pantaray_agents.schema.websocket.server_messages import (
     BrowserScreenshotOperation,
     BrowserScrollOperation,
     BrowserSnapshotOperation,
+    BrowserWaitOperation,
 )
 
 from .browser_contract import BrowserPngClaim
@@ -23,6 +24,8 @@ from .browser_relay import BrowserOperationDone
 _MAX_VIEWPORTS = 12
 # Electron's BrowserScrollOperation moves by 80% of the visible height.
 _SCROLL_FRACTION = 0.8
+# The Chromium viewer can scroll smoothly after an ArrowRight or Next click.
+_SCROLL_SETTLE_SECONDS = 0.8
 _SNAPSHOT_REF = re.compile(r" \[ref=e\d+\](?=[:\s]|$)")
 
 
@@ -50,22 +53,20 @@ async def capture_html_review_viewports(
     operate: Callable[[BrowserOperation], Awaitable[BrowserOperationDone]],
     *,
     printed_pages: int,
+    reset: Callable[[], Awaitable[BrowserOperationDone]],
 ) -> tuple[BrowserOperationDone, ...]:
-    """Capture a long scrolling page or every slide of a viewport-size deck.
+    """Collect scrolling and paging views of the same frozen HTML and print.
 
-    The caller owns the already navigated offline session and the printed page
-    count of the same frozen document. A viewport-size deck must support
-    ArrowRight or an explicitly named Next slide button and expose distinct
-    accessible content and pixels on each slide.
+    The caller owns the offline session. Its reset navigates back to the exact
+    already authorized file, so a mixed viewer can be tested from the start.
     """
     if printed_pages < 1:
         raise HtmlReviewCoverageError("The HTML did not print any pages.")
 
     session_id: str | None = None
 
-    async def run(operation: BrowserOperation) -> BrowserOperationDone:
+    def validate(capture: BrowserOperationDone) -> BrowserOperationDone:
         nonlocal session_id
-        capture = await operate(operation)
         if session_id is not None and capture.session_id != session_id:
             raise HtmlReviewCoverageError("The browser session changed during review.")
         session_id = capture.session_id
@@ -74,6 +75,12 @@ async def capture_html_review_viewports(
                 "The HTML uses unavailable resources or the browser response was truncated."
             )
         return capture
+
+    async def run(operation: BrowserOperation) -> BrowserOperationDone:
+        return validate(await operate(operation))
+
+    async def settle() -> None:
+        await run(BrowserWaitOperation(action="wait", seconds=_SCROLL_SETTLE_SECONDS))
 
     async def screenshot(
         *, full_page: bool = False
@@ -98,19 +105,6 @@ async def capture_html_review_viewports(
             )
         return text
 
-    scroll_instruction = (
-        "Use a single scrollable deck or a slide viewer without scrolling."
-    )
-
-    async def check_last(text: str, observed: dict[str, str], *, issue: str) -> None:
-        if _next_buttons(text):
-            raise HtmlReviewCoverageError(issue)
-        await run(BrowserPressOperation(action="press", key="ArrowRight"))
-        after = _SNAPSHOT_REF.sub("", await snapshot()).strip()
-        _, image = await screenshot()
-        if observed.get(after) != image.sha256:
-            raise HtmlReviewCoverageError(issue)
-
     async def click_next(text: str) -> None:
         buttons = _next_buttons(text)
         if len(buttons) != 1:
@@ -119,6 +113,31 @@ async def capture_html_review_viewports(
             )
         await run(BrowserClickOperation(action="click", ref=buttons[0]))
 
+    async def after_movement() -> tuple[str, BrowserOperationDone, BrowserPngClaim]:
+        await settle()
+        text = await snapshot()
+        capture, claim = await screenshot()
+        return text, capture, claim
+
+    async def check_last(
+        text: str, image: str, states: dict[str, str], *, mixed: bool, issue: str
+    ) -> None:
+        await run(BrowserPressOperation(action="press", key="ArrowRight"))
+        after, _, claim = await after_movement()
+        if claim.sha256 not in states or (
+            not mixed and states[claim.sha256] != _state(after)
+        ):
+            raise HtmlReviewCoverageError(issue)
+        if _next_buttons(text):
+            # A click may focus the button and change how key presses paint it.
+            # Try the key first and only test the button from the same final view.
+            if claim.sha256 != image:
+                raise HtmlReviewCoverageError(issue)
+            await click_next(after)
+            updated, _, claim = await after_movement()
+            if claim.sha256 != image or (not mixed and _state(updated) != _state(text)):
+                raise HtmlReviewCoverageError(issue)
+
     full, full_image = await screenshot(full_page=True)
     first, viewport = await screenshot()
     if full_image.width_px != viewport.width_px:
@@ -126,11 +145,11 @@ async def capture_html_review_viewports(
             "The page and viewport captures have different widths."
         )
 
-    views = [first]
-    if full_image.height_px > viewport.height_px:
+    views = {viewport.sha256: first}
+    mixed = full_image.height_px > viewport.height_px
+    if mixed:
         text = await snapshot()
-        if _next_buttons(text):
-            raise HtmlReviewCoverageError(scroll_instruction)
+        has_next = bool(_NEXT_BUTTON.search(text))
         last_image = viewport
         scrolls = math.ceil(
             (full_image.height_px - viewport.height_px)
@@ -140,33 +159,44 @@ async def capture_html_review_viewports(
             raise HtmlReviewCoverageError(
                 "Split the HTML into shorter documents for screen review."
             )
+        moved = False
         for _ in range(scrolls):
             try:
                 await run(BrowserScrollOperation(action="scroll", direction="down"))
             except HtmlReviewScrollEnd:
-                if len(views) == 1:
+                if not moved:
                     raise HtmlReviewCoverageError(
                         "Make the long HTML page scrollable so its lower content can be reviewed."
                     ) from None
                 # Scroll snapping can reach the end in fewer moves.
                 break
+            moved = True
             current, last_image = await screenshot()
-            views.append(current)
+            views.setdefault(last_image.sha256, current)
             text = await snapshot()
-            if _next_buttons(text):
-                raise HtmlReviewCoverageError(scroll_instruction)
+            has_next |= bool(_NEXT_BUTTON.search(text))
         await run(BrowserPressOperation(action="press", key="End"))
-        _, end = await screenshot()
+        text, _, end = await after_movement()
         if end.sha256 != last_image.sha256:
             raise HtmlReviewCoverageError(
                 "Make the entire HTML reachable by scrolling; the last captured view did not include the end."
             )
-        await check_last(
-            text,
-            {_SNAPSHOT_REF.sub("", text).strip(): last_image.sha256},
-            issue=scroll_instruction,
-        )
-        return (full, *views)
+        if not has_next:
+            await check_last(
+                text,
+                end.sha256,
+                {end.sha256: _state(text)},
+                mixed=False,
+                issue="Make all views reachable by scrolling or provide a Next slide button.",
+            )
+            return (full, *views.values())
+        validate(await reset())
+        await settle()
+        _, start = await screenshot()
+        if start.sha256 != viewport.sha256:
+            raise HtmlReviewCoverageError(
+                "Reloading did not restore the first slide for review."
+            )
 
     if printed_pages > _MAX_VIEWPORTS:
         raise HtmlReviewCoverageError(
@@ -174,37 +204,38 @@ async def capture_html_review_viewports(
         )
 
     text = await snapshot()
-    state, digest = _SNAPSHOT_REF.sub("", text).strip(), viewport.sha256
-    states, images = {state: digest}, {digest}
+    digest = viewport.sha256
+    states = {digest: _state(text)}
     use_button = False
     for _ in range(1, printed_pages):
         if use_button:
             await click_next(text)
         else:
             await run(BrowserPressOperation(action="press", key="ArrowRight"))
-        text = await snapshot()
-        updated_state = _SNAPSHOT_REF.sub("", text).strip()
-        current, claim = await screenshot()
-        if not use_button and updated_state == state and claim.sha256 == digest:
-            # Neither signal changed. It is safe to try the button without
-            # skipping a potentially unobserved intermediate slide.
-            await click_next(text)
+        after, current, claim = await after_movement()
+        if not use_button and claim.sha256 == digest and _state(after) == _state(text):
+            # Both signals are unchanged, so trying the button cannot skip
+            # a view reached by ArrowRight. Keep using that control once focused.
+            await click_next(after)
+            after, current, claim = await after_movement()
             use_button = True
-            text = await snapshot()
-            updated_state = _SNAPSHOT_REF.sub("", text).strip()
-            current, claim = await screenshot()
-        if updated_state in states or claim.sha256 in images:
+        if claim.sha256 in states or (not mixed and _state(after) in states.values()):
             raise HtmlReviewCoverageError(
-                f"Only {len(views)} of {printed_pages} distinct slides were visible. "
+                f"Only {len(states)} of {printed_pages} distinct slides were visible. "
                 "Make the viewer advance in order and expose each slide's content."
             )
-        state, digest = updated_state, claim.sha256
-        states[state] = digest
-        images.add(digest)
-        views.append(current)
+        text, digest = after, claim.sha256
+        states[digest] = _state(text)
+        views.setdefault(digest, current)
     await check_last(
         text,
+        digest,
         states,
+        mixed=mixed,
         issue="Print all the slides and finish on a view with no further slides.",
     )
-    return tuple(views)
+    return (full, *views.values()) if mixed else tuple(views.values())
+
+
+def _state(text: str) -> str:
+    return _SNAPSHOT_REF.sub("", text).strip()

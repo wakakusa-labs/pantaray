@@ -253,6 +253,24 @@ def read_action_feedback_artifact(
         ) from exc
 
 
+def read_captured_action_file(
+    *,
+    storage: ActionStoragePaths,
+    snapshot: ActionFeedbackArtifactSnapshot,
+    link_path: str,
+) -> bytes | None:
+    """Read an exact captured link from a previously validated publication."""
+    for index, item in enumerate(snapshot.artifacts):
+        if item.link_path == link_path and isinstance(item, CapturedFeedbackArtifact):
+            return read_action_feedback_artifact(
+                storage=storage,
+                terminal_event_id=snapshot.terminal_event_id,
+                artifact_index=index,
+                expected_snapshot=snapshot,
+            )
+    return None
+
+
 def _open_storage_directory(stack: ExitStack, storage: ActionStoragePaths) -> int:
     descriptor = open_directory_descriptor(
         root_path=storage.storage_base,

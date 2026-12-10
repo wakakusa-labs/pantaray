@@ -181,13 +181,15 @@ def prepare_memory_update_run(
             user_id=user_id,
             insight_ids=tuple(payload["short_insight_ids"]),
         )
-        verified_feedback = render_verified_feedback(
-            connection=connection,
-            user_id=user_id,
-            verified_process_ids=tuple(
-                payload.get("verified_feedback_process_ids", ())
-            ),
-        )
+        with connection:
+            connection.execute("BEGIN")
+            verified_feedback = render_verified_feedback(
+                connection=connection,
+                user_id=user_id,
+                verified_process_ids=tuple(
+                    payload.get("verified_feedback_process_ids", ())
+                ),
+            )
         memory_requests = load_memory_requests(
             connection=connection, user_id=user_id, terminals=terminals
         )

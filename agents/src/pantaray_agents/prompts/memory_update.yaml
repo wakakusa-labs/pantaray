@@ -338,7 +338,10 @@ prompt: |
   A completed turn names the Action and its new steps. Retrieve those steps
   with `list_action_steps`, `search_action_steps`, and `history_fetch` using its
   `action_id`; `from_step` reaches earlier steps as context. A separately marked
-  verified revision records a correction and what the independent check found.
+  verified revision includes the user's full follow-up, the correction excerpt,
+  and what the independent check found. Use the full follow-up to identify
+  explicit standing instructions and their scope. The findings establish only
+  what passed on this revision.
   <action_turns>
   {action_turns}
   </action_turns>

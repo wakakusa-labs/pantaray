@@ -219,7 +219,9 @@ async def capture_html_review_viewports(
             await click_next(after)
             after, current, claim = await after_movement()
             use_button = True
-        if claim.sha256 in states or (not mixed and _state(after) in states.values()):
+        # The full accessibility tree can stay unchanged while a horizontal
+        # viewer moves to a different viewport. Deduplicate the visible images.
+        if claim.sha256 in states:
             raise HtmlReviewCoverageError(
                 f"Only {len(states)} of {printed_pages} distinct slides were visible. "
                 "Make the viewer advance in order and expose each slide's content."

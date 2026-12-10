@@ -161,11 +161,10 @@ async def test_six_printed_pages_get_six_observed_viewport_images() -> None:
     "pages",
     [
         (("Opening", b"one"), ("Closing", b"one")),
-        (("Opening", b"one"), ("Opening", b"two")),
         _pages(2),
     ],
 )
-async def test_repeated_pixels_repeated_content_and_cycles_do_not_count(
+async def test_repeated_pixels_and_cycles_do_not_count(
     pages: tuple[tuple[str, bytes], ...],
 ) -> None:
     page = _Page(pages)
@@ -173,6 +172,22 @@ async def test_repeated_pixels_repeated_content_and_cycles_do_not_count(
         await capture_html_review_viewports(
             page.operate, printed_pages=3, reset=page.reset
         )
+
+
+async def test_horizontal_viewer_keeps_distinct_images_with_a_static_document_tree() -> (
+    None
+):
+    # CDP snapshots the entire document, including offscreen sections in a CSS track.
+    page = _Page(
+        tuple(("Scope, operations, decision", png) for _, png in _pages(3)),
+        clamped=True,
+    )
+
+    views = await capture_html_review_viewports(
+        page.operate, printed_pages=3, reset=page.reset
+    )
+
+    assert tuple(view.artifact for view in views) == (b"view 1", b"view 2", b"view 3")
 
 
 @pytest.mark.parametrize("label", ["NeXt SlIdE", "次のスライド"])

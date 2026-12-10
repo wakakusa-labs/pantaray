@@ -68,6 +68,9 @@ from pantaray_agents.local_runtime.runtime.action_assistant_messages import (
 from pantaray_agents.local_runtime.runtime.action_cancel_repository import (
     ActionCancelRepository,
 )
+from pantaray_agents.local_runtime.runtime.action_document_review_receipt import (
+    record_action_document_review,
+)
 from pantaray_agents.local_runtime.runtime.action_feedback_artifacts import (
     ActionFeedbackArtifactError,
     ActionFeedbackArtifactSnapshot,
@@ -75,6 +78,9 @@ from pantaray_agents.local_runtime.runtime.action_feedback_artifacts import (
     commentary_artifact_snapshot_key,
     load_action_feedback_artifacts,
     read_action_feedback_artifact,
+)
+from pantaray_agents.local_runtime.runtime.action_final_gate import (
+    ActionFinalizationRequest,
 )
 from pantaray_agents.local_runtime.runtime.action_job_runtime_repository import (
     ActionJobRuntimeRepository,
@@ -1207,18 +1213,21 @@ async def test_linked_action_freezes_original_bytes_before_publishing_success(
     linked_action: LinkedAction,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _record_linked_document_review(linked_action)
     repo, storage, document, command = linked_action
     capture = action_terminal_repository.capture_terminal_feedback_artifacts
 
     def capture_before_terminal(
         *, db_path: Path, busy_timeout_ms: int, command: FinalizeActionTerminalCommand
-    ) -> None:
+    ) -> ActionFeedbackArtifactSnapshot | None:
         with sqlite3.connect(db_path, timeout=0) as connection:
             with immediate_transaction(connection):
                 assert connection.execute(
                     "SELECT status FROM processes WHERE process_id = 'process-1'"
                 ).fetchone() == ("running",)
-        capture(db_path=db_path, busy_timeout_ms=busy_timeout_ms, command=command)
+        return capture(
+            db_path=db_path, busy_timeout_ms=busy_timeout_ms, command=command
+        )
 
     monkeypatch.setattr(
         action_terminal_repository,
@@ -1249,6 +1258,7 @@ async def test_linked_action_replays_stop_that_won_during_artifact_capture(
     linked_action: LinkedAction,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _record_linked_document_review(linked_action)
     repo, storage, _, command = linked_action
     capture = action_terminal_repository.capture_terminal_feedback_artifacts
     loop = asyncio.get_running_loop()
@@ -1258,8 +1268,10 @@ async def test_linked_action_replays_stop_that_won_during_artifact_capture(
 
     def capture_then_stop(
         *, db_path: Path, busy_timeout_ms: int, command: FinalizeActionTerminalCommand
-    ) -> None:
-        capture(db_path=db_path, busy_timeout_ms=busy_timeout_ms, command=command)
+    ) -> ActionFeedbackArtifactSnapshot | None:
+        snapshot = capture(
+            db_path=db_path, busy_timeout_ms=busy_timeout_ms, command=command
+        )
         stopped = asyncio.run_coroutine_threadsafe(
             stop_repo.cancel_processing_action(
                 user_id=command.user_id,
@@ -1271,6 +1283,7 @@ async def test_linked_action_replays_stop_that_won_during_artifact_capture(
             loop,
         ).result(timeout=5)
         assert stopped.action_status == "canceled"
+        return snapshot
 
     monkeypatch.setattr(
         action_terminal_repository,
@@ -1294,12 +1307,100 @@ async def test_linked_action_replays_stop_that_won_during_artifact_capture(
     )
 
 
+def _record_linked_document_review(linked_action: LinkedAction) -> None:
+    repo, _, document, command = linked_action
+    assert command.final_output is not None
+    record_action_document_review(
+        db_path=repo.db_path,
+        busy_timeout_ms=repo.busy_timeout_ms,
+        request=ActionFinalizationRequest(
+            user_id=command.user_id,
+            action_id=command.action_id,
+            parent_process_id=command.process_id,
+            parent_job_id="job-1",
+        ),
+        answer=command.final_output,
+        documents={str(document): hashlib.sha256(document.read_bytes()).hexdigest()},
+    )
+
+
 @pytest.mark.asyncio
-async def test_linked_action_publishes_success_when_optional_snapshot_fails(
+async def test_latest_review_can_approve_a_text_only_terminal(
+    linked_action: LinkedAction,
+) -> None:
+    _record_linked_document_review(linked_action)
+    repo, storage, _, linked_command = linked_action
+    answer = "Only the outline is needed for this response."
+    command = _successful_terminal_command(repo.db_path, answer)
+    record_action_document_review(
+        db_path=repo.db_path,
+        busy_timeout_ms=repo.busy_timeout_ms,
+        request=ActionFinalizationRequest(
+            user_id=linked_command.user_id,
+            action_id=linked_command.action_id,
+            parent_process_id=linked_command.process_id,
+            parent_job_id="job-1",
+        ),
+        answer=answer,
+        documents={},
+    )
+
+    result = await repo.finalize_action_job_terminal(
+        command=command, job_id="job-1", runtime_state_checkpoint=None
+    )
+    assert result.action_status == "success"
+    assert result.final_output == answer
+    assert (
+        load_action_feedback_artifacts(
+            storage=storage, terminal_event_id=command.process_completed_event_id
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", ["attachment", "answer"])
+async def test_linked_action_withholds_a_different_version_after_review(
+    linked_action: LinkedAction, changed: str
+) -> None:
+    _record_linked_document_review(linked_action)
+    repo, _, document, command = linked_action
+    if changed == "attachment":
+        document.write_bytes(b"%PDF-1.7 replacement after the review")
+    else:
+        assert command.final_output is not None
+        command = _successful_terminal_command(
+            repo.db_path, command.final_output + " Unreviewed addition."
+        )
+
+    result = await repo.finalize_action_job_terminal(
+        command=command, job_id="job-1", runtime_state_checkpoint=None
+    )
+    assert result.action_status == "error"
+    assert result.final_output is None
+    replay = await repo.finalize_action_job_terminal(
+        command=command, job_id="job-1", runtime_state_checkpoint=None
+    )
+    assert replay == result
+    with sqlite3.connect(repo.db_path) as connection:
+        (payload,) = connection.execute(
+            "SELECT payload_json FROM process_events "
+            "WHERE process_id = ? AND event_name = 'stream_end'",
+            (command.process_id,),
+        ).fetchone()
+    assert json.loads(payload)["failure_code"] == "ACTION_REVIEWED_DOCUMENT_CHANGED"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reviewed", [False, True])
+async def test_linked_action_requires_a_snapshot_only_when_reviewed(
     linked_action: LinkedAction,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    reviewed: bool,
 ) -> None:
+    if reviewed:
+        _record_linked_document_review(linked_action)
     repo, storage, document, command = linked_action
 
     def failed_capture(**_kwargs: object) -> None:
@@ -1313,10 +1414,8 @@ async def test_linked_action_publishes_success_when_optional_snapshot_fails(
     result = await repo.finalize_action_job_terminal(
         command=command, job_id="job-1", runtime_state_checkpoint=None
     )
-    assert (
-        result.action_status == "success"
-        and result.final_output == command.final_output
-    )
+    assert result.action_status == ("error" if reviewed else "success")
+    assert result.final_output == (None if reviewed else command.final_output)
     assert (
         load_action_feedback_artifacts(
             storage=storage, terminal_event_id=command.process_completed_event_id

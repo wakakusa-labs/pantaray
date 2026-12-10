@@ -66,6 +66,14 @@ class RenderedPage:
     height_px: int
     payload: bytes
 
+    @property
+    def raster_geometry(self) -> str:
+        """Describe the measured canvas without implying a physical paper size."""
+        return (
+            f"{self.width_px} × {self.height_px} px; "
+            f"width/height {self.width_px / self.height_px:.3f}"
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class RenderedPages:
@@ -243,6 +251,8 @@ def _page_headers(
         raise DocumentExtractionError(
             "page renderer returned pages other than the ones it was asked for"
         )
+    if any(min(header.width_px, header.height_px) < 1 for header in headers):
+        raise DocumentExtractionError("page renderer returned invalid image dimensions")
     return page_count, headers
 
 

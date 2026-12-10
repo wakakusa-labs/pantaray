@@ -120,7 +120,7 @@ def _rendered_pages_outcome(
                 [
                     message,
                     *(
-                        f"Page {page.number}: {image.ref}"
+                        f"Page {page.number} ({page.raster_geometry}): {image.ref}"
                         for page, image in zip(pages, stored, strict=True)
                     ),
                 ]

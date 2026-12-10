@@ -54,7 +54,7 @@ async def test_selected_pages_supply_exact_owner_bound_media(image_root: Path) -
             "candidate:report:page:2",
             "candidate:report:page:1",
         )
-        orientations: list[bool] = []
+        dimensions: list[tuple[int, int]] = []
         for unit in rendered.evidence:
             assert unit.role == "candidate"
             image = unit.image
@@ -62,10 +62,16 @@ async def test_selected_pages_supply_exact_owner_bound_media(image_root: Path) -
             data = build_blob_file_block(image)["file_data"]
             file = prepare_content_file(user_id="owner", file_data=data)
             with Image.open(BytesIO(file.payload)) as raster:
-                orientations.append(raster.width > raster.height)
+                dimensions.append(raster.size)
             with pytest.raises(FileInputAccessError, match="invalid storage_path"):
                 prepare_content_file(user_id="another-user", file_data=data)
-        assert orientations == [True, False]
+        assert dimensions == [(1568, 784), (784, 1568)]
+        assert rendered.evidence[0].locator.endswith(
+            "(1568 × 784 px; width/height 2.000)"
+        )
+        assert rendered.evidence[1].locator.endswith(
+            "(784 × 1568 px; width/height 0.500)"
+        )
     assert list(image_root.rglob("*.webp")) == []
     with pytest.raises(FileInputAccessError, match="was not found"):
         prepare_content_file(user_id="owner", file_data=data)

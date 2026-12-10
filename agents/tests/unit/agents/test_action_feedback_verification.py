@@ -483,7 +483,8 @@ def _visual_finding(
 
 
 @pytest.mark.parametrize(
-    "second_verdict", ["pass", "fail", "missing", "unattached", "incomplete"]
+    "second_verdict",
+    ["pass", "fail", "missing", "unattached", "incomplete", "corrected_citation"],
 )
 async def test_reviews_long_documents_in_complete_ordered_batches(
     second_verdict: str,
@@ -561,7 +562,24 @@ async def test_reviews_long_documents_in_complete_ordered_batches(
             expected_images = (
                 last_pages[:-1] if second_verdict == "incomplete" else last_pages
             )
-            turn = _turn() if second_verdict == "missing" else _turn(footer)
+            if second_verdict == "corrected_citation" and len(delivered) == 2:
+                turn = _turn(
+                    {
+                        **footer,
+                        "citations": [
+                            {
+                                "evidence_id": "milestone-dates",
+                                "modality": "text",
+                                "line": 2,
+                            },
+                            *footer_citations[1:],
+                        ],
+                    }
+                )
+            else:
+                if second_verdict == "corrected_citation":
+                    assert "must select a nonblank line" in system_instruction
+                turn = _turn() if second_verdict == "missing" else _turn(footer)
         assert [item["ref"] for item in file_inputs] == [
             _image(page)["ref"] for page in expected_images
         ]
@@ -577,13 +595,16 @@ async def test_reviews_long_documents_in_complete_ordered_batches(
             await review_artifact_quality(request, send_tool_call=send)
     else:
         result = await review_artifact_quality(request, send_tool_call=send)
-        assert result.passed is (second_verdict == "pass")
+        assert result.passed is (second_verdict in {"pass", "corrected_citation"})
         assert [finding.criterion_id for finding in result.findings] == [
             "title",
             "milestone",
             "footer",
         ]
-    assert delivered == [["title", "milestone"], ["footer"]]
+    expected = [["title", "milestone"], ["footer"]]
+    if second_verdict in errors or second_verdict == "corrected_citation":
+        expected.append(["footer"])
+    assert delivered == expected
 
 
 @pytest.mark.parametrize(

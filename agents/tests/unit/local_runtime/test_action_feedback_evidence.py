@@ -1437,6 +1437,8 @@ def test_feedback_worker_keeps_an_unsubstantiated_verdict_private(
     asyncio.run(_finish(runtime, initial, output=_BASELINE))
     _submit("correction", _CORRECTION, action_id=initial.action_id)
     _feedback_tick(runtime, feedback_hook)
+    # Notes require their own citations. A line must exist in the cited unit.
+    invalid_review = _passing_text_review(answer_line=1 if missing_notes_review else 2)
     feedback_models.extend(
         (
             {
@@ -1448,8 +1450,8 @@ def test_feedback_worker_keeps_an_unsubstantiated_verdict_private(
             {"text": _REVISED, "notes": _REQUESTER_NOTE}
             if missing_notes_review
             else {"text": "The fee will be confirmed later."},
-            # Notes require their own citations. A line must exist in the cited unit.
-            _passing_text_review(answer_line=1 if missing_notes_review else 2),
+            invalid_review,
+            invalid_review,
         )
     )
 

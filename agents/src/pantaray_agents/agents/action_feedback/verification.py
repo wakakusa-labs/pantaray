@@ -212,13 +212,34 @@ async def _review_batch(
         },
         ensure_ascii=False,
     )
-    turn = await send_tool_call(
-        prompt=prompt_template.format(images=image_input_lines, evidence=evidence_json),
-        system_instruction=system_instruction,
-        tools=(_review_tool(),),
-        file_inputs=list(batch.images.values()),
-        stage=_PROMPT_NAME,
-    )
+    prompt = prompt_template.format(images=image_input_lines, evidence=evidence_json)
+    repair_notice = ""
+    while True:
+        turn = await send_tool_call(
+            prompt=prompt,
+            system_instruction=system_instruction + repair_notice,
+            tools=(_review_tool(),),
+            file_inputs=list(batch.images.values()),
+            stage=_PROMPT_NAME,
+        )
+        try:
+            return _validate_review_turn(turn, batch=batch, text_lines=text_lines)
+        except QualityReviewError as error:
+            if repair_notice:
+                raise
+            repair_notice = (
+                f"\nThe previous submission could not be validated: {error}. "
+                "Resubmit all findings for this batch using the supplied evidence. "
+                "Use missing_evidence when the supplied evidence is insufficient."
+            )
+
+
+def _validate_review_turn(
+    turn: LlmToolCallTurn,
+    *,
+    batch: _ReviewBatch,
+    text_lines: Mapping[str, tuple[str, ...]],
+) -> tuple[CriterionFinding, ...]:
     if len(turn.calls) != 1 or turn.dropped_call_names or turn.call.name != _TOOL_NAME:
         raise QualityReviewError("Expected one complete quality review submission")
     try:

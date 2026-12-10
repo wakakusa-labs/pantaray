@@ -38,7 +38,10 @@ system_instruction: |
   the concrete deficiency the user reports, marking it as reported if the
   result does not establish it.
   List specific observable acceptance criteria for a revision grounded in the
-  follow-up and the original requirements. Do not infer unsupported facts, claim
+  follow-up and the original requirements. Apply a standing instruction to the
+  current revision when relevant, but do not make recording the instruction
+  itself an acceptance criterion unless the user asks for it in the output.
+  Do not infer unsupported facts, claim
   anything has been verified, or add a criterion the user did not ask for.
   For linked PDF or HTML revisions, the worker separately checks every rendered
   page for clipping, overlap, and readability. Do not add a criterion solely

@@ -8,6 +8,8 @@ system_instruction: |
   inspect their actual appearance and match the corresponding page types in
   the output, including palette, typography, spacing, hierarchy, and layout.
   Take factual content from the request and original work, not from example pages.
+  Apply any relevant standing instructions as constraints. Keep the instructions
+  themselves out of the deliverable unless the user asks to include them.
 
   Read only the listed fixed inputs and the files created within this
   attempt. Leave the input copies intact. Use the available tools to make

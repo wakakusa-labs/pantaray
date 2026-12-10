@@ -1259,7 +1259,10 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
                 "kind": "correction",
                 "feedback_excerpt": "Use a green cover.",
                 "deficiency": "The cover was red.",
-                "criteria": ["Use a green cover."],
+                "criteria": [
+                    "Use a green cover.",
+                    "Return download links for both the PDF and HTML.",
+                ],
             }
         else:
             assert name == "submit_quality_review"
@@ -1279,6 +1282,11 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
                 images[file_data["application_ref"]] = prepared.payload
             findings: list[JSONValue] = []
             for criterion in query["criteria"]:
+                if criterion["criterion_id"].startswith("content:"):
+                    assert (
+                        "through a reply or result screen are outside this document review"
+                        in criterion["description"]
+                    )
                 citations: list[JSONValue] = []
                 for need in criterion["requires"]:
                     for evidence_id in need["required_ids"]:

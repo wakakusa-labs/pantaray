@@ -472,7 +472,14 @@ def _content_criteria(
     return tuple(
         ReviewCriterion(
             criterion_id=f"content:{slot}:{number}",
-            description=f"In revised document {slot} ({kind.upper()}), confirm: {criterion}",
+            description=(
+                f"Assess the content of revised document {slot} ({kind.upper()}). "
+                "Apply shared requirements and requirements specific to this file. "
+                "The result API provides download access after review. Requirements "
+                "to return files through a reply or result screen are outside this "
+                "document review. Check links expressly requested inside the file. "
+                f"Confirm: {criterion}"
+            ),
             requires=(
                 EvidenceRequirement("source", "text", (_CORRECTION,)),
                 EvidenceRequirement("baseline", "text", (_text_id("baseline", slot),)),

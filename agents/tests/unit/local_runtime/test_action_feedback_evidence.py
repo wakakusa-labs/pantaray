@@ -1413,12 +1413,12 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
                     assert {
                         "role": "source",
                         "modality": "visual",
-                        "required_ids": [reference_id],
+                        "required_ids": [],
                     } in criterion["requires"]
                     image_ref = units[reference_id]["image_ref"]
                     assert images[image_ref] == maker_sources[image_ref]
                 for need in criterion["requires"]:
-                    for evidence_id in need["required_ids"]:
+                    for evidence_id in need["required_ids"] or [reference_id]:
                         unit = units[evidence_id]
                         quote = None
                         if need["modality"] == "visual":
@@ -1678,6 +1678,8 @@ def test_feedback_worker_keeps_an_unsubstantiated_verdict_private(
             _passing_text_review(),
         )
     )
+
+    feedback_models.append(_passing_text_review())
 
     with pytest.raises(LocalJobExecutionError, match="QualityReviewError"):
         _intake_worker(runtime)

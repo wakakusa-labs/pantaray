@@ -228,9 +228,7 @@ def _page_review_criteria(
         else ""
     )
     reference = (
-        (EvidenceRequirement("source", "visual", style_reference_ids),)
-        if style_reference_ids
-        else ()
+        (EvidenceRequirement("source", "visual"),) if style_reference_ids else ()
     )
     criteria = []
     for artifact in candidate.artifacts:

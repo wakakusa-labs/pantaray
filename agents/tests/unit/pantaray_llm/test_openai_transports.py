@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
@@ -153,6 +154,17 @@ _ECHO_CALL = {
 }
 
 
+class _OpenSseBody(httpx.AsyncByteStream):
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield self._body
+        # Keep the connection open after the terminal response event.
+        async with asyncio.timeout(1):
+            await asyncio.Event().wait()
+
+
 def _sse_client(
     *,
     items: list[dict[str, object]],
@@ -193,7 +205,9 @@ def _sse_client(
     http_client = httpx.AsyncClient(
         transport=httpx.MockTransport(
             lambda _request: httpx.Response(
-                200, text=body, headers={"content-type": "text/event-stream"}
+                200,
+                stream=_OpenSseBody(body.encode()),
+                headers={"content-type": "text/event-stream"},
             )
         )
     )

@@ -140,6 +140,7 @@ async def _create_response(
                 # An incomplete terminal response goes through the same status
                 # mappers as a non-streamed one.
                 response = event.response
+                break
             elif isinstance(event, ResponseFailedEvent):
                 failure = event.response.error
                 raise OpenAiStreamError(failure.code if failure is not None else None)

@@ -31,6 +31,7 @@ from .action_assistant_messages import read_published_action_commentary
 from .action_feedback_artifacts import (
     COMMENTARY_EVIDENCE_SUFFIXES,
     ActionFeedbackArtifactError,
+    ActionFeedbackArtifactSnapshot,
     capture_action_feedback_artifacts,
     commentary_artifact_snapshot_key,
 )
@@ -44,9 +45,9 @@ logger = logging.getLogger(__name__)
 
 def capture_terminal_feedback_artifacts(
     *, db_path: Path, busy_timeout_ms: int, command: FinalizeActionTerminalCommand
-) -> None:
+) -> ActionFeedbackArtifactSnapshot | None:
     if command.final_output is not None:
-        _capture_scoped_artifacts(
+        return _capture_scoped_artifacts(
             db_path=db_path,
             busy_timeout_ms=busy_timeout_ms,
             user_id=command.user_id,
@@ -54,6 +55,7 @@ def capture_terminal_feedback_artifacts(
             snapshot_key=command.process_completed_event_id,
             content=command.final_output,
         )
+    return None
 
 
 def capture_commentary_feedback_artifacts(
@@ -137,7 +139,7 @@ def _capture_scoped_artifacts(
     snapshot_key: str,
     content: str,
     allowed_suffixes: frozenset[str] | None = None,
-) -> None:
+) -> ActionFeedbackArtifactSnapshot | None:
     try:
         authority = load_terminal_artifact_scope(
             db_path=db_path,
@@ -146,9 +148,9 @@ def _capture_scoped_artifacts(
             action_id=action_id,
         )
         if authority is None:
-            return
+            return None
         storage, scope = authority
-        capture_action_feedback_artifacts(
+        return capture_action_feedback_artifacts(
             storage=storage,
             terminal_event_id=snapshot_key,
             final_output=content,
@@ -166,6 +168,7 @@ def _capture_scoped_artifacts(
         logger.warning(
             "Action feedback artifact capture failed (%s)", type(error).__name__
         )
+        return None
 
 
 def load_terminal_artifact_scope(

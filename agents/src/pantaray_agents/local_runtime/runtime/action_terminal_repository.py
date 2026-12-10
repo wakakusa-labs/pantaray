@@ -7,7 +7,10 @@ from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from pantaray_agents.action_status import FinalizeActionTerminalCommand
+from pantaray_agents.action_status import (
+    ACTION_FAILURE_STAGE_RUNNING_FAILED,
+    FinalizeActionTerminalCommand,
+)
 from pantaray_agents.local_runtime.action_conversation.history_row_summary import (
     linked_document_paths,
 )
@@ -31,6 +34,7 @@ from pantaray_agents.local_runtime.suggestion_state.public_process_events import
 from pantaray_agents.local_runtime.suggestion_state.shared import configure_connection
 from pantaray_agents.schema.agent.action import RuntimeStateCheckpointPayload
 
+from .action_document_review_receipt import action_document_review_matches
 from .action_subagent_parent_lifecycle import (
     ActionChildSettlementPendingError,
     resolve_action_terminal_cancel_winner_in_connection,
@@ -77,6 +81,7 @@ class ActionTerminalRepository:
 
         final_output = command.final_output
         snapshot_attempted = False
+        snapshot = None
         needs_snapshot = command.action_status == "success" and bool(
             final_output and linked_document_paths((final_output,))
         )
@@ -126,6 +131,24 @@ class ActionTerminalRepository:
                         or snapshot_attempted
                         or winner.action_status != "success"
                     ):
+                        if (
+                            winner.action_status == "success"
+                            and not action_document_review_matches(
+                                connection,
+                                process_id=winner.process_id,
+                                snapshot=snapshot,
+                            )
+                        ):
+                            winner = replace(
+                                winner,
+                                action_status="error",
+                                failure_code="ACTION_REVIEWED_DOCUMENT_CHANGED",
+                                failure_stage=ACTION_FAILURE_STAGE_RUNNING_FAILED,
+                                failure_message_public="A document changed before publication. The reviewed document was not delivered.",
+                                final_output=None,
+                                memory_draft_json=None,
+                            )
+                            runtime_state_checkpoint = None
                         return self._finalize_settled_parent(
                             connection=connection,
                             command=winner,
@@ -137,7 +160,7 @@ class ActionTerminalRepository:
                     )
                 # File I/O runs outside the write lock. Recheck Stop and handoff
                 # authority before publishing the result or starting the next turn.
-                await asyncio.to_thread(
+                snapshot = await asyncio.to_thread(
                     capture_terminal_feedback_artifacts,
                     db_path=self.db_path,
                     busy_timeout_ms=self.busy_timeout_ms,

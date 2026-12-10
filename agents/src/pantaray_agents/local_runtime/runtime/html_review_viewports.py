@@ -119,6 +119,15 @@ async def capture_html_review_viewports(
         capture, claim = await screenshot()
         return text, capture, claim
 
+    async def restore_first(image: str) -> None:
+        validate(await reset())
+        await settle()
+        _, start = await screenshot()
+        if start.sha256 != image:
+            raise HtmlReviewCoverageError(
+                "Reloading did not restore the first slide for review."
+            )
+
     async def check_last(
         text: str, image: str, states: dict[str, str], *, mixed: bool, issue: str
     ) -> None:
@@ -208,13 +217,7 @@ async def capture_html_review_viewports(
                 issue="Make all views reachable by scrolling or provide a Next slide button.",
             )
             return (full, *views.values())
-        validate(await reset())
-        await settle()
-        _, start = await screenshot()
-        if start.sha256 != viewport.sha256:
-            raise HtmlReviewCoverageError(
-                "Reloading did not restore the first slide for review."
-            )
+        await restore_first(viewport.sha256)
 
     if printed_pages > _MAX_VIEWPORTS:
         raise HtmlReviewCoverageError(
@@ -225,7 +228,9 @@ async def capture_html_review_viewports(
     digest = viewport.sha256
     states = {digest: _state(text)}
     use_button = False
-    for _ in range(1, printed_pages):
+    button_fork: int | None = None
+    for page_number in range(1, printed_pages):
+        can_click_next = not use_button and len(_next_buttons(text)) == 1
         if use_button:
             await click_next(text)
         else:
@@ -237,6 +242,8 @@ async def capture_html_review_viewports(
             await click_next(after)
             after, current, claim = await after_movement()
             use_button = True
+        elif can_click_next and button_fork is None:
+            button_fork = page_number - 1
         # The full accessibility tree can stay unchanged while a horizontal
         # viewer moves to a different viewport. Deduplicate the visible images.
         if claim.sha256 in states:
@@ -251,13 +258,53 @@ async def capture_html_review_viewports(
         raise HtmlReviewCoverageError(
             "The pager must reach the last part of the scrolled document."
         )
+    final_issue = "Print all the slides and finish on a view with no further slides."
     await check_last(
         text,
         digest,
         states,
         mixed=mixed,
-        issue="Print all the slides and finish on a view with no further slides.",
+        issue=final_issue,
     )
+    if button_fork is not None:
+        keyboard_views = tuple(states)
+        await restore_first(viewport.sha256)
+        text = await snapshot()
+        digest = viewport.sha256
+        for expected in keyboard_views[1 : button_fork + 1]:
+            await run(BrowserPressOperation(action="press", key="ArrowRight"))
+            text, _, claim = await after_movement()
+            digest = claim.sha256
+            if digest != expected or _state(text) != states[expected]:
+                raise HtmlReviewCoverageError(final_issue)
+        # From the first slide offering both controls, follow Next independently.
+        # Its focus styling can differ, so keep its screenshots as their own evidence.
+        button_states = {
+            image: states[image] for image in keyboard_views[: button_fork + 1]
+        }
+        for _ in range(button_fork + 1, printed_pages):
+            if _next_buttons(text):
+                await click_next(text)
+            else:
+                await run(BrowserPressOperation(action="press", key="ArrowRight"))
+            text, current, claim = await after_movement()
+            digest = claim.sha256
+            if digest in button_states:
+                raise HtmlReviewCoverageError(final_issue)
+            button_states[digest] = _state(text)
+            views.setdefault(digest, current)
+        if _next_buttons(text):
+            await click_next(text)
+            after, _, claim = await after_movement()
+            if (
+                claim.sha256 not in (digest, viewport.sha256)
+                or _state(after) != button_states[claim.sha256]
+            ):
+                raise HtmlReviewCoverageError(final_issue)
+        elif digest != keyboard_views[-1] or _state(text) != states[digest]:
+            await check_last(
+                text, digest, button_states, mixed=mixed, issue=final_issue
+            )
     return (full, *views.values()) if mixed else tuple(views.values())
 
 

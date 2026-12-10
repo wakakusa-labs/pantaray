@@ -34,8 +34,12 @@ class _Page:
     blocked: bool = False
     stops_scroll_after: int | None = None
     next_button_only_at: int | None = None
+    next_button_from: int = 0
+    next_button_hidden_at: int | None = None
+    focus_after_click_at: int | None = None
     clamped: bool = False
     arrow_stops_at: int | None = None
+    arrow_targets: tuple[int, ...] = ()
     repaint_on_key_after_click: bool = False
     show_focus_outline: bool = False
     disable_next_at_end: bool = True
@@ -56,6 +60,8 @@ class _Page:
         png = None
         tree = None
         if op.action == "press":
+            if self.focus_after_click_at is not None:
+                self.show_focus_outline = False
             if op.key == "End":
                 self.position = (
                     len(self.pages) - 1
@@ -73,7 +79,9 @@ class _Page:
                     and not button_disabled
                 ):
                     self.show_focus_outline = True
-                if self.arrows and self.position != self.arrow_stops_at:
+                if self.arrow_targets:
+                    self.position = self.arrow_targets[self.position]
+                elif self.arrows and self.position != self.arrow_stops_at:
                     next_position = self.position + 1
                     self.position = (
                         min(next_position, len(self.pages) - 1)
@@ -88,6 +96,8 @@ class _Page:
                 if self.button_wraps and self.position == end
                 else min(self.position + 1, end)
             )
+            if self.focus_after_click_at is not None:
+                self.show_focus_outline = self.position == self.focus_after_click_at
         elif op.action == "scroll":
             assert op.direction == "down"
             if (
@@ -117,7 +127,11 @@ class _Page:
                 if self.disable_next_at_end and self.position + 1 == len(self.pages)
                 else ""
             )
-            if self.next_button_only_at in (None, self.position):
+            if (
+                self.position >= self.next_button_from
+                and self.position != self.next_button_hidden_at
+                and self.next_button_only_at in (None, self.position)
+            ):
                 tree += "".join(
                     f'\n- button "{label}"{disabled} [ref=e{index}]'
                     for index, label in enumerate(self.buttons, 1)
@@ -290,7 +304,6 @@ async def test_scrollable_six_slide_viewer_keeps_overlapping_views_from_both_pat
         b"full",
         *(png for _, png in page.pages),
     )
-    assert page.clicks == ["e1"]  # The terminal probe is the only click.
 
 
 async def test_scrollable_viewer_rejects_page_reachable_only_by_keyboard() -> None:
@@ -338,6 +351,23 @@ async def test_terminal_key_wrap_does_not_click_next_on_an_earlier_slide() -> No
         )
 
     assert not page.clicks
+
+
+@pytest.mark.parametrize("next_button_from", [0, 1])
+async def test_alternate_next_route_cannot_hide_a_screen_only_page(
+    next_button_from: int,
+) -> None:
+    page = _Page(
+        _pages(4),
+        buttons=("Next slide",),
+        arrow_targets=(1, 3, 3, 3),
+        next_button_from=next_button_from,
+    )
+
+    with pytest.raises(HtmlReviewCoverageError, match="Print all the slides"):
+        await capture_html_review_viewports(
+            page.operate, printed_pages=3, reset=page.reset
+        )
 
 
 @pytest.mark.parametrize("arrows", [True, False])
@@ -440,3 +470,36 @@ async def test_nonreviewable_browser_responses_are_rejected(
         await capture_html_review_viewports(
             page.operate, printed_pages=1, reset=page.reset
         )
+
+
+async def test_alternate_next_route_continues_after_a_keyboard_only_slide() -> None:
+    page = _Page(
+        _pages(5),
+        buttons=("Next slide",),
+        arrow_targets=(1, 2, 4, 4, 4),
+        next_button_hidden_at=1,
+    )
+
+    with pytest.raises(HtmlReviewCoverageError, match="Print all the slides"):
+        await capture_html_review_viewports(
+            page.operate, printed_pages=4, reset=page.reset
+        )
+
+
+async def test_keyboard_only_slide_preserves_alternate_focus_view() -> None:
+    page = _Page(
+        _pages(4),
+        buttons=("Next slide",),
+        clamped=True,
+        next_button_hidden_at=1,
+        focus_after_click_at=1,
+    )
+
+    views = await capture_html_review_viewports(
+        page.operate, printed_pages=4, reset=page.reset
+    )
+
+    assert {view.artifact for view in views} == {
+        *(png for _, png in page.pages),
+        b"view 2button focus outline",
+    }

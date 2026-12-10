@@ -322,7 +322,12 @@ def document_review_sender(
         return await agent._generate_llm_tool_call(
             sink=StateTokenSink(agent.token_accounting_service, state),
             prompt=prompt,
-            system_instruction=system_instruction,
+            system_instruction=system_instruction
+            + (
+                "\nFor each text citation, copy a short contiguous phrase directly "
+                "from the named unit, ideally two to six words. Preserve punctuation and "
+                "numerals exactly. Put explanations only in the reason."
+            ),
             tools=tools,
             file_inputs=file_inputs,
             stage=stage,

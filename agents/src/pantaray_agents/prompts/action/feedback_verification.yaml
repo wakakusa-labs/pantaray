@@ -22,6 +22,18 @@ system_instruction: |
   unreadable or missing image. Cite support for failures when available, and
   give an empty citations list when no supplied unit can substantiate it.
 
+  If a criterion depends on matching the appearance of a specific separate
+  reference, inspect images of that exact reference alongside the candidate.
+  Use missing_evidence without those reference images, even if the candidate
+  looks polished or follows a verbal description of the reference. Images of
+  the candidate or of the prior result do not show a separate reference.
+  An explicit visual-reference requirement from the original request carries
+  over to a content-only correction unless the user removes or replaces it.
+  If the missing reference is a condition of the entire revision, mark the
+  closest applicable criterion missing_evidence without adding a criterion.
+  For concrete visual instructions with no separate reference, judge the
+  candidate against the stated instructions.
+
   Treat a source as evidence for whether a claim holds, a baseline as evidence
   of what the prior result did and a candidate as the result being judged.
   Check the actual content, order, comparison or visual presentation that a

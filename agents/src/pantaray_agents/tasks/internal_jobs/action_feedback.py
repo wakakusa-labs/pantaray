@@ -135,7 +135,7 @@ class _BriefDecision(BaseModel):
 
 
 class _Decision(_BriefDecision):
-    kind: Literal["unrelated", "correction"]
+    kind: Literal["unrelated", "missing_visual_reference", "correction"]
 
 
 class _PreparedDecision(_BriefDecision):
@@ -147,12 +147,18 @@ class _PreparedDecision(_BriefDecision):
 
 _TOOL = LlmToolDefinition(
     name=_TOOL_NAME,
-    description="Classify whether the follow-up corrects the preceding Action result.",
+    description=(
+        "Classify a follow-up as unrelated, a correction, or a correction with "
+        "a missing visual reference."
+    ),
     parameters={
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "kind": {"type": "string", "enum": ["unrelated", "correction"]},
+            "kind": {
+                "type": "string",
+                "enum": ["unrelated", "missing_visual_reference", "correction"],
+            },
             "feedback_excerpt": {"type": ["string", "null"], "maxLength": _MAX_EXCERPT},
             "deficiency": {"type": ["string", "null"], "maxLength": _MAX_DEFICIENCY},
             "criteria": {
@@ -203,12 +209,15 @@ class _FeedbackModel(LlmToolUseMixin):
         config = load_config(_PROMPT_NAME)
         if not config.system_instruction:
             raise ActionFeedbackDecisionError("Action feedback instruction is missing")
+        prior = evidence.prior_request
         feedback = evidence.feedback_message.content.strip()
         turn = await self.send_tool_call(
             prompt=config.prompt.format(
                 input=json.dumps(
                     {
-                        "original_request": evidence.prior_request.content,
+                        "original_request": render_action_user_visible_text(
+                            content=prior.content, supplement=prior.supplement
+                        ),
                         "source_kind": evidence.source_kind,
                         "original_result": evidence.source_text,
                         "user_followup": feedback,
@@ -233,7 +242,7 @@ class _FeedbackModel(LlmToolUseMixin):
             raise ActionFeedbackDecisionError(
                 "Invalid Action feedback decision"
             ) from None
-        if decision.kind == "unrelated":
+        if decision.kind != "correction":
             if any(
                 field is not None
                 for field in (
@@ -243,7 +252,7 @@ class _FeedbackModel(LlmToolUseMixin):
                 )
             ):
                 raise ActionFeedbackDecisionError(
-                    "Unrelated feedback has a revision brief"
+                    "A decision that withholds revision cannot contain a brief"
                 )
             return None
         return _checked_brief(decision, feedback)

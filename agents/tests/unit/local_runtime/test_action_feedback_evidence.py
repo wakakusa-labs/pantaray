@@ -134,7 +134,10 @@ from pantaray_agents.schema.agent.action_assistant_message import (
     ActionAssistantMessageStep,
     ActionLlmTurnCommit,
 )
-from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
+from pantaray_agents.schema.agent.action_message import (
+    ActionUserMessageInput,
+    SuggestionApprovalInput,
+)
 from pantaray_agents.schema.agent.base import StepStatusType
 from pantaray_agents.tasks.internal_jobs.action_feedback import (
     ACTION_FEEDBACK_PREPARED_EVENT,
@@ -273,7 +276,7 @@ async def _finish(
     succeeded = output is not None
     command = build_finalize_action_terminal_command(
         process_completed_event_id=event_id,
-        suggestion_id=None,
+        suggestion_id=context.suggestion_id,
         user_id=_USER,
         command_id=context.command_id,
         process_id=run.process_id,
@@ -1378,6 +1381,98 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
     )
     with closing(sqlite3.connect(runtime)) as connection:
         assert connection.execute("SELECT COUNT(*) FROM todo_items").fetchone() == (0,)
+
+
+@pytest.mark.asyncio
+async def test_feedback_withholds_a_deck_revision_without_its_visual_reference(
+    runtime: Path,
+    feedback_hook: HookDefinition,
+    feedback_models: list[dict[str, JSONValue]],
+    feedback_classifications: list[dict[str, JSONValue]],
+    result_client: TestClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_minimum_local_runtime_env(
+        monkeypatch=monkeypatch, db_path=runtime, tmp_path=tmp_path
+    )
+    read_local_runtime_artifact_root().mkdir()
+    style_condition = "Match the design of the Standard Briefing template deck."
+    created_at = now_utc_iso()
+    original_request = "Create a briefing deck."
+    suggestion_id = "briefing-suggestion"
+    with closing(sqlite3.connect(runtime)) as connection, connection:
+        connection.execute(
+            """
+            INSERT INTO agent_suggestions(
+                suggestion_id, user_id, status, has_suggestion, interaction_contract,
+                answer, created_at, updated_at
+            ) VALUES (?, ?, 'success', 1, 'action_offer', ?, ?, ?)
+            """,
+            (suggestion_id, _USER, original_request, created_at, created_at),
+        )
+    initial = submit_action_message(
+        SubmitActionMessageCommand(
+            user_id=_USER,
+            target=NewActionTarget(suggestion_id=suggestion_id),
+            message=ActionUserMessageInput(
+                message_id="original",
+                content=original_request,
+                supplement=style_condition,
+                suggestion_approval=SuggestionApprovalInput(
+                    suggestion_id=suggestion_id, approved_at=created_at
+                ),
+            ),
+        )
+    )
+    assert isinstance(initial, StartedActionMessageResult)
+
+    def produce_baseline() -> str:
+        context = ensure_action_scratch_execution_context(
+            db_path=runtime,
+            busy_timeout_ms=_BUSY_TIMEOUT_MS,
+            user_id=_USER,
+            action_id=initial.action_id,
+            started_at=now_utc_iso(),
+            allowed_tool_ids=(),
+        )
+        document = context.workspace_path / "briefing.pdf"
+        document.write_bytes(_pdf(False))
+        return f"[Briefing deck]({_link(document)})"
+
+    await _finish(runtime, initial, output=produce_baseline)
+    scope_correction = "Change the agenda from four sessions to two."
+    _submit("correction", scope_correction, action_id=initial.action_id)
+    feedback_models.append(
+        {
+            "kind": "missing_visual_reference",
+            "feedback_excerpt": None,
+            "deficiency": None,
+            "criteria": None,
+        }
+    )
+    _feedback_tick(runtime, feedback_hook)
+    assert await asyncio.to_thread(_intake_worker, runtime)
+    assert not feedback_models
+    (classification,) = feedback_classifications
+    assert classification["source_kind"] == "terminal"
+    assert "briefing.pdf" in str(classification["original_result"])
+    assert style_condition in str(classification["original_request"])
+    assert scope_correction in str(classification["user_followup"])
+    assert not _prepared_feedback(runtime)
+    assert _latest_revision(runtime, initial.action_id) is None
+    assert not _feedback_inbox(runtime).read("builtin.feedback_memory_update")
+    storage = resolve_action_storage_paths(
+        db_path=runtime, user_id=_USER, action_id=initial.action_id
+    )
+    assert not (storage.action_root / "feedback-results").exists()
+    assert (
+        result_client.get(
+            f"/v1/agents/users/{_USER}/actions/{initial.action_id}/feedback-result",
+            headers={"Authorization": f"Bearer {_USER}"},
+        ).status_code
+        == 404
+    )
 
 
 def test_feedback_worker_withholds_without_a_result_package(

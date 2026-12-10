@@ -19,8 +19,8 @@ from pantaray_agents.schema.websocket.server_messages import (
 from .browser_contract import BrowserPngClaim
 from .browser_relay import BrowserOperationDone
 
-# Design limit: up to 12 visited viewports per HTML deliverable. Increase it
-# if legitimate decks routinely exceed the review budget.
+# Design limit: up to 12 slides with the pager or 12 ordinary scroll positions.
+# Increase it if legitimate decks routinely exceed the review budget.
 _MAX_VIEWPORTS = 12
 # Electron's BrowserScrollOperation moves by 80% of the visible height.
 _SCROLL_FRACTION = 0.8
@@ -122,20 +122,32 @@ async def capture_html_review_viewports(
     async def check_last(
         text: str, image: str, states: dict[str, str], *, mixed: bool, issue: str
     ) -> None:
+        def known_view(snapshot_text: str, claim: BrowserPngClaim) -> bool:
+            return claim.sha256 in states and (
+                mixed or states[claim.sha256] == _state(snapshot_text)
+            )
+
         await run(BrowserPressOperation(action="press", key="ArrowRight"))
         after, _, claim = await after_movement()
-        if claim.sha256 not in states or (
-            not mixed and states[claim.sha256] != _state(after)
-        ):
+        if not known_view(after, claim):
             raise HtmlReviewCoverageError(issue)
         if _next_buttons(text):
             # A click may focus the button and change how key presses paint it.
-            # Try the key first and only test the button from the same final view.
+            # If the key wraps to the beginning, restore the final view before
+            # checking the button for an additional, unprinted slide.
+            first_image = next(iter(states))
             if claim.sha256 != image:
-                raise HtmlReviewCoverageError(issue)
+                if claim.sha256 != first_image:
+                    raise HtmlReviewCoverageError(issue)
+                await run(BrowserPressOperation(action="press", key="End"))
+                after, _, claim = await after_movement()
+                if claim.sha256 != image or not known_view(after, claim):
+                    raise HtmlReviewCoverageError(issue)
             await click_next(after)
             updated, _, claim = await after_movement()
-            if claim.sha256 != image or (not mixed and _state(updated) != _state(text)):
+            if claim.sha256 not in (image, first_image) or not known_view(
+                updated, claim
+            ):
                 raise HtmlReviewCoverageError(issue)
 
     full, full_image = await screenshot(full_page=True)
@@ -147,6 +159,7 @@ async def capture_html_review_viewports(
 
     views = {viewport.sha256: first}
     mixed = full_image.height_px > viewport.height_px
+    scroll_end: tuple[str, str] | None = None
     if mixed:
         text = await snapshot()
         has_next = bool(_NEXT_BUTTON.search(text))
@@ -177,10 +190,15 @@ async def capture_html_review_viewports(
             has_next |= bool(_NEXT_BUTTON.search(text))
         await run(BrowserPressOperation(action="press", key="End"))
         text, _, end = await after_movement()
+        has_next |= bool(_NEXT_BUTTON.search(text))
         if end.sha256 != last_image.sha256:
-            raise HtmlReviewCoverageError(
-                "Make the entire HTML reachable by scrolling; the last captured view did not include the end."
-            )
+            if not has_next:
+                raise HtmlReviewCoverageError(
+                    "Make the entire HTML reachable by scrolling; the last captured view did not include the end."
+                )
+            # A pager can reach an end view that ordinary scroll snapping misses.
+            # Its final verified slide must match that view before we test for more.
+            scroll_end = (end.sha256, _state(text))
         if not has_next:
             await check_last(
                 text,
@@ -229,6 +247,10 @@ async def capture_html_review_viewports(
         text, digest = after, claim.sha256
         states[digest] = _state(text)
         views.setdefault(digest, current)
+    if scroll_end is not None and (digest, _state(text)) != scroll_end:
+        raise HtmlReviewCoverageError(
+            "The pager must reach the last part of the scrolled document."
+        )
     await check_last(
         text,
         digest,

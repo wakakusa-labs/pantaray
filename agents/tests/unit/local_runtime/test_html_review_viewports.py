@@ -40,6 +40,8 @@ class _Page:
     show_focus_outline: bool = False
     disable_next_at_end: bool = True
     button_end: int | None = None
+    button_wraps: bool = False
+    end_position: int | None = None
     reset_position: int = 0
     position: int = 0
     snapshots: int = 0
@@ -55,7 +57,11 @@ class _Page:
         tree = None
         if op.action == "press":
             if op.key == "End":
-                self.position = len(self.pages) - 1
+                self.position = (
+                    len(self.pages) - 1
+                    if self.end_position is None
+                    else self.end_position
+                )
             else:
                 assert op.key == "ArrowRight"
                 button_disabled = self.disable_next_at_end and (
@@ -77,7 +83,11 @@ class _Page:
         elif op.action == "click":
             self.clicks.append(op.ref)
             end = len(self.pages) - 1 if self.button_end is None else self.button_end
-            self.position = min(self.position + 1, end)
+            self.position = (
+                0
+                if self.button_wraps and self.position == end
+                else min(self.position + 1, end)
+            )
         elif op.action == "scroll":
             assert op.direction == "down"
             if (
@@ -257,9 +267,10 @@ async def test_long_page_keeps_full_capture_and_each_reached_scroll_position() -
     )
 
 
-async def test_scrollable_six_slide_viewer_keeps_overlapping_views_from_both_paths() -> (
-    None
-):
+@pytest.mark.parametrize("stops_scroll_after", [None, 4])
+async def test_scrollable_six_slide_viewer_keeps_overlapping_views_from_both_paths(
+    stops_scroll_after: int | None,
+) -> None:
     page = _Page(
         tuple(
             ("Every slide is in the accessibility tree", png) for _, png in _pages(6)
@@ -267,6 +278,7 @@ async def test_scrollable_six_slide_viewer_keeps_overlapping_views_from_both_pat
         full_height=4800,
         buttons=("次のスライド",),
         clamped=True,
+        stops_scroll_after=stops_scroll_after,
         repaint_on_key_after_click=True,
         disable_next_at_end=False,
     )
@@ -296,13 +308,17 @@ async def test_scrollable_viewer_rejects_page_reachable_only_by_keyboard() -> No
         )
 
 
-async def test_scroll_alone_cannot_cover_unreachable_pager_state() -> None:
+@pytest.mark.parametrize("stops_scroll_after", [None, 1])
+async def test_scroll_alone_cannot_cover_unreachable_pager_state(
+    stops_scroll_after: int | None,
+) -> None:
     page = _Page(
         _pages(3),
         full_height=2080,
         buttons=("Next slide",),
         button_end=1,
         arrows=False,
+        stops_scroll_after=stops_scroll_after,
         clamped=True,
         disable_next_at_end=False,
     )
@@ -313,13 +329,34 @@ async def test_scroll_alone_cannot_cover_unreachable_pager_state() -> None:
 
 
 async def test_terminal_key_wrap_does_not_click_next_on_an_earlier_slide() -> None:
-    page = _Page(_pages(3), buttons=("Next slide",), disable_next_at_end=False)
+    page = _Page(
+        _pages(3), buttons=("Next slide",), disable_next_at_end=False, end_position=1
+    )
     with pytest.raises(HtmlReviewCoverageError, match="Print all the slides"):
         await capture_html_review_viewports(
             page.operate, printed_pages=3, reset=page.reset
         )
 
     assert not page.clicks
+
+
+@pytest.mark.parametrize("arrows", [True, False])
+async def test_terminal_pager_can_wrap_to_the_first_reviewed_slide(
+    arrows: bool,
+) -> None:
+    page = _Page(
+        _pages(3),
+        buttons=("Next slide",),
+        arrows=arrows,
+        disable_next_at_end=False,
+        button_wraps=True,
+    )
+    views = await capture_html_review_viewports(
+        page.operate, printed_pages=3, reset=page.reset
+    )
+
+    assert tuple(view.artifact for view in views) == (b"view 1", b"view 2", b"view 3")
+    assert page.position == 0
 
 
 async def test_scrollable_viewer_cannot_restart_at_a_different_slide() -> None:
@@ -362,6 +399,24 @@ async def test_a_scroll_that_stalls_before_the_end_is_incomplete() -> None:
     with pytest.raises(HtmlReviewCoverageError, match="include the end"):
         await capture_html_review_viewports(
             page.operate, printed_pages=3, reset=page.reset
+        )
+
+
+async def test_pager_must_reach_a_distinct_scroll_end_before_its_next_is_checked() -> (
+    None
+):
+    page = _Page(
+        _pages(4),
+        full_height=2080,
+        buttons=("Next slide",),
+        arrows=False,
+        stops_scroll_after=1,
+        next_button_only_at=2,
+        end_position=2,
+    )
+    with pytest.raises(HtmlReviewCoverageError, match="pager must reach the last part"):
+        await capture_html_review_viewports(
+            page.operate, printed_pages=1, reset=page.reset
         )
 
 

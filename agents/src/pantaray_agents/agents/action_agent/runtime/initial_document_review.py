@@ -82,6 +82,10 @@ _SLIDE_REQUEST = re.compile(
     re.I,
 )
 _VERSION = re.compile(r"(?<![a-z0-9])v\d+(?:\.\d+)+(?!\d|\.\d)", re.I)
+# Chromium can print unified CJK glyphs with Kangxi radical code points.
+_PRINT_RADICALS = {
+    code: unicodedata.normalize("NFKC", chr(code)) for code in range(0x2F00, 0x2FD6)
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -463,7 +467,10 @@ async def review_initial_documents(
                     f"{artifact_id}:text",
                     "candidate",
                     Path(path).name,
-                    text=extracted.text,
+                    text=extracted.text.translate(_PRINT_RADICALS)
+                    if Path(path).suffix.casefold() != ".pdf"
+                    and request.translate(_PRINT_RADICALS) == request
+                    else extracted.text,
                 )
                 if extracted.content_truncated or not extracted.text.strip():
                     raise _ReviewUnavailable(

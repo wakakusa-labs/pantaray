@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from pantaray_agents.agents.action_agent.runtime.initial_document_review import (
+    _PRINT_RADICALS,
     _reference_path,
 )
 
@@ -56,3 +57,9 @@ def test_reference_must_identify_one_actually_rendered_pdf(
     request_text: str, paths: tuple[str, ...], expected: str | None
 ) -> None:
     assert _reference_path(request_text, paths) == expected
+
+
+def test_print_radical_normalization_keeps_fullwidth_numbers_and_punctuation() -> None:
+    assert (
+        "試⾏運⽤（２チーム）。".translate(_PRINT_RADICALS) == "試行運用（２チーム）。"
+    )

@@ -21,6 +21,7 @@ from pantaray_agents.agents.action_feedback.verification import (
     ReviewCriterion,
 )
 from pantaray_agents.agents.core import CountingSink
+from pantaray_agents.agents.core.llm_file_inputs import LlmFileInput
 from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import ActionTurnReply
 from pantaray_agents.conversation.loop import ConversationRequest
 from pantaray_agents.local_runtime.tooling.action_feedback_document_tools import (
@@ -147,7 +148,9 @@ async def test_model_revises_a_private_document_and_declares_only_its_candidate(
     pending = iter(calls)
     results: list[LlmTurnToolResultItem] = []
 
-    async def send(turn: ConversationRequest) -> ActionTurnReply:
+    async def send(
+        turn: ConversationRequest, _reference_images: tuple[LlmFileInput, ...]
+    ) -> ActionTurnReply:
         assert {
             "stage_feedback_documents",
             "apply_patch",

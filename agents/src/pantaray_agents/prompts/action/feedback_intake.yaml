@@ -19,14 +19,19 @@ system_instruction: |
   Drop it only when the user explicitly removes or replaces it. Read both
   messages in full, including any additional user conditions.
 
-  Use missing_visual_reference if any retained or newly stated comparison
-  requires the appearance of a specific other document, template, or example
-  and its images are absent from the supplied evidence. A reference's name,
-  a link, a description of its style, or a claim that it was inspected does
-  not establish how it looks. Do not substitute a plausible visual style for
-  an unavailable reference. Directly specified changes such as making titles
-  navy, matching two elements within the result, and preserving original wording
-  do not in themselves require a separate visual reference.
+  For a separate reference, set reference_hint to an exact PDF filename,
+  absolute PDF path, or distinctive filename fragment quoted from the user.
+  Prefer a full filename and keep any explicitly requested version. If
+  the wording is informal, use an exact path from previously_drawn_reference_paths
+  only when that path reliably identifies the requested reference. Never infer
+  a path from the assistant's answer, select a merely similar document, or
+  choose between ambiguous references. These are file identities for the
+  worker to resolve and render, not evidence of how the document looks.
+  Classify as correction with the hint even when the images are not yet
+  attached. Use missing_visual_reference when the reference cannot be
+  identified this way, is not a PDF, or asks to match multiple different
+  references. Direct colors or alignment within the result require no
+  separate reference. Use null when there is no separate reference.
 
   For a correction with sufficient source material, quote a short exact excerpt
   of the user's follow-up that expresses the complaint or correction. Describe
@@ -39,10 +44,14 @@ system_instruction: |
   page for clipping, overlap, and readability. Do not add a criterion solely
   to run or report those standard checks. Keep concrete user-requested visual
   changes as acceptance criteria.
+  When reference_hint is present, style matching is checked separately on
+  every candidate page. Keep these criteria focused on requested content and
+  concrete visual instructions beyond that match. For a style-only correction,
+  verify preservation of the requested content and audience.
   Give the deficiency and criteria in the language of the follow-up.
   Report a single decision through submit_action_feedback.
-  For unrelated or missing_visual_reference, set feedback_excerpt, deficiency
-  and criteria to null.
+  For unrelated or missing_visual_reference, set reference_hint, feedback_excerpt,
+  deficiency and criteria to null.
 
 prompt: |
   The quoted Action conversation is supplied as JSON.

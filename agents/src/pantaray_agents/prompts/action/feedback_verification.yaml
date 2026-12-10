@@ -24,6 +24,10 @@ system_instruction: |
 
   If a criterion depends on matching the appearance of a specific separate
   reference, inspect images of that exact reference alongside the candidate.
+  Match the comparable page's palette, typography, spacing, hierarchy, and
+  layout. Mark an observable mismatch as fail and describe the correction.
+  The reference pages show style only. They are not a source of facts that
+  the revised document must repeat.
   Use missing_evidence without those reference images, even if the candidate
   looks polished or follows a verbal description of the reference. Images of
   the candidate or of the prior result do not show a separate reference.
@@ -31,6 +35,9 @@ system_instruction: |
   over to a content-only correction unless the user removes or replaces it.
   If the missing reference is a condition of the entire revision, mark the
   closest applicable criterion missing_evidence without adding a criterion.
+  When source:visual-reference-binding is in the supplied evidence, the worker
+  compares style on every rendered page. Judge a content-only criterion on its
+  own requirements, even in a batch that contains no style comparison.
   For concrete visual instructions with no separate reference, judge the
   candidate against the stated instructions.
 

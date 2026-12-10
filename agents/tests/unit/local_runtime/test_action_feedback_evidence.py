@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import sqlite3
+import sys
 from collections.abc import Callable, Iterator
 from contextlib import closing, suppress
 from datetime import UTC, datetime
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -121,6 +124,10 @@ from pantaray_agents.local_runtime.tooling.action_session_temp_paths import (
 from pantaray_agents.local_runtime.tooling.bootstrap import (
     ensure_action_scratch_execution_context,
 )
+from pantaray_agents.local_runtime.tooling.repository.workspace_settings import (
+    create_workspace_folder,
+    create_workspace_project,
+)
 from pantaray_agents.routers.action_feedback_results import (
     router as feedback_result_router,
 )
@@ -141,6 +148,13 @@ from pantaray_agents.schema.agent.action_message import (
 from pantaray_agents.schema.agent.base import StepStatusType
 from pantaray_agents.tasks.internal_jobs.action_feedback import (
     ACTION_FEEDBACK_PREPARED_EVENT,
+)
+from pantaray_agents.tasks.internal_jobs.action_feedback_document_baseline import (
+    ActionFeedbackDocumentEvidenceError,
+)
+from pantaray_agents.tasks.internal_jobs.action_feedback_visual_reference import (
+    ground_feedback_reference_hint,
+    load_feedback_visual_reference,
 )
 from pantaray_agents.utils.llm_types import GenerateContentConfig
 from pantaray_llm.contracts.action_turn import (
@@ -1156,8 +1170,45 @@ def test_feedback_worker_resumes_a_persisted_brief_without_classifying(
     assert _latest_revision(runtime, initial.action_id) is not None
 
 
+def test_informal_style_reference_binds_to_one_previously_rendered_path() -> None:
+    paths = (
+        "/workspace/reference/Référence v4.2.pdf",
+        "/workspace/reference/Référence v4.1.pdf",
+    )
+    user = ("Match the usual standard deck.",)
+    assert (
+        ground_feedback_reference_hint(
+            "Référence v4.2.pdf", user_texts=user, drawn_paths=paths
+        )
+        == paths[0]
+    )
+    assert (
+        ground_feedback_reference_hint(
+            "Référence v4.2.pdf",
+            user_texts=user,
+            drawn_paths=(*paths, "/workspace/other/Référence v4.2.pdf"),
+        )
+        is None
+    )
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source_kind", ["terminal", "commentary"])
+@pytest.mark.parametrize(
+    ("source_kind", "style_mode"),
+    [
+        ("terminal", "none"),
+        ("commentary", "none"),
+        pytest.param(
+            "terminal",
+            "reference",
+            marks=pytest.mark.skipif(
+                sys.platform != "darwin",
+                reason="the registered-folder glob tool requires sandbox-exec",
+            ),
+        ),
+        ("terminal", "revoked"),
+    ],
+)
 async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
     runtime: Path,
     feedback_hook: HookDefinition,
@@ -1166,12 +1217,47 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     source_kind: str,
+    style_mode: str,
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     set_minimum_local_runtime_env(
         monkeypatch=monkeypatch, db_path=runtime, tmp_path=tmp_path
     )
     artifact_root = read_local_runtime_artifact_root()
     artifact_root.mkdir()
+    reference_pdf = _pdf(True)
+    reference_path = (
+        tmp_path_factory.mktemp("feedback-reference-library")
+        / "Standard Briefing v4.2.pdf"
+    )
+    feedback = "Use a green cover."
+    reference_hint = None
+    if style_mode != "none":
+        reference_path.write_bytes(reference_pdf)
+        (reference_path.parent / "Standard Briefing v4.1.pdf").write_bytes(_pdf(False))
+        now = now_utc_iso()
+        project = create_workspace_project(
+            db_path=runtime,
+            busy_timeout_ms=_BUSY_TIMEOUT_MS,
+            user_id=_USER,
+            display_name="Reference library",
+            organization_ids=(),
+            now=now,
+        )
+        folder = create_workspace_folder(
+            db_path=runtime,
+            busy_timeout_ms=_BUSY_TIMEOUT_MS,
+            user_id=_USER,
+            display_name="Templates",
+            real_path=reference_path.parent,
+            organization_ids=(),
+            project_ids=(project.project_id,),
+            now=now,
+        )
+        reference_hint = (
+            reference_path.name if style_mode == "reference" else str(reference_path)
+        )
+        feedback = f"Match the appearance of {reference_hint}."
 
     def produce_baseline(initial: StartedActionMessageResult) -> str:
         context = ensure_action_scratch_execution_context(
@@ -1190,7 +1276,7 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
 
     if source_kind == "commentary":
         initial, correction, source_event_id = await _adopt_quoted_correction(
-            runtime, commentary=produce_baseline, correction_text="Use a green cover."
+            runtime, commentary=produce_baseline, correction_text=feedback
         )
         workspace = resolve_action_storage_paths(
             db_path=runtime, user_id=_USER, action_id=initial.action_id
@@ -1203,12 +1289,35 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
         source_event_id, _ = await _finish(
             runtime, initial, output=lambda: produce_baseline(initial)
         )
-        correction = _submit(
-            "correction", "Use a green cover.", action_id=initial.action_id
-        )
+        correction = _submit("correction", feedback, action_id=initial.action_id)
         assert isinstance(correction, StartedActionMessageResult)
+    if style_mode == "reference":
+        # A close but different version cannot satisfy a selected version.
+        reference_path.with_name("Standard Briefing v4.20.pdf").write_bytes(_pdf(False))
+        reference = partial(
+            load_feedback_visual_reference,
+            db_path=runtime,
+            busy_timeout_ms=_BUSY_TIMEOUT_MS,
+            user_id=_USER,
+            action_id=initial.action_id,
+        )
+        assert reference(hint="v4.2").pdf == reference_pdf
+        duplicate = reference_path.parent / "archive" / reference_path.name
+        duplicate.parent.mkdir()
+        duplicate.write_bytes(_pdf(False))
+        with pytest.raises(ActionFeedbackDocumentEvidenceError, match="ambiguous"):
+            reference(hint=reference_path.name)
+        duplicate.unlink()
+    if style_mode == "revoked":
+        with closing(sqlite3.connect(runtime)) as connection, connection:
+            connection.execute(
+                "UPDATE workspace_folders SET status = 'inactive' WHERE folder_id = ?",
+                (folder.folder_id,),
+            )
     _feedback_tick(runtime, feedback_hook)
     reviewed_visuals: set[str] = set()
+    maker_sources: dict[str, bytes] = {}
+    reference_id = f"reference:{hashlib.sha256(reference_pdf).hexdigest()}:page:1"
 
     async def generate_content(
         *, contents: list[str | dict[str, object]], config: GenerateContentConfig
@@ -1219,6 +1328,20 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
         arguments: dict[str, JSONValue]
         if isinstance(request, LlmActionTurnRequest):
             assert config.inference_profile == ACTION_EXECUTING_PROFILE_ID
+            assert style_mode != "revoked"
+            if style_mode == "reference":
+                assert request.conversation is not None
+                for part in contents:
+                    if isinstance(part, dict):
+                        file_data = part["file_data"]
+                        assert isinstance(file_data, dict)
+                        maker_sources[file_data["application_ref"]] = (
+                            prepare_content_file(
+                                file_data=file_data, user_id=_USER
+                            ).payload
+                        )
+                assert reference_path.name in request.conversation[0].model_dump_json()
+                assert maker_sources
             _, details = prompt.split("\n", 1)
             context = json.loads(details)
             candidate = Path(context["candidate_folder"])
@@ -1260,9 +1383,10 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
             assert json.loads(prompt.split("\n", 1)[1])["source_kind"] == source_kind
             arguments = {
                 "kind": "correction",
-                "feedback_excerpt": "Use a green cover.",
+                "reference_hint": reference_hint,
+                "feedback_excerpt": feedback,
                 "deficiency": "The cover was red.",
-                "criteria": ["Use a green cover."],
+                "criteria": [feedback],
             }
         else:
             assert name == "submit_quality_review"
@@ -1283,6 +1407,16 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
             findings: list[JSONValue] = []
             for criterion in query["criteria"]:
                 citations: list[JSONValue] = []
+                if style_mode == "reference" and criterion["criterion_id"].startswith(
+                    "layout:"
+                ):
+                    assert {
+                        "role": "source",
+                        "modality": "visual",
+                        "required_ids": [reference_id],
+                    } in criterion["requires"]
+                    image_ref = units[reference_id]["image_ref"]
+                    assert images[image_ref] == maker_sources[image_ref]
                 for need in criterion["requires"]:
                     for evidence_id in need["required_ids"]:
                         unit = units[evidence_id]
@@ -1339,11 +1473,16 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
             with suppress(asyncio.CancelledError):
                 await server
 
+    if style_mode == "revoked":
+        assert _latest_revision(runtime, initial.action_id) is None
+        assert not _feedback_inbox(runtime).read("builtin.feedback_memory_update")
+        return
     assert reviewed_visuals == {
         "candidate:1:page:1",
         "candidate:2:print:page:1",
         "candidate:2:screen:1",
         "candidate:2:screen:2",
+        *((reference_id,) if style_mode == "reference" else ()),
     }
     url = f"/v1/agents/users/{_USER}/actions/{initial.action_id}/feedback-result"
     headers = {"Authorization": f"Bearer {_USER}"}

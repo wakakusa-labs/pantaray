@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from pantaray_agents.agents.action_feedback.document_maker import (
     DocumentFeedbackRequest,
+    DocumentFeedbackSend,
     DocumentFeedbackWorkspace,
     StagedFeedbackDocument,
     make_action_feedback_documents,
@@ -40,7 +41,6 @@ from pantaray_agents.agents.action_feedback.verification import (
     ReviewEvidence,
 )
 from pantaray_agents.conversation.budget import UsageTotals
-from pantaray_agents.conversation.loop import SendTurn
 from pantaray_agents.local_runtime.app_runtime_verification import (
     load_and_verify_app_runtime_python_from_env,
 )
@@ -84,6 +84,7 @@ from .action_feedback_document_baseline import (
     feedback_document_format,
 )
 from .action_feedback_html_screen_evidence import action_feedback_html_screen_evidence
+from .action_feedback_visual_reference import FeedbackVisualReference
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -114,9 +115,10 @@ async def revise_action_feedback_documents(
     payload: ActionFeedbackJobPayload,
     db_path: Path,
     busy_timeout_ms: int,
-    send: SendTurn,
+    send: DocumentFeedbackSend,
     usage: Callable[[], UsageTotals],
     send_tool_call: QualityReviewSender,
+    reference: FeedbackVisualReference | None = None,
 ) -> ActionFeedbackDocumentRevision | ExhaustedRepair:
     """Keep the original files fixed and return only the reviewed candidate bytes."""
 
@@ -171,10 +173,44 @@ async def revise_action_feedback_documents(
                 ReviewEvidence(evidence_id, "baseline", file.key, text=extracted.text)
             )
         formats = tuple(feedback_document_format(file.key) for file in baseline)
-        criteria = _content_criteria(brief, formats)
         latest: tuple[ActionFeedbackDocumentFile, ...] = ()
 
-        async with AsyncExitStack() as pages:
+        async with AsyncExitStack() as references, AsyncExitStack() as pages:
+            visual_reference: tuple[ReviewEvidence, ...] = ()
+            if reference is not None:
+                try:
+                    source = await references.enter_async_context(
+                        action_feedback_pdf_evidence(
+                            user_id=context.user_id,
+                            pdf_bytes=reference.pdf,
+                            artifact_id=f"reference:{hashlib.sha256(reference.pdf).hexdigest()}",
+                            role="source",
+                            python_executable=python,
+                            pages="reference_sample",
+                        )
+                    )
+                except DocumentExtractionError as exc:
+                    raise ActionFeedbackDocumentEvidenceError(
+                        "The reference PDF could not be rendered"
+                    ) from exc
+                visual_reference = tuple(
+                    replace(
+                        page,
+                        locator=f"Style reference {reference.name}, PDF page {page.evidence_id.rsplit(':', 1)[-1]}",
+                    )
+                    for page in source.evidence
+                )
+                fixed.extend(visual_reference)
+                fixed.append(
+                    ReviewEvidence(
+                        "source:visual-reference-binding",
+                        "source",
+                        "Bound style reference",
+                        text="The named style reference is compared independently in the per-page layout criteria.",
+                    )
+                )
+            reference_ids = tuple(page.evidence_id for page in visual_reference)
+            criteria = _content_criteria(brief, formats)
 
             async def build_candidate(attempt: RepairAttempt) -> RepairCandidate:
                 nonlocal latest
@@ -197,6 +233,7 @@ async def revise_action_feedback_documents(
                                 for finding in attempt.failed_findings
                             ),
                             input_paths=input_paths,
+                            visual_reference=visual_reference,
                         ),
                         workspace=workspace,
                         send=send,
@@ -301,6 +338,7 @@ async def revise_action_feedback_documents(
                     feedback=feedback,
                     criteria=criteria,
                     evidence=tuple(fixed),
+                    style_reference_evidence_ids=reference_ids,
                 ),
                 make_candidate=produce,
                 send_tool_call=send_tool_call,
@@ -467,7 +505,8 @@ def _text_id(role: EvidenceRole, slot: int) -> str:
 
 
 def _content_criteria(
-    brief: ActionFeedbackBrief, formats: tuple[FeedbackDocumentFormat, ...]
+    brief: ActionFeedbackBrief,
+    formats: tuple[FeedbackDocumentFormat, ...],
 ) -> tuple[ReviewCriterion, ...]:
     return tuple(
         ReviewCriterion(

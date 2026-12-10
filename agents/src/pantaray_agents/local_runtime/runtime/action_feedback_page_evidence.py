@@ -8,6 +8,7 @@ from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Literal
 
 from pantaray_agents.agents.action_feedback.verification import (
     EvidenceRole,
@@ -42,18 +43,19 @@ async def action_feedback_pdf_evidence(
     artifact_id: str,
     role: EvidenceRole,
     python_executable: Path,
-    pages: tuple[int, ...] | None = None,
+    pages: tuple[int, ...] | Literal["reference_sample"] | None = None,
 ) -> AsyncIterator[ActionFeedbackPdfEvidence]:
     """Keep exact visual inputs available while the judge consumes the evidence.
 
     The caller owns the PDF bytes and assigns a distinct, path-free artifact
     id. Explicit page numbers are 1-based and preserve request order. An
-    all-pages request fails if the document cannot fit in one batch.
+    all-pages request fails if the document cannot fit in one batch. A
+    reference sample draws the cover and up to two body pages.
     """
 
     if re.fullmatch(r"[A-Za-z0-9:_-]{1,128}", artifact_id) is None:
         raise ValueError("PDF evidence requires a path-free artifact id")
-    if pages is not None and (
+    if isinstance(pages, tuple) and (
         not 1 <= len(pages) <= MAX_RENDERED_PAGES
         or any(page < 1 for page in pages)
         or len(set(pages)) != len(pages)
@@ -72,16 +74,25 @@ async def action_feedback_pdf_evidence(
     ) as directory:
         pdf_path = Path(directory).resolve(strict=True) / "document.pdf"
         pdf_path.write_bytes(pdf_bytes)
-        if pages is None:
+        if pages is None or pages == "reference_sample":
             metadata = await render_pdf_pages(
                 pdf_path=pdf_path, pages=(), python_executable=python_executable
             )
-            if not 1 <= metadata.page_count <= MAX_RENDERED_PAGES:
+            if pages == "reference_sample" and metadata.page_count >= 1:
+                # Design limit: a cover and two body examples fit alongside each
+                # candidate in one review. Expand when mixed-template decks need it.
+                pages = tuple(
+                    dict.fromkeys(
+                        (1, min(2, metadata.page_count), min(11, metadata.page_count))
+                    )
+                )
+            elif not 1 <= metadata.page_count <= MAX_RENDERED_PAGES:
                 raise DocumentExtractionError(
                     f"Cannot include all {metadata.page_count} PDF pages in one "
                     f"review batch of at most {MAX_RENDERED_PAGES} pages"
                 )
-            pages = tuple(range(1, metadata.page_count + 1))
+            else:
+                pages = tuple(range(1, metadata.page_count + 1))
         rendered = await render_pdf_pages(
             pdf_path=pdf_path, pages=pages, python_executable=python_executable
         )

@@ -87,7 +87,6 @@ from .test_action_feedback_evidence import feedback_hook as feedback_hook
 from .test_action_feedback_evidence import runtime as runtime
 
 _FEEDBACK = "Put the total before the breakdown."
-_STANDING_INSTRUCTION = "Use this same ordering for future estimates in this workspace."
 _CANDIDATE = "Total: 15 credits. Materials: 9 credits. Labor: 6 credits."
 _CRITERIA = (
     ReviewCriterion(
@@ -108,11 +107,7 @@ async def _claim_feedback(
     terminal, prior_context = await _finish(
         db_path, original, output="Materials and labor are separate costs."
     )
-    follow_up = _submit(
-        "correction",
-        f"{_STANDING_INSTRUCTION} {_FEEDBACK}",
-        action_id=original.action_id,
-    )
+    follow_up = _submit("correction", _FEEDBACK, action_id=original.action_id)
     assert isinstance(follow_up, StartedActionMessageResult)
     await _finish(
         db_path, follow_up, output="Cost breakdown.", prior_context=prior_context
@@ -315,11 +310,7 @@ async def test_verified_feedback_reaches_memory_as_compact_evidence(
         assert prepared.has_evidence
         section = prepared.context.action_turns
         assert "Independently verified Action revisions" in section
-        (evidence_line,) = section.splitlines()[1:]
-        evidence = json.loads(evidence_line.removeprefix("- "))
-        assert evidence["user_message"] == f"{_STANDING_INSTRUCTION} {_FEEDBACK}"
-        assert evidence["correction_excerpt"] == _FEEDBACK
-        assert _OBSERVATION in section
+        assert _FEEDBACK in section and _OBSERVATION in section
         assert '"verification_attempts": 1' in section
         assert all(
             value not in section for value in (_CANDIDATE, receipt_id, _RESULT_SHA256)

@@ -484,9 +484,9 @@ async def review_initial_documents(
                     *(
                         ReviewCriterion(
                             f"layout:{page.evidence_id}",
-                            "Assess this printed page for readability, clipping, overlaps and design against its reference when supplied."
+                            "Assess this printed page for readability, clipping, overlaps, consistent page numbers between heading and footer, and design against its reference when supplied. Distinguish numbered sections from page indicators."
                             if page in printed
-                            else "Assess the visible screen region for readability and overlap, including fixed controls covering text. Ignore content beyond the viewport edge.",
+                            else "Assess the visible screen region for readable text and controls, including page indicators. Check text contrast against its actual background and whether fixed controls cover content. If two page indicators are visible, they must agree. Ignore content beyond the viewport edge.",
                             (
                                 EvidenceRequirement(
                                     "candidate", "visual", (page.evidence_id,)

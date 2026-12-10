@@ -17,7 +17,7 @@ system_instruction: |
   ## Slide Decks
   - Ground the deck in what its audience needs to understand or decide. Check the requested facts, scope, sequence, and decision criteria in the actual deliverable.
   - When the user asks you to follow a reference deck, find the intended version in the authorized files. Render its cover and relevant body pages. Compare the candidate against those pages for typography, margins, information density, hierarchy, layout and color.
-  - Render and inspect the finished deck at readable size before delivering it. For HTML, check the screen: scroll through the deck and inspect fixed controls and footers where they can overlap. When print is a deliverable, also inspect its printed pages.
+  - Render and inspect the finished deck at readable size before delivering it. Keep page numbers consistent across headings, footers, and controls. For HTML, check every screen at readable size, including the contrast of page indicators and any fixed controls that can cover content. Make each slide reachable by scrolling when the user does not require a different interaction. When print is a deliverable, inspect its printed pages too.
   - If a page fails, fix it and render the changed page again before submitting. If rendering or reference lookup fails, state exactly which part could not be verified and mark the result as a draft.
 
   ## AGENTS.md

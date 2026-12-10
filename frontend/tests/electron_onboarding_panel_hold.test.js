@@ -63,7 +63,7 @@ function startRuntime(t, onboardingFile) {
   return { feature, context: current.context, opened, arrive: id => autoOpen(id) };
 }
 
-test('Suggestion panels wait for setup and open once, in arrival order, for the owner they came for', async t => {
+test('first automatic suggestion waits for setup and belongs to the current owner', async t => {
   const { feature, context, opened, arrive } = startRuntime(t, null);
   arrive('previous-owner');
   await feature.prepareOwnerChange();
@@ -75,11 +75,14 @@ test('Suggestion panels wait for setup and open once, in arrival order, for the 
   context.onboarding.setState({ status: 'completed' });
   context.onboarding.setState({ status: 'completed' });
   arrive('later');
-  assert.deepEqual(opened, ['welcome', 'second', 'later']);
+  assert.deepEqual(opened, ['welcome']);
 });
 
-test('a user who finished setup sees panels as they arrive', t => {
-  const { opened, arrive } = startRuntime(t, '{"status":"completed"}\n');
+test('automatic suggestions open one panel per launch, including after an owner change', async t => {
+  const { feature, opened, arrive } = startRuntime(t, '{"status":"completed"}\n');
   arrive('suggestion');
+  arrive('another');
+  await feature.prepareOwnerChange();
+  arrive('from-new-owner');
   assert.deepEqual(opened, ['suggestion']);
 });

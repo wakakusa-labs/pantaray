@@ -73,6 +73,7 @@ import { createHooksFetcher } from '../settings/hooksFetch';
 import { broadcastUiLanguage, loadUiLanguage } from '../ui/uiLanguage';
 import { getWelcomeSuggestionText } from '../ui/mainProcessCopy';
 import type { DesktopRuntime } from './desktopRuntime';
+import { createSuggestionPanelGate } from './suggestionPanelGate';
 import { postWelcomeSuggestion } from './welcomeSuggestion';
 import {
   createGlobalShortcutController,
@@ -130,23 +131,18 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
     userDataDir: app.getPath('userData'),
     report: (reason) => params.logger?.warn?.('ONBOARDING_STATE_INVALID', { reason }),
   });
-  // Suggestion panels that would open over first-run setup wait for it to finish; History
-  // and the main window still receive them. They belong to the owner they arrived for.
-  const heldPanels: string[] = [];
-  const showNotification = (suggestionId: string): void => {
-    if (onboarding.get().status === 'in_progress') heldPanels.push(suggestionId);
-    else params.notificationWindow.showNotification(suggestionId);
-  };
+  const suggestionPanels = createSuggestionPanelGate((id) =>
+    params.notificationWindow.showNotification(id)
+  );
+  const showNotification = (id: string): void =>
+    suggestionPanels.offer(id, onboarding.get().status === 'in_progress');
   const setOnboardingState = (state: OnboardingState): OnboardingState => {
     const saved = onboarding.set(state);
     if (saved.status !== 'completed') return saved;
-    for (const suggestionId of heldPanels.splice(0)) {
-      try {
-        params.notificationWindow.showNotification(suggestionId);
-      } catch (error) {
-        // Setup is already saved as finished; the Suggestion stays in History.
-        params.logger?.error?.('HELD_SUGGESTION_PANEL_ERR', { err: error });
-      }
+    try {
+      suggestionPanels.showDeferred();
+    } catch (error) {
+      params.logger?.error?.('HELD_SUGGESTION_PANEL_ERR', { err: error });
     }
     return saved;
   };
@@ -563,7 +559,7 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
       // artifacts stay: the same backend may still be reading one.
       browsers.closeAll();
       params.notificationWindow.clearForOwnerChange();
-      heldPanels.length = 0;
+      suggestionPanels.discardDeferred();
       conversationOverlay.onOwnerChanged(null);
       latestActionPageReader.clear();
       orchestration.resetActionLive();

@@ -26,8 +26,8 @@ system_instruction: |
   reference, inspect images of that exact reference alongside the candidate.
   Match the comparable page's palette, typography, spacing, hierarchy, and
   layout. Mark an observable mismatch as fail and describe the correction.
-  The reference pages show style only. They are not a source of facts that
-  the revised document must repeat.
+  Reference pages show style. Keep the requested content and structure, and
+  match exact section counts or phases only when the user asks for them.
   Use missing_evidence without those reference images, even if the candidate
   looks polished or follows a verbal description of the reference. Images of
   the candidate or of the prior result do not show a separate reference.

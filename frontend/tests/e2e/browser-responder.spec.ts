@@ -198,7 +198,7 @@ test('the browser responder answers each operation with the artifact it claims',
         claimed(
           await offline(id, {
             action: 'screenshot',
-            ...(compare ? { without_focus_outline: true } : {}),
+            ...(compare ? { for_comparison: true } : {}),
           })
         );
       const useKeyboard = (id: string) =>

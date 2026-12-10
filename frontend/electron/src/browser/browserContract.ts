@@ -60,12 +60,11 @@ const ScreenshotOperationSchema = strict({
   action: z.literal('screenshot'),
   ref: RefSchema.nullish(),
   full_page: z.literal(true).nullish(),
-  without_focus_outline: z.literal(true).nullish(),
+  for_comparison: z.literal(true).nullish(),
 }).refine(
   (shot) =>
-    [shot.ref, shot.full_page, shot.without_focus_outline].filter((value) => value != null)
-      .length <= 1,
-  { message: 'screenshot takes at most one of ref, full_page, and without_focus_outline' }
+    [shot.ref, shot.full_page, shot.for_comparison].filter((value) => value != null).length <= 1,
+  { message: 'screenshot takes at most one of ref, full_page, and for_comparison' }
 );
 
 const BrowserOperationSchema = z.union([
@@ -127,7 +126,7 @@ const BrowserOperationRequestSchema = z.union([
   }).refine(
     ({ operation, policy }) =>
       operation.action !== 'screenshot' ||
-      operation.without_focus_outline !== true ||
+      operation.for_comparison !== true ||
       !policy.allow_network,
     { message: 'comparison screenshots require the network off' }
   ),
@@ -145,7 +144,7 @@ const BrowserOperationRequestSchema = z.union([
     ({ operation, policy }) =>
       policy.allow_network &&
       operation.action !== 'print' &&
-      !(operation.action === 'screenshot' && operation.without_focus_outline === true) &&
+      !(operation.action === 'screenshot' && operation.for_comparison === true) &&
       !(operation.action === 'navigate' && operation.target.kind === 'file'),
     { message: "the user's browser takes web pages only, with the network on" }
   ),

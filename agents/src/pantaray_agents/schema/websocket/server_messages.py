@@ -314,14 +314,14 @@ class BrowserScreenshotOperation(_BrowserModel):
     action: Literal["screenshot"]
     ref: BrowserRef | None = None
     full_page: Literal[True] | None = None
-    without_focus_outline: Literal[True] | None = None
+    for_comparison: Literal[True] | None = None
 
     @model_validator(mode="after")
     def _one_region(self) -> Self:
-        regions = (self.ref, self.full_page, self.without_focus_outline)
+        regions = (self.ref, self.full_page, self.for_comparison)
         if sum(value is not None for value in regions) > 1:
             raise ValueError(
-                "screenshot takes at most one of ref, full_page, and without_focus_outline"
+                "screenshot takes at most one of ref, full_page, and for_comparison"
             )
         return self
 
@@ -331,8 +331,8 @@ class BrowserScreenshotOperation(_BrowserModel):
     ) -> dict[str, object]:
         # Older Electron builds reject unknown keys, including null values.
         payload: dict[str, object] = handler(self)
-        if self.without_focus_outline is None:
-            payload.pop("without_focus_outline", None)
+        if self.for_comparison is None:
+            payload.pop("for_comparison", None)
         return payload
 
 
@@ -405,7 +405,7 @@ class BrowserOperationRequestedMessage(_BrowserModel):
     def _user_browser_is_web_only(self) -> Self:
         if (
             isinstance(self.operation, BrowserScreenshotOperation)
-            and self.operation.without_focus_outline
+            and self.operation.for_comparison
             and (self.user_browser is not None or self.policy.allow_network)
         ):
             raise ValueError("comparison screenshots need the app's offline browser")

@@ -27,7 +27,7 @@ import {
   browserArtifactPath,
   captureFullPage,
   captureViewport,
-  captureViewportWithoutFocusOutline,
+  captureViewportForComparison,
   printPage,
   writeArtifact,
   type CapturedArtifact,
@@ -151,7 +151,7 @@ async function perform(
   operation: BrowserOperation,
   page: CdpPage,
   navigation: PageNavigation,
-  allowFocusComparison: boolean
+  allowComparison: boolean
 ): Promise<OperationValue> {
   switch (operation.action) {
     case 'navigate':
@@ -161,14 +161,14 @@ async function perform(
       await navigation.back();
       return NOTHING;
     case 'screenshot': {
-      if (operation.without_focus_outline === true) {
-        if (!allowFocusComparison) {
+      if (operation.for_comparison === true) {
+        if (!allowComparison) {
           throw new BrowserOperationError(
             'BROWSER_ACTION_FAILED',
             "Comparison screenshots need a local file in the app's offline browser."
           );
         }
-        return { ...NOTHING, artifact: await captureViewportWithoutFocusOutline(page.cdp) };
+        return { ...NOTHING, artifact: await captureViewportForComparison(page.cdp) };
       }
       if (operation.ref == null && operation.full_page !== true) {
         return { ...NOTHING, artifact: await captureViewport(page.cdp) };

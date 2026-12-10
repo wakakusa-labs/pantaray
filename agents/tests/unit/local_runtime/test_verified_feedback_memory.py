@@ -147,7 +147,7 @@ async def _repair() -> VerifiedRepair:
                                     {
                                         "evidence_id": CANDIDATE_ANSWER_ID,
                                         "modality": "text",
-                                        "quote": "Total: 15 credits.",
+                                        "line": 1,
                                     }
                                 ],
                             },
@@ -159,7 +159,7 @@ async def _repair() -> VerifiedRepair:
                                     {
                                         "evidence_id": CANDIDATE_ANSWER_ID,
                                         "modality": "text",
-                                        "quote": "Total: 15 credits.",
+                                        "line": 1,
                                     }
                                 ],
                             },

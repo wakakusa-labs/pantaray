@@ -99,12 +99,9 @@ def _scope(
         "reason": "The term matches the negotiation notes.",
         "citations": (
             [
-                {"evidence_id": "notes", "modality": "text", "quote": "four months"},
-                {
-                    "evidence_id": "new-terms",
-                    "modality": "text",
-                    "quote": "four months",
-                },
+                {"evidence_id": "notes", "modality": "text", "line": 1},
+                {"evidence_id": "new-terms", "modality": "text", "line": 1},
+                {"evidence_id": "new-terms", "modality": "text", "line": 2},
             ]
             if citations is None
             else citations
@@ -118,8 +115,8 @@ def _hierarchy(*, candidate: str = "new-cover") -> dict[str, JSONValue]:
         "status": "pass",
         "reason": "Both covers place the section below the main title.",
         "citations": [
-            {"evidence_id": "old-cover", "modality": "visual", "quote": None},
-            {"evidence_id": candidate, "modality": "visual", "quote": None},
+            {"evidence_id": "old-cover", "modality": "visual", "line": None},
+            {"evidence_id": candidate, "modality": "visual", "line": None},
         ],
     }
 
@@ -199,6 +196,67 @@ async def test_reviews_text_and_renders_against_the_supplied_criteria() -> None:
     ]
 
 
+@pytest.mark.parametrize("line", [4, 2, 5])
+async def test_japanese_citation_uses_original_evidence_text(line: int) -> None:
+    first_segment = "概" * 4000
+    exact = "  試行は６週間（対象は２チーム）。\r\n"
+    request = QualityReviewRequest(
+        criteria=(
+            ReviewCriterion(
+                "duration",
+                "Confirm the duration.",
+                (EvidenceRequirement("candidate", "text", ("plan",)),),
+            ),
+        ),
+        evidence=(
+            ReviewEvidence(
+                "plan",
+                "candidate",
+                "Plan",
+                f"承認事項：試行。\n\n{first_segment}{exact}",
+            ),
+        ),
+    )
+
+    async def send(
+        *,
+        prompt: str,
+        system_instruction: str,
+        tools: tuple[LlmToolDefinition, ...],
+        file_inputs: list[LlmFileInput],
+        stage: str,
+    ) -> LlmToolCallTurn:
+        supplied = json.loads(
+            prompt.split("Acceptance criteria and evidence units\n", 1)[1]
+        )
+        (unit,) = supplied["evidence"]
+        assert "text" not in unit
+        assert unit["text_lines"] == [
+            {"line": 1, "text": "承認事項：試行。\n"},
+            {"line": 2, "text": "\n"},
+            {"line": 3, "text": first_segment},
+            {"line": 4, "text": exact},
+        ]
+        return _turn(
+            {
+                "criterion_id": "duration",
+                "status": "pass",
+                "reason": "The trial lasts six weeks.",
+                "citations": [
+                    {"evidence_id": "plan", "modality": "text", "line": line}
+                ],
+            }
+        )
+
+    if line != 4:
+        with pytest.raises(QualityReviewError, match="must select a nonblank line"):
+            await review_artifact_quality(request, send_tool_call=send)
+    else:
+        result = await review_artifact_quality(request, send_tool_call=send)
+        assert result.passed
+        assert result.findings[0].citations[0].quote == exact
+
+
 @pytest.mark.parametrize(
     "findings",
     [
@@ -219,22 +277,22 @@ async def test_will_not_pass_a_missing_duplicate_or_replaced_criterion(
     ("candidate_citation", "message"),
     [
         (
-            {"evidence_id": "new-terms", "modality": "text", "quote": "one week"},
-            "does not appear",
+            {"evidence_id": "new-terms", "modality": "text", "line": 3},
+            "must select a nonblank line",
         ),
         (
             {
-                "evidence_id": "new-terms",
+                "evidence_id": "new-cover",
                 "modality": "text",
-                "quote": "starting in February",
+                "line": 1,
             },
-            "does not appear",
+            "must select a nonblank line",
         ),
         (
             {
                 "evidence_id": "notes",
                 "modality": "text",
-                "quote": "starting in February",
+                "line": 1,
             },
             "missing its required evidence",
         ),
@@ -242,20 +300,20 @@ async def test_will_not_pass_a_missing_duplicate_or_replaced_criterion(
             {
                 "evidence_id": "page-that-does-not-exist",
                 "modality": "text",
-                "quote": "four months",
+                "line": 1,
             },
             "unknown evidence",
         ),
     ],
 )
-async def test_will_not_pass_a_fabricated_misattributed_or_incomplete_quote(
+async def test_will_not_pass_a_missing_misattributed_or_incomplete_line(
     candidate_citation: dict[str, JSONValue],
     message: str,
     review: Callable[[LlmToolCallTurn], Coroutine[object, object, QualityReview]],
 ) -> None:
     scope = _scope(
         citations=[
-            {"evidence_id": "notes", "modality": "text", "quote": "four months"},
+            {"evidence_id": "notes", "modality": "text", "line": 1},
             candidate_citation,
         ]
     )
@@ -297,7 +355,7 @@ async def test_requires_every_named_page_before_passing_a_visual_criterion() -> 
         ),
     )
     citations: list[JSONValue] = [
-        {"evidence_id": page, "modality": "visual", "quote": None}
+        {"evidence_id": page, "modality": "visual", "line": None}
         for page in required_pages
     ]
     finding: dict[str, JSONValue] = {
@@ -418,7 +476,7 @@ def _visual_finding(
         "status": "pass",
         "reason": "The rendered pages show the requested layout.",
         "citations": [
-            {"evidence_id": page_id, "modality": "visual", "quote": None}
+            {"evidence_id": page_id, "modality": "visual", "line": None}
             for page_id in page_ids
         ],
     }
@@ -440,10 +498,10 @@ async def test_reviews_long_documents_in_complete_ordered_batches(
         {
             "evidence_id": "milestone-dates",
             "modality": "text",
-            "quote": "begins in February",
+            "line": 1,
         },
         *(
-            {"evidence_id": page, "modality": "visual", "quote": None}
+            {"evidence_id": page, "modality": "visual", "line": None}
             for page in last_pages
         ),
     ]
@@ -456,7 +514,7 @@ async def test_reviews_long_documents_in_complete_ordered_batches(
             **footer,
             "citations": [
                 *footer_citations,
-                {"evidence_id": "old-cover", "modality": "visual", "quote": None},
+                {"evidence_id": "old-cover", "modality": "visual", "line": None},
             ],
         }
     elif second_verdict == "fail":
@@ -482,12 +540,16 @@ async def test_reviews_long_documents_in_complete_ordered_batches(
         criteria = [criterion["criterion_id"] for criterion in data["criteria"]]
         delivered.append(criteria)
         units = {unit["evidence_id"]: unit for unit in data["evidence"]}
-        assert units["milestone-dates"]["text"] == "Delivery begins in February."
+        assert units["milestone-dates"]["text_lines"] == [
+            {"line": 1, "text": "Delivery begins in February."}
+        ]
         if criteria == ["title", "milestone"]:
             expected_images = tuple(f"page-{number}" for number in range(1, 9))
             assert units["old-cover"]["image_ref"] == units["page-1"]["image_ref"]
             assert units["page-9"]["image_ref"] is None
-            assert units["page-9"]["text"] == "Delivery begins in February."
+            assert units["page-9"]["text_lines"] == [
+                {"line": 1, "text": "Delivery begins in February."}
+            ]
             turn = _turn(milestone, title)
         else:
             assert criteria == ["footer"]

@@ -710,13 +710,13 @@ async def _adopt_quoted_correction(
     return initial, correction, source_event_id
 
 
-def _delivery_review(answer: str, notes: str | None = None) -> dict[str, JSONValue]:
+def _delivery_review(notes: str | None = None) -> dict[str, JSONValue]:
     citations: list[JSONValue] = [
-        {"evidence_id": "candidate:answer", "modality": "text", "quote": answer}
+        {"evidence_id": "candidate:answer", "modality": "text", "line": 1}
     ]
     if notes is not None:
         citations.append(
-            {"evidence_id": "candidate:notes", "modality": "text", "quote": notes}
+            {"evidence_id": "candidate:notes", "modality": "text", "line": 1}
         )
     return {
         "criterion_id": "delivery:copy_ready",
@@ -726,7 +726,9 @@ def _delivery_review(answer: str, notes: str | None = None) -> dict[str, JSONVal
     }
 
 
-def _passing_text_review(notes: str | None = None) -> dict[str, JSONValue]:
+def _passing_text_review(
+    notes: str | None = None, *, answer_line: int = 1
+) -> dict[str, JSONValue]:
     return {
         "findings": [
             {
@@ -737,21 +739,21 @@ def _passing_text_review(notes: str | None = None) -> dict[str, JSONValue]:
                     {
                         "evidence_id": "source:correction",
                         "modality": "text",
-                        "quote": "$120 monthly and $1,440 total",
+                        "line": 1,
                     },
                     {
                         "evidence_id": "baseline:answer",
                         "modality": "text",
-                        "quote": _BASELINE,
+                        "line": 1,
                     },
                     {
                         "evidence_id": "candidate:answer",
                         "modality": "text",
-                        "quote": _REVISED,
+                        "line": answer_line,
                     },
                 ],
             },
-            _delivery_review(_REVISED, notes),
+            _delivery_review(notes),
         ]
     }
 
@@ -818,13 +820,13 @@ def test_feedback_worker_revises_privately_and_delivers_only_a_verified_result(
             {
                 "evidence_id": "source:correction",
                 "modality": "text",
-                "quote": "Ask me privately to confirm the recipient.",
+                "line": 1,
             },
-            {"evidence_id": "baseline:answer", "modality": "text", "quote": _BASELINE},
+            {"evidence_id": "baseline:answer", "modality": "text", "line": 1},
             {
                 "evidence_id": "candidate:notes",
                 "modality": "text",
-                "quote": _REQUESTER_NOTE,
+                "line": 1,
             },
         ],
     }
@@ -837,7 +839,7 @@ def test_feedback_worker_revises_privately_and_delivers_only_a_verified_result(
         "findings": [
             passing_findings[0],
             {
-                **_delivery_review(wrapped_answer, _REQUESTER_NOTE),
+                **_delivery_review(_REQUESTER_NOTE),
                 "status": "fail",
                 "reason": "The requester would have to delete the overview and draft label.",
             },
@@ -1283,7 +1285,7 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
                 for need in criterion["requires"]:
                     for evidence_id in need["required_ids"]:
                         unit = units[evidence_id]
-                        quote = None
+                        line = None
                         if need["modality"] == "visual":
                             screenshot = Image.open(
                                 BytesIO(images[unit["image_ref"]])
@@ -1294,16 +1296,22 @@ async def test_feedback_worker_delivers_exact_reviewed_pdf_and_html(
                             assert green > red
                             reviewed_visuals.add(evidence_id)
                         else:
-                            quote = unit["text"].strip().splitlines()[-1]
+                            segment = next(
+                                entry
+                                for entry in reversed(unit["text_lines"])
+                                if entry["text"].strip()
+                            )
+                            line = segment["line"]
+                            text = segment["text"]
                             if need["role"] == "baseline":
-                                assert "Red cover" in quote
+                                assert "Red cover" in text
                             elif need["role"] == "candidate":
-                                assert "Green cover" in quote
+                                assert "Green cover" in text
                         citations.append(
                             {
                                 "evidence_id": evidence_id,
                                 "modality": need["modality"],
-                                "quote": quote,
+                                "line": line,
                             }
                         )
                 findings.append(
@@ -1440,8 +1448,8 @@ def test_feedback_worker_keeps_an_unsubstantiated_verdict_private(
             {"text": _REVISED, "notes": _REQUESTER_NOTE}
             if missing_notes_review
             else {"text": "The fee will be confirmed later."},
-            # Notes require their own citations, and quoted amounts must exist.
-            _passing_text_review(),
+            # Notes require their own citations. A line must exist in the cited unit.
+            _passing_text_review(answer_line=1 if missing_notes_review else 2),
         )
     )
 

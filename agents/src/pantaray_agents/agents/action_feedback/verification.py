@@ -72,19 +72,34 @@ class ReviewCitation(BaseModel):
     quote: str | None = Field(max_length=_MAX_QUOTE_LENGTH)
 
 
-class CriterionFinding(BaseModel):
+class _Finding(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     criterion_id: str
     status: FindingStatus
     reason: str = Field(min_length=1, max_length=_MAX_REASON_LENGTH)
+
+
+class CriterionFinding(_Finding):
     citations: tuple[ReviewCitation, ...]
+
+
+class _SubmittedCitation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    evidence_id: str
+    modality: EvidenceModality
+    line: int | None = Field(ge=1)
+
+
+class _SubmittedFinding(_Finding):
+    citations: tuple[_SubmittedCitation, ...]
 
 
 class _SubmittedReview(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    findings: tuple[CriterionFinding, ...]
+    findings: tuple[_SubmittedFinding, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +179,9 @@ async def _review_batch(
     # Place the known image refs before the JSON containing untrusted document
     # text, so the sender's media interleaving finds the intended position.
     image_input_lines = "\n".join(f"Image {ref}" for ref in batch.images)
+    text_lines = {
+        unit.evidence_id: _text_lines(unit.text) for unit in batch.evidence.values()
+    }
     evidence_json = json.dumps(
         {
             "criteria": [asdict(criterion) for criterion in batch.criteria.values()],
@@ -172,7 +190,12 @@ async def _review_batch(
                     "evidence_id": unit.evidence_id,
                     "role": unit.role,
                     "locator": unit.locator,
-                    "text": unit.text,
+                    "text_lines": [
+                        {"line": number, "text": text}
+                        for number, text in enumerate(
+                            text_lines[unit.evidence_id], start=1
+                        )
+                    ],
                     "image_ref": None if unit.image is None else unit.image["ref"],
                 }
                 for unit in batch.evidence.values()
@@ -198,7 +221,20 @@ async def _review_batch(
             "Quality review submission has an invalid shape"
         ) from None
     return _verify_findings(
-        submitted.findings, criteria=batch.criteria, evidence=batch.evidence
+        submitted.findings,
+        criteria=batch.criteria,
+        evidence=batch.evidence,
+        text_lines=text_lines,
+    )
+
+
+def _text_lines(text: str | None) -> tuple[str, ...]:
+    # Each selection becomes a verbatim quote. Keep its characters
+    # unchanged and each segment within the receipt limit.
+    return tuple(
+        line[start : start + _MAX_QUOTE_LENGTH]
+        for line in (text or "").splitlines(keepends=True)
+        for start in range(0, len(line), _MAX_QUOTE_LENGTH)
     )
 
 
@@ -305,55 +341,73 @@ def _index_request(request: QualityReviewRequest) -> _ReviewBatch:
 
 
 def _verify_findings(
-    findings: tuple[CriterionFinding, ...],
+    findings: tuple[_SubmittedFinding, ...],
     *,
     criteria: Mapping[str, ReviewCriterion],
     evidence: Mapping[str, ReviewEvidence],
+    text_lines: Mapping[str, tuple[str, ...]],
 ) -> tuple[CriterionFinding, ...]:
-    by_id = {finding.criterion_id: finding for finding in findings}
-    if len(by_id) != len(findings) or by_id.keys() != criteria.keys():
+    submitted = {finding.criterion_id: finding for finding in findings}
+    if len(submitted) != len(findings) or submitted.keys() != criteria.keys():
         raise QualityReviewError(
             "Quality review must address every supplied criterion once"
         )
 
-    for finding in findings:
+    verified = []
+    for criterion in criteria.values():
+        finding = submitted[criterion.criterion_id]
         if not finding.reason.strip():
             raise QualityReviewError("A quality review finding is missing its reason")
         cited: dict[tuple[EvidenceRole, EvidenceModality], set[str]] = {}
+        citations: list[ReviewCitation] = []
         for citation in finding.citations:
-            role = _verify_citation(citation, evidence=evidence)
-            cited.setdefault((role, citation.modality), set()).add(citation.evidence_id)
-        if finding.status != "pass":
-            continue
-        for requirement in criteria[finding.criterion_id].requires:
-            units = cited.get((requirement.role, requirement.modality))
-            if not units or not units.issuperset(requirement.required_ids):
-                raise QualityReviewError(
-                    "A passing finding is missing its required evidence"
+            evidence_id = citation.evidence_id
+            unit = evidence.get(evidence_id)
+            if unit is None:
+                raise QualityReviewError("Quality review cited unknown evidence")
+            quote = _citation_quote(citation, unit=unit, lines=text_lines[evidence_id])
+            citations.append(
+                ReviewCitation(
+                    evidence_id=evidence_id, modality=citation.modality, quote=quote
                 )
-    return tuple(by_id[key] for key in criteria)
+            )
+            cited.setdefault((unit.role, citation.modality), set()).add(evidence_id)
+        if finding.status == "pass":
+            for requirement in criterion.requires:
+                units = cited.get((requirement.role, requirement.modality))
+                if not units or not units.issuperset(requirement.required_ids):
+                    raise QualityReviewError(
+                        "A passing finding is missing its required evidence"
+                    )
+        verified.append(
+            CriterionFinding(
+                criterion_id=finding.criterion_id,
+                status=finding.status,
+                reason=finding.reason,
+                citations=tuple(citations),
+            )
+        )
+    return tuple(verified)
 
 
-def _verify_citation(
-    citation: ReviewCitation,
-    *,
-    evidence: Mapping[str, ReviewEvidence],
-) -> EvidenceRole:
-    unit = evidence.get(citation.evidence_id)
-    if unit is None:
-        raise QualityReviewError("Quality review cited unknown evidence")
+def _citation_quote(
+    citation: _SubmittedCitation, *, unit: ReviewEvidence, lines: tuple[str, ...]
+) -> str | None:
     if citation.modality == "visual":
-        if unit.image is None or citation.quote is not None:
+        if unit.image is None or citation.line is not None:
             raise QualityReviewError(
-                "Visual citation must name an attached rendered image"
+                "Visual citation must name an attached rendered image and use a null line"
             )
-    else:
-        quote = "".join((citation.quote or "").split())
-        if not quote or quote not in "".join((unit.text or "").split()):
-            raise QualityReviewError(
-                "Text citation does not appear in the cited evidence"
-            )
-    return unit.role
+        return None
+    if (
+        citation.line is None
+        or citation.line > len(lines)
+        or not lines[citation.line - 1].strip()
+    ):
+        raise QualityReviewError(
+            "Text citation must select a nonblank line in the cited evidence"
+        )
+    return lines[citation.line - 1]
 
 
 def _review_tool() -> LlmToolDefinition:
@@ -388,12 +442,12 @@ def _review_tool() -> LlmToolDefinition:
                                             "type": "string",
                                             "enum": ["text", "visual"],
                                         },
-                                        "quote": {
-                                            "type": ["string", "null"],
-                                            "maxLength": _MAX_QUOTE_LENGTH,
+                                        "line": {
+                                            "type": ["integer", "null"],
+                                            "minimum": 1,
                                         },
                                     },
-                                    "required": ["evidence_id", "modality", "quote"],
+                                    "required": ["evidence_id", "modality", "line"],
                                     "additionalProperties": False,
                                 },
                             },

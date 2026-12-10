@@ -60,9 +60,13 @@ const ScreenshotOperationSchema = strict({
   action: z.literal('screenshot'),
   ref: RefSchema.nullish(),
   full_page: z.literal(true).nullish(),
-}).refine((shot) => shot.ref == null || shot.full_page == null, {
-  message: 'screenshot takes at most one of ref and full_page',
-});
+  without_focus_outline: z.literal(true).nullish(),
+}).refine(
+  (shot) =>
+    [shot.ref, shot.full_page, shot.without_focus_outline].filter((value) => value != null)
+      .length <= 1,
+  { message: 'screenshot takes at most one of ref, full_page, and without_focus_outline' }
+);
 
 const BrowserOperationSchema = z.union([
   NavigateOperationSchema,
@@ -116,7 +120,17 @@ const BrowserRequestBase = {
  * app's page; the two variants make that a type, so no reader checks for it.
  */
 const BrowserOperationRequestSchema = z.union([
-  strict({ ...BrowserRequestBase, action_id: NonBlankSchema.nullable(), user_browser: z.null() }),
+  strict({
+    ...BrowserRequestBase,
+    action_id: NonBlankSchema.nullable(),
+    user_browser: z.null(),
+  }).refine(
+    ({ operation, policy }) =>
+      operation.action !== 'screenshot' ||
+      operation.without_focus_outline !== true ||
+      !policy.allow_network,
+    { message: 'comparison screenshots require the network off' }
+  ),
   strict({
     ...BrowserRequestBase,
     action_id: NonBlankSchema,
@@ -131,6 +145,7 @@ const BrowserOperationRequestSchema = z.union([
     ({ operation, policy }) =>
       policy.allow_network &&
       operation.action !== 'print' &&
+      !(operation.action === 'screenshot' && operation.without_focus_outline === true) &&
       !(operation.action === 'navigate' && operation.target.kind === 'file'),
     { message: "the user's browser takes web pages only, with the network on" }
   ),

@@ -22,7 +22,7 @@ type Answer = {
   result: {
     status: 'ok' | 'failed';
     code?: string;
-    page_data?: { url: string; title: string };
+    page_data?: { url: string; title: string; snapshot: string | null };
     truncated?: string | null;
     artifact?: {
       kind: 'png' | 'pdf';
@@ -43,7 +43,7 @@ test('the browser responder answers each operation with the artifact it claims',
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const artifactRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pantaray-browser-e2e-'));
+  const artifactRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pantaray-browser-e2e-')));
   const { harness, stop } = await launchElectronE2E();
   const { app } = harness;
   try {
@@ -53,7 +53,7 @@ test('the browser responder answers each operation with the artifact it claims',
     });
     // Runs the real responder in the app's main process; the answer is kept instead of posted,
     // and `gone` makes the post fail as the runtime's 404 does once it stopped waiting.
-    const answer = (id: string, operation: object, gone = false) =>
+    const answer = (id: string, operation: object, gone = false, offline = false) =>
       app.evaluate(
         async (_electron, args) => {
           type Responder = (request: object) => Promise<void>;
@@ -102,8 +102,8 @@ test('the browser responder answers each operation with the artifact it claims',
             action_id: null,
             operation: args.operation,
             policy: {
-              allow_network: true,
-              file_roots: [],
+              allow_network: !args.offline,
+              file_roots: args.offline ? [args.artifactRoot] : [],
               private_roots: [],
               private_root_exceptions: [],
               secret_paths: [],
@@ -113,7 +113,7 @@ test('the browser responder answers each operation with the artifact it claims',
           });
           return browser.answers[browser.answers.length - 1];
         },
-        { dist: DIST, artifactRoot, id, operation, gone }
+        { dist: DIST, artifactRoot, id, operation, gone, offline }
       ) as Promise<Answer>;
     const navigate = (url: string) => ({ action: 'navigate', target: { kind: 'web', url } });
     const fileOf = (id: string, kind: string) =>
@@ -165,6 +165,58 @@ test('the browser responder answers each operation with the artifact it claims',
       );
       expect(late.result.artifact?.kind).toBe('png');
       expect(fs.existsSync(fileOf('shot-late', 'png'))).toBe(false);
+    });
+
+    await test.step('offline comparison removes the focus ring but preserves focus-dependent content', async () => {
+      const deck = path.join(artifactRoot, 'comparison.html');
+      fs.writeFileSync(
+        deck,
+        `<!doctype html><style>
+          button { appearance: none; background: white; border: 1px solid #222; color: black; margin: 1em; }
+          button:focus-visible { outline: 4px solid red; }
+          #details { display: none; }
+          #more:focus-visible + #details { display: block; }
+        </style><button>Continue</button><button id="more">More</button>
+        <p id="details">Preview only</p>`
+      );
+      const offline = (id: string, operation: object) => answer(id, operation, false, true);
+      const file = await offline('nav-deck', {
+        action: 'navigate',
+        target: { kind: 'file', path: fs.realpathSync(deck) },
+      });
+      expect(file.result.status).toBe('ok');
+      const tree = (await offline('snapshot-deck', { action: 'snapshot' })).result.page_data
+        ?.snapshot;
+      const click = async (label: string) => {
+        const ref = tree?.match(new RegExp(`button "${label}" \\[ref=(e\\d+)\\]`))?.[1];
+        expect(ref).toBeDefined();
+        expect((await offline(`click-${label}`, { action: 'click', ref })).result.status).toBe(
+          'ok'
+        );
+      };
+      const shot = async (id: string, compare: boolean) =>
+        claimed(
+          await offline(id, {
+            action: 'screenshot',
+            ...(compare ? { without_focus_outline: true } : {}),
+          })
+        );
+      const useKeyboard = (id: string) =>
+        offline(id, { action: 'press', key: 'ArrowRight' });
+
+      await click('Continue');
+      const pointer = await shot('pointer', false);
+      const pointerComparison = await shot('pointer-comparison', true);
+      await useKeyboard('keyboard-continue');
+      const keyboard = await shot('keyboard', false);
+      expect(keyboard.equals(pointer)).toBe(false);
+      expect((await shot('keyboard-comparison', true)).equals(pointerComparison)).toBe(true);
+      expect((await shot('keyboard-after-comparison', false)).equals(keyboard)).toBe(true);
+
+      await click('More');
+      const hidden = await shot('hidden', true);
+      await useKeyboard('keyboard-more');
+      expect((await shot('revealed', true)).equals(hidden)).toBe(false);
     });
   } finally {
     server.close();

@@ -48,6 +48,29 @@ export async function captureViewport(cdp: CdpSession): Promise<CapturedArtifact
   return decodePng(data);
 }
 
+/** Comparison of offline views only. Keep the author's focus-dependent content in the shot. */
+export async function captureViewportWithoutFocusOutline(
+  cdp: CdpSession
+): Promise<CapturedArtifact> {
+  await cdp.sendCommand('DOM.enable');
+  await cdp.sendCommand('CSS.enable');
+  const { frameTree } = (await cdp.sendCommand('Page.getFrameTree')) as {
+    frameTree: { frame: { id: string } };
+  };
+  const { styleSheetId } = (await cdp.sendCommand('CSS.createStyleSheet', {
+    frameId: frameTree.frame.id,
+  })) as { styleSheetId: string };
+  try {
+    await cdp.sendCommand('CSS.setStyleSheetText', {
+      styleSheetId,
+      text: ':focus { outline-color: transparent !important; }',
+    });
+    return await captureViewport(cdp);
+  } finally {
+    await cdp.sendCommand('CSS.setStyleSheetText', { styleSheetId, text: '' });
+  }
+}
+
 /** The whole page at the viewport's width, cut at `MAX_FULL_PAGE_HEIGHT_PX`. */
 export async function captureFullPage(
   cdp: CdpSession

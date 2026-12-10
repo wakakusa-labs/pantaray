@@ -2,7 +2,14 @@
 
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from ..agent.base import AgentError, JSONValue
 from ..agent.suggestion import (
@@ -307,12 +314,26 @@ class BrowserScreenshotOperation(_BrowserModel):
     action: Literal["screenshot"]
     ref: BrowserRef | None = None
     full_page: Literal[True] | None = None
+    without_focus_outline: Literal[True] | None = None
 
     @model_validator(mode="after")
     def _one_region(self) -> Self:
-        if self.ref is not None and self.full_page is not None:
-            raise ValueError("screenshot takes at most one of ref and full_page")
+        regions = (self.ref, self.full_page, self.without_focus_outline)
+        if sum(value is not None for value in regions) > 1:
+            raise ValueError(
+                "screenshot takes at most one of ref, full_page, and without_focus_outline"
+            )
         return self
+
+    @model_serializer(mode="wrap")
+    def _serialize_without_absent_comparison(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        # Older Electron builds reject unknown keys, including null values.
+        payload: dict[str, object] = handler(self)
+        if self.without_focus_outline is None:
+            payload.pop("without_focus_outline", None)
+        return payload
 
 
 class BrowserPrintOperation(_BrowserModel):
@@ -382,6 +403,12 @@ class BrowserOperationRequestedMessage(_BrowserModel):
 
     @model_validator(mode="after")
     def _user_browser_is_web_only(self) -> Self:
+        if (
+            isinstance(self.operation, BrowserScreenshotOperation)
+            and self.operation.without_focus_outline
+            and (self.user_browser is not None or self.policy.allow_network)
+        ):
+            raise ValueError("comparison screenshots need the app's offline browser")
         # The user's browser opens no local file and prints nothing, and it is
         # never used with the command network off or for a run with no Action.
         if self.user_browser is None:

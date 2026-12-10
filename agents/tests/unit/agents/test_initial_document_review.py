@@ -36,6 +36,16 @@ from pantaray_agents.agents.action_agent.runtime.initial_document_review import 
             "/reports/Guide v4.2.pdf",
         ),
         (
+            "いつもの汎用資料の最新版に合わせてください。",
+            ("/reports/Guide v4.2.pdf", "/reports/Guide v4.20.pdf"),
+            "/reports/Guide v4.20.pdf",
+        ),
+        (
+            "Match the design of the latest reference.",
+            ("/reports/One v4.2.pdf", "/reports/Other v4.20.pdf"),
+            None,
+        ),
+        (
             "Summarize the data in Guide v4.2.pdf.",
             ("/reports/Guide v4.2.pdf",),
             None,

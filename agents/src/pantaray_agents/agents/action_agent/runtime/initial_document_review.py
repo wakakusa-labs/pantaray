@@ -156,7 +156,23 @@ def _reference_path(request: str, paths: tuple[str, ...]) -> str | None:
         if unicodedata.normalize("NFC", Path(path).name).casefold() in text
     )
     candidates = named if ".pdf" in text else (named or matching)
-    return candidates[0] if len(candidates) == 1 else None
+    if len(candidates) == 1:
+        return candidates[0]
+    if not candidates or versions or not re.search(r"\blatest\b|最新", text):
+        return None
+
+    ranked: list[tuple[tuple[int, ...], str]] = []
+    family: set[tuple[Path, str]] = set()
+    for path in candidates:
+        name = Path(path)
+        version = _VERSION.search(name.stem.casefold())
+        if version is None:
+            return None
+        family.add((name.parent, _VERSION.sub("", name.stem.casefold())))
+        ranked.append((tuple(map(int, version.group()[1:].split("."))), path))
+    if len(family) != 1 or len({version for version, _ in ranked}) != len(ranked):
+        return None
+    return max(ranked)[1]
 
 
 def _read_inputs(

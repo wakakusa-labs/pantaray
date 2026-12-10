@@ -264,7 +264,9 @@ async def submit_pending_final_answer(
         ) from exc
     if review.issues:
         raise _DocumentReviewRejected(
-            "The document needs revision before submission. " + " ".join(review.issues),
+            "The independent pre-delivery review withheld this document. "
+            + " ".join(review.issues)
+            + " Resolve the internal review findings before replying.",
             details={"rule": "ACTION_DOCUMENT_REVIEW_FAILED"},
         )
     if review.reviewed_documents:

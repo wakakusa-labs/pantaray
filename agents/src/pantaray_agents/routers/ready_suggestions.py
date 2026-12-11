@@ -22,6 +22,7 @@ from pantaray_agents.local_runtime.todos.ready_files import (
 
 router = APIRouter(prefix="/v1/agents/users/{user_id}", tags=["Ready"])
 _READY = "/ready/suggestions"
+_ADOPTED_FILE = "/todos/{todo_id}/ready-file"
 
 
 def _require_owner(
@@ -108,7 +109,8 @@ def adopt(suggestion_id: str, owner: _Owner) -> ReadyAdoption:
     return ReadyAdoption(todo_id=todo_id)
 
 
-@router.get("/todos/{todo_id}/ready-file", response_class=Response)
+@router.head(_ADOPTED_FILE, response_class=Response)
+@router.get(_ADOPTED_FILE, response_class=Response)
 def todo_ready_file(todo_id: str, owner: _Owner) -> Response:
     try:
         return _file_response(adopted_ready_file(owner=owner, todo_id=todo_id))

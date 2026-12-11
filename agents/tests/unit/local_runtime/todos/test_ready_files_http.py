@@ -124,6 +124,36 @@ def test_concurrent_adoption_preserves_reviewed_bytes_under_the_todo(
     assert count(db, "SELECT COUNT(*) FROM todo_ready_files") == 0
 
 
+def test_adopted_file_head_shares_download_metadata_and_visibility(
+    client: TestClient,
+) -> None:
+    item = _seed("reviewed-metadata")
+    missing = client.head(f"{_ROOT}/todos/missing/ready-file")
+    assert missing.status_code == 404
+    todo_id = client.post(f"{item}/adopt").json()["todo_id"]
+    path = f"{_ROOT}/todos/{todo_id}/ready-file"
+
+    metadata = client.head(path)
+    download = client.get(path)
+    assert metadata.status_code == 200
+    assert metadata.content == b""
+    for header in (
+        "content-disposition",
+        "content-length",
+        "content-type",
+        "cache-control",
+    ):
+        assert metadata.headers[header] == download.headers[header]
+    assert client.head(path.replace(USER, _OTHER_OWNER, 1)).status_code == 403
+
+    update_todo(
+        user_id=USER,
+        todo_id=todo_id,
+        step=lambda todo: core.delete_by_user(todo, now=_NOW),
+    )
+    assert client.head(path).status_code == 404
+
+
 def test_discard_and_expiry_cannot_create_a_todo(db: Path, client: TestClient) -> None:
     discarded = _seed("discarded")
     expired = _seed("expired", expires=_NOW)

@@ -21,6 +21,7 @@ from ..hooks.activity_watch import (
 from ..hooks.builtin import builtin_hooks
 from ..hooks.gates import owner_is_settled, recording_is_ready
 from ..hooks.runner import run_hooks_once
+from ..todos.ready_files import purge_expired_ready_files
 from ..todos.retention import purge_expired_todos
 from .browser_relay import sweep_browser_sessions
 from .memory_embedding_scheduler import (
@@ -101,6 +102,12 @@ def _owner_is_settled(_context: PeriodicTaskContext) -> bool:
     return owner_is_settled()
 
 
+def _purge_expired_user_data(context: PeriodicTaskContext) -> None:
+    now = now_utc_iso()
+    purge_expired_todos(user_id=context.owner_user_id, now=now)
+    purge_expired_ready_files(owner=context.owner_user_id, now=now)
+
+
 def _watch_activity(context: PeriodicTaskContext) -> None:
     gate = context_source_control.gate
     run_activity_watch_once(
@@ -178,9 +185,7 @@ def build_periodic_schedule(
             name="todo_purge",
             interval_seconds=TODO_PURGE_INTERVAL_SECONDS,
             is_ready=_owner_is_settled,
-            run=lambda context: purge_expired_todos(
-                user_id=context.owner_user_id, now=now_utc_iso()
-            ),
+            run=_purge_expired_user_data,
         ),
         PeriodicTask(
             name="browser_sessions",

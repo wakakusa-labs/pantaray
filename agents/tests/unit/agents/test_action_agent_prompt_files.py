@@ -64,10 +64,6 @@ def test_executing_prompt_defines_one_parent_tool_use_rule() -> None:
     assert "{role_rules}" in text
     assert "role_rules:" in text
     assert "supervisor:" in text
-    # 親プロンプトは Goal Worker 協調セクションを持たない。
-    assert "supervisor_goal_worker:" not in text
-    assert "{goal_conversations}" not in text
-    assert "{pending_goal_completion_evidence}" not in text
 
 
 def test_executing_prompt_names_the_session_memory_tool_the_supervisor_has() -> None:

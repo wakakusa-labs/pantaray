@@ -82,7 +82,6 @@ class ExecutingTurn:
     head: str
     system_instruction: str
     tools: tuple[LlmToolDefinition, ...]
-    scope_handles: tuple[str, ...]
     sends_conversation: bool
     # What the head shows that this run may have read differently; None when
     # the turn is sent as one string, which shows this run's values throughout.
@@ -171,7 +170,7 @@ class ExecutingTurn:
                     collect_state_prompt_file_inputs(
                         state=state,
                         prompt=recorded,
-                        scope_handles=self.scope_handles,
+                        scope_handles=(SUPERVISOR_SCOPE_HANDLE,),
                     )
                 ),
                 history_bytes=history_bytes,
@@ -265,7 +264,6 @@ async def build_executing_turn(
             agent, language=runtime.request.language
         ),
         tools=tools,
-        scope_handles=supervisor_prompt_scope_handles(state),
         sends_conversation=sends_conversation,
         world_state=world_state,
     )
@@ -334,12 +332,6 @@ def _agents_md_section(state: ActionAgentState) -> str:
     return f"\n\n{instructions}" if instructions else ""
 
 
-def supervisor_prompt_scope_handles(state: ActionAgentState) -> tuple[str, ...]:
-    """Every scope whose rows can own media the Supervisor prompt references."""
-
-    return (SUPERVISOR_SCOPE_HANDLE, *state["goal_conversations"].keys())
-
-
 def _system_instruction(agent: ActionAgent, *, language: str) -> str:
     instruction = (
         agent.executing_system_instruction
@@ -365,5 +357,4 @@ __all__ = [
     "build_executing_turn",
     "frozen_executing_head",
     "role_system_instruction",
-    "supervisor_prompt_scope_handles",
 ]

@@ -6,13 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from pantaray_agents.agents.action_agent.runtime.handlers.nodes.llm.turn_input import (
-    supervisor_prompt_scope_handles,
-)
-from pantaray_agents.agents.action_agent.runtime.models.conversation import (
-    GoalCompletionProposalModel,
-    GoalConversationStateModel,
-)
 from pantaray_agents.agents.action_agent.runtime.tool_attachments import (
     coerce_tool_attachments,
     collect_state_prompt_file_inputs,
@@ -112,63 +105,6 @@ def test_collects_only_referenced_attachments_from_requested_scopes() -> None:
     )
 
     assert [item["ref"] for item in file_inputs] == ["tool_attachment:pending"]
-
-
-def test_supervisor_prompt_scopes_include_all_rendered_goal_conversations() -> None:
-    pending = GoalConversationStateModel(
-        goal_id="G1",
-        next_turn_number=2,
-        pending_completion=GoalCompletionProposalModel(
-            proposal_id="proposal-1",
-            turn_number=1,
-            output="Ready for review",
-            submitted_at="2026-07-18T00:00:00+00:00",
-        ),
-    )
-    state = {
-        "goal_conversations": {
-            "G1": pending,
-            "G2": GoalConversationStateModel(goal_id="G2"),
-        }
-    }
-
-    assert supervisor_prompt_scope_handles(state) == (  # type: ignore[arg-type]
-        "S",
-        "G1",
-        "G2",
-    )
-
-
-def test_supervisor_collects_attachment_from_non_pending_worker_conversation() -> None:
-    attachment = {
-        "type": "file",
-        "source_kind": "workspace_file",
-        "ref": "tool_attachment:worker-message",
-        "blob_ref": "attachment_blob_worker_message",
-        "display_path": "/tmp/worker-message.pdf",
-        "workspace_root_path": "/tmp",
-        "workspace_relative_path": "worker-message.pdf",
-        "mime_type": "application/pdf",
-        "byte_size": 30,
-        "sha256": "e" * 64,
-    }
-    state = {
-        "goal_conversations": {
-            "G1": GoalConversationStateModel(goal_id="G1"),
-        },
-        "history_by_scope": {
-            "S": [],
-            "G1": [{"attachments": [attachment]}],
-        },
-    }
-
-    file_inputs = collect_state_prompt_file_inputs(
-        state=state,
-        prompt="Review tool_attachment:worker-message",
-        scope_handles=supervisor_prompt_scope_handles(state),  # type: ignore[arg-type]
-    )
-
-    assert [item["ref"] for item in file_inputs] == ["tool_attachment:worker-message"]
 
 
 def test_interleaves_file_blocks_at_attachment_refs() -> None:

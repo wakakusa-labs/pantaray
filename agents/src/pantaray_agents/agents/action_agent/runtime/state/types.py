@@ -10,9 +10,6 @@ from typing import Literal, NotRequired, Required, TypedDict
 from pantaray_agents.agents.action_agent.runtime.models.approval import (
     PendingApprovalRequestModel,
 )
-from pantaray_agents.agents.action_agent.runtime.models.conversation import (
-    GoalConversationStateModel,
-)
 from pantaray_agents.agents.action_agent.runtime.models.execution_context import (
     ExecutionContextModel,
 )
@@ -252,7 +249,6 @@ class ActionAgentState(TypedDict, total=False):
     context: Required[ActionAgentContext]
     # 履歴はスコープ単位で独立管理する（Supervisor="S", Goal Worker="G{n}"）
     history_by_scope: dict[str, list[HistoryEntry]]
-    goal_conversations: Required[dict[str, GoalConversationStateModel]]
     next_action: NextAction | None
     pending_approval_request: NotRequired[PendingApprovalRequest]
     current_approval_blockers: NotRequired[list[PendingApprovalRequest]]
@@ -360,7 +356,6 @@ def create_initial_state(
             read_access_scope=read_access_scope or READ_ACCESS_SCOPE_WORKSPACE,
         ),
         history_by_scope={"S": []},
-        goal_conversations={},
         next_action=None,
         final_output=None,
         errors=[],

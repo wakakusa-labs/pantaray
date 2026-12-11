@@ -6,6 +6,9 @@ import json
 import sqlite3
 from dataclasses import dataclass
 
+from pantaray_agents.local_runtime.memory_catalog.memory_indexes import (
+    project_instruction_path,
+)
 from pantaray_agents.local_runtime.runtime.action_feedback_evidence import (
     load_action_feedback_evidence_in_connection,
 )
@@ -140,13 +143,20 @@ class MemoryRequest:
     note: str
 
 
+@dataclass(frozen=True, slots=True)
+class VerifiedFeedbackMemoryEvidence:
+    prompt: str
+    project_instruction_paths: frozenset[str]
+
+
 def render_verified_feedback(
     *,
     connection: sqlite3.Connection,
     user_id: str,
     verified_process_ids: tuple[str, ...],
-) -> str:
+) -> VerifiedFeedbackMemoryEvidence:
     verified = []
+    writable_paths: set[str] = set()
     for process_id in verified_process_ids:
         outcome = load_verified_action_feedback(
             connection, user_id=user_id, process_id=process_id
@@ -165,6 +175,17 @@ def render_verified_feedback(
         prior = evidence.prior_request
         prior_projects = (*prior.project_refs, *prior.supplement_project_refs)
         feedback_projects = (*message.project_refs, *message.supplement_project_refs)
+        project_ids = {ref.project_id for ref in feedback_projects or prior_projects}
+        instruction_path = None
+        if len(project_ids) == 1:
+            (project_id,) = project_ids
+            if connection.execute(
+                "SELECT 1 FROM workspace_projects "
+                "WHERE user_id = ? AND project_id = ? AND status = 'active'",
+                (user_id, project_id),
+            ).fetchone():
+                instruction_path = project_instruction_path(project_id)
+                writable_paths.add(instruction_path)
         verified.append(
             json.dumps(
                 {
@@ -181,6 +202,7 @@ def render_verified_feedback(
                         if feedback_projects
                         else None
                     ),
+                    "standing_project_instruction_path": instruction_path,
                     "correction_excerpt": outcome.feedback_excerpt,
                     "verification_attempts": outcome.attempts,
                     "passed_criteria": [
@@ -195,9 +217,11 @@ def render_verified_feedback(
             )
         )
     if not verified:
-        return ""
-    return "### Independently verified Action revisions\n" + "\n".join(
-        f"- {item}" for item in verified
+        return VerifiedFeedbackMemoryEvidence("", frozenset())
+    return VerifiedFeedbackMemoryEvidence(
+        prompt="### Independently verified Action revisions\n"
+        + "\n".join(f"- {item}" for item in verified),
+        project_instruction_paths=frozenset(writable_paths),
     )
 
 

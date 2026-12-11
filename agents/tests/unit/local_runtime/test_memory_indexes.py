@@ -9,6 +9,7 @@ from pantaray_agents.local_runtime.memory_catalog.connection import (
 from pantaray_agents.local_runtime.memory_catalog.draft import create_memory_draft
 from pantaray_agents.local_runtime.memory_catalog.memory_indexes import (
     load_memory_heads,
+    project_instruction_path,
     render_memory_indexes,
 )
 from pantaray_agents.local_runtime.memory_catalog.models import (
@@ -26,6 +27,12 @@ from pantaray_agents.local_runtime.memory_catalog.repository import (
     ensure_preparing_node,
 )
 from pantaray_agents.local_runtime.storage.transactions import immediate_transaction
+from pantaray_agents.local_runtime.tooling.repository.workspace_project_rename import (
+    rename_workspace_project,
+)
+from pantaray_agents.local_runtime.tooling.repository.workspace_settings import (
+    create_workspace_project,
+)
 
 from .local_action_repository_support import (
     USER_ID,
@@ -180,3 +187,49 @@ def test_a_missing_memory_file_is_reported_and_queued_for_repair(
             "SELECT reason FROM memory_repair_queue WHERE user_id = ?", (USER_ID,)
         ).fetchall()
     assert queued == [("revision_integrity",)]
+
+
+def test_project_instructions_follow_identity_after_name_is_reused(
+    tmp_path: Path,
+) -> None:
+    db_path = bootstrap_action_repository_db(tmp_path)
+    artifact_root = tmp_path / "artifacts"
+    common = {
+        "db_path": db_path,
+        "busy_timeout_ms": 1_000,
+        "user_id": USER_ID,
+        "now": "2026-03-24T00:00:00Z",
+    }
+    original = create_workspace_project(
+        **common, display_name="Lab", organization_ids=()
+    )
+    rule = "For estimates, put the total before the breakdown."
+    _publish_head(
+        db_path=db_path,
+        artifact_root=artifact_root,
+        source="fact",
+        intent_kind="fact",
+        source_record_id="fact-1",
+        documents=(
+            MemoryDocument("facts/index.md", "## Overview\n\nThe user runs a lab."),
+            MemoryDocument(project_instruction_path(original.project_id), rule),
+        ),
+    )
+    renamed = rename_workspace_project(
+        **common, project_id=original.project_id, display_name="Training Lab"
+    )
+    replacement = create_workspace_project(
+        **common, display_name="Lab", organization_ids=()
+    )
+    memory = load_memory_heads(
+        db_path=db_path,
+        artifact_root=artifact_root,
+        user_id=USER_ID,
+        busy_timeout_ms=1_000,
+    )
+
+    assert rule in render_memory_indexes(memory, project_ids=(renamed.project_id,))
+    assert rule not in render_memory_indexes(
+        memory, project_ids=(replacement.project_id,)
+    )
+    assert rule not in render_memory_indexes(memory)

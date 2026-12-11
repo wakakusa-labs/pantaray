@@ -2,12 +2,14 @@
 
 A run is handed the facts and insights indexes, which open with an overview
 and link the files that hold the detail, and the situation each Agent
-Experience lesson applies to. Everything else it reads when the task needs it,
-from the same revisions' folders, which it may read but not change.
+Experience lesson applies to. An Action also receives standing instructions
+for the projects it explicitly references. Other files remain available in the
+same revisions' read-only folders.
 """
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -30,6 +32,7 @@ from .revision_inspection import REVISION_INTEGRITY_ERRORS
 FACTS_INDEX_PATH: Final[str] = "facts/index.md"
 INSIGHTS_INDEX_PATH: Final[str] = "insights/index.md"
 INDEX_OVERVIEW_HEADING: Final[str] = "## Overview"
+PROJECT_INSTRUCTIONS_PREFIX: Final[str] = "facts/verified-project-instructions/"
 
 _ENTRY_PATHS: Final[dict[MemorySource, str]] = {
     "fact": FACTS_INDEX_PATH,
@@ -183,7 +186,15 @@ def _revision_folder(
     return folder
 
 
-def render_memory_indexes(memory: MemoryHeads) -> str:
+def project_instruction_path(project_id: str) -> str:
+    # Project IDs are opaque; their bytes never become a path segment directly.
+    identity = hashlib.sha256(project_id.encode("utf-8")).hexdigest()
+    return f"{PROJECT_INSTRUCTIONS_PREFIX}{identity}.md"
+
+
+def render_memory_indexes(
+    memory: MemoryHeads, *, project_ids: tuple[str, ...] = ()
+) -> str:
     documents = {head.source: head.documents for head in memory.heads}
 
     def index(source: MemorySource) -> str:
@@ -192,7 +203,20 @@ def render_memory_indexes(memory: MemoryHeads) -> str:
             return f"{path}: could not be read."
         return _render_index(documents.get(source, ()), path)
 
-    sections = [index("fact"), index("long_term_insight")]
+    project_paths = {project_instruction_path(project_id) for project_id in project_ids}
+    instructions = tuple(
+        f'<file path="{document.source_path}">\n{document.content.strip()}\n</file>'
+        for document in documents.get("fact", ())
+        if document.source_path in project_paths and document.content.strip()
+    )
+    sections = []
+    if instructions:
+        sections.append(
+            "### Standing instructions for projects referenced in this request\n"
+            "Apply the relevant instructions when drafting unless the current request "
+            "explicitly overrides them.\n\n" + "\n\n".join(instructions)
+        )
+    sections.extend((index("fact"), index("long_term_insight")))
     situations = lesson_situations(documents.get("agent_experience", ()))
     if "agent_experience" in memory.unreadable:
         sections.append("Lessons from past work: could not be read.")
@@ -303,8 +327,10 @@ __all__ = [
     "MemoryFolder",
     "MemoryHead",
     "MemoryHeads",
+    "PROJECT_INSTRUCTIONS_PREFIX",
     "load_memory_folders",
     "load_memory_heads",
     "opens_with_overview",
+    "project_instruction_path",
     "render_memory_indexes",
 ]

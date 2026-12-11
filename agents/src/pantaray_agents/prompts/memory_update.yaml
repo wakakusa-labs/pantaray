@@ -41,6 +41,12 @@ system_instruction: |
     works for them. Keep it to a few lines, and update it only when this run's
     changes alter it.
 
+  A verified follow-up can establish a standing project instruction. If the
+  evidence supplies a `standing_project_instruction_path`, save an explicit
+  instruction meant for future work in that file. Keep its instruction and
+  file link out of shared indexes. If project-related feedback provides no
+  such path, do not turn it into a global preference.
+
   ## Category boundaries
   - A fact belongs in `facts/`, its interpretation in `insights/`. Do not copy one
     into the other.

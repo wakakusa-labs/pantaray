@@ -191,8 +191,10 @@ async def initialize_context(
     )
 
 
-def ensure_memory_indexes(state: ActionAgentState, *, user_id: str) -> None:
-    """Read the memory indexes the head shows from the revisions the Action reads.
+def ensure_memory_indexes(
+    state: ActionAgentState, *, user_id: str, project_ids: tuple[str, ...] = ()
+) -> None:
+    """Read the indexes and explicitly referenced project instructions from pinned revisions.
 
     The revisions are the ones pinned in the Action's manifest as read-only
     folders, so an index's links resolve in the folders the Action is given.
@@ -225,7 +227,8 @@ def ensure_memory_indexes(state: ActionAgentState, *, user_id: str) -> None:
             artifact_root=artifact_root,
             user_id=user_id,
             revisions=revisions,
-        )
+        ),
+        project_ids=project_ids,
     )
     if context.get("memory_indexes") == indexes:
         return

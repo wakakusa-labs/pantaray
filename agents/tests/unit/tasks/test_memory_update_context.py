@@ -15,6 +15,9 @@ from pantaray_agents.local_runtime.memory_catalog.artifact_domain_publication im
 from pantaray_agents.local_runtime.memory_catalog.connection import (
     open_memory_catalog_connection,
 )
+from pantaray_agents.local_runtime.memory_catalog.memory_indexes import (
+    project_instruction_path,
+)
 from pantaray_agents.local_runtime.memory_catalog.memory_run_binding import (
     MEMORY_RUN_MAX_NEW_EXPERIENCES,
     MemoryRunActionEvidence,
@@ -692,7 +695,10 @@ def test_memory_seed_evidence_shows_local_times(tmp_path: Path) -> None:
     assert "(completed at 2026-09-27T06:50+09:00, " in context.action_turns
 
 
-@pytest.mark.parametrize("project_mentioned_in_follow_up", [False, True])
+@pytest.mark.parametrize(
+    ("project_mentioned_in_follow_up", "ambiguous"),
+    [(False, False), (True, False), (False, True)],
+)
 @pytest.mark.asyncio
 async def test_verified_correction_retains_standing_instruction_outside_excerpt(
     runtime: Path,
@@ -700,6 +706,7 @@ async def test_verified_correction_retains_standing_instruction_outside_excerpt(
     tick: Tick,
     monkeypatch: pytest.MonkeyPatch,
     project_mentioned_in_follow_up: bool,
+    ambiguous: bool,
 ) -> None:
     project_name = "Workshop"
     project = create_workspace_project(
@@ -723,21 +730,50 @@ async def test_verified_correction_retains_standing_instruction_outside_excerpt(
         now=NOW,
     )
 
+    other = (
+        create_workspace_project(
+            db_path=runtime,
+            busy_timeout_ms=_BUSY_TIMEOUT_MS,
+            user_id=_USER,
+            display_name="Back Office",
+            organization_ids=(),
+            now=NOW,
+        )
+        if ambiguous
+        else None
+    )
+
     def submitted_message(**fields: object) -> ActionUserMessageInput:
         if fields["message_id"] == "original":
-            fields["content"] = f"Write a proposal for {project_name}."
+            names = (
+                f"{project_name} and {other.display_name}" if other else project_name
+            )
+            fields["content"] = f"Write a proposal for {names}."
         content = str(fields["content"])
+        refs: list[ActionProjectRef] = []
         if project_name in content:
             start = content.index(project_name)
-            fields["project_refs"] = (
+            refs.append(
                 ActionProjectRef(
                     project_id=project.project_id,
                     display_name=project_name,
                     paths=(str(root),),
                     start=start,
                     end=start + len(project_name),
-                ),
+                )
             )
+        if other and other.display_name in content:
+            start = content.index(other.display_name)
+            refs.append(
+                ActionProjectRef(
+                    project_id=other.project_id,
+                    display_name=other.display_name,
+                    paths=(),
+                    start=start,
+                    end=start + len(other.display_name),
+                )
+            )
+        fields["project_refs"] = tuple(refs)
         return ActionUserMessageInput.model_validate(fields)
 
     monkeypatch.setattr(feedback_fixture, "ActionUserMessageInput", submitted_message)
@@ -781,12 +817,21 @@ async def test_verified_correction_retains_standing_instruction_outside_excerpt(
     assert evidence["correction_excerpt"] == _FEEDBACK
     assert project_name in prepared.context.workspace_context_prompt
     assert str(root) in prepared.context.workspace_context_prompt
-    assert evidence["original_request_projects"] == (
+    assert evidence["original_request_projects"].startswith(
         f"Referenced workspace projects:\n- {project_name}: {root}"
     )
+    if other:
+        assert other.display_name in evidence["original_request_projects"]
     expected_follow_up = (
         evidence["original_request_projects"]
         if project_mentioned_in_follow_up
         else None
     )
     assert evidence["follow_up_projects"] == expected_follow_up
+    expected_path = project_instruction_path(project.project_id)
+    assert evidence["standing_project_instruction_path"] == (
+        None if other else expected_path
+    )
+    assert prepared.router.project_instruction_paths == (
+        frozenset() if other else frozenset({expected_path})
+    )

@@ -89,7 +89,7 @@ async def action_feedback_pdf_evidence(
     with ExitStack() as images:
         evidence: list[ReviewEvidence] = []
         for page in rendered.pages:
-            locator = f"{artifact_id}, PDF page {page.number}"
+            locator = f"{artifact_id}, PDF page {page.number} ({page.raster_geometry})"
             blob = images.enter_context(
                 temporary_local_image_blob(
                     user_id=user_id,

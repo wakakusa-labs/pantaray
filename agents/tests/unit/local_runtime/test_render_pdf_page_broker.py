@@ -104,7 +104,7 @@ async def test_render_returns_each_page_as_an_image_stored_for_the_model(
         monkeypatch,
         pages=(
             RenderedPage(number=3, width_px=1109, height_px=1568, payload=_WEBP),
-            RenderedPage(number=1, width_px=1109, height_px=1568, payload=_WEBP + b"0"),
+            RenderedPage(number=1, width_px=1568, height_px=882, payload=_WEBP + b"0"),
         ),
     )
 
@@ -128,8 +128,13 @@ async def test_render_returns_each_page_as_an_image_stored_for_the_model(
     # The pages asked for, in that order, each named in the message the string
     # prompt path reads.
     assert [page.page_number for page in parsed.attachments] == [3, 1]
-    for page in parsed.attachments:
-        assert page.ref in parsed.message
+    portrait, landscape = parsed.attachments
+    assert (
+        f"Page 3 (1109 × 1568 px; width/height 0.707): {portrait.ref}" in parsed.message
+    )
+    assert (
+        f"Page 1 (1568 × 882 px; width/height 1.778): {landscape.ref}" in parsed.message
+    )
 
     # Catches: a page whose row and whose history attachment name different
     # stored bytes, or pages paired with each other's images.

@@ -190,15 +190,25 @@ async def test_a_renderer_that_cannot_start_fails_with_a_type_rather_than_a_hang
         )
 
 
-async def test_a_renderer_that_declares_more_bytes_than_it_sends_is_not_believed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("height_px", "byte_size", "error"),
+    [(8, 4096, "5 image bytes of 4096"), (0, 5, "invalid image dimensions")],
+)
+async def test_a_renderer_that_reports_invalid_image_metadata_is_not_believed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    height_px: int,
+    byte_size: int,
+    error: str,
 ) -> None:
     """The worker is the process holding untrusted input; its header is checked."""
 
     header = {
         "status": "rendered",
         "total_units": 1,
-        "pages": [{"number": 1, "width_px": 8, "height_px": 8, "byte_size": 4096}],
+        "pages": [
+            {"number": 1, "width_px": 8, "height_px": height_px, "byte_size": byte_size}
+        ],
     }
     liar = tmp_path / "liar.py"
     liar.write_text(
@@ -214,7 +224,7 @@ async def test_a_renderer_that_declares_more_bytes_than_it_sends_is_not_believed
     path = tmp_path / "page.pdf"
     write_pdf(path, marks=[(0, 0, 0)])
 
-    with pytest.raises(DocumentExtractionError, match="5 image bytes of 4096"):
+    with pytest.raises(DocumentExtractionError, match=error):
         await render(path, [1])
 
 

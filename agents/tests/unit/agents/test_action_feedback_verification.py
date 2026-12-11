@@ -365,7 +365,10 @@ async def test_requires_every_named_page_before_passing_a_visual_criterion() -> 
         "citations": citations,
     }
 
-    with pytest.raises(QualityReviewError, match="missing its required evidence"):
+    with pytest.raises(
+        QualityReviewError,
+        match=r"'section-sequence'.*candidate visual.*'candidate-page-3'.*'candidate-page-5'",
+    ):
         await _review(request, _turn({**finding, "citations": citations[:1]}))
     assert (await _review(request, _turn(finding))).passed
 

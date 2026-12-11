@@ -404,10 +404,18 @@ def _verify_findings(
             cited.setdefault((unit.role, citation.modality), set()).add(evidence_id)
         if finding.status == "pass":
             for requirement in criterion.requires:
-                units = cited.get((requirement.role, requirement.modality))
+                units = cited.get((requirement.role, requirement.modality), set())
                 if not units or not units.issuperset(requirement.required_ids):
+                    missing = sorted(set(requirement.required_ids) - units)
+                    required = (
+                        ", ".join(map(repr, missing))
+                        if missing
+                        else "any matching unit"
+                    )
                     raise QualityReviewError(
-                        "A passing finding is missing its required evidence"
+                        f"Passing criterion {criterion.criterion_id!r} is missing its "
+                        f"required evidence. Cite {requirement.role} "
+                        f"{requirement.modality} evidence for {required}"
                     )
         verified.append(
             CriterionFinding(

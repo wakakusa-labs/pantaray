@@ -26,6 +26,9 @@ from pantaray_agents.local_runtime.memory_catalog.errors import (
     MemoryLinkValidationError,
     MemoryPublicationConflictError,
 )
+from pantaray_agents.local_runtime.memory_catalog.memory_indexes import (
+    PROJECT_INSTRUCTIONS_PREFIX,
+)
 from pantaray_agents.local_runtime.memory_catalog.models import (
     MemoryDocument,
     MemorySource,
@@ -74,6 +77,7 @@ class MemoryDraftRouter:
     """Delegates one editor surface to the draft that owns each path."""
 
     routes: tuple[MemoryDraftRoute, ...]
+    project_instruction_paths: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if not self.routes:
@@ -239,8 +243,15 @@ class MemoryDraftRouter:
         if "local_ref_id" in args:
             return self._route_for_local_ref(required_string(args, "local_ref_id"))
         if "destination_path" in args:
-            route = self._require_route(required_string(args, "source_path"))
-            destination = self._require_route(required_string(args, "destination_path"))
+            source_path = required_string(args, "source_path")
+            destination_path = required_string(args, "destination_path")
+            if any(
+                path.startswith(PROJECT_INSTRUCTIONS_PREFIX)
+                for path in (source_path, destination_path)
+            ):
+                raise ValueError("project instruction files cannot be moved")
+            route = self._require_route(source_path)
+            destination = self._require_route(destination_path)
             if destination.root != route.root:
                 raise ValueError(
                     f"{tool_name} cannot move a file between memory categories"
@@ -252,21 +263,31 @@ class MemoryDraftRouter:
 
     def _route_for_local_ref(self, local_ref_id: str) -> MemoryDraftRoute:
         matches = tuple(
-            route
+            (route, link.source_path)
             for route in self.routes
-            if any(
-                link.local_ref_id == local_ref_id and link.state != "removed"
-                for link in route.session.draft.links
-            )
+            for link in route.session.draft.links
+            if link.local_ref_id == local_ref_id and link.state != "removed"
         )
         if len(matches) != 1:
             raise ValueError(
                 f"memory reference is absent or ambiguous: {local_ref_id}; "
                 "re-read its file and remove the complete tag with apply_patch"
             )
-        return matches[0]
+        route, path = matches[0]
+        self._require_project_instruction_access(path)
+        return route
+
+    def _require_project_instruction_access(self, path: str) -> None:
+        if (
+            path.startswith(PROJECT_INSTRUCTIONS_PREFIX)
+            and path not in self.project_instruction_paths
+        ):
+            raise ValueError(
+                f"verified feedback did not authorize this project instruction file: {path}"
+            )
 
     def _require_route(self, path: str) -> MemoryDraftRoute:
+        self._require_project_instruction_access(path)
         root, _, _ = path.partition("/")
         for route in self.routes:
             if route.root == root:

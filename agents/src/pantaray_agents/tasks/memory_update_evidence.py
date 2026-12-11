@@ -6,6 +6,12 @@ import json
 import sqlite3
 from dataclasses import dataclass
 
+from pantaray_agents.local_runtime.memory_catalog.memory_indexes import (
+    project_instruction_path,
+)
+from pantaray_agents.local_runtime.runtime.action_feedback_evidence import (
+    load_action_feedback_evidence_in_connection,
+)
 from pantaray_agents.local_runtime.runtime.action_feedback_outcome import (
     load_verified_action_feedback,
 )
@@ -16,6 +22,10 @@ from pantaray_agents.local_runtime.runtime.memory_rating_range import (
     RatedSuggestion,
 )
 from pantaray_agents.local_runtime.storage.chat_messages import ChatMessage
+from pantaray_agents.schema.agent.action_message_codec import (
+    render_action_user_visible_text,
+    render_project_refs,
+)
 from pantaray_agents.tasks.types import MemoryUpdateActionTerminal
 from pantaray_agents.utils.local_time import describe_utc_timestamp, local_period
 
@@ -133,40 +143,85 @@ class MemoryRequest:
     note: str
 
 
+@dataclass(frozen=True, slots=True)
+class VerifiedFeedbackMemoryEvidence:
+    prompt: str
+    project_instruction_paths: frozenset[str]
+
+
 def render_verified_feedback(
     *,
     connection: sqlite3.Connection,
     user_id: str,
     verified_process_ids: tuple[str, ...],
-) -> str:
+) -> VerifiedFeedbackMemoryEvidence:
     verified = []
+    writable_paths: set[str] = set()
     for process_id in verified_process_ids:
         outcome = load_verified_action_feedback(
             connection, user_id=user_id, process_id=process_id
         )
-        if outcome is not None:
-            verified.append(
-                json.dumps(
-                    {
-                        "source": "independently_verified_action_revision",
-                        "action_id": outcome.action_id,
-                        "user_correction": outcome.feedback_excerpt,
-                        "verification_attempts": outcome.attempts,
-                        "passed_criteria": [
-                            {
-                                "criterion": finding.criterion,
-                                "reviewer_observation": finding.observed_result,
-                            }
-                            for finding in outcome.findings
-                        ],
-                    },
-                    ensure_ascii=False,
-                )
+        if outcome is None:
+            continue
+        evidence = load_action_feedback_evidence_in_connection(
+            connection=connection,
+            user_id=user_id,
+            action_id=outcome.action_id,
+            feedback_step_id=outcome.feedback_step_id,
+        )
+        if evidence is None or evidence.source_event_id != outcome.source_event_id:
+            continue
+        message = evidence.feedback_message
+        prior = evidence.prior_request
+        prior_projects = (*prior.project_refs, *prior.supplement_project_refs)
+        feedback_projects = (*message.project_refs, *message.supplement_project_refs)
+        project_ids = {ref.project_id for ref in feedback_projects or prior_projects}
+        instruction_path = None
+        if len(project_ids) == 1:
+            (project_id,) = project_ids
+            if connection.execute(
+                "SELECT 1 FROM workspace_projects "
+                "WHERE user_id = ? AND project_id = ? AND status = 'active'",
+                (user_id, project_id),
+            ).fetchone():
+                instruction_path = project_instruction_path(project_id)
+                writable_paths.add(instruction_path)
+        verified.append(
+            json.dumps(
+                {
+                    "source": "independently_verified_action_revision",
+                    "action_id": outcome.action_id,
+                    "user_message": render_action_user_visible_text(
+                        content=message.content, supplement=message.supplement
+                    ),
+                    "original_request_projects": (
+                        render_project_refs(prior_projects) if prior_projects else None
+                    ),
+                    "follow_up_projects": (
+                        render_project_refs(feedback_projects)
+                        if feedback_projects
+                        else None
+                    ),
+                    "standing_project_instruction_path": instruction_path,
+                    "correction_excerpt": outcome.feedback_excerpt,
+                    "verification_attempts": outcome.attempts,
+                    "passed_criteria": [
+                        {
+                            "criterion": finding.criterion,
+                            "reviewer_observation": finding.observed_result,
+                        }
+                        for finding in outcome.findings
+                    ],
+                },
+                ensure_ascii=False,
             )
+        )
     if not verified:
-        return ""
-    return "### Independently verified Action revisions\n" + "\n".join(
-        f"- {item}" for item in verified
+        return VerifiedFeedbackMemoryEvidence("", frozenset())
+    return VerifiedFeedbackMemoryEvidence(
+        prompt="### Independently verified Action revisions\n"
+        + "\n".join(f"- {item}" for item in verified),
+        project_instruction_paths=frozenset(writable_paths),
     )
 
 

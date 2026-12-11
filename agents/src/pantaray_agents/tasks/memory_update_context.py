@@ -33,6 +33,7 @@ from pantaray_agents.local_runtime.memory_catalog.memory_indexes import (
     FACTS_INDEX_PATH,
     INDEX_OVERVIEW_HEADING,
     INSIGHTS_INDEX_PATH,
+    PROJECT_INSTRUCTIONS_PREFIX,
     opens_with_overview,
 )
 from pantaray_agents.local_runtime.memory_catalog.memory_run_binding import (
@@ -181,13 +182,15 @@ def prepare_memory_update_run(
             user_id=user_id,
             insight_ids=tuple(payload["short_insight_ids"]),
         )
-        verified_feedback = render_verified_feedback(
-            connection=connection,
-            user_id=user_id,
-            verified_process_ids=tuple(
-                payload.get("verified_feedback_process_ids", ())
-            ),
-        )
+        with connection:
+            connection.execute("BEGIN")
+            verified_feedback = render_verified_feedback(
+                connection=connection,
+                user_id=user_id,
+                verified_process_ids=tuple(
+                    payload.get("verified_feedback_process_ids", ())
+                ),
+            )
         memory_requests = load_memory_requests(
             connection=connection, user_id=user_id, terminals=terminals
         )
@@ -232,6 +235,7 @@ def prepare_memory_update_run(
             fact_id=fact_id,
             skipped=published,
             read_workspaces=True,
+            project_instruction_paths=verified_feedback.project_instruction_paths,
         )
     history_tools = (
         AgentExperienceActionHistoryTools(
@@ -256,7 +260,7 @@ def prepare_memory_update_run(
         short_term_insights=short_term_insights,
         action_turns="\n\n".join(
             item
-            for item in (_render_action_turns(terminals), verified_feedback)
+            for item in (_render_action_turns(terminals), verified_feedback.prompt)
             if item
         ),
         memory_requests=_render_memory_requests(memory_requests),
@@ -310,6 +314,7 @@ def open_memory_drafts(
     fact_id: str,
     skipped: frozenset[MemorySource],
     read_workspaces: bool,
+    project_instruction_paths: frozenset[str] = frozenset(),
 ) -> OpenMemoryDrafts:
     """Open a draft of every category not in ``skipped``, with the file,
     retrieval and memory_sql tools over them; with ``read_workspaces``, the
@@ -349,7 +354,9 @@ def open_memory_drafts(
                 )
             )
             base_drafts.append((source, draft))
-    router = MemoryDraftRouter(routes=tuple(routes))
+    router = MemoryDraftRouter(
+        routes=tuple(routes), project_instruction_paths=project_instruction_paths
+    )
     return OpenMemoryDrafts(
         router=router,
         base_drafts=tuple(base_drafts),
@@ -409,25 +416,43 @@ def missing_file_link_correction(router: MemoryDraftRouter) -> str:
             item.source_path for item in documents if editable.allows(item.source_path)
         ),
     )
-    if not missing:
-        return ""
-    return "\n".join(
-        (
-            "These links name a file that memory does not keep. Point each at "
-            "the file that now holds what it linked to, or remove it, then call "
-            "`completed` again.",
-            *(
-                f"- `{link.source_path}` links `{link.written}`"
-                + (
-                    ""
-                    if link.written == link.target_path
-                    else f", which is `{link.target_path}`"
-                )
-                + "."
-                for link in missing
-            ),
-        )
+    shared_index_links = missing_file_links(
+        tuple(
+            item
+            for item in documents
+            if not item.source_path.startswith(PROJECT_INSTRUCTIONS_PREFIX)
+        ),
+        sources=tuple(
+            path
+            for path in (FACTS_INDEX_PATH, INSIGHTS_INDEX_PATH)
+            if editable.allows(path)
+        ),
     )
+    corrections: list[str] = []
+    if missing:
+        corrections.extend(
+            (
+                "These links name a file that memory does not keep. Point each at "
+                "the file that now holds what it linked to, or remove it, then call "
+                "`completed` again.",
+                *(
+                    f"- `{link.source_path}` links `{link.written}`"
+                    + (
+                        ""
+                        if link.written == link.target_path
+                        else f", which is `{link.target_path}`"
+                    )
+                    + "."
+                    for link in missing
+                ),
+            )
+        )
+    corrections.extend(
+        f"- Remove the project instruction link `{link.written}` from `{link.source_path}`."
+        for link in shared_index_links
+        if link.target_path.startswith(PROJECT_INSTRUCTIONS_PREFIX)
+    )
+    return "\n".join(corrections)
 
 
 def resolve_memory_run_fact_id(

@@ -265,7 +265,15 @@ class ActionGraphRuntime:
     async def resume_gate(self, state: ActionAgentState) -> ActionAgentState:
         """fresh run / restored run 共通の入口ノード。"""
 
-        ensure_memory_indexes(state, user_id=str(self.request.user_id))
+        message = self.request.user_message
+        ensure_memory_indexes(
+            state,
+            user_id=str(self.request.user_id),
+            project_ids=tuple(
+                ref.project_id
+                for ref in (*message.project_refs, *message.supplement_project_refs)
+            ),
+        )
         return state
 
     def route_from_resume(self, state: ActionAgentState) -> ResumeRouteName:

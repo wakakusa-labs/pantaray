@@ -17,6 +17,9 @@ from pantaray_agents.local_runtime.memory_catalog.agent_experience_content impor
     render_agent_experience_markdown,
 )
 from pantaray_agents.local_runtime.memory_catalog.draft import create_memory_draft
+from pantaray_agents.local_runtime.memory_catalog.memory_indexes import (
+    project_instruction_path,
+)
 from pantaray_agents.local_runtime.memory_catalog.models import (
     DraftLink,
     MemoryDocument,
@@ -29,6 +32,7 @@ from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     MemoryDraftToolSession,
 )
 from pantaray_agents.schema.agent.base import JSONValue
+from pantaray_agents.tasks.memory_update_context import missing_file_link_correction
 from pantaray_agents.tools.contract import ReactToolCall, ToolCallEnvelope
 from pantaray_agents.tools.memory.retrieval import MemoryContextSession
 
@@ -458,3 +462,65 @@ async def test_unlink_rejects_a_revision_local_id_owned_by_two_categories() -> N
     assert result["error_code"] == "MEMORY_DRAFT_ROUTE_INVALID"
     assert "ambiguous" in result["message"]
     assert router.draft == before
+
+
+@pytest.mark.asyncio
+async def test_project_instruction_writes_require_matching_verified_feedback() -> None:
+    authorized = project_instruction_path("project-a")
+    unrelated = project_instruction_path("project-b")
+    router = MemoryDraftRouter(
+        routes=_router().routes, project_instruction_paths=frozenset({authorized})
+    )
+    tools = LocalMemoryFileEditorTools(
+        editable_policy=router.editable_policy,
+        memory_session=router,
+    )
+
+    async def write(path: str) -> str:
+        result = await tools.write_file(
+            _call(WRITE_FILE_TOOL_NAME, {"path": path, "text": "Put the total first."}),
+            1,
+        )
+        return result.status
+
+    assert await write(unrelated) == "error"
+    assert await write(authorized) == "success"
+    result = await _execute(
+        router,
+        MOVE_MEMORY_FILE_TOOL_NAME,
+        {
+            "source_path": authorized,
+            "destination_path": "facts/general-preferences.md",
+            "expected_draft_revision": router.draft.draft_revision,
+        },
+    )
+    assert result["status"] == "error"
+    assert authorized in {item.source_path for item in router.draft.documents}
+    assert unrelated not in {item.source_path for item in router.draft.documents}
+
+
+@pytest.mark.asyncio
+async def test_shared_indexes_must_not_link_project_instructions() -> None:
+    project_path = project_instruction_path("project-a")
+    router = MemoryDraftRouter(
+        routes=_router().routes, project_instruction_paths=frozenset({project_path})
+    )
+    index_link = project_path.removeprefix("facts/")
+    for path, content in (
+        (project_path, "Put the total first."),
+        ("insights/summary.md", "Other content."),
+    ):
+        router.append_document(
+            path=path, content=content, expected_revision=router.draft.draft_revision
+        )
+    assert not missing_file_link_correction(router)
+    router.replace_document(
+        path="facts/index.md",
+        content=f"# Facts\n\n- [Project note]({index_link})\n",
+        expected_text="# Facts\n",
+        expected_revision=router.draft.draft_revision,
+    )
+    assert (
+        f"Remove the project instruction link `{index_link}` from `facts/index.md`."
+        in missing_file_link_correction(router)
+    )

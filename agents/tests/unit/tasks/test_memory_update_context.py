@@ -2,16 +2,21 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from pantaray_agents.hooks.definitions import HookDefinition
 from pantaray_agents.local_runtime.memory_catalog.artifact_domain_publication import (
     FactArtifactPublication,
     publish_fact_artifact,
 )
 from pantaray_agents.local_runtime.memory_catalog.connection import (
     open_memory_catalog_connection,
+)
+from pantaray_agents.local_runtime.memory_catalog.memory_indexes import (
+    project_instruction_path,
 )
 from pantaray_agents.local_runtime.memory_catalog.memory_run_binding import (
     MEMORY_RUN_MAX_NEW_EXPERIENCES,
@@ -22,11 +27,15 @@ from pantaray_agents.local_runtime.memory_catalog.memory_run_binding import (
 from pantaray_agents.local_runtime.memory_catalog.run_workspace import (
     MemoryRunWorkspaceScope,
 )
+from pantaray_agents.local_runtime.runtime.action_feedback_queue import (
+    parse_action_feedback_job_payload_json,
+)
 from pantaray_agents.local_runtime.runtime.job_claim import claim_next_pending_job
 from pantaray_agents.local_runtime.runtime.job_enqueue import (
     enqueue_local_job_with_connection,
 )
 from pantaray_agents.local_runtime.runtime.job_types import (
+    LOCAL_ACTION_FEEDBACK_JOB_TYPE,
     LOCAL_MEMORY_UPDATE_JOB_TYPE,
 )
 from pantaray_agents.local_runtime.runtime.memory_update_progress import (
@@ -43,7 +52,14 @@ from pantaray_agents.local_runtime.storage.transactions import immediate_transac
 from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     LocalMemoryFileEditorRuntime,
 )
-from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
+from pantaray_agents.local_runtime.tooling.repository.workspace_settings import (
+    create_workspace_folder,
+    create_workspace_project,
+)
+from pantaray_agents.schema.agent.action_message import (
+    ActionProjectRef,
+    ActionUserMessageInput,
+)
 from pantaray_agents.schema.agent.action_message_codec import (
     render_action_user_request_text,
 )
@@ -58,6 +74,19 @@ from pantaray_agents.tasks.types import (
     MemoryUpdateJobPayload,
 )
 from pantaray_agents.tools.contract import ReactToolCall, ToolCallEnvelope
+
+from ..local_runtime import test_action_feedback_evidence as feedback_fixture
+from ..local_runtime.memory_update_hook import Tick, memory_payloads
+from ..local_runtime.memory_update_hook import tick as tick
+from ..local_runtime.test_action_feedback_evidence import (
+    _BUSY_TIMEOUT_MS,
+    _USER,
+    _adopt_quoted_correction,
+    _feedback_tick,
+)
+from ..local_runtime.test_action_feedback_evidence import feedback_hook as feedback_hook
+from ..local_runtime.test_action_feedback_evidence import runtime as runtime
+from ..local_runtime.test_verified_feedback_memory import _FEEDBACK, _record, _repair
 
 BUSY_TIMEOUT_MS = 1_000
 USER_ID = "user-1"
@@ -664,3 +693,145 @@ def test_memory_seed_evidence_shows_local_times(tmp_path: Path) -> None:
         in context.short_term_insights
     )
     assert "(completed at 2026-09-27T06:50+09:00, " in context.action_turns
+
+
+@pytest.mark.parametrize(
+    ("project_mentioned_in_follow_up", "ambiguous"),
+    [(False, False), (True, False), (False, True)],
+)
+@pytest.mark.asyncio
+async def test_verified_correction_retains_standing_instruction_outside_excerpt(
+    runtime: Path,
+    feedback_hook: HookDefinition,
+    tick: Tick,
+    monkeypatch: pytest.MonkeyPatch,
+    project_mentioned_in_follow_up: bool,
+    ambiguous: bool,
+) -> None:
+    project_name = "Workshop"
+    project = create_workspace_project(
+        db_path=runtime,
+        busy_timeout_ms=_BUSY_TIMEOUT_MS,
+        user_id=_USER,
+        display_name=project_name,
+        organization_ids=(),
+        now=NOW,
+    )
+    root = (runtime.parent / "workshop").resolve()
+    root.mkdir()
+    create_workspace_folder(
+        db_path=runtime,
+        busy_timeout_ms=_BUSY_TIMEOUT_MS,
+        user_id=_USER,
+        real_path=root,
+        display_name=project_name,
+        organization_ids=(),
+        project_ids=(project.project_id,),
+        now=NOW,
+    )
+
+    other = (
+        create_workspace_project(
+            db_path=runtime,
+            busy_timeout_ms=_BUSY_TIMEOUT_MS,
+            user_id=_USER,
+            display_name="Back Office",
+            organization_ids=(),
+            now=NOW,
+        )
+        if ambiguous
+        else None
+    )
+
+    def submitted_message(**fields: object) -> ActionUserMessageInput:
+        if fields["message_id"] == "original":
+            names = (
+                f"{project_name} and {other.display_name}" if other else project_name
+            )
+            fields["content"] = f"Write a proposal for {names}."
+        content = str(fields["content"])
+        refs: list[ActionProjectRef] = []
+        if project_name in content:
+            start = content.index(project_name)
+            refs.append(
+                ActionProjectRef(
+                    project_id=project.project_id,
+                    display_name=project_name,
+                    paths=(str(root),),
+                    start=start,
+                    end=start + len(project_name),
+                )
+            )
+        if other and other.display_name in content:
+            start = content.index(other.display_name)
+            refs.append(
+                ActionProjectRef(
+                    project_id=other.project_id,
+                    display_name=other.display_name,
+                    paths=(),
+                    start=start,
+                    end=start + len(other.display_name),
+                )
+            )
+        fields["project_refs"] = tuple(refs)
+        return ActionUserMessageInput.model_validate(fields)
+
+    monkeypatch.setattr(feedback_fixture, "ActionUserMessageInput", submitted_message)
+    scope = project_name if project_mentioned_in_follow_up else "this workspace"
+    standing_instruction = f"Use this ordering for future estimates in {scope}."
+    follow_up = f"{standing_instruction} {_FEEDBACK}"
+    _, _, source_event_id = await _adopt_quoted_correction(
+        runtime,
+        commentary="Materials and labor have separate costs.",
+        correction_text=follow_up,
+    )
+    _feedback_tick(runtime, feedback_hook)
+    job = claim_next_pending_job(
+        db_path=str(runtime),
+        busy_timeout_ms=_BUSY_TIMEOUT_MS,
+        job_type=LOCAL_ACTION_FEEDBACK_JOB_TYPE,
+        owner_user_id=_USER,
+        claimed_by="feedback-worker",
+        process_running_status="running",
+        expected_process_pending_status="enqueued",
+    )
+    assert job is not None
+    feedback = parse_action_feedback_job_payload_json(job["payload_json"])
+    _record(runtime, feedback, source_event_id, await _repair())
+    tick(runtime, datetime.now(UTC))
+    (memory_payload,) = memory_payloads(runtime)
+    memory = LocalMemoryFileEditorRuntime(
+        artifact_root=runtime.parent / "artifacts",
+        db_path=runtime,
+        busy_timeout_ms=_BUSY_TIMEOUT_MS,
+    )
+
+    with MemoryRunWorkspaceScope() as scope:
+        prepared = prepare_memory_update_run(
+            runtime=memory, payload=memory_payload, workspace_scope=scope
+        )
+
+    (line,) = prepared.context.action_turns.splitlines()[1:]
+    evidence = json.loads(line.removeprefix("- "))
+    assert evidence["user_message"] == follow_up
+    assert evidence["correction_excerpt"] == _FEEDBACK
+    assert project_name in prepared.context.workspace_context_prompt
+    assert str(root) in prepared.context.workspace_context_prompt
+    assert evidence["original_request_projects"].startswith(
+        f"Referenced workspace projects:\n- {project_name}: {root}"
+    )
+    if other:
+        assert other.display_name in evidence["original_request_projects"]
+    expected_follow_up = (
+        evidence["original_request_projects"]
+        if project_mentioned_in_follow_up
+        else None
+    )
+    assert evidence["follow_up_projects"] == expected_follow_up
+    expected_path = project_instruction_path(project.project_id)
+    assert evidence["standing_project_instruction_path"] == (
+        None if other else expected_path
+    )
+    assert prepared.router.project_instruction_paths == (
+        frozenset() if other else frozenset({expected_path})
+    )

@@ -49,7 +49,14 @@ from pantaray_agents.local_runtime.storage.transactions import immediate_transac
 from pantaray_agents.local_runtime.tooling.memory_file_editor import (
     LocalMemoryFileEditorRuntime,
 )
-from pantaray_agents.schema.agent.action_message import ActionUserMessageInput
+from pantaray_agents.local_runtime.tooling.repository.workspace_settings import (
+    create_workspace_folder,
+    create_workspace_project,
+)
+from pantaray_agents.schema.agent.action_message import (
+    ActionProjectRef,
+    ActionUserMessageInput,
+)
 from pantaray_agents.schema.agent.action_message_codec import (
     render_action_user_request_text,
 )
@@ -65,6 +72,7 @@ from pantaray_agents.tasks.types import (
 )
 from pantaray_agents.tools.contract import ReactToolCall, ToolCallEnvelope
 
+from ..local_runtime import test_action_feedback_evidence as feedback_fixture
 from ..local_runtime.memory_update_hook import Tick, memory_payloads
 from ..local_runtime.memory_update_hook import tick as tick
 from ..local_runtime.test_action_feedback_evidence import (
@@ -684,11 +692,57 @@ def test_memory_seed_evidence_shows_local_times(tmp_path: Path) -> None:
     assert "(completed at 2026-09-27T06:50+09:00, " in context.action_turns
 
 
+@pytest.mark.parametrize("project_mentioned_in_follow_up", [False, True])
 @pytest.mark.asyncio
 async def test_verified_correction_retains_standing_instruction_outside_excerpt(
-    runtime: Path, feedback_hook: HookDefinition, tick: Tick
+    runtime: Path,
+    feedback_hook: HookDefinition,
+    tick: Tick,
+    monkeypatch: pytest.MonkeyPatch,
+    project_mentioned_in_follow_up: bool,
 ) -> None:
-    standing_instruction = "Use this ordering for future estimates in this workspace."
+    project_name = "Workshop"
+    project = create_workspace_project(
+        db_path=runtime,
+        busy_timeout_ms=_BUSY_TIMEOUT_MS,
+        user_id=_USER,
+        display_name=project_name,
+        organization_ids=(),
+        now=NOW,
+    )
+    root = (runtime.parent / "workshop").resolve()
+    root.mkdir()
+    create_workspace_folder(
+        db_path=runtime,
+        busy_timeout_ms=_BUSY_TIMEOUT_MS,
+        user_id=_USER,
+        real_path=root,
+        display_name=project_name,
+        organization_ids=(),
+        project_ids=(project.project_id,),
+        now=NOW,
+    )
+
+    def submitted_message(**fields: object) -> ActionUserMessageInput:
+        if fields["message_id"] == "original":
+            fields["content"] = f"Write a proposal for {project_name}."
+        content = str(fields["content"])
+        if project_name in content:
+            start = content.index(project_name)
+            fields["project_refs"] = (
+                ActionProjectRef(
+                    project_id=project.project_id,
+                    display_name=project_name,
+                    paths=(str(root),),
+                    start=start,
+                    end=start + len(project_name),
+                ),
+            )
+        return ActionUserMessageInput.model_validate(fields)
+
+    monkeypatch.setattr(feedback_fixture, "ActionUserMessageInput", submitted_message)
+    scope = project_name if project_mentioned_in_follow_up else "this workspace"
+    standing_instruction = f"Use this ordering for future estimates in {scope}."
     follow_up = f"{standing_instruction} {_FEEDBACK}"
     _, _, source_event_id = await _adopt_quoted_correction(
         runtime,
@@ -725,3 +779,14 @@ async def test_verified_correction_retains_standing_instruction_outside_excerpt(
     evidence = json.loads(line.removeprefix("- "))
     assert evidence["user_message"] == follow_up
     assert evidence["correction_excerpt"] == _FEEDBACK
+    assert project_name in prepared.context.workspace_context_prompt
+    assert str(root) in prepared.context.workspace_context_prompt
+    assert evidence["original_request_projects"] == (
+        f"Referenced workspace projects:\n- {project_name}: {root}"
+    )
+    expected_follow_up = (
+        evidence["original_request_projects"]
+        if project_mentioned_in_follow_up
+        else None
+    )
+    assert evidence["follow_up_projects"] == expected_follow_up

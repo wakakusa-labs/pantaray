@@ -21,6 +21,7 @@ from pantaray_agents.local_runtime.runtime.memory_rating_range import (
 from pantaray_agents.local_runtime.storage.chat_messages import ChatMessage
 from pantaray_agents.schema.agent.action_message_codec import (
     render_action_user_visible_text,
+    render_project_refs,
 )
 from pantaray_agents.tasks.types import MemoryUpdateActionTerminal
 from pantaray_agents.utils.local_time import describe_utc_timestamp, local_period
@@ -161,6 +162,9 @@ def render_verified_feedback(
         if evidence is None or evidence.source_event_id != outcome.source_event_id:
             continue
         message = evidence.feedback_message
+        prior = evidence.prior_request
+        prior_projects = (*prior.project_refs, *prior.supplement_project_refs)
+        feedback_projects = (*message.project_refs, *message.supplement_project_refs)
         verified.append(
             json.dumps(
                 {
@@ -168,6 +172,14 @@ def render_verified_feedback(
                     "action_id": outcome.action_id,
                     "user_message": render_action_user_visible_text(
                         content=message.content, supplement=message.supplement
+                    ),
+                    "original_request_projects": (
+                        render_project_refs(prior_projects) if prior_projects else None
+                    ),
+                    "follow_up_projects": (
+                        render_project_refs(feedback_projects)
+                        if feedback_projects
+                        else None
                     ),
                     "correction_excerpt": outcome.feedback_excerpt,
                     "verification_attempts": outcome.attempts,

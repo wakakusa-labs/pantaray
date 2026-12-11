@@ -340,8 +340,11 @@ prompt: |
   `action_id`; `from_step` reaches earlier steps as context. A separately marked
   verified revision includes the user's full follow-up, the correction excerpt,
   and what the independent check found. Use the full follow-up to identify
-  explicit standing instructions and their scope. The findings establish only
-  what passed on this revision.
+  explicit standing instructions and their scope. Its project references help
+  resolve that scope against the registered workspace structure. When the
+  follow-up refers back to the original work, use the original request's project
+  references for context. A project reference only identifies the work in
+  question. The findings establish only what passed on this revision.
   <action_turns>
   {action_turns}
   </action_turns>

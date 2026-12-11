@@ -7,7 +7,10 @@ from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from pantaray_agents.action_status import FinalizeActionTerminalCommand
+from pantaray_agents.action_status import (
+    ACTION_FAILURE_STAGE_RUNNING_FAILED,
+    FinalizeActionTerminalCommand,
+)
 from pantaray_agents.local_runtime.action_conversation.history_row_summary import (
     linked_document_paths,
 )
@@ -31,6 +34,7 @@ from pantaray_agents.local_runtime.suggestion_state.public_process_events import
 from pantaray_agents.local_runtime.suggestion_state.shared import configure_connection
 from pantaray_agents.schema.agent.action import RuntimeStateCheckpointPayload
 
+from .action_document_review_receipt import action_document_review_matches
 from .action_subagent_parent_lifecycle import (
     ActionChildSettlementPendingError,
     resolve_action_terminal_cancel_winner_in_connection,
@@ -47,6 +51,7 @@ from .action_terminal_memory import (
     load_completed_action_turn_binding_in_connection,
     publish_action_memory_in_connection,
 )
+from .action_terminal_replay import read_action_terminal_replay_in_connection
 from .process_events import append_process_event_in_connection
 
 
@@ -77,6 +82,7 @@ class ActionTerminalRepository:
 
         final_output = command.final_output
         snapshot_attempted = False
+        snapshot = None
         needs_snapshot = command.action_status == "success" and bool(
             final_output and linked_document_paths((final_output,))
         )
@@ -107,14 +113,11 @@ class ActionTerminalRepository:
                             winner = replace(
                                 winner, process_completed_event_id=stopped[0]
                             )
-                    if _internal_stream_end_exists(
-                        connection=connection,
-                        process_id=winner.process_id,
-                        event_id=winner.process_completed_event_id,
-                    ):
-                        return finalize_action_job_terminal_in_connection(
-                            connection=connection, command=winner, job_id=job_id
-                        )
+                    replay = read_action_terminal_replay_in_connection(
+                        connection=connection, command=winner
+                    )
+                    if replay is not None:
+                        return replay
                     # Commit cancel requests and wait for live children to
                     # release their resource claims before freezing files.
                     if not settle_action_subagent_children_in_connection(
@@ -126,6 +129,25 @@ class ActionTerminalRepository:
                         or snapshot_attempted
                         or winner.action_status != "success"
                     ):
+                        if (
+                            winner.action_status == "success"
+                            and not action_document_review_matches(
+                                connection,
+                                process_id=winner.process_id,
+                                answer=winner.final_output,
+                                snapshot=snapshot,
+                            )
+                        ):
+                            winner = replace(
+                                winner,
+                                action_status="error",
+                                failure_code="ACTION_REVIEWED_DOCUMENT_CHANGED",
+                                failure_stage=ACTION_FAILURE_STAGE_RUNNING_FAILED,
+                                failure_message_public="A document changed before publication. The reviewed document was not delivered.",
+                                final_output=None,
+                                memory_draft_json=None,
+                            )
+                            runtime_state_checkpoint = None
                         return self._finalize_settled_parent(
                             connection=connection,
                             command=winner,
@@ -137,7 +159,7 @@ class ActionTerminalRepository:
                     )
                 # File I/O runs outside the write lock. Recheck Stop and handoff
                 # authority before publishing the result or starting the next turn.
-                await asyncio.to_thread(
+                snapshot = await asyncio.to_thread(
                     capture_terminal_feedback_artifacts,
                     db_path=self.db_path,
                     busy_timeout_ms=self.busy_timeout_ms,
@@ -189,26 +211,11 @@ def finalize_action_job_terminal_in_connection(
     command: FinalizeActionTerminalCommand,
     job_id: str,
 ) -> ActionTerminalProjectionResult:
-    if _internal_stream_end_exists(
-        connection=connection,
-        process_id=command.process_id,
-        event_id=command.process_completed_event_id,
-    ):
-        existing_sequence = read_public_process_event_sequence(
-            connection=connection,
-            event_id=command.process_completed_event_id,
-            suggestion_id=command.suggestion_id,
-            action_id=command.action_id,
-            event_name="process_completed",
-        )
-        if existing_sequence is None:
-            raise MigrationError(
-                "stream_end exists without public process_completed event"
-            )
-        return _build_projection_result_from_command(
-            command,
-            process_completed_sequence=existing_sequence,
-        )
+    replay = read_action_terminal_replay_in_connection(
+        connection=connection, command=command
+    )
+    if replay is not None:
+        return replay
     _interrupt_pending_approval_sessions(connection=connection, command=command)
 
     projection_result = finalize_action_terminal_projection(
@@ -462,39 +469,6 @@ def _interrupt_pending_approval_sessions(
         """,
         (command.completed_at, command.user_id, command.action_id),
     )
-
-
-def _build_projection_result_from_command(
-    command: FinalizeActionTerminalCommand,
-    *,
-    process_completed_sequence: int,
-) -> ActionTerminalProjectionResult:
-    return ActionTerminalProjectionResult(
-        process_completed_sequence=process_completed_sequence,
-        action_status=command.action_status,
-        action_failure_code=command.failure_code,
-        final_output=command.final_output,
-        failure_stage=command.failure_stage,
-        failure_message_public=command.failure_message_public,
-    )
-
-
-def _internal_stream_end_exists(
-    *,
-    connection: sqlite3.Connection,
-    process_id: str,
-    event_id: str,
-) -> bool:
-    row = connection.execute(
-        """
-        SELECT 1
-        FROM process_events
-        WHERE process_id = ? AND event_id = ? AND event_name = 'stream_end'
-        LIMIT 1
-        """,
-        (process_id, event_id),
-    ).fetchone()
-    return row is not None
 
 
 def _update_runtime_terminal_rows(

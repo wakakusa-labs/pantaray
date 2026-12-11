@@ -175,6 +175,12 @@ def test_todo_purge_runs_for_the_current_owner_at_the_current_time(
         "purge_expired_todos",
         lambda *, user_id, now: calls.append((user_id, now)),
     )
+    ready_calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        periodic_schedule,
+        "purge_expired_ready_files",
+        lambda *, owner, now: ready_calls.append((owner, now)),
+    )
     schedule, _slot = schedule_and_slot
     tasks = tuple(task for task in schedule if task.name == "todo_purge")
 
@@ -186,6 +192,7 @@ def test_todo_purge_runs_for_the_current_owner_at_the_current_time(
     )
 
     assert calls == [(context.owner_user_id, "2026-12-04T00:00:00Z")]
+    assert ready_calls == calls
     assert next_runs == {"todo_purge": 3_610.0}
 
 
@@ -372,6 +379,9 @@ def _record_every_periodic_runner(
         periodic_schedule, "run_memory_embedding_projection", run_projection
     )
     monkeypatch.setattr(periodic_schedule, "purge_expired_todos", record("todo_purge"))
+    monkeypatch.setattr(
+        periodic_schedule, "purge_expired_ready_files", lambda **_kwargs: None
+    )
 
 
 def test_owner_scoped_tasks_wait_for_configure_and_run_on_the_next_tick(

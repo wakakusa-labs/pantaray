@@ -90,6 +90,8 @@ def load_default_migrations() -> tuple[MigrationSpec, ...]:
         "0173_watch_own_writes.sql",
         "0174_todo_goal_words_or_target.sql",
         "0175_feedback_memory_inbox.sql",
+        "0176_verified_suggestion_files.sql",
+        "0177_todo_ready_files.sql",
     )
     return tuple(
         MigrationSpec(

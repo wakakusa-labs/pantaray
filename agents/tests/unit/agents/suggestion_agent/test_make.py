@@ -141,6 +141,8 @@ async def _decide(
     folder: Path,
     steps: list[ReactLoopStep],
     review: FollowupReview = _allow,
+    *,
+    ready_only: bool = False,
 ):
     loader = PromptLoader()
     lens_config = loader.load_config(SUGGESTION_LENS_PROMPT_NAME)
@@ -180,6 +182,29 @@ async def _decide(
         project_names=(),
         open_todo_ids=frozenset({OPEN_TODO_ID}),
         review=review,
+        ready_only=ready_only,
+    )
+
+
+@pytest.mark.asyncio
+async def test_ready_make_stage_writes_a_file_without_proposing_todo_work(
+    tmp_path: Path,
+) -> None:
+    name, arguments = _finish(contract="message_only")
+    for field in ("todo_due", "continues_todo", "notify"):
+        del arguments[field]
+    model = _Model(research=[], make=[("apply_patch", WRITE), (name, arguments)])
+    folder = tmp_path / "ready"
+
+    decision = await _decide(model, folder, [], ready_only=True)
+
+    assert (folder / "reply.md").read_bytes() == b"Hi\n"
+    assert decision.extraction["artifacts"] == ["reply.md"]
+    assert decision.extraction["todo_due"] is None
+    assert decision.extraction["todo_append"] is None
+    assert all(
+        SCHEDULE_FOLLOWUP_TOOL_NAME not in {tool.name for tool in turn.tools}
+        for turn in model.requests[(CHOSEN, True)]
     )
 
 

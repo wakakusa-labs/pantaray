@@ -12,7 +12,7 @@ from pantaray_agents import todo_ux_feature
 from pantaray_agents.action_status import FinalizeActionTerminalCommand
 from pantaray_agents.local_runtime.agent_state import LocalSuggestionRepository
 from pantaray_agents.local_runtime.agent_state import (
-    suggestion_repository as suggestion_repository_module,
+    suggestion_delivery as suggestion_delivery_module,
 )
 from pantaray_agents.local_runtime.runtime.identity import (
     register_logged_out_owner,
@@ -930,7 +930,7 @@ async def _save_with_todo(
             "created_at, updated_at) VALUES ('project-p', ?, 'Pantaray', ?, ?)",
             (USER_ID, NOW.now, NOW.now),
         )
-    monkeypatch.setattr(suggestion_repository_module, "read_todo_clock", lambda: NOW)
+    monkeypatch.setattr(suggestion_delivery_module, "read_todo_clock", lambda: NOW)
     monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
     monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", str(BUSY_TIMEOUT_MS))
     repo = _repo(db_path)
@@ -1178,7 +1178,7 @@ async def test_a_todo_the_list_cannot_hold_fails_the_whole_save(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db_path = _bootstrap_db(tmp_path)
-    monkeypatch.setattr(suggestion_repository_module, "read_todo_clock", lambda: NOW)
+    monkeypatch.setattr(suggestion_delivery_module, "read_todo_clock", lambda: NOW)
     repo = _repo(db_path)
     await repo.create_processing_suggestion_row(
         user_id=USER_ID, suggestion_id=SUGGESTION_ID, created_at=NOW.now
@@ -1229,7 +1229,7 @@ async def test_on_a_shown_suggestion_without_its_todo_is_not_saved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db_path = _bootstrap_db(tmp_path)
-    monkeypatch.setattr(suggestion_repository_module, "read_todo_clock", lambda: NOW)
+    monkeypatch.setattr(suggestion_delivery_module, "read_todo_clock", lambda: NOW)
     repo = _repo(db_path)
     await repo.create_processing_suggestion_row(
         user_id=USER_ID, suggestion_id=SUGGESTION_ID, created_at=NOW.now
@@ -1255,7 +1255,7 @@ async def test_a_runs_goals_are_saved_and_delivered_all_or_none(
     from pantaray_agents.repositories.runtime_ports import OtherGoalSuggestion
 
     db_path = _bootstrap_db(tmp_path)
-    monkeypatch.setattr(suggestion_repository_module, "read_todo_clock", lambda: NOW)
+    monkeypatch.setattr(suggestion_delivery_module, "read_todo_clock", lambda: NOW)
     monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
     monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", str(BUSY_TIMEOUT_MS))
     repo = _repo(db_path)

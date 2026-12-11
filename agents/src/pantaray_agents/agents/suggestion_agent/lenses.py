@@ -337,6 +337,7 @@ async def decide_with_lenses(
     project_names: tuple[str, ...],
     open_todo_ids: frozenset[str],
     review: FollowupReview,
+    ready_only: bool = False,
 ) -> LensDecision:
     """Run one decision run per lens in parallel, select among their candidates
     and make each chosen one.
@@ -417,6 +418,7 @@ async def decide_with_lenses(
             record_step=record_make,
             open_todo_ids=open_todo_ids,
             review=review,
+            ready_only=ready_only,
         )
 
     made = await _all_or_none(

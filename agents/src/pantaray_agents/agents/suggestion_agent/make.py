@@ -181,6 +181,7 @@ def _parse_made(
     *,
     today: date | None,
     open_todo_ids: frozenset[str],
+    ready_only: bool = False,
 ) -> _Made:
     """`today` is the user's date while the TODO list is on, and None while it is off."""
 
@@ -208,7 +209,19 @@ def _parse_made(
             "key_point and interaction_contract are required when has_suggestion=true"
         )
     todo_append = None if today is None else _todo_append(output, today, open_todo_ids)
-    if contract == "message_only" and todo_append is None:
+    if ready_only:
+        if (
+            contract != "message_only"
+            or len(output.artifacts) != 1
+            or Path(output.artifacts[0]).suffix.casefold() not in {".txt", ".md"}
+            or output.todo_due is not None
+            or output.continues_todo is not None
+            or output.notify is not None
+        ):
+            raise ValueError(
+                "Submit one finished text or Markdown file, or drop the suggestion"
+            )
+    elif contract == "message_only" and todo_append is None:
         raise ValueError(
             "a new goal needs Pantaray's next step: make interaction_contract "
             "action_offer and say in key_point what Pantaray would do next once "
@@ -274,6 +287,7 @@ async def make_suggestion_artifacts(
     record_step: SuggestionStepRecorder,
     open_todo_ids: frozenset[str],
     review: FollowupReview,
+    ready_only: bool = False,
 ) -> SuggestionExtraction | None:
     """Continue the selected run to make its files; None when it drops the
     Suggestion.
@@ -290,8 +304,12 @@ async def make_suggestion_artifacts(
         user_id=user_id, run_id=run_id, suggestion_id=suggestion_id
     )
     folder = make_tools.folder
-    with_todo = todo_ux_feature.TODO_UX_ENABLED
-    instruction = make_instruction(make_config, with_todo=with_todo)
+    with_todo = todo_ux_feature.TODO_UX_ENABLED and not ready_only
+    instruction = (
+        make_config.require_role_rule("ready_file")
+        if ready_only
+        else make_instruction(make_config, with_todo=with_todo)
+    )
     decided = extraction["decided"]
     assert decided is not None  # Only a run that decided to suggest is made.
     # A follow-up belongs to the TODO the Suggestion becomes, so only while
@@ -321,6 +339,7 @@ async def make_suggestion_artifacts(
                 if with_todo
                 else None,
                 open_todo_ids=open_todo_ids,
+                ready_only=ready_only,
             )
         except (ValidationError, ValueError) as exc:
             return Continue(

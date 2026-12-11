@@ -18,9 +18,7 @@ from starlette.testclient import TestClient
 from tests.integration.local_artifact_test_support import build_test_llm_client
 from tests.integration.local_runtime_ws_test_fakes import (
     LocalWsSuggestionRepository,
-    keep_decision,
     load_test_prompt_config,
-    writer_reply,
 )
 
 import pantaray_agents.config as runtime_config
@@ -227,8 +225,16 @@ def local_runtime_ws_harness(
     suggestion_llm.queued_responses = [
         *[nothing] * (LENSES_PER_SUGGESTION - 1),
         {"tool_id": "select_suggestion", "args": {"choices": [1], "reason": "it"}},
-        keep_decision("action_offer", "The local runtime verification is half done."),
-        writer_reply("Continue the focused local runtime verification."),
+        {
+            "tool_id": "finish_suggestion",
+            "args": {
+                "has_suggestion": False,
+                "interaction_contract": None,
+                "key_point": "",
+                "next_step": None,
+                "artifacts": [],
+            },
+        },
     ]
     monkeypatch.setattr(deps, "get_llm_client", lambda: activity_llm, raising=False)
     monkeypatch.setattr(

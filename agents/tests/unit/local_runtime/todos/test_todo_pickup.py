@@ -17,7 +17,7 @@ from pantaray_agents.local_runtime.action_conversation.history_deletion import (
 )
 from pantaray_agents.local_runtime.agent_state import LocalSuggestionRepository
 from pantaray_agents.local_runtime.agent_state import (
-    suggestion_repository as suggestion_repository_module,
+    suggestion_delivery as suggestion_delivery_module,
 )
 from pantaray_agents.local_runtime.runtime.action_message_models import (
     ACTION_TODO_CONTINUE_REQUEST_TEXT,
@@ -408,7 +408,7 @@ async def _save_suggestion(
 async def test_a_suggestion_left_to_continue_starts_only_when_the_user_approves_it(
     db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(suggestion_repository_module, "read_todo_clock", lambda: NOW)
+    monkeypatch.setattr(suggestion_delivery_module, "read_todo_clock", lambda: NOW)
     await _save_suggestion(
         db,
         "s-go",
@@ -474,7 +474,7 @@ async def _dismiss(repository: LocalSuggestionRepository, suggestion_id: str):  
 async def test_a_dismissed_suggestion_is_not_picked_up_and_stays_where_it_stopped(
     db: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setattr(suggestion_repository_module, "read_todo_clock", lambda: NOW)
+    monkeypatch.setattr(suggestion_delivery_module, "read_todo_clock", lambda: NOW)
     repository = await _save_suggestion(
         db,
         "s-go",

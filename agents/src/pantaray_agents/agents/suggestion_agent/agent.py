@@ -4,9 +4,11 @@ import logging
 import random
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, TypedDict, cast
 
 from pantaray_agents import todo_ux_feature
+from pantaray_agents.agents.action_feedback.verification import QualityReviewSender
 from pantaray_agents.agents.artifact_react import ReactLoopStep
 from pantaray_agents.agents.capability_envelopes import (
     ACTION_AGENT_CAPABILITY_ENVELOPE,
@@ -181,6 +183,7 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         self._last_step_number = 0  # the run's latest recorded step
         self._action_agent_capabilities_prompt_text = ACTION_AGENT_CAPABILITY_ENVELOPE
         self._current_user_id = ""
+        self._ready_only = False
         self._current_suggestion_id = ""
         self._last_prompt_text = ""
         # The decision run's text for each Suggestion this run made, by id.
@@ -254,11 +257,11 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
             if hasattr(request, "model_dump"):
                 # Pydanticモデルの場合は変換を試みる
                 validated = SuggestionAgentRequest(**request.model_dump())
-                self._current_user_id = validated.user_id
-                self._current_suggestion_id = validated.suggestion_id
-                return validated
-            raise TypeError("Request must be of type SuggestionAgentRequest")
+                request = validated
+            else:
+                raise TypeError("Request must be of type SuggestionAgentRequest")
         self._current_user_id = request.user_id
+        self._ready_only = request.ready_only
         self._current_suggestion_id = request.suggestion_id
         return request
 
@@ -421,15 +424,18 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
                 todo.todo_id for todo in self.stable_memory.open_todos.items
             ),
             # On the user's model, as an Action's reviews run.
+            ready_only=self._ready_only,
             review=lambda request: review_approval(
                 cast("LLMClientProtocol", self.client), request, sink=sink
             ),
         )
         extracted = decision.extraction
-        await self._write(extracted, generate_tool_call)
+        if not self._ready_only:
+            await self._write(extracted, generate_tool_call)
         others = []
         for goal in decision.others:
-            await self._write(goal.extraction, generate_tool_call)
+            if not self._ready_only:
+                await self._write(goal.extraction, generate_tool_call)
             self._response_texts[goal.suggestion_id] = goal.extraction["response_text"]
             others.append(
                 OtherGoal(
@@ -469,6 +475,9 @@ class SuggestionAgent(BaseAgent[SuggestionAgentResponse]):
         extracted["todo"] = (
             extracted["todo_append"] if written.todo is None else written.todo
         )
+
+    def ready_review_sender(self) -> QualityReviewSender:
+        return partial(self._generate_llm_tool_call, sink=CountingSink())
 
     def other_goals(self) -> tuple[OtherGoal, ...]:
         """The goals the last successful run chose after its first."""

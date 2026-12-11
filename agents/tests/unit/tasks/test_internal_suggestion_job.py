@@ -10,6 +10,7 @@ from uuid import UUID
 
 import pytest
 
+from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import LlmToolCallTurn
 from pantaray_agents.agents.suggestion_agent.context_types import (
     SuggestionStableMemoryContext,
 )
@@ -50,7 +51,6 @@ from pantaray_agents.local_runtime.runtime.suggestion_from_insight import (
     MissingReconsideredInsight,
     ReconsideredInsight,
     capture_paused_for_user,
-    process_id_for_goal,
 )
 from pantaray_agents.local_runtime.runtime.suggestion_queue import (
     build_local_suggestion_enqueue_request,
@@ -73,7 +73,6 @@ from pantaray_agents.local_runtime.tooling.suggestion_research import (
 from pantaray_agents.local_runtime.tooling.suggestion_research.runtime import (
     suggestion_tool_results_root,
 )
-from pantaray_agents.repositories.runtime_ports import OtherGoalSuggestion
 from pantaray_agents.schema.agent.base import StatusType
 from pantaray_agents.schema.agent.suggestion import (
     SuggestionAgentResponse,
@@ -88,6 +87,7 @@ from pantaray_agents.schema.memory_embeddings import MEMORY_EMBEDDING_DIMENSIONS
 from pantaray_agents.schema.repositories.repository import RepositoryResult
 from pantaray_agents.tasks.internal_jobs.suggestion import _run_suggestion_job
 from pantaray_agents.tasks.types import SuggestionJobPayload
+from pantaray_llm.contracts.tool_use import LlmToolCall
 
 _EMPTY_RESEARCH_SNAPSHOT = SuggestionResearchSnapshot(
     folders=(),
@@ -102,15 +102,12 @@ _EMPTY_RESEARCH_SNAPSHOT = SuggestionResearchSnapshot(
 )
 
 
-_MADE = SimpleNamespace(
+_SAVED = SuggestionAgentResponse(
+    user_id="user-1",
     suggestion_id="suggestion-1",
-    status="success",
-    has_suggestion=True,
-    artifacts=["draft.md"],
-)
-# A saved Suggestion with nothing to show.
-_SAVED = SimpleNamespace(
-    suggestion_id="suggestion-1", status="success", has_suggestion=False, artifacts=[]
+    status=StatusType.SUCCESS,
+    created_at="2026-03-27T00:00:00Z",
+    has_suggestion=False,
 )
 
 
@@ -131,6 +128,10 @@ def _stub_workspace_context(monkeypatch: pytest.MonkeyPatch) -> None:
         "pantaray_agents.tasks.internal_jobs.suggestion.reserve_suggestion_start",
         lambda **_kwargs: "start",
     )
+    monkeypatch.setattr(
+        "pantaray_agents.tasks.internal_jobs.suggestion.owner_has_deliverable_session",
+        lambda _owner: True,
+    )
     workspace_settings = WorkspaceSettings(
         read_access_scope="workspace",
         organizations=(),
@@ -148,11 +149,6 @@ def _stub_workspace_context(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "pantaray_agents.tasks.internal_jobs.suggestion.capture_paused_for_user",
         lambda **_kwargs: False,
-    )
-    # The desktop app is connected unless a test says otherwise.
-    monkeypatch.setattr(
-        "pantaray_agents.tasks.internal_jobs.suggestion.owner_has_deliverable_session",
-        lambda _owner_id: True,
     )
     monkeypatch.setattr(
         "pantaray_agents.tasks.internal_jobs.suggestion.read_reconsidered_insight",
@@ -576,184 +572,164 @@ async def test_run_suggestion_job_persists_success_terminal_row(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("deliverable", "response", "read_back_fails", "kept"),
-    [
-        (True, _MADE, False, True),
-        # Committed, then the read-back hit a lock: the row lists the files.
-        (True, _MADE, True, True),
-        # The writer timed out after the make stage: an error row, no files.
-        (True, SimpleNamespace(status="error", has_suggestion=False), False, False),
-        # Saved as a Suggestion that does not list the files.
-        (
-            True,
-            SimpleNamespace(
-                suggestion_id="suggestion-1",
-                status="success",
-                has_suggestion=True,
-                artifacts=[],
-            ),
-            False,
-            False,
-        ),
-        (False, _MADE, False, False),
-    ],
+    ("approved", "fail_write"), [(True, False), (False, False), (True, True)]
 )
-async def test_the_files_stay_only_with_a_saved_suggestion_that_lists_them(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    deliverable: bool,
-    response: SimpleNamespace,
-    read_back_fails: bool,
-    kept: bool,
+async def test_proactive_job_commits_only_reviewed_snapshot(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, approved: bool, fail_write: bool
 ) -> None:
-    """A requeued run must not offer files an earlier attempt made, and files no
-    saved Suggestion shows must not stay behind."""
     db_path = tmp_path / "runtime.db"
-    artifacts_root = resolve_suggestion_artifacts_root(
-        db_path=db_path, user_id="user-1", suggestion_id="suggestion-1"
-    )
-    artifacts_root.mkdir(parents=True)
-    (artifacts_root / "earlier-attempt.md").write_text("stale", encoding="utf-8")
-    repository = SimpleNamespace(
-        get_suggestion=AsyncMock(
-            return_value=RepositoryResult(data={"status": "processing"})
-        ),
-        discard_suggestion_if_processing=AsyncMock(
-            return_value=SimpleNamespace(error=None)
-        ),
-    )
-
-    async def _save(*_args: object, on_committed, **_kwargs: object):
-        on_committed()
-        if read_back_fails:
-            raise sqlite3.OperationalError("database is locked")
-        return SimpleNamespace(error=None)
-
-    repository.save_suggestion = AsyncMock(side_effect=_save)
-
-    async def _process(_request: object) -> SimpleNamespace:
-        assert not artifacts_root.exists()
-        artifacts_root.mkdir(parents=True)
-        (artifacts_root / "draft.md").write_text("made now", encoding="utf-8")
-        return response
-
-    agent = SimpleNamespace(
-        other_goals=lambda: (),
-        build_persistence_payload=lambda _response: {
-            "prompt_name": "suggestion",
-            "prompt_version": "1.0",
-            "prompt_text": "",
-            "response_text": "",
-            "request_images_count": 0,
-            "used_images_count": 0,
-        },
-        process=_process,
-    )
-    job = "pantaray_agents.tasks.internal_jobs.suggestion"
-    for name, replacement in (
-        ("read_local_runtime_db_config", lambda: (db_path, 1_000)),
-        ("deps.get_suggestion_repository", AsyncMock(return_value=repository)),
-        ("deps.get_suggestion_agent", AsyncMock(return_value=agent)),
-        ("owner_has_deliverable_session", lambda _owner_id: deliverable),
-        (
-            "defer_local_job_if_retryable",
-            AsyncMock(side_effect=DeferredLocalJob("job-1", "later")),
-        ),
-    ):
-        monkeypatch.setattr(f"{job}.{name}", replacement)
-
-    if read_back_fails:
-        with pytest.raises(DeferredLocalJob):
-            await _run_suggestion_job(_payload())
-        # The requeued job finds the committed row and leaves it alone.
-        repository.get_suggestion.return_value = RepositoryResult(
-            data={"status": "success"}
+    apply_migrations(db_path, 1_000, load_default_migrations())
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            """
+            INSERT INTO users(user_id, ui_language, created_at, updated_at)
+            VALUES ('user-1', 'ja', '2026-03-27T00:00:00Z', '2026-03-27T00:00:00Z')
+            """
         )
-    await _run_suggestion_job(_payload())
-
-    assert repository.save_suggestion.await_count == int(deliverable)
-    if kept:
-        assert [path.name for path in artifacts_root.iterdir()] == ["draft.md"]
-    else:
-        assert not artifacts_root.exists()
-
-
-@pytest.mark.asyncio
-async def test_each_other_goal_is_delivered_with_its_own_files(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The run's other goals are saved with its own, each delivered by its own
-    process, and only a saved goal that lists files keeps its folder."""
-    db_path = tmp_path / "runtime.db"
-    made, unsaved = goal_suggestion_ids("suggestion-1")[:2]
-
-    def folder(suggestion_id: str) -> Path:
-        return resolve_suggestion_artifacts_root(
-            db_path=db_path, user_id="user-1", suggestion_id=suggestion_id
+    repository = LocalSuggestionRepository(
+        db_path=str(db_path),
+        busy_timeout_ms=1_000,
+        activity_repository=SimpleNamespace(),  # type: ignore[arg-type]
+    )
+    await repository.create_processing_suggestion_row(
+        user_id="user-1",
+        suggestion_id="suggestion-1",
+    )
+    other_id = goal_suggestion_ids("suggestion-1")[0]
+    candidates = [
+        _SAVED.model_copy(
+            update={
+                "suggestion_id": suggestion_id,
+                "has_suggestion": True,
+                "answer": "A polished draft",
+                "interaction_contract": "message_only",
+                "artifacts": [filename],
+            }
         )
-
-    async def _process(_request: object) -> SimpleNamespace:
-        for suggestion_id in (made, unsaved):
-            folder(suggestion_id).mkdir(parents=True)
-            (folder(suggestion_id) / "draft.md").write_text("made", encoding="utf-8")
-        return _SAVED
-
-    other = SimpleNamespace(
-        suggestion_id=made,
-        status="success",
-        has_suggestion=True,
-        artifacts=["draft.md"],
-    )
-    repository = SimpleNamespace(
-        get_suggestion=AsyncMock(
-            return_value=RepositoryResult(data={"status": "processing"})
-        ),
-        discard_suggestion_if_processing=AsyncMock(
-            return_value=SimpleNamespace(error=None)
-        ),
-    )
-
-    async def _save(*_args: object, on_committed, **_kwargs: object):
-        on_committed()
-        return SimpleNamespace(error=None)
-
-    repository.save_suggestion = AsyncMock(side_effect=_save)
-    agent = SimpleNamespace(
-        other_goals=lambda: (SimpleNamespace(response=other, lens="take_over"),),
-        build_persistence_payload=lambda _response: {
-            "prompt_name": "suggestion",
-            "prompt_version": "1.0",
-            "prompt_text": "",
-            "response_text": "",
-            "request_images_count": 0,
-            "used_images_count": 0,
-        },
-        process=_process,
-    )
-    job = "pantaray_agents.tasks.internal_jobs.suggestion"
-    for name, replacement in (
-        ("read_local_runtime_db_config", lambda: (db_path, 1_000)),
-        ("deps.get_suggestion_repository", AsyncMock(return_value=repository)),
-        ("deps.get_suggestion_agent", AsyncMock(return_value=agent)),
-        ("owner_has_deliverable_session", lambda _owner_id: True),
-    ):
-        monkeypatch.setattr(f"{job}.{name}", replacement)
-
-    await _run_suggestion_job(_payload())
-
-    # One save carries the run's own Suggestion and its other goals.
-    [save] = repository.save_suggestion.await_args_list
-    assert save.args[0] is _SAVED
-    assert save.kwargs["others"] == [
-        OtherGoalSuggestion(
-            suggestion=other,
-            response_text="",
-            process_id=process_id_for_goal(made),
-            lens="take_over",
+        for suggestion_id, filename in (
+            ("suggestion-1", "draft.md"),
+            (other_id, "followup.txt"),
         )
     ]
-    assert [path.name for path in folder(made).iterdir()] == ["draft.md"]
-    assert not folder(unsaved).exists()
+    originals = {"draft.md": b"Finished draft.", "followup.txt": b"Finished follow-up."}
+    paths = {
+        candidate.artifacts[0]: resolve_suggestion_artifacts_root(
+            db_path=db_path,
+            user_id="user-1",
+            suggestion_id=candidate.suggestion_id,
+        )
+        / candidate.artifacts[0]
+        for candidate in candidates
+    }
+
+    async def make(request) -> SuggestionAgentResponse:
+        assert request.ready_only
+        for name, path in paths.items():
+            assert not path.exists()
+            path.parent.mkdir(parents=True)
+            path.write_bytes(originals[name])
+        return candidates[0]
+
+    async def review(*, prompt: str, **_kwargs: object) -> LlmToolCallTurn:
+        name = next(name for name in paths if name in prompt)
+        quote = originals[name].decode("utf-8")
+        assert quote in prompt
+        paths[name].write_bytes(b"Unreviewed replacement.")
+        return LlmToolCallTurn(
+            calls=(
+                LlmToolCall(
+                    call_id="review",
+                    name="submit_quality_review",
+                    arguments={
+                        "findings": [
+                            {
+                                "criterion_id": criterion,
+                                "status": "pass" if approved else "fail",
+                                "reason": "Compared the original draft with the source.",
+                                "citations": [
+                                    {
+                                        "evidence_id": "insight",
+                                        "modality": "text",
+                                        "quote": "Fixing the parser.",
+                                    },
+                                    {
+                                        "evidence_id": "file",
+                                        "modality": "text",
+                                        "quote": quote,
+                                    },
+                                ],
+                            }
+                            for criterion in ("completion", "fidelity")
+                        ]
+                    },
+                ),
+            )
+        )
+
+    agent = SimpleNamespace(
+        process=AsyncMock(side_effect=make),
+        other_goals=lambda: (
+            SimpleNamespace(response=candidates[1], lens="take_over"),
+        ),
+        ready_review_sender=lambda: review,
+        build_persistence_payload=lambda _response: {
+            "prompt_name": "suggestion",
+            "prompt_version": "1",
+            "prompt_text": "",
+            "response_text": "",
+            "request_images_count": 0,
+            "used_images_count": 0,
+        },
+    )
+    monkeypatch.setenv("LOCAL_DB_PATH", str(db_path))
+    monkeypatch.setenv("LOCAL_DB_BUSY_TIMEOUT_MS", "1000")
+    job = "pantaray_agents.tasks.internal_jobs.suggestion"
+    monkeypatch.setattr(
+        f"{job}.deps.get_suggestion_repository", AsyncMock(return_value=repository)
+    )
+    monkeypatch.setattr(
+        f"{job}.deps.get_suggestion_agent", AsyncMock(return_value=agent)
+    )
+
+    monkeypatch.setattr(
+        f"{job}.owner_has_deliverable_session", lambda _owner: not approved
+    )
+    if fail_write:
+        with sqlite3.connect(db_path) as db:
+            db.execute("""
+                CREATE TRIGGER reject_second_ready BEFORE INSERT ON verified_suggestion_files
+                WHEN NEW.filename = 'followup.txt'
+                BEGIN SELECT RAISE(ABORT, 'Ready write failed'); END
+            """)
+        with pytest.raises(sqlite3.IntegrityError, match="Ready write failed"):
+            await _run_suggestion_job(_payload())
+    else:
+        await _run_suggestion_job(_payload())
+    await _run_suggestion_job(_payload())
+
+    agent.process.assert_awaited_once()
+    assert all(not path.parent.exists() for path in paths.values())
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT COUNT(*) FROM todo_items").fetchone() == (0,)
+        statuses = db.execute("SELECT status FROM agent_suggestions").fetchall()
+        assert statuses == (
+            [("error",)] if fail_write else [("success",)] * (2 if approved else 1)
+        )
+        assert db.execute(
+            "SELECT COUNT(*) FROM agent_suggestions WHERE has_suggestion = 1"
+        ).fetchone() == (0,)
+        rows = db.execute(
+            """
+            SELECT filename, content, (unixepoch(expires_at)-unixepoch(verified_at))/3600
+            FROM verified_suggestion_files ORDER BY filename
+            """
+        ).fetchall()
+    expected = [(name, content, 48) for name, content in originals.items()]
+    assert rows == (expected if approved and not fail_write else [])
+    recent = (await repository.get_recent_suggestions("user-1")).data
+    assert recent is not None
+    assert {row["answer"] for row in recent} == (originals.keys() if rows else set())
+    assert all(row["interaction_contract"] == "message_only" for row in recent)
 
 
 @pytest.mark.asyncio
@@ -775,7 +751,7 @@ async def test_run_suggestion_job_persists_error_terminal_row_without_start_fina
             return_value=SimpleNamespace(error=None)
         ),
     )
-    response = SimpleNamespace(status="error")
+    response = _SAVED.model_copy(update={"status": StatusType.ERROR})
     agent = SimpleNamespace(
         other_goals=lambda: (),
         build_persistence_payload=lambda _response: {
@@ -1065,7 +1041,8 @@ async def test_run_suggestion_job_retries_terminal_save_database_locked(
     )
     assert saved.data is not None
     assert saved.data["status"] == "success"
-    assert saved.data["answer"] == "saved after retry"
+    assert saved.data["answer"] == ""
+    assert saved.data["has_suggestion"] in (False, 0)
     assert save_attempts == 2
     finalize.assert_not_awaited()
 
@@ -1284,6 +1261,7 @@ async def test_a_suggestion_answered_on_a_replaced_route_is_never_published(
         )
 
     agent = SimpleNamespace(
+        other_goals=lambda: (),
         build_persistence_payload=lambda _response: (_ for _ in ()).throw(
             AssertionError("a replaced route must not reach persistence")
         ),
@@ -1604,7 +1582,9 @@ async def test_a_run_that_lost_its_access_is_discarded_not_requeued(
         ("deps.get_suggestion_repository", AsyncMock(return_value=repository)),
         (
             "deps.get_suggestion_agent",
-            AsyncMock(return_value=SimpleNamespace(process=_process)),
+            AsyncMock(
+                return_value=SimpleNamespace(process=_process, other_goals=lambda: ())
+            ),
         ),
     ):
         monkeypatch.setattr(f"{job}.{name}", replacement)

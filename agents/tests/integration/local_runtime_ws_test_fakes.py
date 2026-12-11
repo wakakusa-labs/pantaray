@@ -9,6 +9,7 @@ from typing import Any
 from pantaray_agents.mock.mock_suggestion_agent_repository import (
     MockSuggestionAgentRepository,
 )
+from pantaray_agents.schema.agent.suggestion_ready import VerifiedSuggestionFile
 from pantaray_agents.schema.repositories.repository import RepositoryResult
 from pantaray_agents.utils.prompt_loader import PromptConfig, PromptLoader
 
@@ -248,6 +249,7 @@ class LocalWsSuggestionRepository(MockSuggestionAgentRepository):
         used_images_count: int = 0,
         on_committed: Any = None,
         others: Any = (),
+        ready_file: VerifiedSuggestionFile | None = None,
     ) -> RepositoryResult[dict[str, Any]]:
         result = await super().save_suggestion(
             suggestion=suggestion,
@@ -258,6 +260,7 @@ class LocalWsSuggestionRepository(MockSuggestionAgentRepository):
             request_images_count=request_images_count,
             used_images_count=used_images_count,
             others=others,
+            ready_file=ready_file,
         )
         row = result.data if isinstance(result.data, dict) else None
         if row is not None:

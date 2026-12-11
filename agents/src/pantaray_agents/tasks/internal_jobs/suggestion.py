@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pantaray_agents.dependencies as deps
 from pantaray_agents.agents.suggestion_agent.lenses import goal_suggestion_ids
+from pantaray_agents.agents.suggestion_agent.ready_review import review_suggestion_file
 from pantaray_agents.local_runtime.context.source_control import context_source_control
 from pantaray_agents.local_runtime.context.source_gate import SourceInvalidated
 from pantaray_agents.local_runtime.context.source_transport import source_scope
@@ -53,6 +54,7 @@ from pantaray_agents.schema.agent.suggestion import (
     SuggestionAgentRequest,
     SuggestionAgentResponse,
 )
+from pantaray_agents.schema.agent.suggestion_ready import VerifiedSuggestionFile
 from pantaray_agents.schema.repository_errors import repository_data_or_raise
 from pantaray_agents.tasks.job_retry import (
     defer_local_job_if_retryable,
@@ -92,18 +94,17 @@ def _run_suggestion_ids(payload: SuggestionJobRuntimePayload) -> tuple[str, ...]
 
 
 def _discard_suggestion_artifacts(
-    payload: SuggestionJobRuntimePayload, *, keep: frozenset[str] = frozenset()
+    payload: SuggestionJobRuntimePayload,
 ) -> None:
     db_path, _ = read_local_runtime_db_config()
     for suggestion_id in _run_suggestion_ids(payload):
-        if suggestion_id not in keep:
-            discard_run_tool_results(
-                resolve_suggestion_artifacts_root(
-                    db_path=db_path,
-                    user_id=payload["user_id"],
-                    suggestion_id=suggestion_id,
-                )
+        discard_run_tool_results(
+            resolve_suggestion_artifacts_root(
+                db_path=db_path,
+                user_id=payload["user_id"],
+                suggestion_id=suggestion_id,
             )
+        )
 
 
 async def _discard_suggestion(*, repository, payload, reason: str) -> None:
@@ -151,41 +152,57 @@ async def _drop_if_capture_paused(
     return True
 
 
-async def _persist_run(*, repository, agent, response, folder: _ArtifactFolder) -> None:
-    """Save the job's own Suggestion and every other goal its run made, in one
-    transaction: a retry finds either all of them saved or none."""
+def _quiet_suggestion(response: SuggestionAgentResponse) -> SuggestionAgentResponse:
+    return response.model_copy(
+        update={
+            "has_suggestion": False,
+            "answer": "",
+            "artifacts": [],
+            "interaction_contract": None,
+            "suggestion_summary": None,
+            "target_context": None,
+            "todo": None,
+        }
+    )
 
+
+async def _persist_run(
+    *,
+    repository,
+    agent,
+    response: SuggestionAgentResponse,
+    approved: dict[str, VerifiedSuggestionFile],
+) -> None:
+    """Commit the run and its independently approved Ready files together."""
     payload = agent.build_persistence_payload(response)
     others = (
         [
             OtherGoalSuggestion(
-                suggestion=goal.response,
+                suggestion=_quiet_suggestion(goal.response),
                 response_text=agent.build_persistence_payload(goal.response)[
                     "response_text"
                 ],
                 process_id=process_id_for_goal(goal.response.suggestion_id),
                 lens=goal.lens,
+                ready_file=approved[goal.response.suggestion_id],
             )
             for goal in agent.other_goals()
+            if goal.response.suggestion_id in approved
         ]
         if response.status == StatusType.SUCCESS
         else []
     )
 
-    def keep_files() -> None:
-        for made in (response, *(other.suggestion for other in others)):
-            folder.keep(made)
-
     result = await repository.save_suggestion(
-        response,
+        _quiet_suggestion(response),
         prompt_name=payload["prompt_name"],
         prompt_version=payload["prompt_version"],
         prompt_text=payload["prompt_text"],
         response_text=payload["response_text"],
         request_images_count=payload["request_images_count"],
         used_images_count=payload["used_images_count"],
-        on_committed=keep_files,
         others=others,
+        ready_file=approved.get(response.suggestion_id),
     )
     if result.error:
         raise RuntimeError(result.error)
@@ -214,15 +231,40 @@ async def _process_while_readable(
     agent,
     request: SuggestionAgentRequest,
     activity_start: InsightActivityStart | None,
-):
-    """Run the agent, or return None when the activity permit was revoked meanwhile.
+) -> tuple[SuggestionAgentResponse, dict[str, VerifiedSuggestionFile]] | None:
+    """Run the agent and its reviews while the activity permit remains valid.
 
     As in the short Insight, a run that can read raw activity runs under
     `SourceGate.track` and `source_scope`: revoking the permit cancels it, model
     calls and run-step writes included, and nothing it produced is published.
     """
+
+    async def generate_and_review() -> tuple[
+        SuggestionAgentResponse, dict[str, VerifiedSuggestionFile]
+    ]:
+        response = await agent.process(request)
+        approved: dict[str, VerifiedSuggestionFile] = {}
+        if response.status == StatusType.SUCCESS:
+            for candidate in (
+                response,
+                *(goal.response for goal in agent.other_goals()),
+            ):
+                if (
+                    candidate.shown
+                    and candidate.artifacts
+                    and candidate.interaction_contract == "message_only"
+                ):
+                    file = await review_suggestion_file(
+                        candidate,
+                        request=request,
+                        send_tool_call=agent.ready_review_sender(),
+                    )
+                    if file is not None:
+                        approved[candidate.suggestion_id] = file
+        return response, approved
+
     if activity_start is None:
-        return await agent.process(request)
+        return await generate_and_review()
     gate = context_source_control.gate
     source = activity_start.source
     try:
@@ -230,7 +272,7 @@ async def _process_while_readable(
             # Guards each model request's send, so a revocation that lands
             # before the cancel reaches this task still stops the next send.
             with source_scope(gate, source):
-                return await agent.process(request)
+                return await generate_and_review()
     except asyncio.CancelledError:
         # `SourceGate.revoke` drops the permit before it cancels this task; a
         # permit that still matches means the job itself was cancelled.
@@ -285,21 +327,9 @@ async def _resolve_ui_language(user_id: str) -> str | None:
 
 @dataclass(slots=True)
 class _ArtifactFolder:
-    """The job owns its run's artifact folders from its agent run's start to
-    the terminal save, and keeps each once a Suggestion listing its files
-    commits."""
+    """Track when the job starts owning the temporary files for this attempt."""
 
     owned: bool = False
-    kept: set[str] = field(default_factory=set)
-
-    def keep(self, response: SuggestionAgentResponse) -> None:
-        # Decided by the commit: a later read-back failure leaves the files.
-        if (
-            response.status == StatusType.SUCCESS
-            and response.has_suggestion
-            and response.artifacts
-        ):
-            self.kept.add(response.suggestion_id)
 
 
 async def _run_suggestion_job(payload: SuggestionJobRuntimePayload) -> None:
@@ -307,10 +337,8 @@ async def _run_suggestion_job(payload: SuggestionJobRuntimePayload) -> None:
     try:
         await _run_and_publish(payload, folder)
     finally:
-        # An error, a timeout, a dropped or empty Suggestion, a requeue: no
-        # saved row will ever show these files, and nothing else removes them.
         if folder.owned:
-            _discard_suggestion_artifacts(payload, keep=frozenset(folder.kept))
+            _discard_suggestion_artifacts(payload)
 
 
 async def _run_and_publish(
@@ -367,6 +395,7 @@ async def _run_and_publish(
             reconsideration_reason=insight.reconsideration_reason,
             language=await _resolve_ui_language(payload["user_id"]),
             workspace_context_prompt=workspace_context_prompt or None,
+            ready_only=True,
         )
     except Exception as exc:
         await defer_local_job_if_retryable(
@@ -420,7 +449,7 @@ async def _run_and_publish(
         _discard_suggestion_artifacts(payload)
         folder.owned = True
         try:
-            response = await _process_while_readable(
+            outcome = await _process_while_readable(
                 agent=agent, request=request, activity_start=activity_start
             )
         finally:
@@ -474,7 +503,7 @@ async def _run_and_publish(
         # A run that lost its access is discarded before the route check below:
         # that check requeues the job, and an account switch means the previous
         # owner's job is never claimed again, which would keep its run steps.
-        if response is None or _run_access_revoked(
+        if outcome is None or _run_access_revoked(
             user_id=payload["user_id"], activity_start=activity_start
         ):
             await _discard_suggestion(
@@ -487,25 +516,20 @@ async def _run_and_publish(
         # thing this job publishes, and it belongs to whoever the run started
         # for, on the account the answer was inferred on.
         await require_current_route_identity()
-        # A Suggestion is only useful when it is made. With no session to relay
-        # it now, it is discarded with its run trace rather than stored, listed
-        # or remembered, and nothing delivers it later. A session that opens or
-        # closes during this check can still lose one delivered Suggestion or
-        # drop one; accepted.
-        if not owner_has_deliverable_session(payload["user_id"]):
+        response, approved = outcome
+        if not approved and not owner_has_deliverable_session(payload["user_id"]):
             await _discard_suggestion(
                 repository=repository,
                 payload=payload,
                 reason="no session can deliver it",
             )
             return
-
         if await _publish_while_readable(
             repository=repository,
             agent=agent,
             response=response,
             activity_start=activity_start,
-            folder=folder,
+            approved=approved,
         ):
             return
         await _discard_suggestion(

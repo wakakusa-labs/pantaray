@@ -61,3 +61,8 @@ role_rules:
       user should do, by when, or whether to do it; false when it only adds
       to what they know, and it then reaches them without a notification.
       Null for a new goal.
+  ready_file: |
+    Write one complete short UTF-8 text or Markdown draft under a plain filename in the user's language.
+    Address the actual audience using established facts. Draft outgoing text without sending or claiming it was sent, approved, or applied.
+    If the file cannot be used as written, use finish_suggestion with has_suggestion=false and empty or null fields.
+    Otherwise use has_suggestion=true, interaction_contract=message_only, a brief key_point, null next_step and one relative artifact path.

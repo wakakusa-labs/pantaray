@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
+from pantaray_agents.schema.agent.suggestion_ready import VerifiedSuggestionFile
 
 from ..repositories.runtime_ports import (
     OtherGoalSuggestion,
@@ -49,6 +50,7 @@ class MockSuggestionAgentRepository(
         used_images_count: int = 0,
         on_committed: Callable[[], None] | None = None,
         others: Sequence[OtherGoalSuggestion] = (),
+        ready_file: VerifiedSuggestionFile | None = None,
     ) -> RepositoryResult[dict[str, Any]]:
         """サジェスチョンレスポンスを保存する。The mock keeps no processes, so the
         other goals are saved as rows only."""

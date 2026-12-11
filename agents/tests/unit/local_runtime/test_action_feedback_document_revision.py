@@ -335,7 +335,11 @@ async def test_document_revision_checks_each_exact_pdf_and_html(
             for image in file_inputs
         }
         assert all(
-            "Red cover" in units[f"baseline:{slot}:text"]["text"] for slot in (1, 2)
+            any(
+                "Red cover" in entry["text"]
+                for entry in units[f"baseline:{slot}:text"]["text_lines"]
+            )
+            for slot in (1, 2)
         )
         assert "HTML browser screen tile 2" in units["candidate:2:screen:2"]["locator"]
         assert "HTML print page 1" in units["candidate:2:print:page:1"]["locator"]
@@ -357,11 +361,15 @@ async def test_document_revision_checks_each_exact_pdf_and_html(
                         )
                         if red > green:
                             status, reason = "fail", "HTML cover remains red"
-                        quote = None
+                        line = None
                     else:
-                        quote = unit["text"].strip().splitlines()[-1]
+                        line = next(
+                            entry["line"]
+                            for entry in reversed(unit["text_lines"])
+                            if entry["text"].strip()
+                        )
                     citations.append(
-                        {"evidence_id": id_, "modality": modality, "quote": quote}
+                        {"evidence_id": id_, "modality": modality, "line": line}
                     )
             criterion_id = criterion["criterion_id"]
             verdicts.append((criterion_id, status))

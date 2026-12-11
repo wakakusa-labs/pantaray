@@ -16,9 +16,12 @@ system_instruction: |
   particular evidence IDs in required_ids, cite every one of them with that
   role and modality. Use missing_evidence if a required page or extract is
   unavailable. If required_ids is empty, cite at least one matching unit.
-  Cite a text unit with a verbatim excerpt from that unit. Cite visual evidence
-  only if you can see the attached image, with a null quote, and explain what
-  the image shows. An image reference or a text description cannot replace an
+  Cite text by its evidence_id and the exact numbered line that supports the
+  finding. Use multiple citations when support spans multiple lines. The line
+  numbers belong to each evidence unit. Blank lines preserve spacing and do
+  not provide support. Cite visual evidence only if you can
+  see the attached image. Set line to null for visual citations and explain
+  what the image shows. An image reference or a text description cannot replace an
   unreadable or missing image. Cite support for failures when available, and
   give an empty citations list when no supplied unit can substantiate it.
 

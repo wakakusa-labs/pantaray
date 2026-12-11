@@ -77,7 +77,7 @@ def _verdict(
     status: str,
     reason: str,
     citations: list[JSONValue],
-    copy_ready_quote: str | None = None,
+    copy_ready_line: int | None = None,
 ) -> LlmToolCallTurn:
     findings: list[JSONValue] = [
         {
@@ -87,7 +87,7 @@ def _verdict(
             "citations": citations,
         }
     ]
-    if copy_ready_quote is not None:
+    if copy_ready_line is not None:
         findings.append(
             {
                 "criterion_id": "delivery:copy_ready",
@@ -97,7 +97,7 @@ def _verdict(
                     {
                         "evidence_id": CANDIDATE_ANSWER_ID,
                         "modality": "text",
-                        "quote": copy_ready_quote,
+                        "line": copy_ready_line,
                     }
                 ],
             }
@@ -110,10 +110,10 @@ def _pass(candidate_id: str = CANDIDATE_ANSWER_ID) -> LlmToolCallTurn:
         status="pass",
         reason="The candidate includes the time from the schedule.",
         citations=[
-            {"evidence_id": "schedule", "modality": "text", "quote": "09:00 UTC"},
-            {"evidence_id": candidate_id, "modality": "text", "quote": "09:00 UTC"},
+            {"evidence_id": "schedule", "modality": "text", "line": 1},
+            {"evidence_id": candidate_id, "modality": "text", "line": 1},
         ],
-        copy_ready_quote="09:00 UTC" if candidate_id == CANDIDATE_ANSWER_ID else None,
+        copy_ready_line=1 if candidate_id == CANDIDATE_ANSWER_ID else None,
     )
 
 
@@ -151,22 +151,24 @@ async def test_repairs_a_failed_text_attempt_using_an_independent_verdict() -> N
         review_prompts.append(request)
         units = cast(list[dict[str, object]], request["evidence"])
         answer = next(
-            unit["text"] for unit in units if unit["evidence_id"] == CANDIDATE_ANSWER_ID
+            unit["text_lines"]
+            for unit in units
+            if unit["evidence_id"] == CANDIDATE_ANSWER_ID
         )
-        if answer == "The outage starts at 09:00.":
+        if answer == [{"line": 1, "text": "The outage starts at 09:00."}]:
             return _verdict(
                 status="fail",
                 reason="Add the time zone.",
-                copy_ready_quote="09:00",
+                copy_ready_line=1,
                 citations=[
                     {
                         "evidence_id": CANDIDATE_ANSWER_ID,
                         "modality": "text",
-                        "quote": "09:00",
+                        "line": 1,
                     }
                 ],
             )
-        assert answer == "The outage starts at 09:00 UTC."
+        assert answer == [{"line": 1, "text": "The outage starts at 09:00 UTC."}]
         return _pass()
 
     async def make(attempt: RepairAttempt) -> RepairCandidate | None:
@@ -464,9 +466,19 @@ async def test_a_fabricated_pass_propagates_the_actual_verifier_error() -> None:
         file_inputs: list[LlmFileInput],
         stage: str,
     ) -> LlmToolCallTurn:
-        return _pass()
+        return _verdict(
+            status="pass",
+            reason="The candidate includes the approved time.",
+            citations=[
+                {"evidence_id": "schedule", "modality": "text", "line": 1},
+                {"evidence_id": CANDIDATE_ANSWER_ID, "modality": "text", "line": 2},
+            ],
+            copy_ready_line=1,
+        )
 
-    with pytest.raises(QualityReviewError, match="Text citation does not appear"):
+    with pytest.raises(
+        QualityReviewError, match="Text citation must select a nonblank line"
+    ):
         await repair_action_feedback(
             _case(), make_candidate=make, send_tool_call=review
         )

@@ -20,7 +20,7 @@ type BackendErrorPayload = {
       };
 };
 
-type HttpMethod = 'DELETE' | 'GET' | 'POST' | 'PUT';
+type HttpMethod = 'DELETE' | 'GET' | 'HEAD' | 'POST' | 'PUT';
 
 type QueryValue = string | number | boolean;
 
@@ -99,6 +99,26 @@ const ALLOWED_LOCAL_BACKEND_ROUTES: ReadonlyArray<{
   { path: /^\/v1\/agents\/users\/[^/]+\/chat\/messages$/, methods: new Set(['POST']) },
   { path: /^\/v1\/agents\/users\/[^/]+\/chat\/items$/, methods: new Set(['GET']) },
   { path: /^\/v1\/agents\/users\/[^/]+\/chat\/turns\/retry$/, methods: new Set(['POST']) },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/ready\/suggestions$/,
+    methods: new Set(['GET']),
+  },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/ready\/suggestions\/[^/]+$/,
+    methods: new Set(['DELETE']),
+  },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/ready\/suggestions\/[^/]+\/adopt$/,
+    methods: new Set(['POST']),
+  },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/ready\/suggestions\/[^/]+\/file$/,
+    methods: new Set(['GET']),
+  },
+  {
+    path: /^\/v1\/agents\/users\/[^/]+\/todos\/[^/]+\/ready-file$/,
+    methods: new Set(['GET', 'HEAD']),
+  },
   { path: /^\/v1\/agents\/users\/[^/]+\/todos$/, methods: new Set(['GET', 'POST']) },
   {
     path: /^\/v1\/agents\/users\/[^/]+\/todos\/(deleted|progress)$/,
@@ -400,6 +420,8 @@ export function createLocalBackendClient(params: {
           // 204 carries no body; its callers type the result as void.
           (response.status === 204 ? undefined : await response.json()) as T
       ),
+    requestHeaders: (request: LocalBackendRequest & { method: 'HEAD' }): Promise<Headers> =>
+      requestBody(request, 'application/octet-stream', async (response) => response.headers),
     requestBytes: (request: LocalBackendRequest, maxBytes: number): Promise<ArrayBuffer> =>
       requestBody(request, 'application/octet-stream', (response) =>
         readBinaryResponse(response, maxBytes)

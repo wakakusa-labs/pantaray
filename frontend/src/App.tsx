@@ -24,6 +24,7 @@ import Layout from './components/Layout';
 import { LocalOwnerBoundary } from './components/LocalOwnerBoundary';
 import { OnboardingGate } from './onboarding/OnboardingGate';
 import SuggestionHistoryPage from './pages/SuggestionHistoryPage';
+import ReadyPage from './pages/ReadyPage';
 import { ChatSessionProvider } from './components/chat/ChatSessionProvider';
 import DesktopAppOnlyPage from './pages/DesktopAppOnlyPage';
 import { useI18n } from '@/context/useI18n';
@@ -253,6 +254,7 @@ const MainAppRoutes: React.FC = () => {
               }
             >
               <Route path="/history" element={<SuggestionHistoryPage />} />
+              <Route path="/ready" element={<ReadyPage />} />
             </Route>
           </Route>
         ) : (

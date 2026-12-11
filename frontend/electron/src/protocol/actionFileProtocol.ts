@@ -24,11 +24,15 @@ import {
 } from '../actions/actionFileAccess';
 import { commentaryPreviewKey } from '../actions/actionCommentaryPreview';
 import { commentaryDocumentFormat } from '../actions/pantarayFileLinks';
+import { ReadyItemRequestSchema, type ReadyBridge } from '../todos/readyFetch';
 import type { HtmlPreviewPdfs } from '../render/htmlPreview';
 import { ACTION_FILE_SCHEME, ACTION_FILE_URL_HOST } from './actionFileUrl';
 
 export type ActionFileProtocolSources = TaskFileSources &
-  Readonly<{ readRenderedPdf: HtmlPreviewPdfs['readRendered'] }>;
+  Readonly<{
+    readRenderedPdf: HtmlPreviewPdfs['readRendered'];
+    readReadyFile: ReadyBridge['readReadyFile'];
+  }>;
 
 export function parseActionFileUrl(
   requestUrl: string
@@ -78,6 +82,21 @@ export function createActionFileProtocolHandler(
 ): (request: { url: string }) => Promise<Response> {
   const notFound = () => new Response(null, { status: 404 });
   return async (request) => {
+    const ready = URL.parse(request.url);
+    if (
+      ready?.protocol === `${ACTION_FILE_SCHEME}:` &&
+      ready.host === ACTION_FILE_URL_HOST &&
+      ready.pathname === '/ready'
+    ) {
+      const reference = ReadyItemRequestSchema.safeParse({ id: ready.searchParams.get('id') });
+      if (!reference.success) return notFound();
+      const bytes = await deps.readReadyFile(reference.data).catch(() => null);
+      if (bytes === null) return notFound();
+      const pdf = Buffer.from(bytes);
+      return pdf.subarray(0, PDF_SIGNATURE.length).equals(PDF_SIGNATURE)
+        ? pdfResponse(pdf, pdf.byteLength)
+        : notFound();
+    }
     const fileRequest = parseActionFileUrl(request.url);
     if (fileRequest === null) return notFound();
     if (fileRequest.commentaryStepId !== undefined && fileRequest.renderId !== null) {

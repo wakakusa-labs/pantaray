@@ -1,3 +1,4 @@
+import { ReadyAdoptedFile } from './ReadyAdoptedFile';
 import type { ActionCommentaryFileRequest } from '../../../electron/src/ipc/schemas/actionFiles';
 import {
   useContext,
@@ -179,7 +180,14 @@ function Conversation({
           ) : null
         }
         interludes={added}
-        conversationEnd={end}
+        conversationEnd={
+          <>
+            {todo.origin.kind === 'written' ? (
+              <ReadyAdoptedFile key={todo.todo_id} todoId={todo.todo_id} />
+            ) : null}
+            {end}
+          </>
+        }
       />
     );
   if (conversation.kind === 'suggestion')
@@ -260,6 +268,9 @@ function UnstartedConversation({
         <TaskTitle id={titleId} title={todo.text} place={place} />
         <div className="action-task__header-actions">{pageControls}</div>
       </header>
+      {todo.origin.kind === 'written' ? (
+        <ReadyAdoptedFile key={todo.todo_id} todoId={todo.todo_id} />
+      ) : null}
       {end || appended.length > 0 ? (
         <div className="todo-conversation-none__thread">
           {appended.map((entry, index) => (

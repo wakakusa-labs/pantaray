@@ -20,3 +20,7 @@ export function buildActionFileUrl(
   if (commentaryStepId !== undefined) query.set('step', commentaryStepId);
   return `${ACTION_FILE_SCHEME}://${ACTION_FILE_URL_HOST}/?${query.toString()}`;
 }
+
+export function buildReadyPdfUrl(id: string): string {
+  return `${ACTION_FILE_SCHEME}://${ACTION_FILE_URL_HOST}/ready?${new URLSearchParams({ id })}`;
+}

@@ -658,3 +658,22 @@ test('an owner change while the app picker is open opens nothing', async () => {
   assert.deepEqual(await app.openSuggestionFileWithApp('reply.md'), { kind: 'cancelled' });
   assert.deepEqual(runs, []);
 });
+
+test('the PDF protocol only serves authorized Ready bytes with a PDF signature', async () => {
+  const { buildReadyPdfUrl } = require('../electron/dist/protocol/actionFileUrl.js');
+  const documents = {
+    pdf: Uint8Array.from(Buffer.from('%PDF-1.7\nreviewed file')).buffer,
+    html: Uint8Array.from(Buffer.from('<script>window.injected = true;</script>')).buffer,
+  };
+  const handler = createActionFileProtocolHandler({
+    readReadyFile: async ({ id }) => documents[id] ?? null,
+  });
+  const response = await handler({ url: buildReadyPdfUrl('pdf') });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'application/pdf');
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(await response.text(), '%PDF-1.7\nreviewed file');
+  for (const id of ['missing', 'html', '../pdf']) {
+    assert.equal((await handler({ url: buildReadyPdfUrl(id) })).status, 404);
+  }
+});

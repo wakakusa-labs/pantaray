@@ -26,7 +26,7 @@ from .action_feedback_artifacts import (
     action_feedback_document_links,
     commentary_artifact_snapshot_key,
     load_action_feedback_artifacts,
-    read_action_feedback_artifact,
+    read_captured_action_file,
 )
 
 
@@ -38,17 +38,9 @@ class PublishedCommentaryArtifacts:
 
     def read_file(self, link_path: str) -> bytes | None:
         """Resolve an exact link through the inventory, never the mutable path."""
-        for index, item in enumerate(self.snapshot.artifacts):
-            if item.link_path == link_path and isinstance(
-                item, CapturedFeedbackArtifact
-            ):
-                return read_action_feedback_artifact(
-                    storage=self._storage,
-                    terminal_event_id=self.snapshot.terminal_event_id,
-                    artifact_index=index,
-                    expected_snapshot=self.snapshot,
-                )
-        return None
+        return read_captured_action_file(
+            storage=self._storage, snapshot=self.snapshot, link_path=link_path
+        )
 
 
 def load_published_commentary_artifacts(

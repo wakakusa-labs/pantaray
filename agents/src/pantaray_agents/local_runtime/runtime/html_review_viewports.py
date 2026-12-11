@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 from pantaray_agents.schema.websocket.server_messages import (
     BrowserClickOperation,
@@ -43,6 +44,13 @@ class HtmlReviewScrollEnd(HtmlReviewCoverageError):
     """The browser explicitly reported that the page did not scroll."""
 
 
+@dataclass(frozen=True, slots=True)
+class HtmlReviewCoverage:
+    screenshots: tuple[BrowserOperationDone, ...]
+    # One ordered path per distinct pager result. Compare it with print separately.
+    pager_paths: tuple[tuple[BrowserOperationDone, ...], ...]
+
+
 def _next_buttons(text: str) -> list[str]:
     return [
         ref for flags, ref in _NEXT_BUTTON.findall(text) if "[disabled]" not in flags
@@ -54,7 +62,7 @@ async def capture_html_review_viewports(
     *,
     printed_pages: int,
     reset: Callable[[], Awaitable[BrowserOperationDone]],
-) -> tuple[BrowserOperationDone, ...]:
+) -> HtmlReviewCoverage:
     """Collect scrolling and paging views of the same frozen HTML and print.
 
     The caller owns the offline session. Its reset navigates back to the exact
@@ -197,6 +205,10 @@ async def capture_html_review_viewports(
             views.setdefault(last_image.sha256, current)
             text = await snapshot()
             has_next |= bool(_NEXT_BUTTON.search(text))
+        # Let the scrollbar finish painting before comparing the two end views.
+        await settle()
+        current, last_image = await screenshot()
+        views.setdefault(last_image.sha256, current)
         await run(BrowserPressOperation(action="press", key="End"))
         text, _, end = await after_movement()
         has_next |= bool(_NEXT_BUTTON.search(text))
@@ -216,7 +228,9 @@ async def capture_html_review_viewports(
                 mixed=False,
                 issue="Make all views reachable by scrolling or provide a Next slide button.",
             )
-            return (full, *views.values())
+            return HtmlReviewCoverage(
+                screenshots=(full, *views.values()), pager_paths=()
+            )
         await restore_first(viewport.sha256)
 
     if printed_pages > _MAX_VIEWPORTS:
@@ -266,12 +280,13 @@ async def capture_html_review_viewports(
         mixed=mixed,
         issue=final_issue,
     )
+    primary_views = tuple(states)
+    pager_paths = [tuple(views[image] for image in primary_views)]
     if button_fork is not None:
-        keyboard_views = tuple(states)
         await restore_first(viewport.sha256)
         text = await snapshot()
         digest = viewport.sha256
-        for expected in keyboard_views[1 : button_fork + 1]:
+        for expected in primary_views[1 : button_fork + 1]:
             await run(BrowserPressOperation(action="press", key="ArrowRight"))
             text, _, claim = await after_movement()
             digest = claim.sha256
@@ -280,7 +295,7 @@ async def capture_html_review_viewports(
         # From the first slide offering both controls, follow Next independently.
         # Its focus styling can differ, so keep its screenshots as their own evidence.
         button_states = {
-            image: states[image] for image in keyboard_views[: button_fork + 1]
+            image: states[image] for image in primary_views[: button_fork + 1]
         }
         for _ in range(button_fork + 1, printed_pages):
             if _next_buttons(text):
@@ -301,11 +316,14 @@ async def capture_html_review_viewports(
                 or _state(after) != button_states[claim.sha256]
             ):
                 raise HtmlReviewCoverageError(final_issue)
-        elif digest != keyboard_views[-1] or _state(text) != states[digest]:
+        elif digest != primary_views[-1] or _state(text) != states[digest]:
             await check_last(
                 text, digest, button_states, mixed=mixed, issue=final_issue
             )
-    return (full, *views.values()) if mixed else tuple(views.values())
+        if tuple(button_states) != primary_views:
+            pager_paths.append(tuple(views[image] for image in button_states))
+    screenshots = (full, *views.values()) if mixed else tuple(views.values())
+    return HtmlReviewCoverage(screenshots=screenshots, pager_paths=tuple(pager_paths))
 
 
 def _state(text: str) -> str:

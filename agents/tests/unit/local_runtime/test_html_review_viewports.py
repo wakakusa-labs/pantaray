@@ -38,6 +38,8 @@ class _Page:
     next_button_hidden_at: int | None = None
     focus_after_click_at: int | None = None
     clamped: bool = False
+    transient_scrollbar: bool = False
+    scrollbar_visible: bool = False
     arrow_stops_at: int | None = None
     arrow_targets: tuple[int, ...] = ()
     repaint_on_key_after_click: bool = False
@@ -106,10 +108,13 @@ class _Page:
             ):
                 raise HtmlReviewScrollEnd
             self.position += 1
+            self.scrollbar_visible = self.transient_scrollbar
         elif op.action == "screenshot":
             png = b"full" if op.full_page else self.pages[self.position][1]
             if not op.full_page and self.show_focus_outline:
                 png += b"button focus outline"
+            if not op.full_page and self.scrollbar_visible:
+                png += b"scrollbar"
             claim = BrowserPngClaim(
                 kind="png",
                 byte_size=len(png),
@@ -136,7 +141,9 @@ class _Page:
                     f'\n- button "{label}"{disabled} [ref=e{index}]'
                     for index, label in enumerate(self.buttons, 1)
                 )
-        elif op.action != "wait":
+        elif op.action == "wait":
+            self.scrollbar_visible = False
+        else:
             raise AssertionError(op.action)
         return BrowserOperationDone(
             session_id="offline-browser",
@@ -173,12 +180,35 @@ def _pages(count: int) -> tuple[tuple[str, bytes], ...]:
 
 async def test_six_printed_pages_get_six_observed_viewport_images() -> None:
     page = _Page(_pages(6))
-    views = await capture_html_review_viewports(
+    coverage = await capture_html_review_viewports(
         page.operate, printed_pages=6, reset=page.reset
     )
 
-    assert tuple(view.artifact for view in views) == tuple(png for _, png in page.pages)
+    assert tuple(view.artifact for view in coverage.screenshots) == tuple(
+        png for _, png in page.pages
+    )
     assert not page.clicks
+
+
+async def test_coverage_keeps_distinct_order_for_each_navigation_route() -> None:
+    page = _Page(_pages(4), buttons=("Next slide",), arrow_targets=(2, 3, 1, 3))
+
+    coverage = await capture_html_review_viewports(
+        page.operate, printed_pages=4, reset=page.reset
+    )
+
+    assert tuple(view.artifact for view in coverage.screenshots) == (
+        b"view 1",
+        b"view 3",
+        b"view 2",
+        b"view 4",
+    )
+    assert tuple(
+        tuple(view.artifact for view in path) for path in coverage.pager_paths
+    ) == (
+        (b"view 1", b"view 3", b"view 2", b"view 4"),
+        (b"view 1", b"view 2", b"view 3", b"view 4"),
+    )
 
 
 @pytest.mark.parametrize(
@@ -207,11 +237,15 @@ async def test_horizontal_viewer_keeps_distinct_images_with_a_static_document_tr
         clamped=True,
     )
 
-    views = await capture_html_review_viewports(
+    coverage = await capture_html_review_viewports(
         page.operate, printed_pages=3, reset=page.reset
     )
 
-    assert tuple(view.artifact for view in views) == (b"view 1", b"view 2", b"view 3")
+    assert tuple(view.artifact for view in coverage.screenshots) == (
+        b"view 1",
+        b"view 2",
+        b"view 3",
+    )
 
 
 @pytest.mark.parametrize("label", ["NeXt SlIdE", "次のスライド"])
@@ -221,11 +255,15 @@ async def test_one_accessible_next_button_advances_a_click_only_deck(
     page = _Page(
         _pages(3), buttons=(label,), arrows=False, repaint_on_key_after_click=True
     )
-    views = await capture_html_review_viewports(
+    coverage = await capture_html_review_viewports(
         page.operate, printed_pages=3, reset=page.reset
     )
 
-    assert tuple(view.artifact for view in views) == (b"view 1", b"view 2", b"view 3")
+    assert tuple(view.artifact for view in coverage.screenshots) == (
+        b"view 1",
+        b"view 2",
+        b"view 3",
+    )
     assert set(page.clicks) == {"e1"}
 
 
@@ -246,11 +284,11 @@ async def test_noop_arrow_never_clicks_ambiguous_or_unrelated_buttons(
 
 async def test_single_page_needs_no_pagination_evidence() -> None:
     page = _Page(_pages(1))
-    views = await capture_html_review_viewports(
+    coverage = await capture_html_review_viewports(
         page.operate, printed_pages=1, reset=page.reset
     )
 
-    assert tuple(view.artifact for view in views) == (b"view 1",)
+    assert tuple(view.artifact for view in coverage.screenshots) == (b"view 1",)
     assert not page.clicks
 
 
@@ -266,19 +304,34 @@ async def test_print_must_include_all_pages_for_a_paginated_deck(
         )
 
 
-async def test_long_page_keeps_full_capture_and_each_reached_scroll_position() -> None:
+@pytest.mark.parametrize("printed_pages", [3, 17])
+async def test_long_page_keeps_full_capture_and_each_reached_scroll_position(
+    printed_pages: int,
+) -> None:
     # The screen snaps to the bottom before the estimated third scroll.
     page = _Page(_pages(3), full_height=2600, arrows=False)
-    views = await capture_html_review_viewports(
-        page.operate, printed_pages=17, reset=page.reset
+    coverage = await capture_html_review_viewports(
+        page.operate, printed_pages=printed_pages, reset=page.reset
     )
 
-    assert tuple(view.artifact for view in views) == (
+    assert tuple(view.artifact for view in coverage.screenshots) == (
         b"full",
         b"view 1",
         b"view 2",
         b"view 3",
     )
+    assert coverage.pager_paths == ()
+
+
+async def test_scroll_end_accepts_the_last_view_after_the_scrollbar_hides() -> None:
+    page = _Page(_pages(3), full_height=2600, arrows=False, transient_scrollbar=True)
+
+    coverage = await capture_html_review_viewports(
+        page.operate, printed_pages=3, reset=page.reset
+    )
+
+    assert b"view 3" in tuple(view.artifact for view in coverage.screenshots)
+    assert not coverage.pager_paths
 
 
 @pytest.mark.parametrize("stops_scroll_after", [None, 4])
@@ -296,14 +349,17 @@ async def test_scrollable_six_slide_viewer_keeps_overlapping_views_from_both_pat
         repaint_on_key_after_click=True,
         disable_next_at_end=False,
     )
-    views = await capture_html_review_viewports(
+    coverage = await capture_html_review_viewports(
         page.operate, printed_pages=6, reset=page.reset
     )
 
-    assert tuple(view.artifact for view in views) == (
+    assert tuple(view.artifact for view in coverage.screenshots) == (
         b"full",
         *(png for _, png in page.pages),
     )
+    assert tuple(
+        tuple(view.artifact for view in path) for path in coverage.pager_paths
+    ) == (tuple(png for _, png in page.pages),)
 
 
 async def test_scrollable_viewer_rejects_page_reachable_only_by_keyboard() -> None:
@@ -381,11 +437,15 @@ async def test_terminal_pager_can_wrap_to_the_first_reviewed_slide(
         disable_next_at_end=False,
         button_wraps=True,
     )
-    views = await capture_html_review_viewports(
+    coverage = await capture_html_review_viewports(
         page.operate, printed_pages=3, reset=page.reset
     )
 
-    assert tuple(view.artifact for view in views) == (b"view 1", b"view 2", b"view 3")
+    assert tuple(view.artifact for view in coverage.screenshots) == (
+        b"view 1",
+        b"view 2",
+        b"view 3",
+    )
     assert page.position == 0
 
 
@@ -411,12 +471,12 @@ async def test_next_control_revealed_mid_scroll_does_not_get_ignored() -> None:
         arrow_stops_at=1,
         next_button_only_at=1,
     )
-    views = await capture_html_review_viewports(
+    coverage = await capture_html_review_viewports(
         page.operate, printed_pages=3, reset=page.reset
     )
 
     assert page.clicks == ["e1"]
-    assert tuple(view.artifact for view in views) == (
+    assert tuple(view.artifact for view in coverage.screenshots) == (
         b"full",
         b"view 1",
         b"view 2",
@@ -495,11 +555,11 @@ async def test_keyboard_only_slide_preserves_alternate_focus_view() -> None:
         focus_after_click_at=1,
     )
 
-    views = await capture_html_review_viewports(
+    coverage = await capture_html_review_viewports(
         page.operate, printed_pages=4, reset=page.reset
     )
 
-    assert {view.artifact for view in views} == {
+    assert {view.artifact for view in coverage.screenshots} == {
         *(png for _, png in page.pages),
         b"view 2button focus outline",
     }

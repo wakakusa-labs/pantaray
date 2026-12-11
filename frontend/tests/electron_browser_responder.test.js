@@ -170,6 +170,42 @@ test('screenshots and prints write the artifact their claim describes', async ()
   assert.equal(claimOf(printed, 'pdf').artifact.kind, 'pdf');
 });
 
+test('an offline comparison restores scrollbar paint even when its screenshot fails', async () => {
+  let comparisonStyle = '';
+  const h = harness({
+    cdp: async (method, params) => {
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } };
+      if (method === 'CSS.createStyleSheet') return { styleSheetId: 'inspector' };
+      if (method === 'CSS.setStyleSheetText') comparisonStyle = params.text;
+      if (method === 'Page.captureScreenshot') {
+        if (comparisonStyle.includes(':root { scrollbar-color: transparent transparent !important; }')) {
+          throw new Error('Chromium rejected the capture');
+        }
+        return { data: png(1280, 800).toString('base64') };
+      }
+      return {};
+    },
+  });
+  const options = { policy: { allow_network: false } };
+  await h.respond(navigate('https://a.example/'));
+  const web = screenshot({ for_comparison: true }, options);
+  await h.respond(web);
+  assert.match(h.answerOf(web.operation_request_id).message, /need a local file/);
+
+  const file = operation(
+    { action: 'navigate', target: { kind: 'file', path: '/work/deck.html' } },
+    options
+  );
+  await h.respond(file);
+  assert.equal(h.answerOf(file.operation_request_id).status, 'ok');
+  const comparison = screenshot({ for_comparison: true }, options);
+  const normal = screenshot({}, options);
+  await h.respond(comparison);
+  assert.equal(h.answerOf(comparison.operation_request_id).code, 'BROWSER_ACTION_FAILED');
+  await h.respond(normal);
+  assert.equal(h.answerOf(normal.operation_request_id).artifact.kind, 'png');
+});
+
 // Catches: an artifact left behind when the runtime already gave up on the operation, and one
 // removed while a runtime that took the answer may still be reading it (a dropped connection).
 test('an artifact is removed only once the runtime said it does not wait for it', async () => {

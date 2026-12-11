@@ -27,6 +27,7 @@ import {
   browserArtifactPath,
   captureFullPage,
   captureViewport,
+  captureViewportForComparison,
   printPage,
   writeArtifact,
   type CapturedArtifact,
@@ -149,7 +150,8 @@ const userNavigation = (page: UserBrowserPage): PageNavigation => ({
 async function perform(
   operation: BrowserOperation,
   page: CdpPage,
-  navigation: PageNavigation
+  navigation: PageNavigation,
+  allowComparison: boolean
 ): Promise<OperationValue> {
   switch (operation.action) {
     case 'navigate':
@@ -159,6 +161,15 @@ async function perform(
       await navigation.back();
       return NOTHING;
     case 'screenshot': {
+      if (operation.for_comparison === true) {
+        if (!allowComparison) {
+          throw new BrowserOperationError(
+            'BROWSER_ACTION_FAILED',
+            "Comparison screenshots need a local file in the app's offline browser."
+          );
+        }
+        return { ...NOTHING, artifact: await captureViewportForComparison(page.cdp) };
+      }
       if (operation.ref == null && operation.full_page !== true) {
         return { ...NOTHING, artifact: await captureViewport(page.cdp) };
       }
@@ -216,10 +227,15 @@ export function createBrowserResponder(params: {
       const settled =
         request.user_browser === null
           ? await params.sessions.run(request, budget, (page) =>
-              perform(request.operation, page, appNavigation(page.contents))
+              perform(
+                request.operation,
+                page,
+                appNavigation(page.contents),
+                !request.policy.allow_network && page.contents.getURL().startsWith('file:')
+              )
             )
           : await params.userSessions.run(request, request.user_browser, budget, (page) =>
-              perform(request.operation, page, userNavigation(page))
+              perform(request.operation, page, userNavigation(page), false)
             );
       let result: BrowserOperationAnswer['result'];
       if (settled.status === 'failed') {

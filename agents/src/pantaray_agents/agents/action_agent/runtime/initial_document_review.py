@@ -470,7 +470,7 @@ async def review_initial_documents(
                             f"layout:{page.evidence_id}",
                             "Assess this printed page for readability, clipping, overlaps, consistent page numbers between heading and footer, and design against its reference when applicable. Honor any explicit style override from the current request. Distinguish numbered sections from page indicators."
                             if page in printed
-                            else "Assess the visible screen region for readable text and controls, including page indicators. Check text contrast against its actual background and whether fixed controls cover content. If two page indicators are visible, they must agree. Ignore content beyond the viewport edge.",
+                            else "Assess the visible screen region for readable text and controls, including page indicators. Check text contrast against its actual background and whether fixed controls cover content. Flag conflicting page labels on the same slide or a fixed page counter that disagrees with the slide it labels. Adjacent slides can show different page numbers while scrolling. Ignore content beyond the viewport edge.",
                             (
                                 EvidenceRequirement(
                                     "candidate", "visual", (page.evidence_id,)

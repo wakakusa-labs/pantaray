@@ -29,11 +29,18 @@ later.onclick = () => setTimeout(() => {
 </script></body>`;
 
 // A transparent layer over Cancel that would turn a click on it into Confirm.
-const OVERLAY = `<!doctype html><title>Overlay</title><body style="margin:0">
-<button id="cancel" style="position:absolute;left:0;top:0;width:200px;height:60px">Cancel</button>
-<div id="cover" style="position:absolute;left:0;top:0;width:200px;height:60px"></div>
-<p id="log" style="margin-top:100px">Nothing yet</p>
+const OVERLAY = `<!doctype html><title>Overlay</title><body style="margin:0;width:4000px;height:4000px">
+<button id="cancel" style="position:fixed;left:0;top:0;width:200px;height:60px">Cancel</button>
+<div id="cover" style="position:fixed;left:0;top:0;width:200px;height:60px"></div>
+<button id="next" style="position:fixed;right:12px;bottom:12px">Next slide</button>
+<p id="log" style="position:fixed;top:100px">Nothing yet</p>
 <script>
+let slide = 1;
+next.onclick = () => {
+  window.scrollBy(1000, 1000);
+  slide += 1;
+  log.textContent = 'Slide ' + slide + (scrollX > 0 && scrollY > 0 ? ' after scrolling' : '');
+};
 cover.onmousemove = () => (log.textContent = 'Hovered the cover');
 cover.onclick = () => (log.textContent = 'Confirmed');
 cancel.onclick = () => (log.textContent = 'Canceled');
@@ -226,15 +233,22 @@ test('the browser acts on a real page through snapshot refs', async ({}, testInf
       expect(shot.corner).toEqual([255, 0, 0]);
     });
 
-    await test.step('a click or hover on a covered element is refused and reaches nothing', async () => {
+    await test.step('fixed slide controls remain usable and covered targets stay blocked after scrolling', async () => {
       await act({ action: 'navigate', target: { kind: 'web', url: `${origin}/overlay.html` } });
+      const controls = await snapshot();
+      const nextSlide = refOf(controls, 'button "Next slide"');
+      expect((await act({ action: 'click', ref: nextSlide })).status).toBe('ok');
+      expect(await snapshot()).toContain('Slide 2 after scrolling');
+      expect((await act({ action: 'click', ref: nextSlide })).status).toBe('ok');
+      expect(await snapshot()).toContain('Slide 3 after scrolling');
+
       const cancel = refOf(await snapshot(), 'button "Cancel"');
       for (const action of ['click', 'hover']) {
         const refused = await act({ action, ref: cancel });
         expect(refused.code).toBe('BROWSER_ACTION_FAILED');
         expect(refused.message).toContain('Another element covers this one');
       }
-      expect(await snapshot()).toContain('Nothing yet');
+      expect(await snapshot()).toContain('Slide 3 after scrolling');
     });
 
     await test.step('drag moves a card of a pointer list and drops a box in a bin', async () => {

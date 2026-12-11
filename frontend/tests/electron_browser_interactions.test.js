@@ -71,7 +71,10 @@ function harness() {
         return { quads: [[x, y, x + w, y, x + w, y + h, x, y + h]] };
       }
       if (method === 'Page.getLayoutMetrics') {
-        return { cssLayoutViewport: { pageX: 0, pageY: 0, clientWidth: 1280, clientHeight: 800 } };
+        return {
+          cssLayoutViewport: { pageX: 0, pageY: 0, clientWidth: 1280, clientHeight: 800 },
+          cssVisualViewport: { pageX: 0, pageY: 0 },
+        };
       }
       if (method.startsWith('Input.dispatch')) page.onInput(method, params, debuggerApi);
       if (method === 'DOM.getNodeForLocation') {

@@ -179,10 +179,14 @@ export async function checkPoint(
   point: Point,
   refuseNativeUi: boolean
 ): Promise<void> {
+  // The input point is relative to the viewport but Chromium hit-tests in document coordinates.
+  const { cssVisualViewport: viewport } = (await cdp.sendCommand('Page.getLayoutMetrics')) as {
+    cssVisualViewport: { pageX: number; pageY: number };
+  };
   // A field's own parts, such as a date field's picker button, are in its user-agent shadow root.
   const hit = (await cdp.sendCommand('DOM.getNodeForLocation', {
-    x: Math.round(point.x),
-    y: Math.round(point.y),
+    x: Math.round(point.x + viewport.pageX),
+    y: Math.round(point.y + viewport.pageY),
     includeUserAgentShadowDOM: true,
   })) as { backendNodeId: number; frameId: string };
   const holder = await inMainFrame(cdp, hit.backendNodeId, hit.frameId);

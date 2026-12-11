@@ -199,6 +199,32 @@ async def test_reviews_text_and_renders_against_the_supplied_criteria() -> None:
     ]
 
 
+async def test_a_requoted_verdict_can_pass_after_a_text_misquote() -> None:
+    request = _request()
+    turns = iter(
+        (
+            _turn(
+                _hierarchy(),
+                _scope(
+                    citations=[
+                        {
+                            "evidence_id": "new-terms",
+                            "modality": "text",
+                            "quote": "four months long",
+                        },
+                    ]
+                ),
+            ),
+            _turn(_hierarchy(), _scope()),
+        )
+    )
+
+    async def send(**_request: object) -> LlmToolCallTurn:
+        return next(turns)
+
+    assert (await review_artifact_quality(request, send_tool_call=send)).passed
+
+
 @pytest.mark.parametrize(
     "findings",
     [
@@ -517,7 +543,7 @@ async def test_reviews_long_documents_in_complete_ordered_batches(
             "milestone",
             "footer",
         ]
-    assert delivered == [["title", "milestone"], ["footer"]]
+    assert delivered[:2] == [["title", "milestone"], ["footer"]]
 
 
 @pytest.mark.parametrize(

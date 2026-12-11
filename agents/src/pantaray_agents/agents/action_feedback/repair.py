@@ -73,6 +73,7 @@ class ActionFeedbackRepairCase:
     feedback: str
     criteria: tuple[ReviewCriterion, ...]
     evidence: tuple[ReviewEvidence, ...]
+    style_reference_evidence_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,7 +186,9 @@ async def repair_action_feedback(
             candidate_evidence = _candidate_evidence(candidate)
             criteria = (
                 frozen_case.criteria
-                + _page_review_criteria(candidate)
+                + _page_review_criteria(
+                    candidate, frozen_case.style_reference_evidence_ids
+                )
                 + _delivery_review_criteria(candidate)
             )
         except InvalidRepairCandidateError as exc:
@@ -214,7 +217,19 @@ async def repair_action_feedback(
     return ExhaustedRepair(failed_findings=failed, attempts=_MAX_ATTEMPTS)
 
 
-def _page_review_criteria(candidate: RepairCandidate) -> tuple[ReviewCriterion, ...]:
+def _page_review_criteria(
+    candidate: RepairCandidate, style_reference_ids: tuple[str, ...]
+) -> tuple[ReviewCriterion, ...]:
+    style = (
+        " Compare the relevant layout against the reference pages for palette, "
+        "type, spacing, hierarchy, and page structure. Match the corresponding "
+        "page type without copying unrelated content."
+        if style_reference_ids
+        else ""
+    )
+    reference = (
+        (EvidenceRequirement("source", "visual"),) if style_reference_ids else ()
+    )
     criteria = []
     for artifact in candidate.artifacts:
         if not artifact.review_all_pages:
@@ -232,10 +247,11 @@ def _page_review_criteria(candidate: RepairCandidate) -> tuple[ReviewCriterion, 
                         f"Inspect {page.locator} on its own. Confirm the page is usable "
                         "and readable without missing or clipped content, overlapping "
                         "elements, or visual problems. Check the user's correction on "
-                        "this page wherever it applies."
+                        "this page wherever it applies." + style
                     ),
                     requires=(
                         EvidenceRequirement("candidate", "visual", (page.evidence_id,)),
+                        *reference,
                     ),
                 )
             )
@@ -397,6 +413,37 @@ def _candidate_evidence(candidate: RepairCandidate) -> tuple[ReviewEvidence, ...
                 )
             )
     return tuple(units)
+
+
+def text_repair_case(
+    *, original_request: str, feedback: str, baseline: str, criteria: tuple[str, ...]
+) -> ActionFeedbackRepairCase:
+    return ActionFeedbackRepairCase(
+        original_request=original_request,
+        feedback=feedback,
+        criteria=tuple(
+            ReviewCriterion(
+                f"feedback:{index}",
+                criterion,
+                (
+                    EvidenceRequirement("source", "text", ("source:correction",)),
+                    EvidenceRequirement("baseline", "text", ("baseline:answer",)),
+                    EvidenceRequirement("candidate", "text"),
+                ),
+            )
+            for index, criterion in enumerate(criteria, start=1)
+        ),
+        evidence=(
+            ReviewEvidence("source:request", "source", "Request", original_request),
+            ReviewEvidence("source:correction", "source", "User correction", feedback),
+            ReviewEvidence(
+                "baseline:answer",
+                "baseline",
+                "Original answer",
+                baseline,
+            ),
+        ),
+    )
 
 
 async def make_text_repair_candidate(

@@ -7,7 +7,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Literal
@@ -22,18 +22,18 @@ from pydantic import (
 )
 
 from pantaray_agents.agents.action_feedback.repair import (
-    ActionFeedbackRepairCase,
     VerifiedRepair,
     make_text_repair_candidate,
     repair_action_feedback,
+    text_repair_case,
 )
 from pantaray_agents.agents.action_feedback.verification import (
-    EvidenceRequirement,
     QualityReviewSender,
-    ReviewCriterion,
-    ReviewEvidence,
 )
-from pantaray_agents.agents.core.llm_file_inputs import tool_image_file_input
+from pantaray_agents.agents.core.llm_file_inputs import (
+    LlmFileInput,
+    tool_image_file_input,
+)
 from pantaray_agents.agents.core.mixins.llm_tool_use_mixin import (
     ActionTurnReply,
     LlmToolUseMixin,
@@ -92,6 +92,11 @@ from pantaray_agents.tasks.internal_jobs.action_feedback_document_revision impor
     ActionFeedbackDocumentRevision,
     revise_action_feedback_documents,
 )
+from pantaray_agents.tasks.internal_jobs.action_feedback_visual_reference import (
+    ground_feedback_reference_hint,
+    load_feedback_visual_reference,
+    previously_drawn_reference_paths,
+)
 from pantaray_agents.utils.prompt_loader import load_config
 from pantaray_llm.contracts.tool_use import LlmToolDefinition
 from pantaray_llm.profiles import ACTION_EXECUTING_PROFILE_ID, SUGGESTION_PROFILE_ID
@@ -118,11 +123,13 @@ class ActionFeedbackBrief:
     feedback_excerpt: str
     deficiency: str
     criteria: tuple[str, ...]
+    reference_hint: str | None = None
 
 
 class _BriefDecision(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
+    reference_hint: Annotated[str, StringConstraints(max_length=1024)] | None = None
     feedback_excerpt: Annotated[str, StringConstraints(max_length=_MAX_EXCERPT)] | None
     deficiency: Annotated[str, StringConstraints(max_length=_MAX_DEFICIENCY)] | None
     criteria: (
@@ -135,7 +142,7 @@ class _BriefDecision(BaseModel):
 
 
 class _Decision(_BriefDecision):
-    kind: Literal["unrelated", "correction"]
+    kind: Literal["unrelated", "missing_visual_reference", "correction"]
 
 
 class _PreparedDecision(_BriefDecision):
@@ -147,12 +154,20 @@ class _PreparedDecision(_BriefDecision):
 
 _TOOL = LlmToolDefinition(
     name=_TOOL_NAME,
-    description="Classify whether the follow-up corrects the preceding Action result.",
+    description=(
+        "Classify a follow-up as unrelated, a correction, or a correction with "
+        "a missing visual reference. Name an identifiable PDF when the revision "
+        "must match a separate reference."
+    ),
     parameters={
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "kind": {"type": "string", "enum": ["unrelated", "correction"]},
+            "kind": {
+                "type": "string",
+                "enum": ["unrelated", "missing_visual_reference", "correction"],
+            },
+            "reference_hint": {"type": ["string", "null"], "maxLength": 1024},
             "feedback_excerpt": {"type": ["string", "null"], "maxLength": _MAX_EXCERPT},
             "deficiency": {"type": ["string", "null"], "maxLength": _MAX_DEFICIENCY},
             "criteria": {
@@ -161,7 +176,13 @@ _TOOL = LlmToolDefinition(
                 "items": {"type": "string", "maxLength": _MAX_CRITERION},
             },
         },
-        "required": ["kind", "feedback_excerpt", "deficiency", "criteria"],
+        "required": [
+            "kind",
+            "reference_hint",
+            "feedback_excerpt",
+            "deficiency",
+            "criteria",
+        ],
     },
 )
 
@@ -184,34 +205,47 @@ class _FeedbackModel(LlmToolUseMixin):
     def _verify_owner(self) -> None:
         verify_current_owner(self._user_id)
 
-    async def send_turn(self, request: ConversationRequest) -> ActionTurnReply:
+    async def send_turn(
+        self, request: ConversationRequest, reference_images: tuple[LlmFileInput, ...]
+    ) -> ActionTurnReply:
+        files: dict[str, LlmFileInput] = {
+            image.ref: tool_image_file_input(image) for image in request.images
+        }
+        files.update((image["ref"], image) for image in reference_images)
         return await self._generate_llm_action_turn(
             sink=self.sink,
             prompt=request.prompt,
             tools=request.tools,
             max_parallel_tool_calls=request.max_parallel_tool_calls,
             system_instruction=request.system_instruction,
-            file_inputs=[tool_image_file_input(image) for image in request.images],
+            file_inputs=[
+                files[ref] for ref in dict.fromkeys(request.media_refs) if ref in files
+            ],
             conversation=request.conversation or None,
             stage="action/feedback_document_revision",
             before_attempt=self._verify_owner,
         )
 
     async def classify(
-        self, evidence: ActionFeedbackEvidence
+        self, evidence: ActionFeedbackEvidence, previously_drawn: tuple[str, ...]
     ) -> ActionFeedbackBrief | None:
         config = load_config(_PROMPT_NAME)
         if not config.system_instruction:
             raise ActionFeedbackDecisionError("Action feedback instruction is missing")
+        prior = evidence.prior_request
+        request = render_action_user_visible_text(
+            content=prior.content, supplement=prior.supplement
+        )
         feedback = evidence.feedback_message.content.strip()
         turn = await self.send_tool_call(
             prompt=config.prompt.format(
                 input=json.dumps(
                     {
-                        "original_request": evidence.prior_request.content,
+                        "original_request": request,
                         "source_kind": evidence.source_kind,
                         "original_result": evidence.source_text,
                         "user_followup": feedback,
+                        "previously_drawn_reference_paths": previously_drawn,
                     },
                     ensure_ascii=False,
                 )
@@ -233,20 +267,31 @@ class _FeedbackModel(LlmToolUseMixin):
             raise ActionFeedbackDecisionError(
                 "Invalid Action feedback decision"
             ) from None
-        if decision.kind == "unrelated":
+        if decision.kind != "correction":
             if any(
                 field is not None
                 for field in (
+                    decision.reference_hint,
                     decision.feedback_excerpt,
                     decision.deficiency,
                     decision.criteria,
                 )
             ):
                 raise ActionFeedbackDecisionError(
-                    "Unrelated feedback has a revision brief"
+                    "A decision that withholds revision cannot contain a brief"
                 )
             return None
-        return _checked_brief(decision, feedback)
+        brief = _checked_brief(decision, feedback)
+        if brief.reference_hint is None:
+            return brief
+        hint = ground_feedback_reference_hint(
+            brief.reference_hint,
+            user_texts=(request, feedback),
+            drawn_paths=previously_drawn,
+        )
+        if hint is None:
+            return None
+        return replace(brief, reference_hint=hint)
 
 
 def _checked_brief(decision: _BriefDecision, feedback: str) -> ActionFeedbackBrief:
@@ -264,7 +309,12 @@ def _checked_brief(decision: _BriefDecision, feedback: str) -> ActionFeedbackBri
         raise ActionFeedbackDecisionError(
             "Correction lacks quoted evidence or clear criteria"
         )
-    return ActionFeedbackBrief(excerpt, deficiency, tuple(criteria))
+    hint = None if decision.reference_hint is None else decision.reference_hint.strip()
+    if hint == "":
+        raise ActionFeedbackDecisionError(
+            "The visual reference cannot have an empty name"
+        )
+    return ActionFeedbackBrief(excerpt, deficiency, tuple(criteria), hint)
 
 
 def _load_prepared(
@@ -301,8 +351,9 @@ async def _prepare_brief(
     payload: ActionFeedbackJobPayload,
     evidence: ActionFeedbackEvidence,
     judge: _FeedbackModel,
+    previously_drawn: tuple[str, ...],
 ) -> ActionFeedbackBrief | None:
-    brief = await judge.classify(evidence)
+    brief = await judge.classify(evidence, previously_drawn)
     if brief is None:
         return None
     await require_current_route_identity()
@@ -340,50 +391,17 @@ async def _prepare_brief(
                     "feedback_step_id": evidence.feedback_step_id,
                     "source_event_id": evidence.source_event_id,
                     "feedback_excerpt": brief.feedback_excerpt,
+                    **(
+                        {"reference_hint": brief.reference_hint}
+                        if brief.reference_hint is not None
+                        else {}
+                    ),
                     "deficiency": brief.deficiency,
                     "criteria": list(brief.criteria),
                 },
                 created_at=now_utc_iso(),
             )
     return brief
-
-
-def _text_repair_case(
-    evidence: ActionFeedbackEvidence, brief: ActionFeedbackBrief
-) -> ActionFeedbackRepairCase:
-    prior, correction = evidence.prior_request, evidence.feedback_message
-    original_request = render_action_user_visible_text(
-        content=prior.content, supplement=prior.supplement
-    )
-    feedback = render_action_user_visible_text(
-        content=correction.content, supplement=correction.supplement
-    )
-    return ActionFeedbackRepairCase(
-        original_request=original_request,
-        feedback=feedback,
-        criteria=tuple(
-            ReviewCriterion(
-                f"feedback:{index}",
-                criterion,
-                (
-                    EvidenceRequirement("source", "text", ("source:correction",)),
-                    EvidenceRequirement("baseline", "text", ("baseline:answer",)),
-                    EvidenceRequirement("candidate", "text"),
-                ),
-            )
-            for index, criterion in enumerate(brief.criteria, start=1)
-        ),
-        evidence=(
-            ReviewEvidence("source:request", "source", "Request", original_request),
-            ReviewEvidence("source:correction", "source", "User correction", feedback),
-            ReviewEvidence(
-                "baseline:answer",
-                "baseline",
-                "Original answer",
-                evidence.source_text,
-            ),
-        ),
-    )
 
 
 async def _run(payload: ActionFeedbackJobPayload) -> None:
@@ -456,14 +474,27 @@ async def _run(payload: ActionFeedbackJobPayload) -> None:
     client = get_llm_client()
     judge = _FeedbackModel(client, profile=SUGGESTION_PROFILE_ID, user_id=user_id)
     if brief is None:
+        previously_drawn = (
+            await asyncio.to_thread(
+                previously_drawn_reference_paths,
+                db_path=db_path,
+                busy_timeout_ms=busy_timeout_ms,
+                user_id=user_id,
+                action_id=evidence.action_id,
+                feedback_step_id=evidence.feedback_step_id,
+            )
+            if documents
+            else ()
+        )
         brief = await _prepare_brief(
             db_path=db_path,
             busy_timeout_ms=busy_timeout_ms,
             payload=payload,
             evidence=evidence,
             judge=judge,
+            previously_drawn=previously_drawn,
         )
-    if brief is None:
+    if brief is None or (brief.reference_hint is not None and not documents):
         return
 
     maker = _FeedbackModel(client, profile=ACTION_EXECUTING_PROFILE_ID, user_id=user_id)
@@ -472,10 +503,23 @@ async def _run(payload: ActionFeedbackJobPayload) -> None:
         try:
             if baseline is None:
                 baseline = await asyncio.to_thread(load_baseline)
+            reference = (
+                None
+                if brief.reference_hint is None
+                else await asyncio.to_thread(
+                    load_feedback_visual_reference,
+                    db_path=db_path,
+                    busy_timeout_ms=busy_timeout_ms,
+                    user_id=user_id,
+                    action_id=evidence.action_id,
+                    hint=brief.reference_hint,
+                )
+            )
             result = await revise_action_feedback_documents(
                 evidence=evidence,
                 brief=brief,
                 baseline=baseline,
+                reference=reference,
                 payload=payload,
                 db_path=db_path,
                 busy_timeout_ms=busy_timeout_ms,
@@ -493,9 +537,19 @@ async def _run(payload: ActionFeedbackJobPayload) -> None:
         )
     else:
         text_result = await repair_action_feedback(
-            _text_repair_case(evidence, brief),
+            text_repair_case(
+                original_request=render_action_user_visible_text(
+                    content=prior.content, supplement=prior.supplement
+                ),
+                feedback=render_action_user_visible_text(
+                    content=correction.content, supplement=correction.supplement
+                ),
+                baseline=evidence.source_text,
+                criteria=brief.criteria,
+            ),
             make_candidate=partial(
-                make_text_repair_candidate, send_tool_call=maker.send_tool_call
+                make_text_repair_candidate,
+                send_tool_call=maker.send_tool_call,
             ),
             send_tool_call=judge.send_tool_call,
         )

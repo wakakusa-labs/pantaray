@@ -245,7 +245,9 @@ async def test_document_revision_checks_each_exact_pdf_and_html(
     attempts = 0
     step = 0
 
-    async def send(request: ConversationRequest) -> ActionTurnReply:
+    async def send(
+        request: ConversationRequest, _reference_images: tuple[LlmFileInput, ...]
+    ) -> ActionTurnReply:
         nonlocal attempts, step
         context = json.loads(request.prompt.split("\n", 1)[1])
         if not request.conversation:

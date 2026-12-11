@@ -4,24 +4,26 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from pantaray_agents.agents.core.llm_file_inputs import LlmFileInput
 from pantaray_agents.config_tunables import load_local_runtime_tunables
 from pantaray_agents.conversation.budget import ContextBudget, UsageTotals
 from pantaray_agents.conversation.loop import (
     Continue,
+    ConversationRequest,
     ConversationRun,
     Finish,
     IdleTurn,
     RecordedTurn,
-    SendTurn,
+    TurnReply,
     run_conversation,
 )
 from pantaray_agents.conversation.provider_turns import ProviderTurnStore
-from pantaray_agents.conversation.window import WindowState
+from pantaray_agents.conversation.window import ConversationEntry, WindowState
 from pantaray_agents.local_runtime.tooling.action_feedback_document_tools import (
     DocumentFeedbackWorkspace,
     DocumentFeedbackWorkspaceError,
@@ -35,14 +37,28 @@ from pantaray_agents.schema.agent.suggestion import (
 )
 from pantaray_agents.tools.contract import ReactToolResult
 from pantaray_agents.utils.prompt_loader import load_config
-from pantaray_llm.contracts.conversation import LlmTurnItem, LlmTurnToolResultItem
+from pantaray_llm.contracts.conversation import (
+    LlmTurnItem,
+    LlmTurnToolResultItem,
+    LlmTurnUserItem,
+)
+from pantaray_llm.contracts.input_block import (
+    LlmImageDescriptor,
+    LlmInputBlock,
+    LlmInputImageBlock,
+    LlmInputTextBlock,
+)
 from pantaray_llm.contracts.tool_use import LlmToolCall, LlmToolDefinition
 from pantaray_llm.profiles import ACTION_EXECUTING_PROFILE_ID
 
-from .verification import CriterionFinding, ReviewCriterion
+from .verification import CriterionFinding, ReviewCriterion, ReviewEvidence
 
 _PROMPT_NAME = "action/feedback_document_maker"
 _TOOL_NAME = "stage_feedback_documents"
+
+type DocumentFeedbackSend = Callable[
+    [ConversationRequest, tuple[LlmFileInput, ...]], Awaitable[TurnReply]
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +68,7 @@ class DocumentFeedbackRequest:
     criteria: tuple[ReviewCriterion, ...]
     previous_unmet: tuple[CriterionFinding, ...]
     input_paths: tuple[str, ...]
+    visual_reference: tuple[ReviewEvidence, ...] = ()
 
 
 class _StagedFiles(BaseModel):
@@ -64,7 +81,7 @@ async def make_action_feedback_documents(
     request: DocumentFeedbackRequest,
     *,
     workspace: DocumentFeedbackWorkspace,
-    send: SendTurn,
+    send: DocumentFeedbackSend,
     usage: Callable[[], UsageTotals],
 ) -> tuple[StagedFeedbackDocument, ...]:
     """Return private file identities; let the caller freeze and review them."""
@@ -132,6 +149,32 @@ async def make_action_feedback_documents(
             output=result.output,
         )
 
+    blocks: list[LlmInputBlock] = []
+    reference_images = []
+    for page in request.visual_reference:
+        if page.image is None:
+            raise ValueError("Visual reference requires an image")
+        image = page.image
+        reference_images.append(image)
+        blocks.extend(
+            (
+                LlmInputTextBlock(type="input_text", text=page.locator),
+                LlmInputImageBlock(
+                    type="input_image",
+                    image=LlmImageDescriptor(
+                        application_ref=image["ref"],
+                        blob_ref=image["blob_ref"],
+                        mime_type=image["mime_type"],
+                        sha256=image["sha256"],
+                        byte_size=image["byte_size"],
+                    ),
+                ),
+            )
+        )
+
+    async def send_with_reference(turn: ConversationRequest) -> TurnReply:
+        return await send(turn, tuple(reference_images))
+
     tunables = load_local_runtime_tunables().action_agent
     return await run_conversation(
         ConversationRun(
@@ -161,7 +204,9 @@ async def make_action_feedback_documents(
                     },
                 ),
             ),
-            history=(),
+            history=(ConversationEntry(LlmTurnUserItem(type="user", content=blocks)),)
+            if blocks
+            else (),
             provider_turns=ProviderTurnStore(identity=None),
             inference_profile=ACTION_EXECUTING_PROFILE_ID,
             max_turns=tunables.max_steps,
@@ -177,7 +222,7 @@ async def make_action_feedback_documents(
                 omit_before=0,
             ),
             usage=usage,
-            send=send,
+            send=send_with_reference,
             before_send=nothing_arrived,
             on_turn=keep_private,
             on_result=result_item,

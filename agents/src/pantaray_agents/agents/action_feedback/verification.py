@@ -143,14 +143,26 @@ async def review_artifact_quality(
 
     findings: list[CriterionFinding] = []
     for batch in batches:
-        findings.extend(
-            await _review_batch(
+        try:
+            reviewed = await _review_batch(
                 batch,
                 prompt_template=config.prompt,
                 system_instruction=system_instruction,
                 send_tool_call=send_tool_call,
             )
-        )
+        except QualityReviewError as error:
+            reviewed = await _review_batch(
+                batch,
+                prompt_template=config.prompt,
+                system_instruction=system_instruction
+                + (
+                    f"\nThe previous review could not be validated: {error}. "
+                    "Resubmit the entire batch. Use every required evidence ID and "
+                    "quote only exact text. Use missing_evidence when evidence is insufficient."
+                ),
+                send_tool_call=send_tool_call,
+            )
+        findings.extend(reviewed)
     return QualityReview(findings=tuple(findings))
 
 

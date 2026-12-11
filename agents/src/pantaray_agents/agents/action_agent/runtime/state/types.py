@@ -162,6 +162,7 @@ class ActionAgentContext(TypedDict, total=False):
     target_context: TargetContextState
     # The memory indexes the head shows, read when the Action started.
     memory_indexes: str
+    project_standing_instructions: list[str]
     analysis_summary: dict[str, JSONValue]
     prompt_name: str
     prompt_version: str

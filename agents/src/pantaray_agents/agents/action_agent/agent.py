@@ -64,6 +64,7 @@ from pantaray_agents.schema.agent.action import (
 from pantaray_agents.schema.agent.base import AgentError, AgentRequest, JSONValue
 from pantaray_llm.profiles import (
     ACTION_EXECUTING_PROFILE_ID,
+    SUGGESTION_PROFILE_ID,
     TOOL_THINKING_PROFILE_ID,
 )
 
@@ -78,6 +79,7 @@ class ActionAgent(
     """LangGraph を用いた ActionAgent 実装。"""
 
     LLM_STAGE_PROFILE_IDS = {
+        "action/feedback_verification": SUGGESTION_PROFILE_ID,
         "executing": ACTION_EXECUTING_PROFILE_ID,
         "tool_thinking": TOOL_THINKING_PROFILE_ID,
     }

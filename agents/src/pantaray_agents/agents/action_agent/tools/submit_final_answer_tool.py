@@ -31,8 +31,7 @@ SUBMIT_FINAL_ANSWER_TOOL = ToolDefinition.from_spec(
             ),
             pitfalls=(
                 "Do not pass answer text to this tool. If the answer text needs "
-                "changes, call `draft_final_answer` again before submitting. "
-                "If the output requires a document revision, correct the file and submit again."
+                "changes, call `draft_final_answer` again before submitting."
             ),
         ),
         # Run-ending: it settles the Action's status, so a sibling after it would
@@ -40,7 +39,6 @@ SUBMIT_FINAL_ANSWER_TOOL = ToolDefinition.from_spec(
         concurrency=ToolConcurrency("run_ending"),
         execution_policy=tool_execution_policy(
             intent_class="bulk_edit",
-            # Rendering and independent review run before a document can finish.
             default_timeout_ms=180_000,
         ),
         input_spec=InputSpec(

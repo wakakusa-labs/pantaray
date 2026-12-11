@@ -11,7 +11,7 @@ import sqlite3
 import sys
 import unicodedata
 from contextlib import AsyncExitStack, closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -80,6 +80,14 @@ _STYLE = re.compile(
 _SLIDE_REQUEST = re.compile(
     r"\b(?:slides?|slide deck|presentation deck)\b|スライド|プレゼン資料|提案資料|デッキ",
     re.I,
+)
+_DOCUMENT_DELIVERY = ReviewCriterion(
+    "document-delivery",
+    "The runtime found no recognized HTML or PDF link in the exact reply. "
+    "Fail when this reply must deliver HTML or PDF, or a deck with no specified format and no file link. "
+    "A filename, completion claim, or draft text is not a delivery. Pass for advice, outlines, "
+    "a required different format, or requested delivery elsewhere. Use the latest instruction.",
+    (EvidenceRequirement("source", "text"), EvidenceRequirement("candidate", "text")),
 )
 _VERSION = re.compile(r"(?<![a-z0-9])v\d+(?:\.\d+)+(?!\d|\.\d)", re.I)
 # Chromium can print unified CJK glyphs with Kangxi radical code points.
@@ -358,12 +366,26 @@ async def review_initial_documents(
     paths = action_feedback_document_links(
         answer, allowed_suffixes=COMMENTARY_EVIDENCE_SUFFIXES
     )
-    if not paths or not (
-        _SLIDE_REQUEST.search(request) or _requires_reference(request)
-    ):
+    needs_reference = _requires_reference(request)
+    if not (_SLIDE_REQUEST.search(request) or needs_reference):
         return InitialDocumentReview()
+    request_evidence = ReviewEvidence("request", "source", "User request", text=request)
     try:
         verify_current_owner(user_id)
+        if not paths:
+            reply = ReviewEvidence("reply", "candidate", "Exact reply", text=answer)
+            verdict = await review_artifact_quality(
+                QualityReviewRequest((_DOCUMENT_DELIVERY,), (request_evidence, reply)),
+                send_tool_call=send_tool_call,
+            )
+            verify_current_owner(user_id)
+            return InitialDocumentReview(
+                tuple(
+                    finding.reason
+                    for finding in verdict.findings
+                    if finding.status != "pass"
+                )
+            )
         db_path, timeout = read_local_runtime_db_config()
         files, reference = await asyncio.to_thread(
             _read_inputs,
@@ -375,11 +397,9 @@ async def review_initial_documents(
             request,
             paths,
         )
-        if reference is None and _requires_reference(request):
-            return InitialDocumentReview(
-                (
-                    "Render the exact requested PDF reference from the authorized workspace before resubmitting. The reference was missing or ambiguous.",
-                )
+        if reference is None and needs_reference:
+            raise _ReviewUnavailable(
+                "Render the exact requested PDF reference before resubmitting. The authorized reference was missing or ambiguous."
             )
         verified_python = await asyncio.to_thread(
             load_and_verify_app_runtime_python_from_env
@@ -389,11 +409,14 @@ async def review_initial_documents(
             raise _ReviewUnavailable("The verified rendering runtime changed.")
         issues: list[str] = []
         async with AsyncExitStack() as stack:
-            source = [ReviewEvidence("request", "source", "User request", text=request)]
+            source = [request_evidence]
             if reference:
                 name, data = reference
                 extracted = await asyncio.to_thread(
                     extract_document, source=BytesIO(data), document_format="pdf"
+                )
+                reference_pages = dict.fromkeys(
+                    min(page, extracted.total_units) for page in (1, 2, 11)
                 )
                 rendered = await stack.enter_async_context(
                     action_feedback_pdf_evidence(
@@ -402,32 +425,21 @@ async def review_initial_documents(
                         artifact_id="reference",
                         role="source",
                         python_executable=python,
-                        pages=tuple(
-                            dict.fromkeys(
-                                (
-                                    1,
-                                    min(2, extracted.total_units),
-                                    min(11, extracted.total_units),
-                                )
-                            )
-                        ),
+                        pages=tuple(reference_pages),
                     )
                 )
                 source.extend(
-                    ReviewEvidence(
-                        page.evidence_id,
-                        "source",
-                        f"{name}: {page.locator}",
-                        image=page.image,
-                    )
+                    replace(page, locator=f"{name}: {page.locator}")
                     for page in rendered.evidence
                 )
             for index, (path, data) in enumerate(files.items(), 1):
                 artifact_id = f"candidate:{index}"
-                with TemporaryDirectory(prefix="action-initial-review-") as directory:
-                    evidence: tuple[ReviewEvidence, ...] = ()
-                    pdf = data
-                    if Path(path).suffix.casefold() != ".pdf":
+                pdf = data
+                evidence: tuple[ReviewEvidence, ...] = ()
+                if Path(path).suffix.casefold() != ".pdf":
+                    with TemporaryDirectory(
+                        prefix="action-initial-review-"
+                    ) as directory:
                         pdf, evidence = await _capture_html(
                             Path(directory).resolve(),
                             data,
@@ -526,11 +538,8 @@ async def review_initial_documents(
     except _ReviewUnavailable as error:
         return InitialDocumentReview((str(error),))
     except QualityReviewError as error:
-        return InitialDocumentReview(
-            (
-                f"The independent verdict could not be validated. {error} Resubmit for review.",
-            )
-        )
+        issue = f"The independent verdict could not be validated. {error} Resubmit for review."
+        return InitialDocumentReview((issue,))
     except (
         BrokerPolicyError,
         DocumentExtractionError,
@@ -538,8 +547,5 @@ async def review_initial_documents(
         OSError,
         sqlite3.Error,
     ):
-        return InitialDocumentReview(
-            (
-                "Document review could not obtain trustworthy evidence. Check the authorized files and the offline renderer, then resubmit.",
-            )
-        )
+        issue = "Document review could not obtain trustworthy evidence. Check the authorized files and the offline renderer, then resubmit."
+        return InitialDocumentReview((issue,))

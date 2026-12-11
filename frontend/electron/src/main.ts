@@ -549,6 +549,7 @@ installDesktopApplicationLifecycle({
       readSuggestionBootstrap: featureRuntime.resolveOverlayBootstrap,
       getCurrentSubjectId: featureRuntime.getCurrentSubjectId,
       readRenderedPdf: featureRuntime.readRenderedPdf,
+      readReadyFile: featureRuntime.readReadyFile,
     });
   },
   createMainWindow: createWindow,

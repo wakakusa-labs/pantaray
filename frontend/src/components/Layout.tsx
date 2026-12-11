@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { House, Settings, UserRound, type LucideIcon } from 'lucide-react';
+import { House, Inbox, Settings, UserRound, type LucideIcon } from 'lucide-react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useI18n } from '@/context/useI18n';
@@ -151,6 +151,7 @@ const Layout: React.FC = () => {
   };
 
   // A page with its own columns shows the AI-connection notice in its right column.
+  const readyActive = location.pathname === '/ready';
   const isSplitPage = onHome || location.pathname === '/settings';
 
   // From another page, the scope in view returns to where the home page was left; any other
@@ -196,6 +197,13 @@ const Layout: React.FC = () => {
               }}
             />
           )}
+          <RailPageButton
+            label={t('nav.ready')}
+            Icon={Inbox}
+            active={readyActive}
+            unread={false}
+            onClick={() => navigate('/ready')}
+          />
           <RailPageButton
             label={t('nav.settings')}
             Icon={Settings}

@@ -1,3 +1,4 @@
+import type { ReadyBridge } from '../todos/readyFetch';
 import type { CaptureEditingRequest } from '../screenshot/captureEditing';
 import type { CapturePermissions } from '../windows/macosPermissions';
 import type { CapturePermission, CapturePermissionCheck } from '../context/zaneiProcess';
@@ -223,7 +224,7 @@ export type MainContext = {
     getTurnState: () => ChatTurnState | null;
   };
 
-  todos: ReturnType<typeof createTodoFetcher>;
+  todos: ReturnType<typeof createTodoFetcher> & ReadyBridge;
 
   suggestionRatings: ReturnType<typeof createSuggestionRatingFetcher>;
 

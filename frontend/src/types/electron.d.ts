@@ -53,6 +53,7 @@ import type {
   ChatTurnRetryResult,
   ChatTurnState,
 } from '../../electron/src/chat/chatContracts';
+import type { ReadyBridge } from '../../electron/src/todos/readyFetch';
 import type {
   DeletedTodoView,
   GoalView,
@@ -302,7 +303,7 @@ declare global {
        * `create`, `delete` and `answerDeletion`, which the panels use too, and
        * `readDeletionRequest`, which only a panel uses.
        */
-      todos?: {
+      todos?: ReadyBridge & {
         /** In the order asked for, checked ones in their places. */
         list: (query: TodoListQuery) => Promise<TodoListResult>;
         /** Resending the same `client_todo_id` returns the same TODO. */

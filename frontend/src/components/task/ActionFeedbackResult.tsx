@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ActionConversationView } from '../../../electron/src/actions/actionConversationModel';
 import type { ActionFeedbackResult as VerifiedResult } from '../../../electron/src/actions/actionFeedbackFetch';
 import { useI18n } from '@/context/useI18n';
+import { downloadFile } from '@/utils/downloadFile';
 
 const PENDING_REFRESH_MS = 15_000;
 
@@ -21,15 +22,6 @@ function adoptedUserSteps(view: ActionConversationView): string[] {
         )
       : []
   );
-}
-
-function saveFile(name: string, bytes: ArrayBuffer) {
-  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
 export function ActionFeedbackResult({
@@ -166,7 +158,7 @@ export function ActionFeedbackResult({
                       hide();
                       return;
                     }
-                    saveFile(name, bytes);
+                    downloadFile(name, new Blob([bytes], { type: 'application/octet-stream' }));
                   }, 'saveFailed')
                 }
               >

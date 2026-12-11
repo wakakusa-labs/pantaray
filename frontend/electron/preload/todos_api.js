@@ -5,6 +5,12 @@ function createTodosApi({ ipcRenderer }) {
   return {
     todos: {
       list: (query) => ipcRenderer.invoke('todos:list', query),
+      listReady: () => ipcRenderer.invoke('todos:listReady'),
+      readReadyFile: (request) => ipcRenderer.invoke('todos:readReadyFile', request),
+      adoptReady: (request) => ipcRenderer.invoke('todos:adoptReady', request),
+      discardReady: (request) => ipcRenderer.invoke('todos:discardReady', request),
+      readAdoptedFileName: (request) => ipcRenderer.invoke('todos:readAdoptedFileName', request),
+      downloadAdoptedFile: (request) => ipcRenderer.invoke('todos:downloadAdoptedFile', request),
       create: (request) => ipcRenderer.invoke('todos:create', request),
       setCheck: (request) => ipcRenderer.invoke('todos:setCheck', request),
       setDue: (request) => ipcRenderer.invoke('todos:setDue', request),

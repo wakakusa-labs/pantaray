@@ -27,6 +27,7 @@ import { createActionFetcher } from '../actions/actionFetch';
 import { createActionFeedbackFetcher } from '../actions/actionFeedbackFetch';
 import { createChatFetcher } from '../chat/chatFetch';
 import { createTodoFetcher } from '../todos/todoFetch';
+import { createReadyFetcher } from '../todos/readyFetch';
 import { createSuggestionRatingFetcher } from '../suggestions/suggestionRating';
 import { createTodoImportFetcher } from '../todos/todoImportFetch';
 import { createActionLatestPageReader } from '../actions/actionLatestPageReader';
@@ -260,6 +261,8 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
     requestJson,
     getUserId,
   });
+  const todos = createTodoFetcher({ requestJson, getUserId, readState: actionReadState });
+  const ready = createReadyFetcher({ client: localBackendClient, getUserId });
   const actions = createActionFetcher({ requestJson, getUserId });
   const workspaceSettingsFetch = createWorkspaceSettingsFetcher({ requestJson, getUserId });
   // Since Electron 43 a dialog without defaultPath always opens in Downloads and the OS no
@@ -461,7 +464,7 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
           ...createChatFetcher({ requestJson, getUserId }),
           getTurnState: orchestration.getChatTurnState,
         },
-        todos: createTodoFetcher({ requestJson, getUserId, readState: actionReadState }),
+        todos: { ...todos, ...ready },
         suggestionRatings: createSuggestionRatingFetcher({ requestJson, getUserId }),
         todoImports: createTodoImportFetcher({ requestJson, getUserId }),
         integrations: createIntegrationSettingsFetcher({ requestJson, getUserId }),
@@ -583,6 +586,7 @@ export function createDesktopFeatureRuntime(params: FeatureRuntimeParams) {
     initializeGlobalShortcut: shortcutController.initialize,
     openNewConversationOverlay: conversationOverlay.openNewConversationOverlay,
     readActionConversationPage: actions.readConversationPage,
+    readReadyFile: ready.readReadyFile,
     readRenderedPdf: browsers.htmlPreviewPdfs.readRendered,
     resolveOverlayBootstrap,
     reconnectOrchestration: orchestration.reconnect,

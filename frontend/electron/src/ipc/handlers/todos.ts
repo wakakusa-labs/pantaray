@@ -27,9 +27,23 @@ import {
   TodoScopeQuerySchema,
   TodoStartRequestSchema,
 } from '../../todos/todoContracts';
+import { ReadyItemRequestSchema } from '../../todos/readyFetch';
 import { parseInput } from '../schemas/error';
 
 export function registerTodoHandlers(ctx: MainContext, registrar: IpcRegistrar): void {
+  registrar.handle('todos:listReady', async () => ctx.todos.listReady());
+  for (const method of [
+    'readReadyFile',
+    'adoptReady',
+    'discardReady',
+    'readAdoptedFileName',
+    'downloadAdoptedFile',
+  ] as const) {
+    const channel = `todos:${method}` as const;
+    registrar.handle(channel, async (_event, request) =>
+      ctx.todos[method](parseInput(ReadyItemRequestSchema, channel, request))
+    );
+  }
   registrar.handle('todos:list', async (_event, query) =>
     ctx.todos.list(parseInput(TodoListQuerySchema, 'todos:list', query))
   );

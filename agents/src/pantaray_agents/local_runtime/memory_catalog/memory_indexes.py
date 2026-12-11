@@ -192,6 +192,19 @@ def project_instruction_path(project_id: str) -> str:
     return f"{PROJECT_INSTRUCTIONS_PREFIX}{identity}.md"
 
 
+def project_instruction_documents(
+    memory: MemoryHeads, project_ids: tuple[str, ...]
+) -> tuple[MemoryDocument, ...]:
+    paths = {project_instruction_path(project_id) for project_id in project_ids}
+    return tuple(
+        document
+        for head in memory.heads
+        if head.source == "fact"
+        for document in head.documents
+        if document.source_path in paths and document.content.strip()
+    )
+
+
 def render_memory_indexes(
     memory: MemoryHeads, *, project_ids: tuple[str, ...] = ()
 ) -> str:
@@ -203,11 +216,9 @@ def render_memory_indexes(
             return f"{path}: could not be read."
         return _render_index(documents.get(source, ()), path)
 
-    project_paths = {project_instruction_path(project_id) for project_id in project_ids}
     instructions = tuple(
         f'<file path="{document.source_path}">\n{document.content.strip()}\n</file>'
-        for document in documents.get("fact", ())
-        if document.source_path in project_paths and document.content.strip()
+        for document in project_instruction_documents(memory, project_ids)
     )
     sections = []
     if instructions:

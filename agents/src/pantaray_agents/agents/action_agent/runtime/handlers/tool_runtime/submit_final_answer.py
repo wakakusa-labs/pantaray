@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal, TypedDict
+import asyncio
+from functools import partial
+from typing import TYPE_CHECKING
 
 from pantaray_agents.agents.action_agent.runtime.handlers.tool_args import ToolArgs
 from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.draft_final_answer import (
@@ -13,14 +15,28 @@ from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.shared im
     ToolValidationError,
     UnprojectedToolExecutionResult,
 )
+from pantaray_agents.agents.action_agent.runtime.initial_document_review import (
+    review_initial_documents,
+)
 from pantaray_agents.agents.action_agent.runtime.state import set_status_with_updated_at
 from pantaray_agents.agents.action_agent.runtime.state.types import ActionAgentState
-from pantaray_agents.agents.action_agent.tools import ToolDefinition
+from pantaray_agents.agents.action_agent.services.token_accounting_service import (
+    StateTokenSink,
+)
+from pantaray_agents.agents.action_agent.tools import (
+    DRAFT_FINAL_ANSWER_TOOL_ID,
+    SUBMIT_FINAL_ANSWER_TOOL_ID,
+    ToolDefinition,
+)
+from pantaray_agents.agents.action_feedback.verification import QualityReviewSender
 from pantaray_agents.local_runtime.memory_catalog.checkpoint import (
     deserialize_memory_draft,
 )
 from pantaray_agents.local_runtime.memory_catalog.errors import (
     MemoryLinkValidationError,
+)
+from pantaray_agents.local_runtime.runtime.action_document_review_receipt import (
+    record_action_document_review,
 )
 from pantaray_agents.local_runtime.runtime.action_final_gate import (
     ActionFinalizationBlockers,
@@ -28,19 +44,22 @@ from pantaray_agents.local_runtime.runtime.action_final_gate import (
     read_action_finalization_blockers,
 )
 from pantaray_agents.local_runtime.runtime.bootstrap import read_local_runtime_db_config
+from pantaray_agents.local_runtime.runtime.job_route_identity import (
+    require_current_route_identity,
+)
 from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
+from pantaray_agents.schema.agent.action_history import SUPERVISOR_SCOPE_HANDLE
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.utils.trace_context import get_trace_context
+from pantaray_llm.contracts.action_turn import LlmActionTurnResponse
+
+if TYPE_CHECKING:
+    from pantaray_agents.agents.action_agent import ActionAgent
 
 
-class SubmitFinalAnswerPayload(TypedDict):
-    status: Literal["final_answer_submitted"]
-
-
-def _serialize_submit_final_answer_payload(
-    payload: SubmitFinalAnswerPayload,
-) -> dict[str, JSONValue]:
-    return {"status": payload["status"]}
+FINAL_ANSWER_TOOL_IDS = frozenset(
+    {DRAFT_FINAL_ANSWER_TOOL_ID, SUBMIT_FINAL_ANSWER_TOOL_ID}
+)
 
 
 def _validate_finalization_boundary(state: ActionAgentState) -> None:
@@ -173,7 +192,13 @@ def _require_settled_action_ownership(state: ActionAgentState) -> None:
     )
 
 
-def submit_pending_final_answer(state: ActionAgentState) -> str:
+class _DocumentReviewRejected(ToolValidationError):
+    """The Action must repair its draft before publication."""
+
+
+async def submit_pending_final_answer(
+    state: ActionAgentState, *, send_tool_call: QualityReviewSender
+) -> tuple[str, bool]:
     """Make the pending draft the Action's final answer; return when it completed.
 
     Raises ``ToolValidationError`` naming what must be settled first.
@@ -214,30 +239,89 @@ def submit_pending_final_answer(state: ActionAgentState) -> str:
             "Supervisor memory draft differs from the pending final answer."
         )
     _require_settled_action_ownership(state)
+    authority = _finalization_request(state)
+    request = "\n\n".join(
+        entry["user_request_text"]
+        for entry in state.get("history_by_scope", {}).get(SUPERVISOR_SCOPE_HANDLE, ())
+        if "user_request_text" in entry
+    )
+    try:
+        async with asyncio.timeout(150):
+            review = await review_initial_documents(
+                user_id=authority.user_id,
+                action_id=authority.action_id,
+                process_id=authority.parent_process_id,
+                request=request,
+                standing_instructions=tuple(
+                    state.get("context", {}).get("project_standing_instructions", ())
+                ),
+                answer=answer,
+                send_tool_call=send_tool_call,
+            )
+    except TimeoutError as exc:
+        raise _DocumentReviewRejected(
+            "The document review timed out. Reduce the deck or retry rendering.",
+            details={"rule": "ACTION_DOCUMENT_REVIEW_FAILED"},
+        ) from exc
+    if review.issues:
+        raise _DocumentReviewRejected(
+            "The independent pre-delivery review withheld this document. "
+            + " ".join(review.issues)
+            + " Resolve the internal review findings before replying.",
+            details={"rule": "ACTION_DOCUMENT_REVIEW_FAILED"},
+        )
+    if review.reviewed_documents:
+        await require_current_route_identity()
+        db_path, busy_timeout_ms = read_local_runtime_db_config()
+        record_action_document_review(
+            db_path=db_path,
+            busy_timeout_ms=busy_timeout_ms,
+            request=authority,
+            answer=answer,
+            documents=dict(review.reviewed_documents),
+        )
     completed_at = now_utc_iso()
     state["final_output"] = answer
     state["next_action"] = None
     state.pop("supervisor_pending_final_answer", None)
     set_status_with_updated_at(state, status="success", updated_at=completed_at)
-    return completed_at
+    return completed_at, bool(review.reviewed_documents)
 
 
-def end_turn_with_reply(state: ActionAgentState, answer: str) -> str | None:
-    """Make a reply without tool calls the final answer, as the two tools would.
-
-    Returns why the turn could not end, for the model to settle first.
-    """
+async def end_turn_with_reply(
+    state: ActionAgentState,
+    turn: LlmActionTurnResponse,
+    *,
+    send_tool_call: QualityReviewSender,
+) -> tuple[str | None, LlmActionTurnResponse]:
+    """Check a reply that attempts to end the Action without tools."""
 
     try:
+        answer = "\n\n".join(message.text for message in turn.messages)
         store_final_answer_draft(state, answer.strip())
-        submit_pending_final_answer(state)
+        _, reviewed = await submit_pending_final_answer(
+            state, send_tool_call=send_tool_call
+        )
+    except _DocumentReviewRejected as exc:
+        return f"This reply did not end the turn: {exc}", turn.model_copy(
+            update={"messages": []}
+        )
     except (MemoryLinkValidationError, ToolValidationError) as exc:
-        return f"This reply did not end the turn: {exc}"
-    return None
+        return f"This reply did not end the turn: {exc}", turn
+    return None, turn.model_copy(update={"messages": []}) if reviewed else turn
+
+
+def document_review_sender(
+    agent: ActionAgent, state: ActionAgentState
+) -> QualityReviewSender:
+    return partial(
+        agent._generate_llm_tool_call,
+        sink=StateTokenSink(agent.token_accounting_service, state),
+    )
 
 
 async def run_submit_final_answer_tool(
-    _agent: object,
+    agent: ActionAgent,
     step_id: str,
     tool_def: ToolDefinition,
     _args: ToolArgs,
@@ -254,15 +338,22 @@ async def run_submit_final_answer_tool(
                 "metadata": {"actor": actor},
             },
         )
-    completed_at = submit_pending_final_answer(state)
-    payload: SubmitFinalAnswerPayload = {"status": "final_answer_submitted"}
+    payload: dict[str, JSONValue]
+    try:
+        completed_at, _ = await submit_pending_final_answer(
+            state, send_tool_call=document_review_sender(agent, state)
+        )
+        payload = {"status": "final_answer_submitted"}
+    except _DocumentReviewRejected as exc:
+        completed_at = now_utc_iso()
+        payload = {"status": "document_revision_required", "next_step": str(exc)}
     return UnprojectedToolExecutionResult(
         step_id=step_id,
         tool_id=tool_def.tool_id,
         status="success",
         started_at=completed_at,
         completed_at=completed_at,
-        output=_serialize_submit_final_answer_payload(payload),
+        output=payload,
     )
 
 

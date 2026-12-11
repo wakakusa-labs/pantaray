@@ -37,6 +37,7 @@ from pantaray_agents.local_runtime.integrations.search import (
 )
 from pantaray_agents.local_runtime.memory_catalog.memory_indexes import (
     load_memory_heads,
+    project_instruction_documents,
     render_memory_indexes,
 )
 from pantaray_agents.local_runtime.runtime.bootstrap import (
@@ -220,16 +221,18 @@ def ensure_memory_indexes(
         user_id=user_id,
         manifest_id=execution_context.manifest_id,
     )
-    indexes = render_memory_indexes(
-        load_memory_heads(
-            db_path=db_path,
-            busy_timeout_ms=busy_timeout_ms,
-            artifact_root=artifact_root,
-            user_id=user_id,
-            revisions=revisions,
-        ),
-        project_ids=project_ids,
+    memory = load_memory_heads(
+        db_path=db_path,
+        busy_timeout_ms=busy_timeout_ms,
+        artifact_root=artifact_root,
+        user_id=user_id,
+        revisions=revisions,
     )
+    context["project_standing_instructions"] = [
+        document.content
+        for document in project_instruction_documents(memory, project_ids)
+    ]
+    indexes = render_memory_indexes(memory, project_ids=project_ids)
     if context.get("memory_indexes") == indexes:
         return
     context["memory_indexes"] = indexes

@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from tests.unit.agents.action_agent.fixtures import (
@@ -34,15 +35,24 @@ from pantaray_agents.agents.action_agent.runtime.checkpoint import (
 from pantaray_agents.agents.action_agent.runtime.handlers.nodes.user_request import (
     project_persisted_user_request_step,
 )
+from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime import (
+    submit_final_answer,
+)
 from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.draft_final_answer import (
     run_draft_final_answer_tool,
 )
 from pantaray_agents.agents.action_agent.runtime.handlers.tool_runtime.submit_final_answer import (
     end_turn_with_reply,
-    submit_pending_final_answer,
+    run_submit_final_answer_tool,
+)
+from pantaray_agents.agents.action_agent.runtime.initial_document_review import (
+    InitialDocumentReview,
 )
 from pantaray_agents.agents.action_agent.runtime.state import create_initial_state
-from pantaray_agents.agents.action_agent.tools import DRAFT_FINAL_ANSWER_TOOL
+from pantaray_agents.agents.action_agent.tools import (
+    DRAFT_FINAL_ANSWER_TOOL,
+    SUBMIT_FINAL_ANSWER_TOOL,
+)
 from pantaray_agents.application.action.ports import (
     ActionAssistantMessageEmission,
     ActionStepEmitter,
@@ -136,6 +146,7 @@ from pantaray_agents.tasks.action_user_message import serialize_action_user_mess
 from pantaray_agents.tasks.types import ActionJobPayload
 from pantaray_agents.tools.files.read_scope import ReadScope
 from pantaray_agents.utils.trace_context import TraceContextManager
+from pantaray_llm.contracts.action_turn import LlmActionTurnResponse, LlmCommentary
 
 from .migrated_db import prepare_test_database
 
@@ -1162,6 +1173,34 @@ async def test_final_answer_publishes_and_freezes_authorized_absolute_links(
         f"and [HTML](pantaray-{html_uri}). "
         f"[Encoded PDF path](pantaray-{pdf_uri}).\n\n{unchanged}"
     ).strip()
+
+    async def review(**kwargs: object) -> InitialDocumentReview:
+        assert kwargs["answer"] == expected
+        if b"overlap" in html.read_bytes():
+            return InitialDocumentReview(issues=("Navigation overlaps the footer.",))
+        return InitialDocumentReview(
+            reviewed_documents=tuple(
+                (str(path), hashlib.sha256(path.read_bytes()).hexdigest())
+                for path in (pdf, html)
+            )
+        )
+
+    async def unexpected_llm_call(**_kwargs: object) -> None:
+        pytest.fail("The integration test substitutes the document-review boundary")
+
+    monkeypatch.setattr(submit_final_answer, "review_initial_documents", review)
+    agent = SimpleNamespace(
+        _generate_llm_tool_call=unexpected_llm_call, token_accounting_service=None
+    )
+    turn = LlmActionTurnResponse(
+        mode="action_turn",
+        messages=[
+            LlmCommentary(phase="commentary", source_message_id="first", text=raw)
+        ],
+        calls=[],
+    )
+    original_html = html.read_bytes()
+    html.write_bytes(b"overlap")
     state = create_state(action_id="action-1")
     state["user_id"] = "user-1"
     with TraceContextManager(
@@ -1171,14 +1210,35 @@ async def test_final_answer_publishes_and_freezes_authorized_absolute_links(
         extra={"process_id": "process-1"},
     ):
         if finalize_reply:
-            assert end_turn_with_reply(state, raw) is None
+            notice, private_turn = await end_turn_with_reply(
+                state, turn, send_tool_call=unexpected_llm_call
+            )
+            assert notice is not None and "Navigation overlaps the footer" in notice
+            assert private_turn.messages == []
+            assert state.get("final_output") is None
+            html.write_bytes(original_html)
+            notice, private_turn = await end_turn_with_reply(
+                state, turn, send_tool_call=unexpected_llm_call
+            )
+            assert notice is None and private_turn.messages == []
         else:
             drafted = await run_draft_final_answer_tool(
                 object(), "draft-link", DRAFT_FINAL_ANSWER_TOOL, {"answer": raw}, state
             )
             assert drafted.status == "success"
             assert state["supervisor_pending_final_answer"] == expected
-            submit_pending_final_answer(state)
+            checked = await run_submit_final_answer_tool(
+                agent, "submit-review", SUBMIT_FINAL_ANSWER_TOOL, {}, state
+            )
+            assert isinstance(checked.output, dict)
+            assert checked.output["status"] == "document_revision_required"
+            assert "Navigation overlaps the footer" in str(checked.output["next_step"])
+            assert state.get("final_output") is None
+            html.write_bytes(original_html)
+            checked = await run_submit_final_answer_tool(
+                agent, "submit-reviewed", SUBMIT_FINAL_ANSWER_TOOL, {}, state
+            )
+            assert checked.output == {"status": "final_answer_submitted"}
 
     final = state["final_output"]
     assert final == expected

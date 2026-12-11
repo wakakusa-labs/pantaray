@@ -4,6 +4,7 @@ import asyncio
 import os
 import signal
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -24,14 +25,15 @@ WORKER_MODULE = command_sandbox_worker.__name__
 # has started, the way a file vanishing mid-walk used to fail it.
 FAILING_HELPER = """
 import asyncio
+from pathlib import Path
 from pantaray_agents.local_runtime.tooling.sandbox import command_sandbox_worker as worker
 
-def fail_once_started(root):
-    if (root / "started").exists():
+def fail_once_started(request):
+    if (Path(request.temp_dir) / "started").exists():
         raise FileNotFoundError("temp file vanished during the quota walk")
-    return 0
+    return False
 
-worker._temp_dir_usage_bytes = fail_once_started
+worker._temp_quota_exceeded = fail_once_started
 raise SystemExit(asyncio.run(worker.main()))
 """
 
@@ -140,15 +142,54 @@ def test_temp_usage_skips_a_file_removed_during_the_walk(
     (tmp_path / "kept").write_bytes(b"k" * 10)
     removed = tmp_path / "removed"
     removed.write_bytes(b"r" * 100)
-    real_is_file = Path.is_file
+    real_stat = Path.stat
 
-    def is_file_then_removed(path: Path) -> bool:
-        result = real_is_file(path)
+    def stat_after_removing_file(
+        path: Path, *, follow_symlinks: bool = True
+    ) -> os.stat_result:
         if path == removed:
-            # The command deletes its temp file between the check and the stat.
+            # The command deletes its temp file between enumeration and stat.
             path.unlink()
-        return result
+        return real_stat(path, follow_symlinks=follow_symlinks)
 
-    monkeypatch.setattr(Path, "is_file", is_file_then_removed)
+    monkeypatch.setattr(Path, "stat", stat_after_removing_file)
 
-    assert command_sandbox_worker._temp_dir_usage_bytes(tmp_path) == 10
+    request = _sleeping_command(tmp_path).model_copy(
+        update={"temp_storage_limit_bytes": 10}
+    )
+    assert not command_sandbox_worker._temp_quota_exceeded(request)
+
+
+def test_temp_usage_continues_when_a_parent_directory_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = tmp_path / "build"
+    parent.mkdir()
+    child = parent / "old-output"
+    child.touch()
+    kept = tmp_path / "kept"
+    kept.write_bytes(b"k" * 10)
+    real_rglob = Path.rglob
+
+    def enumerate_during_replacement(root: Path, pattern: str) -> Iterator[Path]:
+        paths = list(real_rglob(root, pattern))
+        paths.remove(child)
+        child.unlink()
+        parent.rmdir()
+        parent.touch()
+        yield child
+        yield from paths
+
+    monkeypatch.setattr(Path, "rglob", enumerate_during_replacement)
+
+    request = _sleeping_command(tmp_path).model_copy(
+        update={"temp_storage_limit_bytes": 9}
+    )
+    assert command_sandbox_worker._temp_quota_exceeded(request)
+
+
+def test_temp_usage_skips_a_circular_symlink(tmp_path: Path) -> None:
+    link = tmp_path / "link"
+    link.symlink_to(link.name)
+
+    assert not command_sandbox_worker._temp_quota_exceeded(_sleeping_command(tmp_path))

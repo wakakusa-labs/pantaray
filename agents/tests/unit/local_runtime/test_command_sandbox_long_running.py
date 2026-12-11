@@ -18,9 +18,11 @@ from pathlib import Path
 import pytest
 
 from pantaray_agents.local_runtime.tooling.sandbox.command_sandbox_client import (
+    CreateSubprocessExec,
     spawn_sandbox_helper,
 )
 from pantaray_agents.local_runtime.tooling.sandbox.command_sandbox_protocol import (
+    BrokerToSandboxCommandRequest,
     BrokerToSandboxLongRunningRequest,
     SandboxLifecycleEvent,
     SandboxLongRunningMessage,
@@ -34,6 +36,9 @@ from pantaray_agents.local_runtime.tooling.sandbox.command_sandbox_protocol impo
 from pantaray_agents.local_runtime.tooling.sandbox.command_sandbox_request import (
     compose_sandbox_request,
     to_long_running_request,
+)
+from pantaray_agents.local_runtime.tooling.sandbox.unrecorded_command import (
+    run_unrecorded_sandbox_command,
 )
 
 READY = "ready"
@@ -67,6 +72,40 @@ asyncio.run(main())
 """
 
 
+def _one_shot_request(
+    temp_dir: Path,
+    script: str,
+    *,
+    temp_storage_limit_bytes: int = 1_048_576,
+    argv: list[str] | None = None,
+    real_read_roots: list[str] | None = None,
+    real_write_roots: list[str] | None = None,
+    run_outside_sandbox: bool = True,
+    timeout_ms: int = ONE_SHOT_TIMEOUT_MS,
+) -> BrokerToSandboxCommandRequest:
+    temp_dir.mkdir(exist_ok=True)
+    return compose_sandbox_request(
+        temp_dir=temp_dir,
+        real_read_roots=real_read_roots or [],
+        real_write_roots=real_write_roots or [],
+        # Every real command has some; seatbelt rejects an empty deny list.
+        private_storage_roots=[str(temp_dir.parent / "private")],
+        action_storage=None,
+        app_runtime_python=Path(sys.executable),
+        cwd=str(temp_dir),
+        argv=argv or ["/bin/sh", "-c", script],
+        env={"PATH": "/usr/bin:/bin"},
+        timeout_ms=timeout_ms,
+        stdout_max_bytes=ONE_SHOT_OUTPUT_MAX_BYTES,
+        stderr_max_bytes=ONE_SHOT_OUTPUT_MAX_BYTES,
+        temp_storage_limit_bytes=temp_storage_limit_bytes,
+        network_policy="deny",
+        use_login_environment=False,
+        # Skips seatbelt only, except where a test turns it on.
+        run_outside_sandbox=run_outside_sandbox,
+    )
+
+
 def _request(
     temp_dir: Path,
     script: str,
@@ -79,29 +118,18 @@ def _request(
     real_write_roots: list[str] | None = None,
     run_outside_sandbox: bool = True,
 ) -> BrokerToSandboxLongRunningRequest:
-    temp_dir.mkdir(exist_ok=True)
-    one_shot = compose_sandbox_request(
-        temp_dir=temp_dir,
-        real_read_roots=real_read_roots or [],
-        real_write_roots=real_write_roots or [],
-        # Every real command has some; seatbelt rejects an empty deny list.
-        private_storage_roots=[str(temp_dir.parent / "private")],
-        action_storage=None,
-        app_runtime_python=Path(sys.executable),
-        cwd=str(temp_dir),
-        argv=argv or ["/bin/sh", "-c", script],
-        env={"PATH": "/usr/bin:/bin"},
-        timeout_ms=ONE_SHOT_TIMEOUT_MS,
-        stdout_max_bytes=ONE_SHOT_OUTPUT_MAX_BYTES,
-        stderr_max_bytes=ONE_SHOT_OUTPUT_MAX_BYTES,
-        temp_storage_limit_bytes=temp_storage_limit_bytes,
-        network_policy="deny",
-        use_login_environment=False,
-        # Skips seatbelt only, except where a test turns it on.
-        run_outside_sandbox=run_outside_sandbox,
-    )
     return to_long_running_request(
-        one_shot, stop_grace_ms=stop_grace_ms, output_drain_ms=output_drain_ms
+        _one_shot_request(
+            temp_dir,
+            script,
+            temp_storage_limit_bytes=temp_storage_limit_bytes,
+            argv=argv,
+            real_read_roots=real_read_roots,
+            real_write_roots=real_write_roots,
+            run_outside_sandbox=run_outside_sandbox,
+        ),
+        stop_grace_ms=stop_grace_ms,
+        output_drain_ms=output_drain_ms,
     )
 
 
@@ -149,8 +177,10 @@ class _Parent:
 @asynccontextmanager
 async def _started(
     request: BrokerToSandboxLongRunningRequest,
+    *,
+    create_subprocess_exec: CreateSubprocessExec = asyncio.create_subprocess_exec,
 ) -> AsyncIterator[_Parent]:
-    helper = await spawn_sandbox_helper(asyncio.create_subprocess_exec)
+    helper = await spawn_sandbox_helper(create_subprocess_exec)
     try:
         assert helper.stdin is not None
         async with asyncio.timeout(15):
@@ -282,6 +312,76 @@ async def test_the_temp_space_limit_still_ends_a_long_running_command(
         exit_code=None,
         signal=signal.SIGKILL,
     )
+
+
+@pytest.mark.parametrize(
+    "long_running", [False, True], ids=["one-shot", "long-running"]
+)
+async def test_temp_quota_is_checked_when_command_exits_between_polls(
+    tmp_path: Path, long_running: bool
+) -> None:
+    # The command waits for the first sample, and the next scheduled sample is
+    # outside the test timeout. Both kinds must still report the final excess.
+    helper_script = """
+import asyncio
+from pathlib import Path
+from pantaray_agents.local_runtime.tooling.sandbox import command_sandbox_worker as worker
+
+scan = worker._temp_quota_exceeded
+def sample(request):
+    exceeded = scan(request)
+    (Path(request.temp_dir) / "first-sample").touch()
+    return exceeded
+
+worker._temp_quota_exceeded = sample
+worker.TEMP_QUOTA_POLL_INTERVAL_SECONDS = 30
+raise SystemExit(asyncio.run(worker.main()))
+"""
+
+    async def spawn_helper(
+        program: str, *_args: str, **kwargs: object
+    ) -> asyncio.subprocess.Process:
+        return await asyncio.create_subprocess_exec(
+            program, "-c", helper_script, **kwargs
+        )
+
+    def build_request(temp_dir: Path) -> BrokerToSandboxCommandRequest:
+        return _one_shot_request(
+            temp_dir,
+            'while [ ! -f "$TMPDIR/first-sample" ]; do sleep 0.05; done; '
+            'printf ab > "$TMPDIR/result"',
+            temp_storage_limit_bytes=1,
+            timeout_ms=10_000,
+        )
+
+    if long_running:
+        request = to_long_running_request(
+            build_request(tmp_path / "temp"),
+            stop_grace_ms=100,
+            output_drain_ms=200,
+        )
+        async with _started(request, create_subprocess_exec=spawn_helper) as parent:
+            final = await parent.final_message()
+
+        assert final == SandboxProcessExited(
+            request_id=request.request_id,
+            ended_by="temp_storage_limit",
+            exit_code=0,
+            signal=None,
+        )
+    else:
+        async with asyncio.timeout(15):
+            outcome, output = await run_unrecorded_sandbox_command(
+                db_path=tmp_path / "runtime.db",
+                build_request=build_request,
+                create_subprocess_exec=spawn_helper,
+            )
+
+        assert outcome == "budget_exceeded"
+        assert output.error is not None
+        assert output.error.code == "temp_storage_limit"
+        assert output.exit_code == 0
+        assert output.signal is None
 
 
 async def test_a_command_that_cannot_start_is_reported(tmp_path: Path) -> None:

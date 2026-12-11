@@ -8,11 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from tests.integration.local_runtime_ws_test_fakes import (
-    keep_decision,
-    load_test_prompt_config,
-    writer_reply,
-)
+from tests.integration.local_runtime_ws_test_fakes import load_test_prompt_config
 
 from pantaray_agents.agents.suggestion_agent import SuggestionAgent
 from pantaray_agents.agents.suggestion_agent.context_types import (
@@ -175,8 +171,16 @@ def _prepare_job(
         llm.queued_responses = [
             *[nothing] * (LENSES_PER_SUGGESTION - 1),
             {"tool_id": "select_suggestion", "args": {"choices": [1], "reason": "it"}},
-            keep_decision("action_offer", answer),
-            writer_reply(answer),
+            {
+                "tool_id": "finish_suggestion",
+                "args": {
+                    "has_suggestion": False,
+                    "interaction_contract": None,
+                    "key_point": "",
+                    "next_step": None,
+                    "artifacts": [],
+                },
+            },
         ]
         await repository.create_processing_suggestion_row(
             user_id=USER_ID, suggestion_id=suggestion_id
@@ -202,7 +206,7 @@ async def test_a_discarded_suggestion_keeps_no_answer_or_run_trace(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     db_path, _run = _prepare_job(tmp_path, monkeypatch, paused_reads=[])
-    # The control: a delivered run records its ReAct steps and its answer.
+    # The control: a connected run records its ReAct steps.
     session = _OpenSession()
     deliverable_sessions.register_deliverable_session(USER_ID, session)
     try:
@@ -210,9 +214,8 @@ async def test_a_discarded_suggestion_keeps_no_answer_or_run_trace(
     finally:
         deliverable_sessions.unregister_deliverable_session(USER_ID, session)
     delivered = _rows_containing(db_path, DELIVERED_ANSWER)
-    assert "agent_suggestions.answer" in delivered
+    assert "agent_suggestions.answer" not in delivered
     assert "agent_suggestion_run_steps.llm_response_text" in delivered
-    assert "memory_revisions.inline_body" in delivered
 
     # Another owner's session (the previous account's) delivers nothing here.
     deliverable_sessions.register_deliverable_session("previous-owner", session)

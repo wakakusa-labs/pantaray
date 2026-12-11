@@ -19,6 +19,7 @@ from pantaray_agents.schema.agent.action_subagent import (
 )
 from pantaray_agents.schema.agent.base import JSONValue, StepStatusType
 from pantaray_agents.schema.agent.suggestion import SuggestionAgentResponse
+from pantaray_agents.schema.agent.suggestion_ready import VerifiedSuggestionFile
 from pantaray_agents.schema.repositories.repository import DBRow, RepositoryResult
 
 type PatchRunStepKind = Literal["llm", "tool"]
@@ -175,6 +176,7 @@ class OtherGoalSuggestion:
     response_text: str
     process_id: str
     lens: str
+    ready_file: VerifiedSuggestionFile | None = None
 
 
 class SuggestionRepositoryPort(Protocol):
@@ -204,6 +206,7 @@ class SuggestionRepositoryPort(Protocol):
         used_images_count: int = 0,
         on_committed: Callable[[], None] | None = None,
         others: Sequence[OtherGoalSuggestion] = (),
+        ready_file: VerifiedSuggestionFile | None = None,
     ) -> RepositoryResult[DBRow]: ...
 
     async def save_suggestion_run_step(

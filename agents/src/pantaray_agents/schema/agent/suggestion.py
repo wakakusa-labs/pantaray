@@ -153,6 +153,7 @@ class SuggestionAgentRequest(AgentRequest):
     suggestion_id: str = Field(description="提案のID（オーケストレーターが生成）")
     short_term_insight: str = Field(description="現在の短期 Insight の全文")
     reconsideration_reason: str = Field(description="短期 Insight が再考を求めた理由")
+    ready_only: bool = False
 
 
 class SuggestionAgentResponse(AgentResponse):

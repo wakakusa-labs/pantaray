@@ -1,4 +1,4 @@
-"""End-to-end: a short Insight's reconsideration reason reaches the live WS."""
+"""An Insight starts and finishes a proactive run on the live WebSocket."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ def _count_unfinished_suggestion_jobs(db_path: Path) -> int:
     return int(row[0])
 
 
-def test_runtime_suggestion_is_relayed_once_to_the_live_session(
+def test_runtime_without_ready_files_completes_without_suggestion_chunk(
     local_runtime_ws_harness: LocalRuntimeWsHarness,
 ) -> None:
     with ws_connect(local_runtime_ws_harness.client, user_id=TEST_USER_ID) as ws:
@@ -100,7 +100,7 @@ def test_runtime_suggestion_is_relayed_once_to_the_live_session(
     suggestion_id = suggestion_id_for_insight(insight_id)
     event_names = [str(message.get("event")) for message in messages]
     assert event_names.count(OutboundEvent.PROCESS_STARTED.value) == 1
-    assert event_names.count(OutboundEvent.SUGGESTION_CHUNK.value) == 1
+    assert OutboundEvent.SUGGESTION_CHUNK.value not in event_names
     assert event_names.count(OutboundEvent.PROCESS_COMPLETED.value) == 1
 
     started = next(
@@ -109,14 +109,6 @@ def test_runtime_suggestion_is_relayed_once_to_the_live_session(
         if message["event"] == OutboundEvent.PROCESS_STARTED.value
     )
     assert started["data"]["suggestion_id"] == suggestion_id
-    chunk = next(
-        message
-        for message in messages
-        if message["event"] == OutboundEvent.SUGGESTION_CHUNK.value
-    )
-    assert (
-        chunk["data"]["content"] == "Continue the focused local runtime verification."
-    )
     completed = next(
         message
         for message in messages
@@ -124,7 +116,6 @@ def test_runtime_suggestion_is_relayed_once_to_the_live_session(
     )
     assert completed["data"]["status"] == "success"
     assert completed["data"]["suggestion_id"] == suggestion_id
-    assert completed["data"]["interaction_contract"] == "action_offer"
 
     stored = next(
         row

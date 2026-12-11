@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from pantaray_agents.local_runtime.runtime.memory_dismissal_range import (
     todo_deleted_sql,
 )
+from pantaray_agents.local_runtime.runtime.utc_timestamps import now_utc_iso
 from pantaray_agents.schema.agent.action_message_codec import (
     parse_action_user_message,
 )
@@ -18,8 +19,9 @@ from pantaray_agents.schema.repositories.repository import DBRow
 _RECENT_SUGGESTION_HISTORY_SQL = f"""
         WITH recent AS (
             SELECT suggestions.user_id, suggestions.suggestion_id,
-                   suggestions.answer,
-                   suggestions.interaction_contract,
+                   COALESCE(ready.filename, suggestions.answer) AS answer,
+                   CASE WHEN ready.filename IS NULL THEN suggestions.interaction_contract
+                        ELSE 'message_only' END AS interaction_contract,
                    suggestions.created_at, suggestions.user_reaction,
                    suggestions.dismiss_reason,
                    {todo_deleted_sql("suggestions")} AS todo_deleted,
@@ -40,8 +42,10 @@ _RECENT_SUGGESTION_HISTORY_SQL = f"""
                        ORDER BY actions.created_at DESC LIMIT 1
                    ) AS action_id
             FROM agent_suggestions AS suggestions
+            LEFT JOIN verified_suggestion_files AS ready
+              ON ready.suggestion_id = suggestions.suggestion_id AND ready.expires_at > ?
             WHERE suggestions.user_id = ?
-              AND suggestions.has_suggestion = 1
+              AND (suggestions.has_suggestion = 1 OR ready.suggestion_id IS NOT NULL)
               -- The welcome greets; it proposed nothing to build on.
               AND suggestions.prompt_name IS NOT ?
               AND suggestions.created_at >= ?
@@ -136,7 +140,7 @@ def load_recent_suggestion_history(
 ) -> list[DBRow]:
     rows = connection.execute(
         _RECENT_SUGGESTION_HISTORY_SQL,
-        (user_id, excluded_prompt_name, cutoff_iso, limit),
+        (now_utc_iso(), user_id, excluded_prompt_name, cutoff_iso, limit),
     ).fetchall()
     history: list[DBRow] = []
     for row in rows:

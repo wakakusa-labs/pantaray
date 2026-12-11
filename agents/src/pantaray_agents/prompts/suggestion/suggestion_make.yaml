@@ -61,3 +61,18 @@ role_rules:
       user should do, by when, or whether to do it; false when it only adds
       to what they know, and it then reaches them without a notification.
       Null for a new goal.
+
+  ready_file: |
+    The selected idea can appear in Ready when you deliver a complete file the
+    user can use immediately. Make one short UTF-8 text or Markdown draft from
+    facts this run established, addressed to the actual audience where relevant.
+    If a capability or permission needed to make a usable result is unavailable,
+    finish with has_suggestion=false. A task list, research report about your
+    process, or promise to produce the draft later is not a finished artifact.
+    Write it in the artifact folder with a plain filename in the user's
+    language. For outgoing text, draft it without sending it or claiming that
+    anything was sent, approved, or applied.
+    Call finish_suggestion with has_suggestion=true, interaction_contract
+    message_only, a brief key_point, null next_step and the single relative file
+    path in artifacts. If it is not ready to use, call with has_suggestion=false
+    and leave the other fields empty or null.

@@ -1,13 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from datetime import timedelta
 
-from pydantic import ValidationError
-
-from pantaray_agents import todo_ux_feature
 from pantaray_agents.local_runtime.hooks.events import SuggestionDismissed
 from pantaray_agents.local_runtime.hooks.inbox import record_event
 from pantaray_agents.local_runtime.hooks.tasks import stored_task
@@ -29,14 +26,10 @@ from pantaray_agents.local_runtime.runtime.welcome_suggestion import (
 from pantaray_agents.local_runtime.storage.transactions import (
     immediate_transaction,
 )
-from pantaray_agents.local_runtime.todos.clock import read_todo_clock
-from pantaray_agents.local_runtime.todos.core import Rejected
-from pantaray_agents.local_runtime.todos.model import Todo
 from pantaray_agents.local_runtime.todos.suggestion_appends import (
     append_suggestion_to_todo,
 )
 from pantaray_agents.local_runtime.todos.writes import (
-    build_suggestion_todo,
     insert_suggestion_todo,
 )
 from pantaray_agents.repositories.runtime_ports import (
@@ -48,11 +41,10 @@ from pantaray_agents.repositories.runtime_ports import (
 )
 from pantaray_agents.schema.agent.base import JSONValue
 from pantaray_agents.schema.agent.suggestion import (
-    SUGGESTION_ARTIFACTS_ADAPTER,
     SuggestionAgentResponse,
     SuggestionTodo,
-    SuggestionTodoAppend,
 )
+from pantaray_agents.schema.agent.suggestion_ready import VerifiedSuggestionFile
 from pantaray_agents.schema.repositories.repository import DBRow, RepositoryResult
 from pantaray_agents.suggestion_reactions import (
     normalize_public_suggestion_reaction_for_write,
@@ -61,6 +53,11 @@ from pantaray_agents.utils.timestamps import parse_iso_z
 
 from .recent_suggestion_history import load_recent_suggestion_history
 from .shared import build_audit_timestamps, encode_json_column
+from .suggestion_delivery import (
+    PreparedSuggestion,
+    deliver_suggestion,
+    prepare_suggestion,
+)
 from .suggestion_termination import LocalSuggestionTerminationMixin
 
 MESSAGE_ONLY_INTERACTION_CONTRACT = "message_only"
@@ -144,36 +141,52 @@ class LocalSuggestionRepository(
         used_images_count: int = 0,
         on_committed: Callable[[], None] | None = None,
         others: Sequence[OtherGoalSuggestion] = (),
+        ready_file: VerifiedSuggestionFile | None = None,
     ) -> RepositoryResult[DBRow]:
         """``on_committed`` runs once the row is committed, before it is read back.
 
-        A shown Suggestion is saved together with its TODO, or added to the
-        open TODO whose work it continues, or not at all. The other goals its
-        generation made are created and delivered in the same transaction, so a
-        retry finds either all of them or none.
+        Ready files, Suggestion rows, and any existing delivery a caller asks
+        for commit in one transaction.
 
         Raises:
             TodoNotOpenError: the TODO it continues was checked or deleted
                 during its run.
         """
-        prepared: list[_Prepared] = []
+        prepared: list[PreparedSuggestion] = []
         for each in (suggestion, *(other.suggestion for other in others)):
-            result = _prepare(each)
+            result = prepare_suggestion(each)
             if isinstance(result, str):
                 return RepositoryResult(error=result)
             prepared.append(result)
         own, *rest = prepared
         now = now_utc_iso()
+        for item, file in zip(
+            prepared, (ready_file, *(other.ready_file for other in others)), strict=True
+        ):
+            if file is not None and (
+                item.suggestion.status != "success"
+                or item.suggestion.has_suggestion
+                or item.suggestion.answer
+                or item.artifacts
+            ):
+                return RepositoryResult(
+                    error="Ready requires a quiet successful Suggestion"
+                )
+        if any(other.suggestion.user_id != suggestion.user_id for other in others):
+            return RepositoryResult(
+                error="Suggestion goals must belong to the run owner"
+            )
         common = (prompt_name, prompt_version, prompt_text)
         with self._connect() as connection:
             with immediate_transaction(connection):
-                saved = _write(
+                saved = write_suggestion(
                     connection,
                     own,
                     common=common,
                     response_text=response_text,
                     images=(request_images_count, used_images_count),
                     now=now,
+                    ready_file=ready_file,
                 )
                 # A save replayed after the row finished writes none of them again.
                 for item, other in zip(rest, others, strict=True) if saved else ():
@@ -191,15 +204,19 @@ class LocalSuggestionRepository(
                             now,
                         ),
                     )
-                    if _write(
-                        connection,
-                        item,
-                        common=common,
-                        response_text=other.response_text,
-                        images=(0, 0),
-                        now=now,
+                    if (
+                        write_suggestion(
+                            connection,
+                            item,
+                            common=common,
+                            response_text=other.response_text,
+                            images=(0, 0),
+                            now=now,
+                            ready_file=other.ready_file,
+                        )
+                        and other.ready_file is None
                     ):
-                        _deliver(connection, other=other, now=now)
+                        deliver_suggestion(connection, other=other, now=now)
         if saved and on_committed is not None:
             on_committed()
         return await self.get_suggestion(
@@ -406,52 +423,17 @@ class LocalSuggestionRepository(
         return await self.get_suggestion(user_id=user_id, suggestion_id=suggestion_id)
 
 
-@dataclass(frozen=True, slots=True)
-class _Prepared:
-    suggestion: SuggestionAgentResponse
-    artifacts: list[str]
-    todo: Todo | None
-    append: SuggestionTodoAppend | None
-
-
-def _prepare(suggestion: SuggestionAgentResponse) -> _Prepared | str:
-    """What saving the Suggestion writes beside its row, or why it cannot be saved."""
-
-    # The model does not revalidate on mutation, and a stored invalid list
-    # would make every later read of the row fail.
-    try:
-        artifacts = SUGGESTION_ARTIFACTS_ADAPTER.validate_python(suggestion.artifacts)
-    except ValidationError:
-        return "artifacts must be valid artifact paths"
-    # Every shown Suggestion is a TODO, or part of the open TODO it continues,
-    # while the TODO list is on; off, the Suggestion is saved as it was before
-    # the TODO list.
-    if not (todo_ux_feature.TODO_UX_ENABLED and suggestion.shown):
-        return _Prepared(suggestion, artifacts, None, None)
-    if suggestion.todo is None:
-        return "a shown Suggestion needs its TODO"
-    if isinstance(suggestion.todo, SuggestionTodoAppend):
-        return _Prepared(suggestion, artifacts, None, suggestion.todo)
-    todo = build_suggestion_todo(
-        suggestion_id=str(suggestion.suggestion_id),
-        todo=suggestion.todo,
-        clock=read_todo_clock(),
-    )
-    if isinstance(todo, Rejected):
-        return f"the Suggestion's TODO is {todo.reason}"
-    return _Prepared(suggestion, artifacts, todo, None)
-
-
-def _write(
+def write_suggestion(
     connection: sqlite3.Connection,
-    item: _Prepared,
+    item: PreparedSuggestion,
     *,
     common: tuple[str, str, str | None],
     response_text: str | None,
     images: tuple[int, int],
     now: str,
+    ready_file: VerifiedSuggestionFile | None,
 ) -> bool:
-    """Finish the processing row with its TODO; False when it had finished."""
+    """Finish the processing row and its delivery; False when it had finished."""
 
     suggestion = item.suggestion
     prompt_name, prompt_version, prompt_text = common
@@ -503,6 +485,24 @@ def _write(
             suggestion.suggestion_id,
         ),
     )
+    if updated.rowcount != 1:
+        return False
+    if ready_file is not None:
+        connection.execute(
+            """
+            INSERT INTO verified_suggestion_files (
+                suggestion_id, filename, content, content_sha256, verified_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                suggestion.suggestion_id,
+                ready_file.filename,
+                ready_file.content,
+                hashlib.sha256(ready_file.content).hexdigest(),
+                now,
+                format_utc_iso(parse_iso_z(now) + timedelta(hours=48)),
+            ),
+        )
     if str(suggestion.status) == "success" and suggestion.answer:
         register_inline_domain_memory(
             connection=connection,
@@ -511,8 +511,6 @@ def _write(
             source_record_id=str(suggestion.suggestion_id),
             content=suggestion.answer,
         )
-    if updated.rowcount != 1:
-        return False
     if item.append is not None:
         append_suggestion_to_todo(
             connection,
@@ -545,42 +543,6 @@ def _write(
                 now=parse_iso_z(now),
             )
     return True
-
-
-def _deliver(
-    connection: sqlite3.Connection, *, other: OtherGoalSuggestion, now: str
-) -> None:
-    """Record the lens that found the goal, where the recent-Suggestion history
-    reads it, and the finished process the relay delivers it by and the help
-    look-back dates it by."""
-
-    suggestion_id = str(other.suggestion.suggestion_id)
-    connection.execute(
-        """
-        INSERT INTO agent_suggestion_run_steps(
-            suggestion_id, step_number, step_kind, status, tool_output_json,
-            created_at
-        ) VALUES (?, 1, 'llm', 'success', ?, ?)
-        """,
-        (suggestion_id, encode_json_column({"selected_lens": other.lens}), now),
-    )
-    connection.execute(
-        """
-        INSERT INTO processes(
-            process_id, user_id, kind, status, suggestion_id, started_at,
-            updated_at, completed_at, heartbeat_at, next_event_seq
-        ) VALUES (?, ?, 'suggestion', 'success', ?, ?, ?, ?, ?, 1)
-        """,
-        (
-            other.process_id,
-            str(other.suggestion.user_id),
-            suggestion_id,
-            now,
-            now,
-            now,
-            now,
-        ),
-    )
 
 
 def _reject_message_only_action_lane_mutation(

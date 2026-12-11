@@ -111,11 +111,6 @@ async def review_suggestion_file(
         logger.info("Ready review could not be validated")
         return None
     await require_current_route_identity()
-    logger.info(
-        "Ready review completed: passed=%s criteria=%d",
-        verdict.passed,
-        len(verdict.findings),
-    )
-    if not verdict.passed:
-        return None
-    return VerifiedSuggestionFile(filename=filename, content=payload)
+    if verdict.passed:
+        return VerifiedSuggestionFile(filename=filename, content=payload)
+    return None

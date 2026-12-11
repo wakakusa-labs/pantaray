@@ -300,8 +300,11 @@ async def test_stop_confirmed_between_sequential_calls_starts_no_further_call(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "delay_poll", [False, True], ids=["poll-running", "poll-delayed"]
+)
 async def test_stop_lets_a_running_apply_patch_finish(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
+    monkeypatch: pytest.MonkeyPatch, tmp_path, delay_poll: bool
 ) -> None:
     """``apply_patch`` は打ち切らない。完走を待ってから run を収束させる。"""
 
@@ -316,11 +319,18 @@ async def test_stop_lets_a_running_apply_patch_finish(
     )
     state = await _think(agent, runtime, state)
 
+    if delay_poll:
+
+        async def delay_stop_poll(_watch: ActionStopWatch) -> None:
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(ActionStopWatch, "_poll_until_stopped", delay_stop_poll)
+
     started = asyncio.Event()
 
     async def _slow_patch_run_tool(_agent, tool_def, _args, _state, **kwargs):
         started.set()
-        # 停止ポーリングが必ず 1 回走る長さ。cancel されるならここで届く。
+        # 通常ケースでは実行中に停止を読み取れる時間を確保する。
         await asyncio.sleep(0.6)
         return _success_result(step_id=kwargs["step_id"], tool_id=tool_def.tool_id)
 

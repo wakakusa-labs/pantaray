@@ -217,7 +217,8 @@ async def action_step(
                 timeout_seconds=None,
                 stop_watch=stop_watch,
             )
-            if stop_watch.stop_observed:
+            # ポーリングより先に単発ツールが完了しても、確定した停止を取りこぼさない。
+            if await stop_watch.stop_requested():
                 converge_stopped_run(state)
             return state
 

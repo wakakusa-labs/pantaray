@@ -209,11 +209,9 @@ class ActionStopWatch:
     async def stop_requested(self) -> bool:
         """Read the durable Stop now instead of waiting for the next poll.
 
-        A caller uses this where it is about to *start* new side effects: the
-        250 ms poll only tells it whether a Stop was already seen, so a Stop
-        committed since the last tick would otherwise let one more call run. A
-        failed read keeps the previous answer - the node boundary owns the
-        fail-closed policy, and this watch must not terminalize a run itself.
+        Use this when deciding whether another side effect may begin or whether
+        the run should converge after a call finishes. A failed read keeps the
+        previous answer. The node boundary owns the fail-closed policy.
         """
 
         if self._probe is None or self._stop_observed:
